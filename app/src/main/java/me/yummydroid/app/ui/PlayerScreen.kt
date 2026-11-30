@@ -51,6 +51,7 @@ import me.yummydroid.app.InputAction
 import me.yummydroid.app.NextTitleSuggestion
 import me.yummydroid.app.LoadState
 import me.yummydroid.app.PlaybackFailure
+import me.yummydroid.app.PlayerEpisodeResumeChoice
 import me.yummydroid.app.R
 import me.yummydroid.app.data.AppSettings
 import me.yummydroid.app.data.PreferredQuality
@@ -80,7 +81,12 @@ internal fun PlayerScreen(
     val retainedReadyPlayback = rememberRetainedReadyPlayback(state, resumeChoicePosition)
     val presentation = rememberPlayerScreenPresentation(state, retainedReadyPlayback, resumeChoicePosition)
     val controlFocus = rememberPlayerControlFocusBinding(presentation.useRetainedPlayback)
-    PlayerDialogInputEffect(resumeChoicePosition?.takeIf { state.interactive }, state.nextTitleSuggestion?.requestId?.takeIf { state.interactive }, actions)
+    val dialogResumePosition = state.episodeResumeChoice?.positionMs ?: resumeChoicePosition
+    PlayerDialogInputEffect(
+        dialogResumePosition?.takeIf { state.interactive && !state.isInPictureInPicture },
+        state.nextTitleSuggestion?.requestId?.takeIf { state.interactive },
+        actions,
+    )
 
     CompositionLocalProvider(LocalPlayerViewContent provides rememberPlayerViewContent()) {
         PlayerScreenContent(
@@ -747,6 +753,7 @@ internal data class PlayerScreenState(
     val allowSubscriptions: Boolean,
     val canUsePictureInPicture: Boolean,
     val nextTitleSuggestion: NextTitleSuggestion? = null,
+    val episodeResumeChoice: PlayerEpisodeResumeChoice? = null,
 )
 
 internal data class PlayerScreenActions(
@@ -789,6 +796,7 @@ internal fun PlayerScreenContent(
     actions: PlayerScreenActions,
     controlFocus: PlayerControlFocusBinding,
 ) {
+    val dialogPosition = state.episodeResumeChoice?.positionMs ?: resumeChoicePositionMs
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -810,16 +818,16 @@ internal fun PlayerScreenContent(
             )
         }
 
-        if (state.interactive && resumeChoicePositionMs != null) {
+        if (state.interactive && !state.isInPictureInPicture && dialogPosition != null) {
             PlayerResumeChoiceDialog(
-                video = state.video,
-                positionMs = resumeChoicePositionMs,
+                video = state.episodeResumeChoice?.video ?: state.video,
+                positionMs = dialogPosition,
                 onStartOver = { actions.onChooseResumePosition(0L) },
-                onResume = { actions.onChooseResumePosition(resumeChoicePositionMs) },
+                onResume = { actions.onChooseResumePosition(dialogPosition) },
                 onDismiss = actions.onBack,
             )
         }
-        if (state.interactive && resumeChoicePositionMs == null) {
+        if (state.interactive && dialogPosition == null) {
             state.nextTitleSuggestion?.let { suggestion ->
                 PlayerNextTitleDialog(
                     suggestion,
@@ -844,6 +852,7 @@ private fun ReadyPlayerContent(
         currentVideo = presentation.playbackVideo,
         selectedVideo = presentation.selectedVideo,
         selectionPositionMs = state.startPositionMs.takeIf { presentation.useRetainedPlayback },
+        episodeResumeChoicePending = state.episodeResumeChoice != null,
         playbackError = (state.streamState as? LoadState.Error)?.message,
         onRetry = actions.onRetry,
         onPlayerControlIntentChanged = actions.onPlayerControlIntentChanged,
@@ -872,7 +881,6 @@ private fun ReadyPlayerContent(
             actions.onSelectPlaybackSource(source, positionMs)
         },
         onPlayVideoAt = { next, positionMs ->
-            actions.onSelectGroup(next.groupKey)
             actions.onPlayVideoAtQuality(next, positionMs, presentation.playbackPreferredQuality)
         },
         onPlayVideoAtQuality = { next, positionMs, quality ->
@@ -939,7 +947,6 @@ private fun ShellPlayerContent(
                 actions.onSelectPlaybackSource(source, presentation.playbackStartPositionMs)
             },
             onPlayVideo = { next ->
-                actions.onSelectGroup(next.groupKey)
                 actions.onPlayVideoAtQuality(next, 0L, presentation.playbackPreferredQuality)
             },
             onRetry = actions.onRetry,
@@ -971,8 +978,9 @@ private fun selectPlayerGroup(
         actions.onSelectGroup(groupKey)
         return
     }
-    actions.onSelectGroup(replacement.groupKey)
-    val replacementPositionMs = if (replacement.isSameEpisodeAs(presentation.playbackVideo)) positionMs else 0L
+    val sameEpisode = replacement.isSameEpisodeAs(presentation.playbackVideo)
+    if (sameEpisode) actions.onSelectGroup(replacement.groupKey)
+    val replacementPositionMs = if (sameEpisode) positionMs else 0L
     actions.onPlayVideoAtQuality(replacement, replacementPositionMs, presentation.playbackPreferredQuality)
 }
 
@@ -983,6 +991,7 @@ internal const val QUALITY_MENU_GROUP_ID = 20
 internal const val SPEED_MENU_GROUP_ID = 21
 internal const val SUBTITLE_MENU_GROUP_ID = 22
 internal const val SOURCE_MENU_GROUP_ID = 23
+internal const val EPISODE_MENU_GROUP_ID = 24
 internal const val SUBTITLE_OFF_KEY = "off"
 internal const val PIP_ENTER_DELAY_MS = 120L
 internal const val PLAYER_TIMELINE_SCRUB_COMMIT_DELAY_MS = 900L

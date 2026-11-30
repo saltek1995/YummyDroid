@@ -1026,6 +1026,25 @@ internal fun List<VideoVariant>.preferredEpisodeVariant(
     )
 }
 
+internal fun List<VideoVariant>.playerEpisodeOptions(currentVideo: VideoVariant): List<VideoVariant> {
+    val sourceKey = currentVideo.sourceSelectionKey
+    val voiceKey = currentVideo.matchingVoiceKey
+    return asSequence()
+        .filter { it.animeId == currentVideo.animeId && it.matchingVoiceKey == voiceKey }
+        .mapNotNull { video ->
+            if (currentVideo.isOfflineAvailable) {
+                video.takeIf { it.isOfflineAvailable }
+            } else {
+                val online = if (video.isOfflineAvailable) video.withoutLocalPlayback() else video
+                online.takeIf { it.url.isNotBlank() && it.sourceSelectionKey == sourceKey }
+            }
+        }
+        .groupBy(VideoVariant::matchingEpisodeKey)
+        .values
+        .mapNotNull { it.preferredEpisodeVariant(currentVideo.groupKey, null) }
+        .sortedForPlayer()
+}
+
 internal fun List<VideoVariant>.sortedForPlayer(
     preferredGroupKey: String?,
     preferredVoiceKey: String? = matchingVoiceKeyForGroup(preferredGroupKey),

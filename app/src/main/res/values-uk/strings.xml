@@ -93,6 +93,7 @@
     <string name="ui_continue">Продовжити</string>
     <string name="ui_continue_watching">Продовжити перегляд?</string>
     <string name="ui_could_not_open_the_site">Не вдалося відкрити сайт</string>
+    <string name="ui_could_not_share_anime_link">Не вдалося відкрити меню «Поділитися»</string>
     <string name="ui_decoder">Декодер</string>
     <string name="ui_default_quality">Якість за замовчуванням</string>
     <string name="ui_delete">Видалити</string>
@@ -240,6 +241,7 @@
     <string name="ui_remove_domain">Видалити домен</string>
     <string name="ui_reset">Скинути</string>
     <string name="ui_reset_watch_progress">Скинути перегляд</string>
+    <string name="ui_share_anime_link">Поділитися</string>
     <string name="ui_resume_download">Відновити завантаження</string>
     <string name="ui_retry">Повторити</string>
     <string name="ui_roles">Ролі</string>

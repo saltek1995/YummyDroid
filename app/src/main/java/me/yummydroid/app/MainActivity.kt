@@ -116,6 +116,7 @@ abstract class MainActivityRuntime : FragmentActivity() {
     private var viewModelRef: YummyDroidViewModel? = null
     private var isPlayerRoute = false
     private var isPlayerPictureInPicture by mutableStateOf(false)
+    private var pendingNavigationRequest by mutableStateOf<MainActivityRequest?>(null)
     private var pendingSystemSearchQuery by mutableStateOf<String?>(null)
     private var pendingProfileNotificationsOpenRequest by mutableLongStateOf(0L)
     private lateinit var attachedSettings: AppSettings
@@ -156,20 +157,17 @@ abstract class MainActivityRuntime : FragmentActivity() {
         registerBackHandler()
         observeUiSettings()
 
-        val initialRequest = intent.toMainActivityRequest()
-        pendingSystemSearchQuery = initialRequest.searchQuery
-        if (initialRequest.openProfileNotifications) {
-            requestOpenProfileNotifications()
-        }
+        handleIncomingIntent(intent)
 
         setContent {
             MainActivityContent(
-                initialRequest = initialRequest,
+                navigationRequest = pendingNavigationRequest,
                 systemSearchQuery = pendingSystemSearchQuery,
                 profileNotificationsOpenRequest = pendingProfileNotificationsOpenRequest,
                 isInPictureInPicture = isPlayerPictureInPicture,
                 canUsePictureInPicture = pictureInPictureController.isSupported(),
                 onViewModelAvailable = ::handleViewModelAvailable,
+                consumeNavigationRequest = ::consumeNavigationRequest,
                 onSystemSearchConsumed = { pendingSystemSearchQuery = null },
                 onPlayerRouteChanged = ::handlePlayerRouteChanged,
                 onSettingsChange = ::handleSettingsChange,
@@ -229,19 +227,25 @@ abstract class MainActivityRuntime : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent) {
         val request = intent.toMainActivityRequest()
         pendingSystemSearchQuery = request.searchQuery
         if (request.openProfileNotifications) {
             requestOpenProfileNotifications()
-            return
         }
-        request.video?.let { video ->
-            viewModelRef?.playVideo(video, request.animeTitle)
-            return
+        when {
+            request.openProfileNotifications || request.searchQuery != null -> pendingNavigationRequest = null
+            request.video != null || request.animeTarget != null -> pendingNavigationRequest = request
         }
-        if (request.animeId > 0L) {
-            viewModelRef?.openAnime(request.animeId)
-        }
+    }
+
+    private fun consumeNavigationRequest(request: MainActivityRequest): Boolean {
+        if (pendingNavigationRequest !== request) return false
+        pendingNavigationRequest = null
+        return true
     }
 
     override fun onUserLeaveHint() {
@@ -453,12 +457,13 @@ private const val APP_CONTENT_FRAME_RATE = 60f
 // MainActivityContent
 @Composable
 internal fun MainActivityContent(
-    initialRequest: MainActivityRequest,
+    navigationRequest: MainActivityRequest?,
     systemSearchQuery: String?,
     profileNotificationsOpenRequest: Long,
     isInPictureInPicture: Boolean,
     canUsePictureInPicture: Boolean,
     onViewModelAvailable: (YummyDroidViewModel) -> Unit,
+    consumeNavigationRequest: (MainActivityRequest) -> Boolean,
     onSystemSearchConsumed: () -> Unit,
     onPlayerRouteChanged: (Boolean) -> Unit,
     onSettingsChange: (AppSettings) -> Unit,
@@ -473,12 +478,12 @@ internal fun MainActivityContent(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
     MainActivityEffects(
-        initialRequest = initialRequest,
+        navigationRequest = navigationRequest,
         systemSearchQuery = systemSearchQuery,
-        profileNotificationsOpenRequest = profileNotificationsOpenRequest,
         state = state,
         viewModel = viewModel,
         context = context,
+        consumeNavigationRequest = consumeNavigationRequest,
         onSystemSearchConsumed = onSystemSearchConsumed,
         onPlayerRouteChanged = onPlayerRouteChanged,
     )
@@ -513,26 +518,21 @@ internal fun MainActivityContent(
 
 @Composable
 private fun MainActivityEffects(
-    initialRequest: MainActivityRequest,
+    navigationRequest: MainActivityRequest?,
     systemSearchQuery: String?,
-    profileNotificationsOpenRequest: Long,
     state: YummyDroidUiState,
     viewModel: YummyDroidViewModel,
     context: Context,
+    consumeNavigationRequest: (MainActivityRequest) -> Boolean,
     onSystemSearchConsumed: () -> Unit,
     onPlayerRouteChanged: (Boolean) -> Unit,
 ) {
-    LaunchedEffect(
-        initialRequest.animeId,
-        initialRequest.video,
-        profileNotificationsOpenRequest,
-    ) {
-        when {
-            profileNotificationsOpenRequest > 0L -> Unit
-            initialRequest.video != null -> {
-                viewModel.playVideo(initialRequest.video, initialRequest.animeTitle)
-            }
-            initialRequest.animeId > 0L -> viewModel.openAnime(initialRequest.animeId)
+    LaunchedEffect(navigationRequest) {
+        if (navigationRequest == null || !consumeNavigationRequest(navigationRequest)) return@LaunchedEffect
+        if (navigationRequest.video != null) {
+            viewModel.playVideo(navigationRequest.video, navigationRequest.animeTitle)
+        } else {
+            navigationRequest.animeTarget?.let { viewModel.openAnime(it) }
         }
     }
 
@@ -792,19 +792,22 @@ private const val MOTION_NAVIGATION_THROTTLE_MILLIS = 180L
 private const val HAT_AXIS_THRESHOLD = 0.5f
 private const val STICK_AXIS_THRESHOLD = 0.65f
 // MainActivityRequest
-internal data class MainActivityRequest(
+internal class MainActivityRequest(
     val searchQuery: String? = null,
     val openProfileNotifications: Boolean = false,
-    val animeId: Long = 0L,
+    val animeTarget: AnimeOpenTarget? = null,
     val animeTitle: String = "",
     val video: VideoVariant? = null,
 )
 
 internal fun Intent.toMainActivityRequest(): MainActivityRequest {
+    if (action == Intent.ACTION_VIEW) {
+        return MainActivityRequest(animeTarget = dataString?.yummyAnimeOpenTarget())
+    }
     return MainActivityRequest(
         searchQuery = searchQueryExtra(),
         openProfileNotifications = requestsProfileNotifications(),
-        animeId = extras.animeIdExtra(),
+        animeTarget = extras.animeTargetExtra(),
         animeTitle = extras.animeTitleExtra(),
         video = extras.videoExtra(),
     )
@@ -818,8 +821,8 @@ private fun Intent.searchQueryExtra(): String? {
     }
 }
 
-private fun Bundle?.animeIdExtra(): Long {
-    return this?.getLong(EXTRA_ANIME_ID, 0L)?.takeIf { it > 0L } ?: 0L
+private fun Bundle?.animeTargetExtra(): AnimeOpenTarget? {
+    return this?.getLong(EXTRA_ANIME_ID, 0L)?.takeIf { it > 0L }?.let { AnimeOpenTarget(animeId = it) }
 }
 
 private fun Bundle?.animeTitleExtra(): String {

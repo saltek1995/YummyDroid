@@ -135,6 +135,7 @@ internal enum class PlayerPopupKeyAction {
 internal class PopupMenu(
     private val context: Context,
     private val anchor: View,
+    private val prebuildRows: Boolean = true,
 ) {
     val menu = PlayerPopupMenu()
     private var itemClickListener: ((PlayerPopupMenuItem) -> Boolean)? = null
@@ -182,7 +183,7 @@ internal class PopupMenu(
             placementProvider = { playerPopupViewPlacement(playerView, layout) },
         )
         preparedPopup = PreparedPlayerPopup(items, adapter, listView, overlay, layoutKey).also {
-            adapter.prebuildRows()
+            if (prebuildRows) adapter.prebuildRows()
             it.prepareSelection()
             overlay.attachAndPreparePlacement()
         }
@@ -672,6 +673,7 @@ internal fun PlayerView.ensurePlayerPopupHost(): FrameLayout {
 }
 
 private enum class PlayerPopupMenuKind {
+    Episode,
     Quality,
     Source,
     Speed,
@@ -1119,6 +1121,40 @@ internal fun prepareQualityPopup(
             anchor.setTag(R.id.yummy_player_quality, stableKey)
             onSelectedQualityKeyChange(stableKey)
         }
+        true
+    }
+    return popup
+}
+
+internal fun prepareEpisodePopup(
+    anchor: View,
+    options: List<VideoVariant>,
+    selectedVideo: VideoVariant,
+    texts: PlayerControlTexts,
+    onRememberPlayerControlFocus: (Int) -> Unit,
+    onSelectEpisode: (VideoVariant) -> Unit,
+): PopupMenu {
+    val labels = options.map { it.episodeTitle(texts.episode, texts.episodeFallback) }
+    val popup = anchor.cachedPlayerPopupMenu(
+        PlayerPopupMenuCacheKey(
+            kind = PlayerPopupMenuKind.Episode,
+            entries = options.mapIndexed { index, video -> "${video.matchingEpisodeKey}\u0000${labels[index]}" },
+        ),
+    ) {
+        PopupMenu(anchor.context, anchor, prebuildRows = false).apply {
+            addCheckableItems(
+                groupId = EPISODE_MENU_GROUP_ID,
+                entries = options,
+                title = { index, _ -> labels[index] },
+                selected = { it.isSameEpisodeAs(selectedVideo) },
+            )
+        }
+    }
+    popup.updateCheckedItems { item -> options.getOrNull(item.itemId)?.isSameEpisodeAs(selectedVideo) == true }
+    popup.setOnMenuItemClickListener { item ->
+        val video = options.getOrNull(item.itemId) ?: return@setOnMenuItemClickListener false
+        anchor.rememberPlayerControlFocus(onRememberPlayerControlFocus)
+        if (!video.isSameEpisodeAs(selectedVideo)) anchor.post { onSelectEpisode(video) }
         true
     }
     return popup

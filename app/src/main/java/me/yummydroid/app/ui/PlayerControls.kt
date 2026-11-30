@@ -157,6 +157,20 @@ internal fun PlayerView.bindYummyController(binding: PlayerControllerBinding) {
         previous.selectedVideo != binding.selectedVideo || previous.groups != binding.groups ||
         previous.isLocalPlayback != binding.isLocalPlayback) bindPlayerMetadata(binding)
     if (first || previous?.previousVideo != binding.previousVideo || previous.nextVideo != binding.nextVideo) bindPlayerEpisodeControls(binding)
+    if (first || textsChanged || previous?.selectedVideo != binding.selectedVideo || previous.groups != binding.groups) {
+        bindPlayerEpisodeListControl(
+            selectedVideo = binding.selectedVideo,
+            videos = binding.groups.values.flatten(),
+            texts = binding.texts,
+            onRememberPlayerControlFocus = binding.onRememberPlayerControlFocus,
+            onSelectEpisode = { video ->
+                val current = tagValue<PlayerControllerBinding>(R.id.yummy_player_controller_binding) ?: binding
+                current.onPlaybackSelectionStarted()
+                current.onPauseForSelection()
+                current.onPlayVideoAt(video, 0L)
+            },
+        )
+    }
     if (first || textsChanged || previous?.voiceOptions != binding.voiceOptions || previous.selectedKey != binding.selectedKey) bindPlayerVoiceControl(binding)
     if (first || textsChanged || previous?.sourceOptions != binding.sourceOptions || previous.selectedSourceKey != binding.selectedSourceKey) bindPlayerSourceControl(binding)
     if (first || textsChanged || previous?.qualityOptions != binding.qualityOptions || previous.selectedQualityKey != binding.selectedQualityKey || previous.selectionPending != binding.selectionPending) bindPlayerQualityControl(binding)
@@ -234,7 +248,7 @@ internal val playerControlRows = listOf(
     intArrayOf(R.id.yummy_skip_skip, R.id.yummy_skip_watch),
     intArrayOf(Media3R.id.exo_progress),
     intArrayOf(
-        R.id.yummy_player_quality, R.id.yummy_player_source, R.id.yummy_player_voice,
+        R.id.yummy_player_episodes, R.id.yummy_player_quality, R.id.yummy_player_source, R.id.yummy_player_voice,
         R.id.yummy_player_subtitles, R.id.yummy_player_subscription, R.id.yummy_player_speed,
         R.id.yummy_player_cast, R.id.yummy_player_pip,
     ),
@@ -695,6 +709,7 @@ internal data class PlayerControlTexts(
     val subscribed: String,
     val skip: String,
     val episode: String,
+    val episodes: String,
     val episodeFallback: String,
     val of: String,
     val downloaded: String,
@@ -712,6 +727,7 @@ internal val defaultPlayerControlTexts = PlayerControlTexts(
     subscribed = "Subscribed",
     skip = "Skip",
     episode = "Episode",
+    episodes = "Episodes",
     episodeFallback = "Episode",
     of = "of",
     downloaded = "downloaded",
@@ -731,6 +747,7 @@ internal fun rememberPlayerControlTexts(): PlayerControlTexts {
         subscribed = uiText(UiStringKey.Subscribed),
         skip = uiText(UiStringKey.Skip),
         episode = uiText(UiStringKey.Episode),
+        episodes = uiText(UiStringKey.Episodes),
         episodeFallback = uiText(UiStringKey.Episode4da919),
         of = uiText(UiStringKey.Of),
         downloaded = uiText(UiStringKey.DownloadedBc4f6a).lowercase(Locale.ROOT),
@@ -793,6 +810,31 @@ internal fun PlayerView.bindPlayerEpisodeControls(binding: PlayerControllerBindi
                 binding.onPlayVideoAt(nextVideo, 0L)
             }
         }
+    }
+}
+
+internal fun PlayerView.bindPlayerEpisodeListControl(
+    selectedVideo: VideoVariant,
+    videos: List<VideoVariant>,
+    texts: PlayerControlTexts,
+    onRememberPlayerControlFocus: (Int) -> Unit,
+    onSelectEpisode: (VideoVariant) -> Unit,
+) {
+    findViewById<ImageButton>(R.id.yummy_player_episodes)?.apply {
+        val options = videos.playerEpisodeOptions(selectedVideo)
+        val enabled = options.size > 1
+        if (!enabled) {
+            clearCachedPlayerPopupMenu()
+            setOnClickListener(null)
+            visibility = View.GONE
+            setPlayerControlEnabled(false)
+            return
+        }
+        applyPlayerIconControl(R.drawable.ic_player_episodes, texts.episodes)
+        visibility = View.VISIBLE
+        setPlayerControlEnabled(true)
+        val popup = prepareEpisodePopup(this, options, selectedVideo, texts, onRememberPlayerControlFocus, onSelectEpisode)
+        setOnClickListener { popup.show() }
     }
 }
 

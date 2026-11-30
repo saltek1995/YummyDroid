@@ -1,5 +1,7 @@
 package me.yummydroid.app.ui
 
+import android.content.ActivityNotFoundException
+import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -23,6 +25,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.filled.Visibility
@@ -47,11 +53,14 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,6 +74,7 @@ import me.yummydroid.app.DownloadPlan
 import me.yummydroid.app.InputAction
 import me.yummydroid.app.LoadState
 import me.yummydroid.app.R
+import me.yummydroid.app.animeShareIntent
 import me.yummydroid.app.data.AnimeDetails
 import me.yummydroid.app.data.AnimeRatingSummary
 import me.yummydroid.app.data.FilterOption
@@ -274,7 +284,6 @@ internal fun DetailsHeroSiteInfo(
         DetailsHeroActionPanel(
             model = model,
             actions = actions,
-            externalPrimaryFocusRequester = heroFocusGridState?.requester(DetailsHeroFocusIndex.PrimaryAction),
             heroFocusGridState = heroFocusGridState,
         )
         DetailsHeroProgressSummary(
@@ -387,6 +396,7 @@ internal object DetailsHeroFocusIndex {
     const val ResetAction = 2
     const val RatingBadge = 3
     const val Poster = 4
+    const val ShareAction = 5
     const val MarkStart = 24
     const val FactGenreStart = 32
     const val FactYear = 40
@@ -420,11 +430,14 @@ internal data class DetailsHeroModel(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DetailsHeroActionButtons(
+    animeId: Long,
     policy: DetailsHeroActionPolicy,
     actions: DetailsHeroActions,
     dialogState: DetailsHeroActionDialogState,
     focus: DetailsHeroActionFocus,
 ) {
+    val context = LocalContext.current
+    val shareError = uiText(UiStringKey.CouldNotShareAnimeLink)
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -433,19 +446,33 @@ internal fun DetailsHeroActionButtons(
             DetailsHeroPrimaryAction(policy, actions, focus)
         }
         if (policy.showDownload) {
-            DialogActionButton(
-                text = uiText(UiStringKey.Download),
+            DialogActionIconButton(
+                icon = Icons.Filled.Download,
+                label = uiText(UiStringKey.Download),
                 modifier = focus.actionModifier(DetailsHeroFocusIndex.DownloadAction),
                 onClick = dialogState::openDownload,
             )
         }
         if (policy.showReset) {
-            DialogActionButton(
-                text = uiText(UiStringKey.ResetWatchProgress),
-                modifier = focus.resetModifier(policy.primaryVideo),
+            DialogActionIconButton(
+                icon = Icons.Filled.RestartAlt,
+                label = uiText(UiStringKey.ResetWatchProgress),
+                modifier = focus.actionModifier(DetailsHeroFocusIndex.ResetAction),
                 onClick = dialogState::openReset,
             )
         }
+        DialogActionIconButton(
+            icon = Icons.Filled.Share,
+            label = uiText(UiStringKey.ShareAnimeLink),
+            modifier = focus.actionModifier(DetailsHeroFocusIndex.ShareAction),
+            onClick = {
+                try {
+                    context.startActivity(animeShareIntent(animeId))
+                } catch (_: ActivityNotFoundException) {
+                    Toast.makeText(context, shareError, Toast.LENGTH_SHORT).show()
+                }
+            },
+        )
     }
 }
 @Composable
@@ -456,13 +483,14 @@ private fun DetailsHeroPrimaryAction(
 ) {
     val primaryVideo = policy.primaryVideo ?: return
     val resumeTarget = policy.resumeTarget
-    DialogActionButton(
-        text = when {
+    DialogActionIconButton(
+        icon = if (resumeTarget != null) ImageVector.vectorResource(R.drawable.ic_resume_playback) else Icons.Filled.PlayArrow,
+        label = when {
             resumeTarget != null -> uiText(UiStringKey.Continue)
             else -> uiText(UiStringKey.Watch5af041)
         },
         primary = true,
-        modifier = focus.primaryModifier(),
+        modifier = focus.actionModifier(DetailsHeroFocusIndex.PrimaryAction),
         onClick = if (resumeTarget != null) {
             { actions.onPlayVideoAt(resumeTarget.video, resumeTarget.positionMs) }
         } else {
@@ -599,17 +627,14 @@ internal fun rememberDetailsHeroActionDialogState(
 internal class DetailsHeroActionFocus(
     val primaryRequester: FocusRequester,
     private val gridState: VisualFocusGridState?,
+    private val primaryFocusIndex: Int,
 ) {
-    fun primaryModifier(): Modifier {
-        return if (gridState == null) {
+    fun actionModifier(index: Int): Modifier {
+        val state = gridState ?: return if (index == primaryFocusIndex) {
             Modifier.focusRequester(primaryRequester)
         } else {
-            actionModifier(DetailsHeroFocusIndex.PrimaryAction)
+            Modifier
         }
-    }
-
-    fun actionModifier(index: Int): Modifier {
-        val state = gridState ?: return Modifier
         return Modifier.visualFocusGridItem(
             state = state,
             index = index,
@@ -619,27 +644,18 @@ internal class DetailsHeroActionFocus(
             blockEntryIndex = index,
         )
     }
-
-    fun resetModifier(watchVideo: VideoVariant?): Modifier = when {
-        gridState != null -> actionModifier(DetailsHeroFocusIndex.ResetAction)
-        watchVideo == null -> Modifier.focusRequester(primaryRequester)
-        else -> Modifier
-    }
 }
 
 @Composable
 internal fun rememberDetailsHeroActionFocus(
     policy: DetailsHeroActionPolicy,
-    externalPrimaryFocusRequester: FocusRequester?,
     focusRequestNonce: Long,
     heroFocusGridState: VisualFocusGridState?,
 ): DetailsHeroActionFocus {
     val primaryVideoId = policy.primaryVideo?.id ?: -1L
     val resumeVideoId = policy.resumeTarget?.video?.id ?: -1L
     val internalRequester = remember { FocusRequester() }
-    val primaryRequester = externalPrimaryFocusRequester
-        ?: heroFocusGridState?.requester(policy.primaryFocusIndex)
-        ?: internalRequester
+    val primaryRequester = heroFocusGridState?.requester(policy.primaryFocusIndex) ?: internalRequester
     val inputModeManager = LocalInputModeManager.current
 
     UiControlEffect(
@@ -657,14 +673,13 @@ internal fun rememberDetailsHeroActionFocus(
             if (focused) return@UiControlEffect
         }
     }
-    return DetailsHeroActionFocus(primaryRequester, heroFocusGridState)
+    return DetailsHeroActionFocus(primaryRequester, heroFocusGridState, policy.primaryFocusIndex)
 }
 // DetailsHeroActions
 @Composable
 internal fun DetailsHeroActionPanel(
     model: DetailsHeroModel,
     actions: DetailsHeroActions,
-    externalPrimaryFocusRequester: FocusRequester? = null,
     heroFocusGridState: VisualFocusGridState? = null,
 ) {
     val policy = resolveDetailsHeroActionPolicy(
@@ -680,7 +695,6 @@ internal fun DetailsHeroActionPanel(
     )
     val focus = rememberDetailsHeroActionFocus(
         policy = policy,
-        externalPrimaryFocusRequester = externalPrimaryFocusRequester,
         focusRequestNonce = model.activeFocusRequestNonce,
         heroFocusGridState = heroFocusGridState,
     )
@@ -688,11 +702,11 @@ internal fun DetailsHeroActionPanel(
         state = dialogState,
         showReset = policy.showReset,
         interactive = model.interactive,
+        primaryFocusIndex = policy.primaryFocusIndex,
         primaryRequester = focus.primaryRequester,
         heroFocusGridState = heroFocusGridState,
     )
-    if (!policy.showPanel) return
-    DetailsHeroActionButtons(policy, actions, dialogState, focus)
+    DetailsHeroActionButtons(model.details.id, policy, actions, dialogState, focus)
     DetailsHeroActionDialogs(model, policy, actions, dialogState)
 }
 
@@ -701,6 +715,7 @@ private fun DetailsHeroResetFocusEffect(
     state: DetailsHeroActionDialogState,
     showReset: Boolean,
     interactive: Boolean,
+    primaryFocusIndex: Int,
     primaryRequester: FocusRequester?,
     heroFocusGridState: VisualFocusGridState?,
 ) {
@@ -718,7 +733,7 @@ private fun DetailsHeroResetFocusEffect(
         repeat(8) {
             withFrameNanos { }
             val focused = heroFocusGridState?.let { grid ->
-                grid.requestFocusAt(DetailsHeroFocusIndex.PrimaryAction) || grid.requestFirstAvailableFocus()
+                grid.requestFocusAt(primaryFocusIndex) || grid.requestFirstAvailableFocus()
             } ?: primaryRequester?.requestFocusSafely() ?: false
             if (focused) {
                 state.completeResetFocus()
@@ -735,14 +750,11 @@ internal data class DetailsHeroActionPolicy(
     val showDownload: Boolean,
     val showReset: Boolean,
 ) {
-    val showPanel: Boolean
-        get() = primaryVideo != null || showReset
-
     val primaryFocusIndex: Int
-        get() = if (primaryVideo != null) {
-            DetailsHeroFocusIndex.PrimaryAction
-        } else {
-            DetailsHeroFocusIndex.ResetAction
+        get() = when {
+            primaryVideo != null -> DetailsHeroFocusIndex.PrimaryAction
+            showReset -> DetailsHeroFocusIndex.ResetAction
+            else -> DetailsHeroFocusIndex.ShareAction
         }
 }
 

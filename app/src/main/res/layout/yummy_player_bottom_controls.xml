@@ -84,6 +84,20 @@
                 android:importantForAccessibility="no" />
         </LinearLayout>
 
+        <ImageButton
+            android:id="@+id/yummy_player_episodes"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="@drawable/player_center_control_background"
+            android:clickable="true"
+            android:contentDescription="@string/ui_episodes"
+            android:focusable="true"
+            android:padding="12dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_player_episodes"
+            android:visibility="gone"
+            app:tint="@color/player_control_content" />
+
         <TextView
             android:id="@+id/yummy_player_quality"
             android:layout_width="48dp"

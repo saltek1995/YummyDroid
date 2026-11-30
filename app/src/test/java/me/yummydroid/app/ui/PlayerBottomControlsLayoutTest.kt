@@ -30,6 +30,7 @@ import org.robolectric.annotation.GraphicsMode
 @androidx.annotation.OptIn(UnstableApi::class)
 class PlayerBottomControlsLayoutTest {
     private val actionIds = listOf(
+        R.id.yummy_player_episodes,
         R.id.yummy_player_quality, R.id.yummy_player_source, R.id.yummy_player_voice,
         R.id.yummy_player_subtitles, R.id.yummy_player_subscription, R.id.yummy_player_speed,
         R.id.yummy_player_cast, R.id.yummy_player_pip,
@@ -37,7 +38,7 @@ class PlayerBottomControlsLayoutTest {
 
     @Test
     @Config(qualifiers = "w360dp-h640dp-port-mdpi")
-    fun sixCommonActionsAreVisibleWithoutScrolling() = verifyActions(
+    fun commonActionsAndEpisodeListAreVisibleWithoutScrolling() = verifyActions(
         windows = listOf(360 to 640),
         visible = actionIds.filterNot { it in setOf(R.id.yummy_player_subtitles, R.id.yummy_player_subscription) },
     )
@@ -115,7 +116,10 @@ class PlayerBottomControlsLayoutTest {
                     assertTrue(kotlin.math.abs(rowBounds.centerX() - player.width / 2) <= 1,
                         "Every action row must be centered at ${width}x$height")
                 }
-                val expectedRows = if (actions.size == 6 || width >= 492) 1 else 2
+                val actionGrid = player.findViewById<View>(R.id.yummy_player_bottom_content)
+                val availableWidth = actionGrid.width - actionGrid.paddingLeft - actionGrid.paddingRight
+                val columns = (availableWidth + px(4)) / (px(48) + px(4))
+                val expectedRows = (actions.size + columns - 1) / columns
                 assertEquals(expectedRows, rows.size, "Action grid row count at ${width}x$height")
                 val position = player.findViewById<TextView>(Media3R.id.exo_position)
                 val duration = player.findViewById<TextView>(Media3R.id.exo_duration)

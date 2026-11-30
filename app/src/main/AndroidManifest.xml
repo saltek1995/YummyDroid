@@ -108,6 +108,26 @@
             <intent-filter>
                 <action android:name="android.intent.action.SEARCH" />
             </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+                <data android:host="ru.yummyani.me" />
+                <data android:host="old.yummyani.me" />
+                <data android:host="yummyani.me" />
+                <data android:host="yummy-ani.me" />
+                <data android:host="old.yummy-ani.me" />
+                <data android:host="yummyani.meme" />
+                <data android:host="site.yummyani.me" />
+                <data android:host="en.yummyani.me" />
+                <data android:host="uk.yummyani.me" />
+                <data android:host="yummy-anime.ru" />
+                <data android:pathPrefix="/catalog/item/" />
+            </intent-filter>
         </activity>
     </application>
 </manifest>

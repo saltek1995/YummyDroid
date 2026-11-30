@@ -420,33 +420,22 @@ private fun RequestDetailsFocusEffect(
     val screenUiState = model.screenUiState
     val detailsId = model.details.id
     val focusLayoutSize = presentation.focusLayout.size
-    val hasHeroActions = presentation.watchVideo != null || presentation.hasWatchProgress
     val shouldRestore = model.retainedFocusRequestNonce > 0L &&
         (screenUiState.retainedFocusKey != null || screenUiState.suppressInitialFocusOnReactivation)
-    val shouldRequestInitial = model.activeFocusRequestNonce > 0L && !hasHeroActions
     UiControlEffect(
-        model.activeFocusRequestNonce,
         model.retainedFocusRequestNonce,
         detailsId,
-        hasHeroActions,
         focusLayoutSize,
-        enabled = shouldRestore || shouldRequestInitial,
+        enabled = shouldRestore,
     ) {
-        if (shouldRestore) {
-            repeat(8) {
-                withFrameNanos { }
-                val restored = focusGridState.requestFocusByKey(screenUiState.retainedFocusKey) == true ||
-                    (screenUiState.retainedFocusKey == null && focusGridState.requestLastFocusedFocus())
-                if (restored) {
-                    screenUiState.suppressInitialFocusOnReactivation = false
-                    return@UiControlEffect
-                }
-            }
-        }
-        if (!shouldRequestInitial) return@UiControlEffect
         repeat(8) {
             withFrameNanos { }
-            if (focusGridState.requestFirstAvailableFocus()) return@UiControlEffect
+            val restored = focusGridState.requestFocusByKey(screenUiState.retainedFocusKey) == true ||
+                (screenUiState.retainedFocusKey == null && focusGridState.requestLastFocusedFocus())
+            if (restored) {
+                screenUiState.suppressInitialFocusOnReactivation = false
+                return@UiControlEffect
+            }
         }
     }
 }

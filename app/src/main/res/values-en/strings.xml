@@ -92,6 +92,7 @@
     <string name="ui_continue">Continue</string>
     <string name="ui_continue_watching">Continue watching?</string>
     <string name="ui_could_not_open_the_site">Could not open the site</string>
+    <string name="ui_could_not_share_anime_link">Could not open the share menu</string>
     <string name="ui_decoder">Decoder</string>
     <string name="ui_default_quality">Default quality</string>
     <string name="ui_delete">Delete</string>
@@ -241,6 +242,7 @@
     <string name="ui_remove_domain">Remove domain</string>
     <string name="ui_reset">Reset</string>
     <string name="ui_reset_watch_progress">Reset watch progress</string>
+    <string name="ui_share_anime_link">Share</string>
     <string name="ui_resume_download">Resume download</string>
     <string name="ui_retry">Retry</string>
     <string name="ui_roles">Roles</string>

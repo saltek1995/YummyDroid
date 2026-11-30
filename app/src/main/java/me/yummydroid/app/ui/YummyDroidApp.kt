@@ -426,7 +426,6 @@ internal class AppNavigationBinding(
             selectedGroup = state.selectedVideoGroup,
             forward = forward,
         ) ?: return false
-        actions.onSelectVideoGroup(adjacent.groupKey)
         actions.onPlayVideoAtQuality(adjacent, 0L, route.preferredQuality)
         return true
     }

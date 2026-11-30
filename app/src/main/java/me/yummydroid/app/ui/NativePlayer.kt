@@ -327,6 +327,7 @@ internal fun NativeVideoPlayer(
     onControlsKeptVisibleAfterReady: () -> Unit = {},
     selectedVideo: VideoVariant = currentVideo,
     selectionPositionMs: Long? = null,
+    episodeResumeChoicePending: Boolean = false,
     playbackError: String? = null,
     onRetry: () -> Unit = {},
     onPlayerControlIntentChanged: (VideoVariant, Boolean) -> Unit = { _, _ -> },
@@ -339,6 +340,7 @@ internal fun NativeVideoPlayer(
             currentVideo = currentVideo,
             selectedVideo = selectedVideo,
             selectionPositionMs = selectionPositionMs,
+            episodeResumeChoicePending = episodeResumeChoicePending,
             playbackError = playbackError,
             onRetry = onRetry,
             onPlayerControlIntentChanged = onPlayerControlIntentChanged,
@@ -1346,6 +1348,7 @@ internal data class NativeVideoPlayerRuntimeBinding(
     val onRuntimeAlternative: ((ResolvedVideoStream, Long, Boolean) -> Unit)? = null,
     val selectedVideo: VideoVariant = currentVideo,
     val selectionPositionMs: Long? = null,
+    val episodeResumeChoicePending: Boolean = false,
     val playbackError: String? = null,
     val onRetry: () -> Unit = {},
     val onPlayerControlIntentChanged: (VideoVariant, Boolean) -> Unit = { _, _ -> },
@@ -1368,6 +1371,12 @@ internal fun BindNativeVideoPlayerRuntimeEffects(
     }
     LaunchedEffect(player, binding.settings.playerSpeed) {
         player.setPlaybackSpeed(binding.settings.playerSpeed.value)
+    }
+    LaunchedEffect(player, binding.episodeResumeChoicePending) {
+        if (binding.episodeResumeChoicePending) {
+            session.selectionLoading.value = false
+            session.playbackActions.pauseForSelection()
+        }
     }
     LaunchedEffect(
         binding.playWhenReady,
@@ -1570,7 +1579,6 @@ private fun createNativePlayerEventCallbacks(
         onAutoAdvance = {
             binding.nextVideo?.let { next ->
                 showVoiceFallbackToast(session.context, binding.currentVideo, next)
-                session.currentProgressCallback.value(next, 1_000L, 0L)
                 session.playerView.value?.hidePlayerControls()
                 binding.onPlayVideoAt(next, 0L)
             }

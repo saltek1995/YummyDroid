@@ -3,12 +3,56 @@ package me.yummydroid.app
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import me.yummydroid.app.data.PlaybackProgress
 import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.ResolvedVideoStream
 
 class PlaybackActionRuntimeTest {
+    @Test
+    fun episodeSwitchUsesCurrentSavedPositionAndKeepsSelectedQuality() {
+        val current = video()
+        val target = current.copy(id = 2, episode = "2")
+        val route = AppRoute.Player(current, "Title")
+        val progress = PlaybackProgress(
+            animeId = target.animeId, videoId = target.id, animeTitle = "Title", posterUrl = "",
+            groupKey = target.groupKey, episode = target.episode, positionMs = 29_000L,
+            durationMs = 30_000L, updatedAtMs = 1L,
+        )
+
+        assertEquals(PlayerEpisodeResumeChoice(target, 25_000L, PreferredQuality.P720),
+            route.episodeResumeChoiceFor(target, PreferredQuality.P720) { animeId ->
+                assertEquals(target.animeId, animeId)
+                listOf(progress)
+            })
+        assertNull(route.episodeResumeChoiceFor(target, PreferredQuality.P720) {
+            listOf(progress.copy(positionMs = 0L))
+        })
+        val sameEpisodeOtherSource = current.copy(id = 3, episode = "1.0", player = "Other", dubbing = "Other")
+        assertNull(route.episodeResumeChoiceFor(sameEpisodeOtherSource, PreferredQuality.Auto) {
+            error("Switching the source of the current episode must skip the history lookup")
+        })
+    }
+
+    @Test
+    fun dismissingAnEpisodeSwitchKeepsCurrentEpisodeAndBackStack() {
+        val current = video()
+        val route = AppRoute.Player(current, "Title")
+        val ready = LoadState.Ready(ResolvedVideoStream("https://fixture.invalid/video.mp4", null, emptyMap()))
+        val state = YummyDroidUiState(
+            route = route.copy(episodeResumeChoice = PlayerEpisodeResumeChoice(
+                current.copy(id = 2, episode = "2"), 25_000L, PreferredQuality.P720,
+            )),
+            playerStream = ready,
+            navigationBackStack = listOf(YummyDroidUiState(route = AppRoute.Details(current.animeId)).navigationEntry()),
+        )
+
+        assertFalse(state.acceptsPlaybackCompletion(current))
+        assertEquals(state.copy(route = route), backNavigationTransition(state, { null }, { null }).state)
+    }
+
     @Test
     fun completionFromRetainedSourceCannotInterruptSourceOrVoiceSwitch() {
         val previous = cvhSourceVideo()

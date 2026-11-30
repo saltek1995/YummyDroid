@@ -58,12 +58,12 @@ class DetailsDownloadsFocusTest {
                 }
             }
         }
-        compose.onNodeWithText(watchText).assertIsEnabled().performClick()
+        compose.onNodeWithContentDescription(watchText).assertIsEnabled().performClick()
         compose.runOnIdle {
             assertEquals(1, watchCalls)
             resume.value = HeroResumeTarget(model(true, false).watchVideo!!, 12_000L)
         }
-        compose.onNodeWithText(continueText).assertIsEnabled().performClick()
+        compose.onNodeWithContentDescription(continueText).assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(12_000L, continuedAt) }
     }
 
@@ -72,6 +72,7 @@ class DetailsDownloadsFocusTest {
         var resetCalls = 0
         var watchText = ""
         var resetText = ""
+        var shareText = ""
         var confirmText = ""
         var cancelText = ""
         compose.setContent {
@@ -81,6 +82,7 @@ class DetailsDownloadsFocusTest {
                 YummyDroidTheme {
                     watchText = uiText(UiStringKey.Watch5af041)
                     resetText = uiText(UiStringKey.ResetWatchProgress)
+                    shareText = uiText(UiStringKey.ShareAnimeLink)
                     confirmText = uiText(UiStringKey.Reset)
                     cancelText = uiText(UiStringKey.Cancel)
                     val grid = rememberVisualFocusGridState(DETAILS_HERO_FOCUS_GRAPH_SIZE)
@@ -100,7 +102,7 @@ class DetailsDownloadsFocusTest {
                 }
             }
         }
-        val reset = compose.onNodeWithText(resetText)
+        val reset = compose.onNodeWithContentDescription(resetText)
         reset.performSemanticsAction(SemanticsActions.RequestFocus)
         reset.assertIsFocused().performKeyInput { keyDown(Key.Enter); keyUp(Key.Enter) }
         val dialogAction = compose.onNodeWithText(if (confirm) confirmText else cancelText)
@@ -111,16 +113,14 @@ class DetailsDownloadsFocusTest {
             // Repository progress emission occurs after modal dismissal, not in the click callback.
             compose.runOnIdle { progress.value = false }
             reset.assertDoesNotExist()
-            val restored = if (hasVideo) compose.onNodeWithText(watchText) else compose.onNodeWithTag("poster")
+            val restored = compose.onNodeWithContentDescription(if (hasVideo) watchText else shareText)
             restored.assertIsFocused()
-            if (hasVideo) {
-                restored.performKeyInput { keyDown(Key.DirectionDown); keyUp(Key.DirectionDown) }
-                compose.onNodeWithTag("poster").assertIsFocused()
-            }
+            restored.performKeyInput { keyDown(Key.DirectionDown); keyUp(Key.DirectionDown) }
+            compose.onNodeWithTag("poster").assertIsFocused()
         } else {
             reset.assertIsFocused()
             reset.performKeyInput { keyDown(Key.DirectionLeft); keyUp(Key.DirectionLeft) }
-            compose.onNodeWithText(watchText).assertIsFocused()
+            compose.onNodeWithContentDescription(watchText).assertIsFocused()
         }
     }
 

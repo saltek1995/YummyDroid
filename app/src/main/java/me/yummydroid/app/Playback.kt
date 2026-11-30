@@ -36,6 +36,8 @@ import me.yummydroid.app.data.matchingVoiceTitle
 import me.yummydroid.app.data.sourceResolutionHeight
 import me.yummydroid.app.data.sourceProviderRank
 import me.yummydroid.app.data.toAnimeSummary
+import me.yummydroid.app.ui.progressFor
+import me.yummydroid.app.ui.safeResumePositionMs
 
 internal fun VideoVariant.toPlaybackSelection(updatedAtMs: Long): PlaybackSelection {
     return PlaybackSelection(
@@ -1564,7 +1566,18 @@ internal class PlayerNoticeRuntime(
 // PlaybackActionRuntime
 internal fun YummyDroidUiState.acceptsPlaybackCompletion(video: VideoVariant): Boolean {
     val playerRoute = route as? AppRoute.Player ?: return false
-    return playerStream is LoadState.Ready && playerRoute.video.hasSamePlaybackSourceAs(video)
+    return playerRoute.episodeResumeChoice == null && playerStream is LoadState.Ready &&
+        playerRoute.video.hasSamePlaybackSourceAs(video)
+}
+
+internal fun AppRoute.Player.episodeResumeChoiceFor(
+    target: VideoVariant,
+    preferredQuality: PreferredQuality,
+    readHistory: (Long) -> List<PlaybackProgress>,
+): PlayerEpisodeResumeChoice? {
+    if (video.animeId == target.animeId && video.isSameEpisodeAs(target)) return null
+    val positionMs = readHistory(target.animeId).progressFor(target)?.safeResumePositionMs() ?: return null
+    return PlayerEpisodeResumeChoice(target, positionMs, preferredQuality)
 }
 
 internal class PlaybackActionRuntime(
@@ -1666,9 +1679,24 @@ internal class PlaybackActionRuntime(
     }
 
     fun playVideoAtQuality(video: VideoVariant, startPositionMs: Long, preferredQuality: PreferredQuality) {
-        val title = currentState().details.readyDataOrNull()?.title
-            ?: (currentState().route as? AppRoute.Player)?.animeTitle
-            ?: ""
+        val state = currentState()
+        val route = state.route as? AppRoute.Player
+        if (route?.episodeResumeChoice != null || route?.resumeChoicePositionMs != null) return
+        val resumeChoice = route?.episodeResumeChoiceFor(video, preferredQuality, playbackProgressStorage::readAnimeHistory)
+        if (route != null && resumeChoice != null) {
+            updateState { it.copy(route = route.copy(episodeResumeChoice = resumeChoice)) }
+            return
+        }
+        val title = state.details.readyDataOrNull()?.title ?: route?.animeTitle.orEmpty()
+        startVideoAtQuality(video, startPositionMs, preferredQuality, title)
+    }
+
+    private fun startVideoAtQuality(
+        video: VideoVariant,
+        startPositionMs: Long,
+        preferredQuality: PreferredQuality,
+        title: String,
+    ) {
         rememberPlaybackQualityOverride(video.animeId, preferredQuality)
         playbackSessionCoordinator.rememberManualSource(video)
         playVideoAt(
@@ -1712,6 +1740,11 @@ internal class PlaybackActionRuntime(
     }
 
     fun choosePlayerResumePosition(startPositionMs: Long) {
+        val route = currentState().route as? AppRoute.Player ?: return
+        route.episodeResumeChoice?.let { choice ->
+            startVideoAtQuality(choice.video, startPositionMs, choice.preferredQuality, route.animeTitle)
+            return
+        }
         updateState { state ->
             val route = state.route as? AppRoute.Player ?: return@updateState state
             if (route.resumeChoicePositionMs == null) return@updateState state

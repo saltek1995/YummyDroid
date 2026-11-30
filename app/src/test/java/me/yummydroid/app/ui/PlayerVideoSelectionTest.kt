@@ -8,6 +8,39 @@ import me.yummydroid.app.data.VideoVariant
 
 class PlayerVideoSelectionTest {
     @Test
+    fun episodeListUsesOnlyTheSelectedSourceAndVoice() {
+        val current = video(1, "CVH", "AniDUB", "2")
+        val first = video(2, "CVH", "AniDUB", "1")
+        val otherSource = video(3, "Alloha", "AniDUB", "2")
+        val otherSourceEpisode = video(4, "Alloha", "AniDUB", "5")
+        val otherVoice = video(5, "CVH", "MiraiDub", "2")
+        val otherVoiceEpisode = video(6, "CVH", "MiraiDub", "3")
+        val samePlayerDifferentSource = first.copy(id = 7, url = "https://mirror.example.test/embed/1")
+        val unavailable = first.copy(id = 8, episode = "4", url = "")
+        val videos = listOf(
+            current, first, first.copy(id = 9), otherSource, otherSourceEpisode,
+            otherVoice, otherVoiceEpisode, samePlayerDifferentSource, unavailable,
+        )
+
+        assertEquals(listOf(first, current), videos.playerEpisodeOptions(current))
+        assertEquals(listOf(otherSource, otherSourceEpisode), videos.playerEpisodeOptions(otherSource))
+        assertEquals(listOf(otherVoice, otherVoiceEpisode), videos.playerEpisodeOptions(otherVoice))
+        assertEquals(listOf(samePlayerDifferentSource), videos.playerEpisodeOptions(samePlayerDifferentSource))
+    }
+
+    @Test
+    fun localEpisodeListShowsOnlyDownloadsForTheSelectedVoice() {
+        val current = video(1, "CVH", "AniDUB", "2").copy(localPlaybackUrl = "file:///two.mp4")
+        val first = video(2, "Alloha", "AniDUB", "1").copy(localPlaybackUrl = "file:///one.mp4")
+        val streamingOnly = video(3, "CVH", "AniDUB", "3")
+        val otherVoice = current.copy(id = 4, episode = "4", dubbing = "MiraiDub")
+
+        val episodes = listOf(current, first, streamingOnly, otherVoice).playerEpisodeOptions(current)
+
+        assertEquals(listOf(first, current), episodes)
+    }
+
+    @Test
     fun selectionStaysInsidePreferredVoiceAndFallsBackToAnotherSource() {
         val videos = listOf(
             video(id = 1, player = "CVH", dubbing = "MiraiDub", episode = "13"),
@@ -47,7 +80,7 @@ class PlayerVideoSelectionTest {
             player = player,
             dubbing = dubbing,
             episode = episode,
-            url = "https://example.test/$id",
+            url = "https://example.test/embed/$id",
             index = episode.toInt(),
             durationSeconds = 1_440,
             views = 0,

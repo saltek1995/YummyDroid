@@ -9,13 +9,12 @@ import me.yummydroid.app.data.VideoVariant
 
 class DetailsHeroActionsTest {
     @Test
-    fun emptyPolicyHidesActionPanel() {
+    fun shareGetsPrimaryFocusWithoutVideoOrProgress() {
         val policy = actionPolicy()
 
-        assertFalse(policy.showPanel)
         assertFalse(policy.showDownload)
         assertFalse(policy.showReset)
-        assertEquals(DetailsHeroFocusIndex.ResetAction, policy.primaryFocusIndex)
+        assertEquals(DetailsHeroFocusIndex.ShareAction, policy.primaryFocusIndex)
         assertEquals(null, policy.selectedDownloadVideo)
     }
 
@@ -28,7 +27,6 @@ class DetailsHeroActionsTest {
             hasDownloadVideos = true,
         )
 
-        assertTrue(policy.showPanel)
         assertTrue(policy.showDownload)
         assertFalse(policy.showReset)
         assertEquals(DetailsHeroFocusIndex.PrimaryAction, policy.primaryFocusIndex)
@@ -43,7 +41,6 @@ class DetailsHeroActionsTest {
             watchVideo = watchVideo,
         )
 
-        assertTrue(policy.showPanel)
         assertEquals(null, policy.resumeTarget)
         assertSame(watchVideo, policy.primaryVideo)
     }
@@ -66,10 +63,9 @@ class DetailsHeroActionsTest {
     }
 
     @Test
-    fun progressKeepsResetAsOnlyFocusableActionWithoutVideo() {
+    fun progressGivesResetPrimaryFocusWithoutVideo() {
         val policy = actionPolicy(hasWatchProgress = true)
 
-        assertTrue(policy.showPanel)
         assertTrue(policy.showReset)
         assertEquals(DetailsHeroFocusIndex.ResetAction, policy.primaryFocusIndex)
     }

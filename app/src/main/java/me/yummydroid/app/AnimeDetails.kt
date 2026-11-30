@@ -309,12 +309,19 @@ internal fun YummyDroidUiState.withLoadedAnimeDetails(
     loaded: LoadedAnimeDetails,
 ): YummyDroidUiState {
     if ((route as? AppRoute.Details)?.animeId != animeId) return this
+    val targetRoute = AppRoute.Details(loaded.details.id)
+    val backStack = if (animeId == 0L && navigationBackStack.lastOrNull()?.route == targetRoute) {
+        navigationBackStack.dropLast(1)
+    } else {
+        navigationBackStack
+    }
     val progressGroup = playbackProgress
         ?.takeIf { progress -> progress.animeId == loaded.details.id }
         ?.groupKey
         ?.let { loaded.videos.automaticGroupForVoice(it, forcedOfflineMode || loaded.offlineMode) }
     return copy(
-        route = AppRoute.Details(loaded.details.id),
+        route = targetRoute,
+        navigationBackStack = backStack,
         details = LoadState.Ready(loaded.details),
         detailsContentContext = contentContext().copy(offline = forcedOfflineMode || loaded.offlineMode),
         videos = LoadState.Ready(loaded.videos),
@@ -1018,12 +1025,13 @@ internal class AnimeDetailsStateRuntime(
             .takeUnless { reload }
         updateState { state ->
             val targetRoute = AppRoute.Details(animeId)
+            val canReturnToCurrent = state.route != targetRoute && state.route != AppRoute.Details(0L)
             val retainedProgress = state.playbackProgress?.takeIf { it.animeId == animeId }
             val retainedHistory = state.playbackHistory.takeIf { history ->
                 history.any { it.animeId == animeId }
             }.orEmpty()
             state.copy(
-                navigationBackStack = state.navigationStackAfterOptionalPush(pushCurrent && state.route != targetRoute),
+                navigationBackStack = state.navigationStackAfterOptionalPush(pushCurrent && canReturnToCurrent),
                 route = targetRoute,
                 details = LoadState.Loading,
                 videos = LoadState.Loading,

@@ -13,6 +13,7 @@ import me.yummydroid.app.cvhSourceVideo
 import me.yummydroid.app.kodikSourceVideo
 import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.ResolvedVideoStream
+import me.yummydroid.app.data.VideoVariant
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -27,6 +28,32 @@ import kotlin.test.assertTrue
 @Config(sdk = [28], manifest = Config.NONE)
 @LooperMode(LooperMode.Mode.PAUSED)
 class PlayerPopupRefreshTest {
+    @Test
+    fun episodeButtonPicksDirectlyAndHidesWhenSourceHasOneEpisode() = withPlayer { player ->
+        val current = cvhSourceVideo()
+        val next = current.copy(id = current.id + 1, episode = "6", index = current.index + 1)
+        val otherSource = kodikSourceVideo()
+        val videos = listOf(current, next, otherSource)
+        val button = player.findViewById<View>(R.id.yummy_player_episodes)
+        var selected: Long? = null
+        fun bind(video: VideoVariant) {
+            player.bindPlayerEpisodeListControl(video, videos, defaultPlayerControlTexts, {}) { selected = it.id }
+        }
+
+        bind(current)
+        assertEquals(View.VISIBLE, button.visibility)
+        button.performClick()
+        assertTrue(player.hasPlayerPopupMenu())
+        player.handleRemoteInputAction(InputActionEvent(InputAction.Down))
+        player.handleRemoteInputAction(InputActionEvent(InputAction.Confirm))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(next.id, selected)
+
+        bind(otherSource)
+        assertEquals(View.GONE, button.visibility)
+        assertEquals(false, player.hasPlayerPopupMenu())
+    }
+
     @Test
     fun workingSourceCanBeSelectedWhileReplacementIsPending() = withPlayer { player ->
         val working = cvhSourceVideo()

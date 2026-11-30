@@ -621,6 +621,7 @@ private fun playerScreenStateForLayer(
     streamState = layer.state.playerStream,
     playbackMetadataLoading = layer.state.playbackMetadataLoading,
     resumeChoicePositionMs = route.resumeChoicePositionMs,
+    episodeResumeChoice = route.episodeResumeChoice,
     nextTitleSuggestion = layer.state.nextTitleSuggestion?.takeIf { it.fromAnimeId == route.video.animeId },
     playWhenReady = route.playWhenReady,
     isInPictureInPicture = runtime.isInPictureInPicture,

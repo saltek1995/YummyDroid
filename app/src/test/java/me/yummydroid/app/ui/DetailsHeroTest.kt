@@ -71,6 +71,7 @@ class DetailsHeroTest {
             DetailsHeroFocusIndex.ResetAction,
             DetailsHeroFocusIndex.RatingBadge,
             DetailsHeroFocusIndex.Poster,
+            DetailsHeroFocusIndex.ShareAction,
             DetailsHeroFocusIndex.MarkStart,
             DetailsHeroFocusIndex.FactGenreStart,
             DetailsHeroFocusIndex.FactYear,

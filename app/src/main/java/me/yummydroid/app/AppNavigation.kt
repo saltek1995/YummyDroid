@@ -64,6 +64,10 @@ internal fun backNavigationTransition(
     catalogCacheForFilters: (BrowseFilters) -> CatalogRouteCache?,
     detailsCacheForAnime: (Long) -> DetailsRouteCache?,
 ): NavigationTransition {
+    val player = state.route as? AppRoute.Player
+    if (player?.episodeResumeChoice != null) {
+        return NavigationTransition(state.copy(route = player.copy(episodeResumeChoice = null)))
+    }
     val previous = state.navigationBackStack.lastOrNull()
     if (previous != null) {
         return restoreNavigationEntryTransition(

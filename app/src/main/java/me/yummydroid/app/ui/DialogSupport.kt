@@ -25,6 +25,7 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -42,9 +43,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -255,6 +260,59 @@ internal fun DialogActionButton(
     compact: Boolean = false,
     badgeText: String? = null,
 ) {
+    DialogActionSurface(
+        modifier = modifier
+            .dialogActionSize(compact = compact, primary = primary)
+            .defaultMinSize(minWidth = 0.dp, minHeight = YummySizes.dialogButtonHeight),
+        primary = primary,
+        enabled = enabled,
+        loading = loading,
+        onClick = onClick,
+    ) { availability, focusVisible ->
+        DialogActionButtonContent(
+            text = text,
+            loading = loading,
+            compact = compact,
+            buttonEnabled = availability.actionable,
+            focusVisible = focusVisible,
+            badgeText = badgeText,
+        )
+    }
+}
+
+@Composable
+internal fun DialogActionIconButton(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    primary: Boolean = false,
+) {
+    DialogActionSurface(
+        modifier = modifier.size(48.dp).semantics {
+            role = Role.Button
+            contentDescription = label
+        },
+        primary = primary,
+        enabled = true,
+        loading = false,
+        onClick = onClick,
+    ) { _, _ ->
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(26.dp))
+        }
+    }
+}
+
+@Composable
+private fun DialogActionSurface(
+    modifier: Modifier,
+    primary: Boolean,
+    enabled: Boolean,
+    loading: Boolean,
+    onClick: () -> Unit,
+    content: @Composable (DialogActionAvailability, Boolean) -> Unit,
+) {
     val shape = YummyRadii.smallShape
     val availability = resolveDialogActionAvailability(enabled = enabled, loading = loading)
     val interaction = rememberDialogActionInteraction(
@@ -264,10 +322,7 @@ internal fun DialogActionButton(
         onClick = onClick,
     )
     Surface(
-        modifier = modifier
-            .dialogActionSize(compact = compact, primary = primary)
-            .defaultMinSize(minWidth = 0.dp, minHeight = YummySizes.dialogButtonHeight)
-            .then(interaction.modifier),
+        modifier = modifier.then(interaction.modifier),
         color = yummyActionSurfaceColor(
             enabled = enabled,
             selected = primary,
@@ -286,14 +341,7 @@ internal fun DialogActionButton(
         shadowElevation = if (interaction.focusVisible) 0.dp else 2.dp,
         shape = shape,
     ) {
-        DialogActionButtonContent(
-            text = text,
-            loading = loading,
-            compact = compact,
-            buttonEnabled = availability.actionable,
-            focusVisible = interaction.focusVisible,
-            badgeText = badgeText,
-        )
+        content(availability, interaction.focusVisible)
     }
 }
 

@@ -7,14 +7,19 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.media3.ui.PlayerView
 import me.yummydroid.app.LoadState
+import me.yummydroid.app.PlayerEpisodeResumeChoice
 import me.yummydroid.app.R
 import me.yummydroid.app.data.AppSettings
 import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.ResolvedVideoStream
 import me.yummydroid.app.data.VideoVariant
+import me.yummydroid.app.formatPlaybackTime
 import me.yummydroid.app.ui.theme.YummyDroidTheme
 import org.junit.Rule
 import org.junit.Test
@@ -30,6 +35,48 @@ import kotlin.test.assertTrue
 @Config(sdk = [35], application = Application::class)
 class PlayerScreenContinuityTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun episodeResumeDialogOffersBothPositionsWithoutReplacingThePlayer() {
+        val first = video(1, "CVH")
+        val second = first.copy(id = 2, episode = "2", index = 2)
+        val choice = PlayerEpisodeResumeChoice(second, 25_000L, PreferredQuality.P720)
+        val selected = mutableStateOf(state(first, listOf(first, second)))
+        val selectedPositions = mutableListOf<Long>()
+        val actions = PlayerScreenActions(
+            onSelectGroup = {}, onPlayVideoAtQuality = { _, _, _ -> }, onSelectPlaybackSource = { _, _ -> },
+            onChooseResumePosition = { position ->
+                selectedPositions += position
+                selected.value = selected.value.copy(episodeResumeChoice = null)
+            },
+            onToggleVideoSubscription = {}, onRetry = {}, onPlaybackFailed = { _, _, _ -> },
+            onPlaybackStarted = {}, onPlaybackEnded = {}, onPlaybackProgress = { _, _, _ -> },
+            onEnterPictureInPicture = {}, onSettingsChange = {}, onBack = {}, onRegisterModalInputActionHandler = {},
+        )
+        var episodeLabel = ""
+        var resumeLabel = ""
+        var startOverLabel = ""
+        compose.setContent {
+            CompositionLocalProvider(LocalAppNavigationController provides remember { AppNavigationController() }) {
+                YummyDroidTheme {
+                    episodeLabel = second.localizedEpisodeTitle()
+                    resumeLabel = "${uiText(UiStringKey.Continue)} ${formatPlaybackTime(choice.positionMs)}"
+                    startOverLabel = uiText(UiStringKey.FromStart)
+                    PlayerScreen(selected.value, actions)
+                }
+            }
+        }
+
+        val original = compose.runOnIdle { assertNotNull(findPlayer(compose.activity.window.decorView)) }
+        compose.runOnIdle { selected.value = selected.value.copy(episodeResumeChoice = choice) }
+        compose.onNodeWithText(episodeLabel).assertIsDisplayed()
+        compose.onNodeWithText(resumeLabel).performClick()
+        compose.runOnIdle { selected.value = selected.value.copy(episodeResumeChoice = choice) }
+        compose.onNodeWithText(startOverLabel).performClick()
+        compose.runOnIdle {
+            assertSame(original, findPlayer(compose.activity.window.decorView))
+            assertEquals(listOf(25_000L, 0L), selectedPositions)
+        }
+    }
 
     @Test fun pendingAndFailedSelectionKeepTheControlTreeMenusAndSettingsUsable() {
         val first = video(1, "CVH")

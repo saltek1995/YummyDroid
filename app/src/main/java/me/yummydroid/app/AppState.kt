@@ -174,8 +174,15 @@ sealed interface AppRoute {
         val preferredQuality: PreferredQuality = PreferredQuality.Auto,
         val resumeChoicePositionMs: Long? = null,
         val playWhenReady: Boolean = true,
+        val episodeResumeChoice: PlayerEpisodeResumeChoice? = null,
     ) : AppRoute
 }
+
+data class PlayerEpisodeResumeChoice(
+    val video: VideoVariant,
+    val positionMs: Long,
+    val preferredQuality: PreferredQuality,
+)
 
 sealed interface LoadState<out T> {
     data object Loading : LoadState<Nothing>

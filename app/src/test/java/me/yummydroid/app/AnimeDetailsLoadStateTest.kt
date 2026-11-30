@@ -21,6 +21,22 @@ import me.yummydroid.app.data.toAnimeSummary
 
 class AnimeDetailsLoadStateTest {
     @Test
+    fun aliasResolutionKeepsBackNavigationToDifferentTitles() {
+        val home = YummyDroidUiState().navigationEntry()
+        val otherTitle = home.copy(route = AppRoute.Details(20))
+        val currentTitle = home.copy(route = AppRoute.Details(10))
+        val state = YummyDroidUiState(
+            route = AppRoute.Details(0),
+            navigationBackStack = listOf(home, otherTitle, currentTitle),
+        )
+
+        val resolved = state.withLoadedAnimeDetails(0, result())
+
+        assertEquals(AppRoute.Details(10), resolved.route)
+        assertEquals(listOf(home, otherTitle), resolved.navigationBackStack)
+    }
+
+    @Test
     fun restoredProfileReloadsVisibleDetailsBeforeOrAfterOldResponse() = runBlocking {
         for (oldAlreadyLoaded in listOf(false, true)) {
             val profile = me.yummydroid.app.data.UserProfile(176, "cached", "")

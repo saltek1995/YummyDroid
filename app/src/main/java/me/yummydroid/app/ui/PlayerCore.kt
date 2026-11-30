@@ -778,13 +778,15 @@ internal fun PlayerView.bindYummyShellController(
     setTag(R.id.yummy_player_shell_binding, bindingToken)
     ensurePlayerPopupHost()
     applyPlayerControlIconColors()
+    val videos = groups.values.flatten()
     bindShellHeader(
         animeTitle = animeTitle,
         currentVideo = currentVideo,
-        videos = groups.values.flatten(),
+        videos = videos,
         texts = texts,
     )
     bindShellTransport(showCenterControls, previousVideo, nextVideo, onPlayVideo, onBack)
+    bindPlayerEpisodeListControl(currentVideo, videos, texts, onRememberPlayerControlFocus, onPlayVideo)
     bindVoiceSelector(
         currentVideo = currentVideo,
         groups = groups,

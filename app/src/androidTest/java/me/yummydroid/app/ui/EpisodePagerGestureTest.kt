@@ -63,7 +63,9 @@ class EpisodePagerGestureTest {
                     Column {
                         HorizontalPager(
                             state = pager,
-                            modifier = Modifier.fillMaxWidth().height(240.dp).testTag("episodes").episodePagerPointerInput(onPointerDown),
+                            // Leave room for the test buttons even at large TV display scales.
+                            modifier = Modifier.fillMaxWidth().weight(1f, fill = false).height(240.dp)
+                                .testTag("episodes").episodePagerPointerInput(onPointerDown),
                         ) { Text("Page $it") }
                         Button(onClick = { requestedPage++; pageRequest = EpisodePageRequest(requestedPage) }, modifier = Modifier.testTag("next")) {
                             Text("Next")
@@ -157,7 +159,7 @@ class EpisodePagerGestureTest {
         compose.onNodeWithTag("next").performClick()
         compose.mainClock.advanceTimeBy(1500)
         assertAtPage(1)
-        compose.onNodeWithTag("reset").performClick()
+        compose.onNodeWithTag("reset").assertIsDisplayed().performClick()
         compose.mainClock.advanceTimeBy(1500)
         assertAtPage(0)
         compose.onNodeWithTag("next").performClick()

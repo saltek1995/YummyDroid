@@ -112,6 +112,50 @@ class GuiAuditRenderTest {
         cardAnimeMarksReady = true, cardAnimeRatings = mapOf(1L to 8),
     ), "Ваша оценка: 8")
 
+    @OptIn(ExperimentalTestApi::class)
+    @Test @Config(qualifiers = "w960dp-h540dp-land-television-mdpi")
+    fun episodePickerKeepsHorizontalFocusOnVisiblePagerControls() {
+        val state = catalog().copy(
+            route = AppRoute.Details(1), details = LoadState.Ready(details()),
+            videos = LoadState.Ready((1..41).map(::video)), selectedVideoGroup = video(1).groupKey,
+        )
+        val actions = noOpActions()
+        lateinit var jump: String
+        lateinit var previous: String
+        lateinit var next: String
+        compose.setContent {
+            val mode = LocalInputModeManager.current
+            LaunchedEffect(Unit) { mode.requestInputMode(InputMode.Keyboard) }
+            YummyDroidTheme {
+                jump = uiText(me.yummydroid.app.R.string.ux_jump_episode)
+                previous = uiText(UiStringKey.Previous)
+                next = uiText(UiStringKey.Next6ff11d)
+                YummyDroidApp(state, false, false, 0, actions)
+            }
+        }
+        compose.mainClock.advanceTimeBy(600)
+        fun press(key: Key, expected: String) {
+            compose.onNode(isFocused()).performKeyInput { pressKey(key) }
+            compose.mainClock.advanceTimeBy(600)
+            compose.onNodeWithContentDescription(expected).assertIsFocused().assertIsDisplayed()
+        }
+        compose.onNodeWithContentDescription(jump).performScrollTo()
+            .performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+        press(Key.DirectionRight, next)
+        press(Key.DirectionLeft, jump)
+        press(Key.DirectionLeft, jump)
+        press(Key.DirectionRight, next)
+        press(Key.Enter, next)
+        press(Key.DirectionLeft, jump)
+        press(Key.DirectionLeft, previous)
+        press(Key.DirectionRight, jump)
+        press(Key.DirectionRight, next)
+        press(Key.Enter, previous)
+        press(Key.DirectionRight, jump)
+        press(Key.DirectionRight, jump)
+        press(Key.DirectionLeft, previous)
+    }
+
     @Test fun phone_episode_grid_large_title() {
         val videos = (1..1181).map(::video)
         compose.setContent {

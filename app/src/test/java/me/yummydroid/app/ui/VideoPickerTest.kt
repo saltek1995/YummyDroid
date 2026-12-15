@@ -241,14 +241,19 @@ class VideoPickerTest {
                 Key.DirectionLeft,
             ),
         )
-        assertEquals(listOf(EpisodePreviousPageFocusSlot), focusedSlots)
+        assertEquals(listOf(EpisodeJumpFocusSlot), focusedSlots)
+        assertTrue(navigator(middlePage, 8).handlePagerControlDirection(EpisodeJumpFocusSlot, Key.DirectionLeft))
+        assertEquals(listOf(EpisodeJumpFocusSlot, EpisodePreviousPageFocusSlot), focusedSlots)
+        focusedSlots.clear()
+        assertTrue(navigator(firstPage, 8).handlePagerControlDirection(EpisodeJumpFocusSlot, Key.DirectionLeft))
+        assertTrue(navigator(lastPage, 1).handlePagerControlDirection(EpisodeJumpFocusSlot, Key.DirectionRight))
         assertTrue(
             navigator(firstPage, 8).handlePagerControlDirection(
                 EpisodeNextPageFocusSlot,
                 Key.DirectionRight,
             ),
         )
-        assertEquals(listOf(EpisodePreviousPageFocusSlot), focusedSlots)
+        assertTrue(focusedSlots.isEmpty())
     }
 
     @Test

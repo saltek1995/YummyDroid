@@ -84,28 +84,27 @@ internal class EpisodeGridNavigator(
 
     fun handlePagerControlDirection(focusSlot: Int, key: Key): Boolean {
         return handleManagedDpadNavigationKey(key) { direction ->
-            val target = when {
-                focusSlot == EpisodePreviousPageFocusSlot &&
-                    direction == VisualGridDirection.Right &&
-                    layout.normalizedPage < layout.pageCount - 1 -> EpisodeNextPageFocusSlot
-                focusSlot == EpisodeNextPageFocusSlot &&
-                    direction == VisualGridDirection.Left &&
-                    layout.normalizedPage > 0 -> EpisodePreviousPageFocusSlot
-                direction == VisualGridDirection.Up -> episodeCardFocusSlotAbovePagerControl(
+            when (direction) {
+                VisualGridDirection.Left -> focusPagerNeighbor(focusSlot - 1)
+                VisualGridDirection.Right -> focusPagerNeighbor(focusSlot + 1)
+                VisualGridDirection.Up -> episodeCardFocusSlotAbovePagerControl(
                     focusSlot = focusSlot,
                     visibleItemCount = visibleItemCount,
                     columns = layout.columns,
-                )
-                else -> null
-            }
-            when {
-                target != null -> requestFocus(target)
-                direction == VisualGridDirection.Down -> focusGridState?.requestFocusTarget(
+                )?.let(::requestFocus)
+                VisualGridDirection.Down -> focusGridState?.requestFocusTarget(
                     index = focusIndexOffset + focusSlot,
                     direction = direction,
                     exit = null,
                 )
             }
+        }
+    }
+
+    private fun focusPagerNeighbor(slot: Int) {
+        if (slot !in EpisodePreviousPageFocusSlot..EpisodeNextPageFocusSlot) return
+        if (episodeFocusSlotAvailable(slot, layout.normalizedPage, layout.pageCount, visibleItemCount)) {
+            requestFocus(slot)
         }
     }
 
@@ -180,7 +179,7 @@ internal fun episodeCardFocusSlotAbovePagerControl(
     val lastRowStart = ((visibleItemCount - 1) / columns) * columns
     return when (focusSlot) {
         EpisodePreviousPageFocusSlot -> lastRowStart
-        EpisodeNextPageFocusSlot -> visibleItemCount - 1
+        EpisodeJumpFocusSlot, EpisodeNextPageFocusSlot -> visibleItemCount - 1
         else -> null
     }
 }
@@ -572,7 +571,8 @@ internal fun EpisodeGrid(
         )
 
         fun focusRequesterAt(slot: Int) = episodeSlotRequester(
-            slot, focusGridState, focusIndexOffset, localFocusRequesters, previousPageFocusRequester, nextPageFocusRequester,
+            slot, focusGridState, focusIndexOffset, localFocusRequesters,
+            previousPageFocusRequester, jumpFocus, nextPageFocusRequester,
         )
 
         val navigator = EpisodeGridNavigator(
@@ -631,8 +631,7 @@ internal fun EpisodeGrid(
                     onDirection = { slot, key ->
                         navigator.routeEpisodeDirection(slot, key, if (canChoose) voiceFocus else null, layout.columns)
                     },
-                    onPagerControlDirection = { slot, key -> navigator.routeControlDirection(slot, key, jumpFocus) },
-                    jumpFocus = jumpFocus,
+                    onPagerControlDirection = navigator::handlePagerControlDirection,
                     onJump = { jumpOpen = true },
                     highlight = highlighted?.takeIf { it in layout.pageStart until layout.pageEnd }?.minus(layout.pageStart),
                 ),
@@ -655,12 +654,14 @@ private fun episodeSlotRequester(
     offset: Int,
     items: List<FocusRequester>,
     previous: FocusRequester,
+    jump: FocusRequester,
     next: FocusRequester,
 ): FocusRequester? {
     if (slot !in 0 until EpisodeGridFocusCapacity) return null
     focusGridState?.requester(offset + slot)?.let { return it }
     return when (slot) {
         EpisodePreviousPageFocusSlot -> previous
+        EpisodeJumpFocusSlot -> jump
         EpisodeNextPageFocusSlot -> next
         else -> items.getOrNull(slot)
     }
@@ -670,11 +671,6 @@ private fun EpisodeGridNavigator.routeEpisodeDirection(slot: Int, key: Key, voic
     if (voice != null && slot < columns && key == Key.DirectionUp) voice.requestFocusSafely()
     else handleDirection(slot, key)
 
-private fun EpisodeGridNavigator.routeControlDirection(slot: Int, key: Key, jump: FocusRequester): Boolean =
-    if ((slot == EpisodePreviousPageFocusSlot && key == Key.DirectionRight) ||
-        (slot == EpisodeNextPageFocusSlot && key == Key.DirectionLeft)
-    ) jump.requestFocusSafely() else handlePagerControlDirection(slot, key)
-
 // VideoPickerGridContent
 internal data class EpisodeGridFocusBinding(
     val focusGridState: VisualFocusGridState?,
@@ -683,7 +679,6 @@ internal data class EpisodeGridFocusBinding(
     val requesterAt: (Int) -> FocusRequester?,
     val onDirection: (localIndex: Int, key: Key) -> Boolean,
     val onPagerControlDirection: (focusSlot: Int, key: Key) -> Boolean,
-    val jumpFocus: FocusRequester = FocusRequester(),
     val onJump: () -> Unit = {},
     val highlight: Int? = null,
 )
@@ -932,13 +927,9 @@ private fun EpisodePagerControls(
         val jumpLabel = uiText(R.string.ux_jump_episode)
         TextButton(
             onClick = focusBinding.onJump,
-            modifier = Modifier.weight(1f).focusRequester(focusBinding.jumpFocus)
-                .semantics { contentDescription = jumpLabel }
-                .focusProperties {
-                    up = focusBinding.requesterAt(end - start) ?: FocusRequester.Default
-                    if (page > 0) left = focusBinding.requesterAt(EpisodePreviousPageFocusSlot) ?: FocusRequester.Default
-                    if (page < pageCount - 1) right = focusBinding.requesterAt(EpisodeNextPageFocusSlot) ?: FocusRequester.Default
-                },
+            modifier = Modifier.weight(1f)
+                .episodePagerControlFocus(focusBinding, EpisodeJumpFocusSlot)
+                .semantics { contentDescription = jumpLabel },
             contentPadding = androidx.compose.foundation.layout.PaddingValues(2.dp),
         ) {
             Text("$start-$end ${uiText(UiStringKey.Of)} $total", style = MaterialTheme.typography.labelLarge,
@@ -1034,6 +1025,7 @@ internal fun episodeFocusSlotAvailable(
     targetItemCount: Int,
 ): Boolean {
     return focusSlot in 0 until targetItemCount ||
+        focusSlot == EpisodeJumpFocusSlot && pageCount > 1 ||
         focusSlot == EpisodePreviousPageFocusSlot && targetPage > 0 ||
         focusSlot == EpisodeNextPageFocusSlot && targetPage < pageCount - 1
 }
@@ -1047,8 +1039,10 @@ internal val EpisodeCardCompactHeight = 56.dp
 private val EpisodeCardMinWidth = 148.dp
 private const val EpisodeGridCollapsedRows = 4
 private const val EpisodeGridMaxColumns = 5
+// Keep these slots adjacent and in visual order for horizontal D-pad navigation.
 internal const val EpisodePreviousPageFocusSlot = EpisodeGridMaxColumns * EpisodeGridCollapsedRows
-internal const val EpisodeNextPageFocusSlot = EpisodePreviousPageFocusSlot + 1
+internal const val EpisodeJumpFocusSlot = EpisodePreviousPageFocusSlot + 1
+internal const val EpisodeNextPageFocusSlot = EpisodeJumpFocusSlot + 1
 internal const val EpisodeGridFocusCapacity = EpisodeNextPageFocusSlot + 1
 
 internal data class EpisodeGridLayout(

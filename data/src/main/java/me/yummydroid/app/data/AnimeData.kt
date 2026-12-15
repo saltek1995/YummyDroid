@@ -308,10 +308,3 @@ fun Iterable<VideoVariant>.availableEpisodeCount(): Int {
 fun Iterable<VideoVariant>.availableVoiceEpisodeCount(): Int {
     return availableEpisodeCount()
 }
-
-fun Iterable<VideoVariant>.sourceEpisodeCounts(): Map<String, Int> {
-    return groupBy { it.matchingSourceKey }
-        .mapValues { (_, variants) ->
-            variants.availableEpisodeCount()
-        }
-}

@@ -2,6 +2,9 @@ package me.yummydroid.app.ui
 
 import android.view.MotionEvent
 import android.widget.AdapterView
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import me.yummydroid.app.InputAction
@@ -79,36 +82,24 @@ class PlayerPopupMenuSizingTest {
             PlayerPopupTouchAction.PassToPopup,
             playerPopupTouchAction(
                 actionMasked = MotionEvent.ACTION_DOWN,
-                x = 50f,
-                y = 60f,
-                popupLeft = 10,
-                popupTop = 20,
-                popupRight = 100,
-                popupBottom = 120,
+                touchPosition = Offset(50f, 60f),
+                popupBounds = IntRect(10, 20, 100, 120),
             ),
         )
         assertEquals(
             PlayerPopupTouchAction.ConsumeOutside,
             playerPopupTouchAction(
                 actionMasked = MotionEvent.ACTION_DOWN,
-                x = 5f,
-                y = 60f,
-                popupLeft = 10,
-                popupTop = 20,
-                popupRight = 100,
-                popupBottom = 120,
+                touchPosition = Offset(5f, 60f),
+                popupBounds = IntRect(10, 20, 100, 120),
             ),
         )
         assertEquals(
             PlayerPopupTouchAction.Dismiss,
             playerPopupTouchAction(
                 actionMasked = MotionEvent.ACTION_UP,
-                x = 5f,
-                y = 60f,
-                popupLeft = 10,
-                popupTop = 20,
-                popupRight = 100,
-                popupBottom = 120,
+                touchPosition = Offset(5f, 60f),
+                popupBounds = IntRect(10, 20, 100, 120),
             ),
         )
     }
@@ -118,14 +109,9 @@ class PlayerPopupMenuSizingTest {
         assertEquals(
             PlayerPopupPlacement(x = 36, y = 200),
             playerPopupPlacement(
-                playerWidth = 200,
-                playerHeight = 400,
-                anchorLeft = 180,
-                anchorTop = 300,
-                anchorWidth = 40,
-                anchorHeight = 48,
-                popupWidth = 150,
-                popupHeight = 90,
+                playerSize = IntSize(200, 400),
+                anchorBounds = IntRect(180, 300, 220, 348),
+                popupSize = IntSize(150, 90),
                 margin = 14,
                 gap = 10,
             ),
@@ -137,14 +123,9 @@ class PlayerPopupMenuSizingTest {
         assertEquals(
             PlayerPopupPlacement(x = 45, y = 88),
             playerPopupPlacement(
-                playerWidth = 240,
-                playerHeight = 400,
-                anchorLeft = 70,
-                anchorTop = 30,
-                anchorWidth = 50,
-                anchorHeight = 48,
-                popupWidth = 100,
-                popupHeight = 90,
+                playerSize = IntSize(240, 400),
+                anchorBounds = IntRect(70, 30, 120, 78),
+                popupSize = IntSize(100, 90),
                 margin = 14,
                 gap = 10,
             ),

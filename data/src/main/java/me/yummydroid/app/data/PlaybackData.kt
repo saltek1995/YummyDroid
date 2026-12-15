@@ -458,6 +458,17 @@ fun ResolvedVideoStream.sourceResolutionHeight(): Int {
         ?: 0
 }
 
+internal class PlayerMetadataDocument(
+    val url: String,
+    val body: String,
+    val requestHeaders: Map<String, String>,
+) {
+    val bodyIsHlsManifest = body.isHlsManifestBody()
+    val bodyIsDashManifest = body.isDashManifestBody()
+}
+
+private val playerMetadataPrefixes = listOf("/movies/", "/serials/", "/trailers/", "/playlist/", "/player/", "/video/")
+
 // PlayerMetadataInspector
 internal class PlayerMetadataInspector(
     private val subtitleMetadataParser: SubtitleMetadataParser,
@@ -468,45 +479,19 @@ internal class PlayerMetadataInspector(
         if (url.isVkDashManifestUrl()) return true
         val parsedUrl = url.toHttpUrlOrNull() ?: return false
         val host = parsedUrl.host.lowercase()
-        if ("alloha" !in host && "alloh" !in host) return false
+        if ("alloh" !in host) return false
         val path = parsedUrl.encodedPath.lowercase()
-        return path.startsWith("/movies/") ||
-            path.startsWith("/serials/") ||
-            path.startsWith("/trailers/") ||
-            path.startsWith("/playlist/") ||
-            path.startsWith("/player/") ||
-            path.startsWith("/video/")
+        return playerMetadataPrefixes.any { path.startsWith(it) }
     }
 
     fun inspect(
-        url: String,
-        body: String,
-        requestHeaders: Map<String, String>,
+        document: PlayerMetadataDocument,
         sourceUrl: String,
         siteBaseUrl: String,
         preferredQuality: PreferredQuality,
     ): PlayerMetadataCapture {
-        val bodyIsHlsManifest = body.isHlsManifestBody()
-        val bodyIsDashManifest = body.isDashManifestBody()
-        val playback = capturedPlayback(
-            url = url,
-            body = body,
-            requestHeaders = requestHeaders,
-            sourceUrl = sourceUrl,
-            siteBaseUrl = siteBaseUrl,
-            preferredQuality = preferredQuality,
-            bodyIsHlsManifest = bodyIsHlsManifest,
-            bodyIsDashManifest = bodyIsDashManifest,
-        )
-        val subtitleDetection = capturedSubtitles(
-            url = url,
-            body = body,
-            requestHeaders = requestHeaders,
-            sourceUrl = sourceUrl,
-            siteBaseUrl = siteBaseUrl,
-            bodyIsHlsManifest = bodyIsHlsManifest,
-            bodyIsDashManifest = bodyIsDashManifest,
-        )
+        val playback = document.capturedPlayback(sourceUrl, siteBaseUrl, preferredQuality)
+        val subtitleDetection = document.capturedSubtitles(sourceUrl, siteBaseUrl)
         return PlayerMetadataCapture(
             playback = playback,
             subtitles = subtitleDetection.tracks,
@@ -515,28 +500,16 @@ internal class PlayerMetadataInspector(
         )
     }
 
-    private fun capturedPlayback(
-        url: String,
-        body: String,
-        requestHeaders: Map<String, String>,
+    private fun PlayerMetadataDocument.capturedPlayback(
         sourceUrl: String,
         siteBaseUrl: String,
         preferredQuality: PreferredQuality,
-        bodyIsHlsManifest: Boolean,
-        bodyIsDashManifest: Boolean,
     ): CapturedPlayback? {
         val runtimeStreams = body.extractAllohaRuntimeStreams(url)
             .sortedForPreferredQuality(preferredQuality)
         val runtimeStream = runtimeStreams.firstOrNull()
         val isRuntimeStatePayload = body.isAllohaRuntimeStatePayload()
-        val capturedUrl = capturedPlaybackUrl(
-            url = url,
-            body = body,
-            runtimeStream = runtimeStream,
-            isRuntimeStatePayload = isRuntimeStatePayload,
-            bodyIsHlsManifest = bodyIsHlsManifest,
-            bodyIsDashManifest = bodyIsDashManifest,
-        ) ?: return null
+        val capturedUrl = capturedPlaybackUrl(runtimeStream, isRuntimeStatePayload) ?: return null
         val playbackUrl = capturedUrl.normalizeVideoUrlAgainstBase(sourceUrl, fallbackSiteBaseUrl())
         val playbackMimeType = capturedPlaybackMimeType(
             capturedMetadataUrl = capturedUrl == url,
@@ -582,13 +555,9 @@ internal class PlayerMetadataInspector(
         )
     }
 
-    private fun capturedPlaybackUrl(
-        url: String,
-        body: String,
+    private fun PlayerMetadataDocument.capturedPlaybackUrl(
         runtimeStream: AllohaRuntimeStream?,
         isRuntimeStatePayload: Boolean,
-        bodyIsHlsManifest: Boolean,
-        bodyIsDashManifest: Boolean,
     ): String? {
         // A manifest may contain segment URLs ending in .mp4. Keep the manifest
         // itself so the player receives every audio/video representation.
@@ -597,8 +566,7 @@ internal class PlayerMetadataInspector(
         if (!isRuntimeStatePayload) {
             body.extractDirectStreamUrl(url)?.let { return it }
         }
-        if (subtitleMetadataParser.isResolvableCandidate(url)) return null
-        return url.takeIf { bodyIsHlsManifest || bodyIsDashManifest }
+        return null
     }
 
     private fun capturedPlaybackMimeType(
@@ -613,14 +581,9 @@ internal class PlayerMetadataInspector(
         return playbackUrl.mimeTypeFromUrl()
     }
 
-    private fun capturedSubtitles(
-        url: String,
-        body: String,
-        requestHeaders: Map<String, String>,
+    private fun PlayerMetadataDocument.capturedSubtitles(
         sourceUrl: String,
         siteBaseUrl: String,
-        bodyIsHlsManifest: Boolean,
-        bodyIsDashManifest: Boolean,
     ): SubtitleDetection {
         val hlsSubtitles = if (bodyIsHlsManifest) {
             subtitleMetadataParser.extractHlsTracks(body, url)

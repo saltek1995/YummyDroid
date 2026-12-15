@@ -44,8 +44,7 @@ internal fun PlayerView.bindPlayerSubscriptionControl(binding: PlayerControllerB
         bindPlayerSubscriptionButton(
             visible = binding.allowSubscription,
             subscriptionActive = binding.subscriptionActive,
-            subscriptionLabel = binding.texts.subscription,
-            subscribedLabel = binding.texts.subscribed,
+            texts = binding.texts,
             onToggleSubscription = {
                 showPlayerControls()
                 binding.onToggleSubscription()
@@ -57,8 +56,7 @@ internal fun PlayerView.bindPlayerSubscriptionControl(binding: PlayerControllerB
 internal fun ImageButton.bindPlayerSubscriptionButton(
     visible: Boolean,
     subscriptionActive: Boolean,
-    subscriptionLabel: String,
-    subscribedLabel: String,
+    texts: PlayerControlTexts,
     onToggleSubscription: () -> Unit,
 ) {
     isVisible = visible
@@ -69,7 +67,7 @@ internal fun ImageButton.bindPlayerSubscriptionButton(
     }
     applyPlayerIconControl(
         iconResId = R.drawable.ic_player_subscription,
-        label = if (subscriptionActive) subscribedLabel else subscriptionLabel,
+        label = if (subscriptionActive) texts.subscribed else texts.subscription,
         active = subscriptionActive,
     )
     setPlayerControlEnabled(true)
@@ -159,12 +157,22 @@ internal fun PlayerView.bindYummyController(binding: PlayerControllerBinding) {
     installPlayerControlSeekListener()
     // The controller outlives the media. Refresh only sections whose displayed data changed.
     val first = previous == null || previous.playbackPlayer !== binding.playbackPlayer
-    val textsChanged = previous?.texts != binding.texts
-    if (first || textsChanged || previous.animeTitle != binding.animeTitle ||
-        previous.selectedVideo != binding.selectedVideo || previous.groups != binding.groups ||
-        previous.isLocalPlayback != binding.isLocalPlayback) bindPlayerMetadata(binding)
-    if (first || previous.previousVideo != binding.previousVideo || previous.nextVideo != binding.nextVideo) bindPlayerEpisodeControls(binding)
-    if (first || textsChanged || previous.selectedVideo != binding.selectedVideo || previous.groups != binding.groups) {
+    val refreshLabels = first || previous.texts != binding.texts
+    val baseline = previous ?: binding
+    bindPlayerMetadataAndEpisodeControls(baseline, binding, first, refreshLabels)
+    bindPlayerTrackChoices(baseline, binding, refreshLabels)
+    bindPlayerRuntimeControls(baseline, binding, first, refreshLabels)
+}
+
+private fun PlayerView.bindPlayerMetadataAndEpisodeControls(
+    previous: PlayerControllerBinding,
+    binding: PlayerControllerBinding,
+    first: Boolean,
+    refreshLabels: Boolean,
+) {
+    if (previous.needsMetadataUpdate(binding, refreshLabels)) bindPlayerMetadata(binding)
+    if (previous.needsEpisodeControlsUpdate(binding, first)) bindPlayerEpisodeControls(binding)
+    if (previous.needsEpisodeListUpdate(binding, refreshLabels)) {
         bindPlayerEpisodeListControl(
             selectedVideo = binding.selectedVideo,
             videos = binding.groups.values.flatten(),
@@ -178,24 +186,103 @@ internal fun PlayerView.bindYummyController(binding: PlayerControllerBinding) {
             },
         )
     }
-    if (first || textsChanged || previous.voiceOptions != binding.voiceOptions || previous.selectedKey != binding.selectedKey) bindPlayerVoiceControl(binding)
-    if (first || textsChanged || previous.sourceOptions != binding.sourceOptions || previous.selectedSourceKey != binding.selectedSourceKey) bindPlayerSourceControl(binding)
-    if (first || textsChanged || previous.qualityOptions != binding.qualityOptions || previous.selectedQualityKey != binding.selectedQualityKey || previous.selectionPending != binding.selectionPending) bindPlayerQualityControl(binding)
-    if (first || textsChanged || previous.subtitleOptions != binding.subtitleOptions || previous.selectedSubtitleKey != binding.selectedSubtitleKey || previous.subtitlesLoading != binding.subtitlesLoading ||
-        previous.retrySubtitles !== binding.retrySubtitles) bindPlayerSubtitleControl(binding)
-    if (first || textsChanged || previous.allowSubscription != binding.allowSubscription || previous.subscriptionActive != binding.subscriptionActive) bindPlayerSubscriptionControl(binding)
-    if (first || textsChanged || previous.settings != binding.settings || playerSpeedControlNeedsRestore()) bindPlayerSpeedControl(binding)
+}
+
+private fun PlayerView.bindPlayerTrackChoices(
+    previous: PlayerControllerBinding,
+    binding: PlayerControllerBinding,
+    refreshLabels: Boolean,
+) {
+    if (previous.needsVoiceControlUpdate(binding, refreshLabels)) bindPlayerVoiceControl(binding)
+    if (previous.needsSourceControlUpdate(binding, refreshLabels)) bindPlayerSourceControl(binding)
+    if (previous.needsQualityControlUpdate(binding, refreshLabels)) bindPlayerQualityControl(binding)
+    if (previous.needsSubtitleControlUpdate(binding, refreshLabels)) bindPlayerSubtitleControl(binding)
+}
+
+private fun PlayerView.bindPlayerRuntimeControls(
+    previous: PlayerControllerBinding,
+    binding: PlayerControllerBinding,
+    first: Boolean,
+    refreshLabels: Boolean,
+) {
+    if (previous.needsSubscriptionControlUpdate(binding, refreshLabels)) bindPlayerSubscriptionControl(binding)
+    if (needsSpeedControlUpdate(previous, binding, refreshLabels)) bindPlayerSpeedControl(binding)
     // Options and callbacks can change after the stream was bound (e.g. quality discovery).
-    if (first || binding.isRemotePlayback || previous.isRemotePlayback ||
-        previous.castSession !== binding.castSession || previous.isLocalPlayback != binding.isLocalPlayback
-    ) bindPlayerCastControl(binding)
-    if (first || previous.canUsePictureInPicture != binding.canUsePictureInPicture || previous.isRemotePlayback != binding.isRemotePlayback) bindPlayerPictureInPictureControl(binding)
+    if (previous.needsCastControlUpdate(binding, first)) bindPlayerCastControl(binding)
+    if (previous.needsPictureInPictureControlUpdate(binding, first)) bindPlayerPictureInPictureControl(binding)
     bindPlayerSkipControls(binding)
-    if (first || previous.currentVideo != binding.currentVideo) bindSkipTimelineMarkers(currentVideo = binding.currentVideo)
+    if (previous.needsSkipTimelineMarkersUpdate(binding, first)) bindSkipTimelineMarkers(currentVideo = binding.currentVideo)
     bindPlayerDebugOverlay(binding)
     if (first) configurePlayerFocusNavigation()
-
 }
+
+private fun PlayerControllerBinding.needsMetadataUpdate(
+    binding: PlayerControllerBinding,
+    refreshLabels: Boolean,
+): Boolean = refreshLabels || animeTitle != binding.animeTitle ||
+    selectedVideo != binding.selectedVideo || groups != binding.groups || isLocalPlayback != binding.isLocalPlayback
+
+private fun PlayerControllerBinding.needsEpisodeControlsUpdate(
+    binding: PlayerControllerBinding,
+    first: Boolean,
+): Boolean = first || previousVideo != binding.previousVideo || nextVideo != binding.nextVideo
+
+private fun PlayerControllerBinding.needsEpisodeListUpdate(
+    binding: PlayerControllerBinding,
+    refreshLabels: Boolean,
+): Boolean = refreshLabels || selectedVideo != binding.selectedVideo || groups != binding.groups
+
+private fun PlayerControllerBinding.needsVoiceControlUpdate(
+    binding: PlayerControllerBinding,
+    refreshLabels: Boolean,
+): Boolean = refreshLabels || voiceOptions != binding.voiceOptions || selectedKey != binding.selectedKey
+
+private fun PlayerControllerBinding.needsSourceControlUpdate(
+    binding: PlayerControllerBinding,
+    refreshLabels: Boolean,
+): Boolean = refreshLabels || sourceOptions != binding.sourceOptions || selectedSourceKey != binding.selectedSourceKey
+
+private fun PlayerControllerBinding.needsQualityControlUpdate(
+    binding: PlayerControllerBinding,
+    refreshLabels: Boolean,
+): Boolean = refreshLabels || qualityOptions != binding.qualityOptions ||
+    selectedQualityKey != binding.selectedQualityKey || selectionPending != binding.selectionPending
+
+private fun PlayerControllerBinding.needsSubtitleControlUpdate(
+    binding: PlayerControllerBinding,
+    refreshLabels: Boolean,
+): Boolean = refreshLabels || subtitleOptions != binding.subtitleOptions ||
+    selectedSubtitleKey != binding.selectedSubtitleKey || subtitlesLoading != binding.subtitlesLoading ||
+    retrySubtitles !== binding.retrySubtitles
+
+private fun PlayerControllerBinding.needsSubscriptionControlUpdate(
+    binding: PlayerControllerBinding,
+    refreshLabels: Boolean,
+): Boolean = refreshLabels || allowSubscription != binding.allowSubscription ||
+    subscriptionActive != binding.subscriptionActive
+
+private fun PlayerView.needsSpeedControlUpdate(
+    previous: PlayerControllerBinding,
+    binding: PlayerControllerBinding,
+    refreshLabels: Boolean,
+): Boolean = refreshLabels || previous.settings != binding.settings || playerSpeedControlNeedsRestore()
+
+private fun PlayerControllerBinding.needsCastControlUpdate(
+    binding: PlayerControllerBinding,
+    first: Boolean,
+): Boolean = first || binding.isRemotePlayback || isRemotePlayback ||
+    castSession !== binding.castSession || isLocalPlayback != binding.isLocalPlayback
+
+private fun PlayerControllerBinding.needsPictureInPictureControlUpdate(
+    binding: PlayerControllerBinding,
+    first: Boolean,
+): Boolean = first || canUsePictureInPicture != binding.canUsePictureInPicture ||
+    isRemotePlayback != binding.isRemotePlayback
+
+private fun PlayerControllerBinding.needsSkipTimelineMarkersUpdate(
+    binding: PlayerControllerBinding,
+    first: Boolean,
+): Boolean = first || currentVideo != binding.currentVideo
 
 private fun PlayerView.playerSpeedControlNeedsRestore(): Boolean {
     val control = findViewById<View>(R.id.yummy_player_speed) ?: return false

@@ -17,6 +17,7 @@ import me.yummydroid.app.data.AnimeDetails
 import me.yummydroid.app.data.HistoryAnimeCacheStorage
 import me.yummydroid.app.data.PlaybackProgress
 import me.yummydroid.app.data.PlaybackProgressStorage
+import me.yummydroid.app.data.PendingPlaybackChange
 import me.yummydroid.app.data.PlaybackSelection
 import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.ResolvedPlayback
@@ -175,58 +176,75 @@ internal class PlaybackSessionCoordinator(
         reason: String,
     ): PlaybackFailureOutcome {
         val state = currentState()
-        val originalRoute = state.route as? AppRoute.Player ?: return PlaybackFailureOutcome.Ignored
-        val route = originalRoute.copy(playWhenReady = failure.playWhenReady ?: originalRoute.playWhenReady)
-        if (!route.video.hasSamePlaybackSourceAs(failedVideo)) return PlaybackFailureOutcome.Ignored
-        if (state.playerStream !is LoadState.Ready) return PlaybackFailureOutcome.Ignored
+        val route = currentPlaybackFailureRoute(state, failedVideo, failure)
+            ?: return PlaybackFailureOutcome.Ignored
         // The error shell has no live Player to query when changing source or retrying.
         val resumePositionMs = playbackPositionMs.takeIf { it >= 0L } ?: route.startPositionMs
         updateState { it.copy(route = route.copy(startPositionMs = resumePositionMs)) }
         if (state.forcedOfflineMode) {
-            cancelMetadataLoad()
-            reportCurrentPlaybackFailure(reason)
+            failCurrentPlayback(reason)
             return PlaybackFailureOutcome.Failed
         }
 
         val recoveryWait = recovery.consumeAttempt(route.video, failure)
         if (recoveryWait != null) {
-            cancelMetadataLoad()
-            val request = PlaybackSessionRequest(
-                video = route.video,
-                title = route.animeTitle,
-                excludedSourceKeys = emptySet(),
-                startPositionMs = resumePositionMs,
-                preferredQuality = route.preferredQuality,
-                lockPlaybackSource = true,
-                playWhenReady = route.playWhenReady,
-            )
-            updateState { it.withStartedPlayback(request) }
-            pendingRecoveryTarget = request.routeTarget(request.video)
-            loadOperations.launchLatest(scope) { lease ->
-                recoveryDelay(recoveryWait)
-                if (!lease.isCurrent || currentRecoveryRoute(request) == null) return@launchLatest
-                // The deadline may move while waiting. Never shorten a server cooldown.
-                while (lease.isCurrent && recovery.remainingCooldownMs(route.video) > 0L) {
-                    recoveryDelay(recovery.remainingCooldownMs(route.video))
-                }
-                if (!lease.isCurrent) return@launchLatest
-                val latestRoute = currentRecoveryRoute(request) ?: return@launchLatest
-                load(request.copy(startPositionMs = latestRoute.startPositionMs,
-                    playWhenReady = latestRoute.playWhenReady), false, lease) {
-                    val fallbackRoute = currentRecoveryRoute(request)
-                    if (fallbackRoute != null) {
-                        continueFallback(state, fallbackRoute, failedVideo, failure, reason)
-                    }
-                }
-            }
+            schedulePlaybackRecovery(state, route, failedVideo, failure, reason, resumePositionMs, recoveryWait)
             return PlaybackFailureOutcome.Recovering
         }
         if (failure.httpStatusCode == 429 || recovery.remainingCooldownMs(route.video) > 0L) {
-            cancelMetadataLoad()
-            reportCurrentPlaybackFailure(recovery.cooldownMessage(route.video) ?: reason)
+            failCurrentPlayback(recovery.cooldownMessage(route.video) ?: reason)
             return PlaybackFailureOutcome.Failed
         }
         return continueFallback(state, route.copy(startPositionMs = resumePositionMs), failedVideo, failure, reason)
+    }
+
+    private fun currentPlaybackFailureRoute(
+        state: YummyDroidUiState,
+        failedVideo: VideoVariant,
+        failure: PlaybackFailure,
+    ): AppRoute.Player? {
+        val route = state.route as? AppRoute.Player ?: return null
+        if (!route.video.hasSamePlaybackSourceAs(failedVideo) || state.playerStream !is LoadState.Ready) return null
+        return route.copy(playWhenReady = failure.playWhenReady ?: route.playWhenReady)
+    }
+
+    private fun schedulePlaybackRecovery(
+        state: YummyDroidUiState,
+        route: AppRoute.Player,
+        failedVideo: VideoVariant,
+        failure: PlaybackFailure,
+        reason: String,
+        resumePositionMs: Long,
+        recoveryWait: Long,
+    ) {
+        cancelMetadataLoad()
+        val request = PlaybackSessionRequest(
+            video = route.video,
+            title = route.animeTitle,
+            excludedSourceKeys = emptySet(),
+            startPositionMs = resumePositionMs,
+            preferredQuality = route.preferredQuality,
+            lockPlaybackSource = true,
+            playWhenReady = route.playWhenReady,
+        )
+        updateState { it.withStartedPlayback(request) }
+        pendingRecoveryTarget = request.routeTarget(request.video)
+        loadOperations.launchLatest(scope) { lease ->
+            recoveryDelay(recoveryWait)
+            if (!lease.isCurrent || currentRecoveryRoute(request) == null) return@launchLatest
+            // The deadline may move while waiting. Never shorten a server cooldown.
+            while (lease.isCurrent && recovery.remainingCooldownMs(route.video) > 0L) {
+                recoveryDelay(recovery.remainingCooldownMs(route.video))
+            }
+            if (!lease.isCurrent) return@launchLatest
+            val latestRoute = currentRecoveryRoute(request) ?: return@launchLatest
+            load(request.copy(startPositionMs = latestRoute.startPositionMs,
+                playWhenReady = latestRoute.playWhenReady), false, lease) {
+                currentRecoveryRoute(request)?.let { fallbackRoute ->
+                    continueFallback(state, fallbackRoute, failedVideo, failure, reason)
+                }
+            }
+        }
     }
 
     private fun continueFallback(
@@ -245,8 +263,7 @@ internal class PlaybackSessionCoordinator(
             preferredQuality = route.preferredQuality,
             currentStream = state.playerStream.readyDataOrNull(),
         ) ?: run {
-            cancelMetadataLoad()
-            reportCurrentPlaybackFailure(reason)
+            failCurrentPlayback(reason)
             return PlaybackFailureOutcome.Failed
         }
         startPlayback(
@@ -349,6 +366,11 @@ internal class PlaybackSessionCoordinator(
         }
     }
 
+    private fun failCurrentPlayback(message: String) {
+        cancelMetadataLoad()
+        reportCurrentPlaybackFailure(message)
+    }
+
     private suspend fun load(
         request: PlaybackSessionRequest,
         forcedOfflineMode: Boolean,
@@ -403,25 +425,30 @@ internal class PlaybackSessionCoordinator(
         }.onSuccess { resolution ->
             if (lease.isCurrent) acceptResolution(request, routeVideo, resolution, metadataCandidates)
         }.onFailure { throwable ->
-            if (throwable is CancellationException && throwable !is TimeoutCancellationException) throw throwable
-            if (!lease.isCurrent) return@onFailure
-            val httpFailure = throwable.playbackHttpFailure()
-            if (httpFailure?.httpStatusCode == 429 || httpFailure?.retryAtEpochMs != null) {
-                reportCurrentPlaybackFailure(recovery.cooldownMessage(routeVideo) ?: throwable.userMessage())
-                return@onFailure
-            }
-            if (onResolutionFailure != null) {
-                onResolutionFailure()
-                return@onFailure
-            }
-            val target = request.routeTarget(routeVideo)
-            val message = if (throwable is TimeoutCancellationException) {
-                sourceResolveTimeoutMessage()
-            } else {
-                throwable.userMessage()
-            }
-            updateState { state -> state.withPlaybackFailure(target, message) }
+            handleResolutionFailure(request, routeVideo, lease, onResolutionFailure, throwable)
         }
+    }
+
+    private fun handleResolutionFailure(
+        request: PlaybackSessionRequest,
+        routeVideo: VideoVariant,
+        lease: StateOperationLease,
+        onResolutionFailure: (() -> Unit)?,
+        throwable: Throwable,
+    ) {
+        if (throwable is CancellationException && throwable !is TimeoutCancellationException) throw throwable
+        if (!lease.isCurrent) return
+        val httpFailure = throwable.playbackHttpFailure()
+        if (httpFailure?.httpStatusCode == 429 || httpFailure?.retryAtEpochMs != null) {
+            reportCurrentPlaybackFailure(recovery.cooldownMessage(routeVideo) ?: throwable.userMessage())
+            return
+        }
+        if (onResolutionFailure != null) {
+            onResolutionFailure()
+            return
+        }
+        val message = if (throwable is TimeoutCancellationException) sourceResolveTimeoutMessage() else throwable.userMessage()
+        updateState { state -> state.withPlaybackFailure(request.routeTarget(routeVideo), message) }
     }
 
     private suspend fun resolvePlaybackSource(
@@ -1997,21 +2024,40 @@ internal class PlaybackActionRuntime(
         if (!isActiveProfile(profileId) || reset.sent) return
         runCatching { repository.deleteProfileProgress(profileId, videoIds) }
             .onSuccess { deleted ->
-                if (!deleted || !lease.isCurrent || !isActiveProfile(profileId)) return@onSuccess
-                playbackProgressStorage.updatePending(reset, reset.copy(sent = true))
-                if (currentState().homeSection == BrowseSection.History) {
-                    browseContentCoordinator.loadHistory(force = true)
-                }
+                applyAnimeWatchProgressDeletion(deleted, reset, profileId, lease)
             }
             .onFailure { throwable ->
-                if (throwable is CancellationException) throw throwable
-                if (!lease.isCurrent || !isActiveProfile(profileId)) return@onFailure
-                if (!requestCaptchaRetry(throwable) { retryAnimeWatchProgressDeletion(animeId, videoIds, profileId) }) {
-                    AppLog.w("YummyDroidHistory", "Failed to reset anime watch progress", throwable)
-                    showNotice(throwable.userMessage())
-                }
+                handleAnimeWatchProgressDeletionFailure(throwable, animeId, videoIds, profileId, lease)
             }
     }
+
+    private fun applyAnimeWatchProgressDeletion(
+        deleted: Boolean,
+        reset: PendingPlaybackChange,
+        profileId: Long,
+        lease: StateOperationLease,
+    ) {
+        if (!deleted || !canApplyAnimeWatchProgressDeletion(profileId, lease)) return
+        playbackProgressStorage.updatePending(reset, reset.copy(sent = true))
+        if (currentState().homeSection == BrowseSection.History) browseContentCoordinator.loadHistory(force = true)
+    }
+
+    private fun handleAnimeWatchProgressDeletionFailure(
+        throwable: Throwable,
+        animeId: Long,
+        videoIds: List<Long>,
+        profileId: Long,
+        lease: StateOperationLease,
+    ) {
+        if (throwable is CancellationException) throw throwable
+        if (!canApplyAnimeWatchProgressDeletion(profileId, lease)) return
+        if (requestCaptchaRetry(throwable) { retryAnimeWatchProgressDeletion(animeId, videoIds, profileId) }) return
+        AppLog.w("YummyDroidHistory", "Failed to reset anime watch progress", throwable)
+        showNotice(throwable.userMessage())
+    }
+
+    private fun canApplyAnimeWatchProgressDeletion(profileId: Long, lease: StateOperationLease): Boolean =
+        lease.isCurrent && isActiveProfile(profileId)
 
     private fun retryAnimeWatchProgressDeletion(animeId: Long, videoIds: List<Long>, profileId: Long) {
         if (!isActiveProfile(profileId)) return

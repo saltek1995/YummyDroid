@@ -8,6 +8,19 @@ import me.yummydroid.app.data.PosterCardSize
 
 class AdaptiveCatalogTest {
     @Test
+    fun foldAndRotationKeepTheRequestedEpisodeVisible() {
+        for (anchor in listOf(0, 7, 8, 39, 130, 1180)) {
+            for (width in listOf(384, 784, 584, 384, 1888)) {
+                val page = episodeLayoutAtAnchor(width.dp, 1181, anchor, 1f)
+                assertTrue(anchor in page.pageStart until page.pageEnd)
+            }
+        }
+        assertTrue(useShelfTopTabs(616.dp, 816.dp))
+        assertTrue(useShelfTopTabs(816.dp, 616.dp))
+        assertTrue(!useShelfTopTabs(416.dp, 657.dp))
+    }
+
+    @Test
     fun fullWidthCatalogUsesBothPhoneColumnsAndAllSixTvColumns() {
         fun columns(width: Int) = calculateAdaptiveGrid(width.dp, PosterCardSize.Standard, 1f).columns
         assertEquals(2, columns(320))

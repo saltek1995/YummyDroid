@@ -1,5 +1,7 @@
 package me.yummydroid.app.ui
 
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.media3.common.DeviceInfo
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -463,23 +465,17 @@ class NativeVideoPlayerTest {
         assertEquals(
             NativePlayerLoadingIndicatorAnchor(centerX = 125, centerY = 74, diameter = 50),
             nativePlayerLoadingIndicatorAnchorPx(
-                playerLeftOnScreen = 20,
-                playerTopOnScreen = 10,
-                playPauseLeftOnScreen = 120,
-                playPauseTopOnScreen = 59,
-                playPauseWidth = 50,
-                playPauseHeight = 50,
+                playerOrigin = IntOffset(20, 10),
+                buttonOrigin = IntOffset(120, 59),
+                buttonSize = IntSize(50, 50),
             ),
         )
         assertEquals(
             null,
             nativePlayerLoadingIndicatorAnchorPx(
-                playerLeftOnScreen = 0,
-                playerTopOnScreen = 0,
-                playPauseLeftOnScreen = 0,
-                playPauseTopOnScreen = 0,
-                playPauseWidth = 0,
-                playPauseHeight = 50,
+                playerOrigin = IntOffset(0, 0),
+                buttonOrigin = IntOffset(0, 0),
+                buttonSize = IntSize(0, 50),
             ),
         )
     }

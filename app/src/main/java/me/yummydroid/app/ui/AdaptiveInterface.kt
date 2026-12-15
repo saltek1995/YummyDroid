@@ -7,7 +7,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -78,8 +77,8 @@ internal fun AdaptiveBrowseHome(
         Modifier.fillMaxSize().background(colors.background)
             .onFocusChanged { actions.onLayerFocusChanged(it.hasFocus) }.focusGroup(),
     ) {
-        val topTabs = maxWidth >= 800.dp
-        val rail = !topTabs && (maxWidth >= 600.dp || (maxHeight < 420.dp && maxWidth >= 360.dp))
+        val topTabs = useShelfTopTabs(maxWidth, maxHeight)
+        val showSections = state.pagerSections.size > 1
         val progress = model.state.shelfResume
         val header = if (progress != null && !model.isSearching && state.homeChromeState.activeFilters == 0) {
             ShelfHeader(resumeFocus) {
@@ -99,61 +98,56 @@ internal fun AdaptiveBrowseHome(
                 )
             }
         } else null
-        Row(Modifier.fillMaxSize()) {
-            if (rail) {
-                Column(
-                    Modifier.width(60.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+        Column(Modifier.fillMaxSize()) {
+            val query = when (state.effectiveSection) {
+                BrowseSection.Catalog -> model.state.searchQuery
+                BrowseSection.History -> model.state.historySearchQuery
+                else -> ""
+            }
+            val editFocus = remember { FocusRequester() }
+            ShelfToolbar(state, actions, topTabs) {
+                val resumeVisible = state.effectiveSection == BrowseSection.Catalog && header != null &&
+                    (model.state.catalogItems.readyListOrEmpty().isEmpty() ||
+                        model.browseCoordinator.catalogGridState.firstVisibleItemIndex == 0)
+                (query.isNotBlank() && editFocus.requestFocusSafely()) ||
+                    (resumeVisible && resumeFocus.requestFocusSafely()) || actions.onRequestContentFocus()
+            }
+            if (query.isNotBlank()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp)
+                        .browseTopBarExitDown(actions.onRequestContentFocus),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    SectionActions(state, actions, Modifier.fillMaxWidth())
+                    val description = uiText(R.string.ux_search_results, query)
+                    Text(query, Modifier.weight(1f).semantics { contentDescription = description },
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                    IconButton(onClick = actions.onOpenSearch, modifier = Modifier.focusRequester(editFocus).focusRing(RoundedCornerShape(12.dp))) {
+                        Icon(Icons.Default.Edit, uiText(R.string.ux_edit_query))
+                    }
+                    IconButton(onClick = { callbacks.onQueryChange("") }, modifier = Modifier.focusRing(RoundedCornerShape(12.dp))) {
+                        Icon(Icons.Default.Clear, uiText(R.string.ux_clear_query))
+                    }
                 }
             }
-            Column(Modifier.weight(1f)) {
-                val query = when (state.effectiveSection) {
-                    BrowseSection.Catalog -> model.state.searchQuery
-                    BrowseSection.History -> model.state.historySearchQuery
-                    else -> ""
-                }
-                val editFocus = remember { FocusRequester() }
-                ShelfToolbar(state, actions, topTabs) {
-                    val resumeVisible = state.effectiveSection == BrowseSection.Catalog && header != null &&
-                        (model.state.catalogItems.readyListOrEmpty().isEmpty() ||
-                            model.browseCoordinator.catalogGridState.firstVisibleItemIndex == 0)
-                    (query.isNotBlank() && editFocus.requestFocusSafely()) ||
-                        (resumeVisible && resumeFocus.requestFocusSafely()) || actions.onRequestContentFocus()
-                }
-                if (query.isNotBlank()) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 12.dp)
-                            .browseTopBarExitDown(actions.onRequestContentFocus),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val description = uiText(R.string.ux_search_results, query)
-                        Text(query, Modifier.weight(1f).semantics { contentDescription = description },
-                            maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                        IconButton(onClick = actions.onOpenSearch, modifier = Modifier.focusRequester(editFocus).focusRing(RoundedCornerShape(12.dp))) {
-                            Icon(Icons.Default.Edit, uiText(R.string.ux_edit_query))
-                        }
-                        IconButton(onClick = { callbacks.onQueryChange("") }, modifier = Modifier.focusRing(RoundedCornerShape(12.dp))) {
-                            Icon(Icons.Default.Clear, uiText(R.string.ux_clear_query))
-                        }
-                    }
-                }
-                Box(Modifier.weight(1f)) {
-                    CompositionLocalProvider(LocalShelfHeader provides header) { BrowsePageHost(state, actions) }
-                }
-                if (!rail && !topTabs) {
-                    Row(Modifier.fillMaxWidth().background(colors.surface).padding(6.dp)
-                        .navigationKeyPolicy { event ->
-                            event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp && actions.onRequestContentFocus()
-                        }, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        SectionActions(state, actions, Modifier.weight(1f))
-                    }
+            Box(Modifier.weight(1f)) {
+                CompositionLocalProvider(LocalShelfHeader provides header) { BrowsePageHost(state, actions) }
+            }
+            if (showSections && !topTabs) {
+                Row(Modifier.fillMaxWidth().background(colors.surface).padding(6.dp)
+                    .navigationKeyPolicy { event ->
+                        event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp && actions.onRequestContentFocus()
+                    }, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    SectionActions(state, actions, Modifier.weight(1f))
                 }
             }
         }
     }
 }
+
+// Eight 48dp targets, compact spacing and side insets fit in one row here.
+// Keeping the pager edge-to-edge also keeps back-swipes out of a side rail.
+internal fun useShelfTopTabs(width: androidx.compose.ui.unit.Dp, height: androidx.compose.ui.unit.Dp) =
+    width >= 600.dp || (width >= 456.dp && height < 420.dp)
 
 @Composable
 private fun ShelfToolbar(
@@ -165,20 +159,22 @@ private fun ShelfToolbar(
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = if (topTabs) 16.dp else 12.dp, vertical = if (topTabs) 8.dp else 4.dp)) {
         val width = maxWidth
         val focusLabel = remember { mutableStateOf<String?>(null) }
-        val spacing = if (topTabs) 10.dp else 4.dp
+        val roomy = topTabs && width >= 740.dp
+        val spacing = if (roomy) 10.dp else 4.dp
         // Explicit DOWN releases page focus suppression after changing tabs.
         CompositionLocalProvider(LocalToolbarFocusLabel provides focusLabel) {
             Row(Modifier.fillMaxWidth().browseTopBarExitDown(onEnterContent), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(spacing)) {
-                if (width >= 272.dp) {
+                val showLogo = chrome.forcedOfflineMode || width >= (if (topTabs) 528.dp else 272.dp)
+                if (showLogo) {
                     Image(painterResource(R.drawable.app_wordmark), null,
                         (if (topTabs) Modifier.width((width * 0.165f).coerceAtMost(190.dp)) else Modifier.weight(1f))
                             .height(32.dp).padding(end = 4.dp), alignment = Alignment.CenterStart)
-                } else Spacer(Modifier.weight(1f))
+                }
                 val tools: @Composable RowScope.() -> Unit = {
-                    val slot = Modifier.width(if (topTabs) 52.dp else 48.dp)
+                    val slot = Modifier.width(if (roomy) 52.dp else 48.dp)
                     if (topTabs) {
-                        SectionActions(state, actions, slot)
+                        if (state.pagerSections.size > 1) SectionActions(state, actions, slot)
                         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                             focusLabel.value?.let {
                                 Text(it, color = MaterialTheme.colorScheme.primary, maxLines = 1,
@@ -201,7 +197,12 @@ private fun ShelfToolbar(
                     }
                 }
                 if (topTabs) tools() else {
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(spacing), content = tools)
+                    val group = if (showLogo) Modifier else Modifier.fillMaxWidth()
+                    Row(
+                        group.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = if (showLogo) Arrangement.spacedBy(spacing) else Arrangement.SpaceEvenly,
+                        content = tools,
+                    )
                 }
             }
         }

@@ -82,26 +82,20 @@ internal fun AdaptiveAnimeCard(
     Box(base.aspectRatio(AnimeCardPosterAspectRatio).clip(shape)) {
         PosterImage(anime.posterUrl, null, Modifier.fillMaxSize(), true)
         Column(Modifier.fillMaxSize()) {
-            Column(Modifier.padding(start = 8.dp, top = 8.dp, end = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                val score = anime.rating?.let(::formatRating)
-                if (score != null || rating != null || anime.views > 0) Row(
-                    Modifier.background(Color(0xDA111217), RoundedCornerShape(8.dp))
-                        .semantics { contentDescription = ratingAccessibilityDescription(score, rating) }
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (anime.rating != null || rating != null) {
-                        Icon(if (rating != null) Icons.Default.Star else Icons.Outlined.StarOutline, null, Modifier.size(14.dp), Color(0xFFFFC465))
-                        Text(score ?: rating.toString(), color = Color.White,
-                            fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold)
-                    }
-                    if (anime.views > 0) {
-                        Icon(Icons.Default.Visibility, null, Modifier.size(14.dp), Color.White)
-                        Text(localizedViews(anime.views), color = Color.White, fontSize = 11.sp, lineHeight = 15.sp, maxLines = 1)
-                    }
+            Row(
+                Modifier.fillMaxWidth().padding(start = 8.dp, top = 8.dp, end = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    CardStatistics(anime, rating)
+                    extra?.invoke()
                 }
-                extra?.invoke()
-                AnimeMarkIcons(anime.id, Modifier.background(colors.surface.copy(alpha = 0.88f), shape))
+                AnimeMarkIcons(
+                    anime.id,
+                    Modifier.background(Color(0xDA111217), RoundedCornerShape(8.dp)),
+                    vertical = true,
+                )
             }
             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
                 val density = LocalDensity.current
@@ -132,6 +126,36 @@ internal fun AdaptiveAnimeCard(
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp)
                 .semantics { contentDescription = label }.background(Color.White.copy(alpha = 0.3f))) {
                 Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(colors.primary))
+            }
+        }
+    }
+}
+
+@Composable
+private fun CardStatistics(anime: Anime, rating: Int?) {
+    val score = anime.rating?.let(::formatRating)
+    if (score == null && rating == null && anime.views <= 0) return
+    // Keep each number with its icon when the marks leave room for only one statistic per line.
+    FlowRow(
+        Modifier.background(Color(0xDA111217), RoundedCornerShape(8.dp))
+            .semantics { contentDescription = ratingAccessibilityDescription(score, rating) }
+            .padding(horizontal = 5.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        if (score != null || rating != null) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                Icon(if (rating != null) Icons.Default.Star else Icons.Outlined.StarOutline,
+                    null, Modifier.size(14.dp), Color(0xFFFFC465))
+                Text(score ?: rating.toString(), color = Color.White, maxLines = 1,
+                    fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        if (anime.views > 0) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                Icon(Icons.Default.Visibility, null, Modifier.size(14.dp), Color.White)
+                Text(localizedViews(anime.views), color = Color.White, fontSize = 11.sp,
+                    lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

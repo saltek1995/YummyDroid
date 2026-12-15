@@ -165,6 +165,22 @@ internal class AllohaHttpTelemetry(
         val previous = state
         val hadState = initializedState
         val timestamp = now()
+        updateProgressAndState(previous, next)
+        publishViewStartAndStat(next, timestamp)
+        publishPlaybackIntent(previous, next, hadState, timestamp)
+        publishTrackChanges(previous, next, hadState, timestamp)
+        publishSeeking(previous, next)
+        publishRebuffering(previous, next, timestamp)
+        publishPlaybackReady(next, timestamp)
+        val firstNativeFrame = publishFirstFrame(next, timestamp)
+        publishSwitchCompletion(previous, next, timestamp)
+        publishMilestones(next)
+        // The provider flushes its genuine first-frame events immediately. A new native
+        // view has no browser batch to inherit and must not wait for the 30-second timer.
+        if (firstNativeFrame) flushLocked(false)
+    }
+
+    private fun updateProgressAndState(previous: PlaybackRuntimeState, next: PlaybackRuntimeState) {
         val oldPosition = previousPositionMs
         if (!skipNextDelta && oldPosition != null && previous.isPlaying && !previous.isSeeking &&
             !next.isSeeking && !seeking) {
@@ -175,11 +191,22 @@ internal class AllohaHttpTelemetry(
         previousPositionMs = next.positionMs
         state = next
         initializedState = true
+    }
+
+    private fun publishViewStartAndStat(next: PlaybackRuntimeState, timestamp: Long) {
         if (next.playWhenReady && !viewStarted) startView(timestamp)
         if (next.playWhenReady && !statStarted) {
             statStarted = true
             queueStat(null)
         }
+    }
+
+    private fun publishPlaybackIntent(
+        previous: PlaybackRuntimeState,
+        next: PlaybackRuntimeState,
+        hadState: Boolean,
+        timestamp: Long,
+    ) {
         val previousIntent = if (hadState) previous.playWhenReady else
             if (hasCapturedBaseline) (lastEvent?.get("paused") as? JsonPrimitive)?.booleanOrNull?.not() else null
         if (previousIntent != null && previousIntent != next.playWhenReady || previousIntent == null && next.playWhenReady) {
@@ -191,6 +218,23 @@ internal class AllohaHttpTelemetry(
                 emit("pause")
             }
         }
+    }
+
+    private fun publishTrackChanges(
+        previous: PlaybackRuntimeState,
+        next: PlaybackRuntimeState,
+        hadState: Boolean,
+        timestamp: Long,
+    ) {
+        publishQualityChange(next, timestamp)
+        publishAudioChange(next, timestamp)
+        publishSubtitleChange(next)
+        if (hadState && next.speed != previous.speed) {
+            emit("rate_change", obj("rateBefore" to previous.speed, "rateAfter" to next.speed))
+        }
+    }
+
+    private fun publishQualityChange(next: PlaybackRuntimeState, timestamp: Long) {
         val previousQuality = knownQuality
         if (next.qualityHeight != null) {
             if (previousQuality != null && next.qualityHeight != previousQuality) {
@@ -203,6 +247,9 @@ internal class AllohaHttpTelemetry(
             }
             knownQuality = next.qualityHeight
         }
+    }
+
+    private fun publishAudioChange(next: PlaybackRuntimeState, timestamp: Long) {
         val previousAudio = knownAudio
         if (next.audioTrackLabel != null) {
             if (previousAudio != null && next.audioTrackLabel != previousAudio) {
@@ -211,6 +258,9 @@ internal class AllohaHttpTelemetry(
             }
             knownAudio = next.audioTrackLabel
         }
+    }
+
+    private fun publishSubtitleChange(next: PlaybackRuntimeState) {
         // A source reload temporarily has no selected tracks; that is not a subtitle toggle.
         if (next.renderedFirstFrame || next.isPlaying) {
             if (knownSubtitle != next.subtitleLanguage) {
@@ -219,11 +269,14 @@ internal class AllohaHttpTelemetry(
                 knownSubtitle = next.subtitleLanguage
             }
         }
-        if (hadState && next.speed != previous.speed) {
-            emit("rate_change", obj("rateBefore" to previous.speed, "rateAfter" to next.speed))
-        }
+    }
+
+    private fun publishSeeking(previous: PlaybackRuntimeState, next: PlaybackRuntimeState) {
         if (next.isSeeking && !seeking) beginSeek(previous.positionMs)
         if (!next.isSeeking && seeking) endSeek(next.positionMs)
+    }
+
+    private fun publishRebuffering(previous: PlaybackRuntimeState, next: PlaybackRuntimeState, timestamp: Long) {
         if (next.isBuffering && !previous.isBuffering && firstFrame && !seeking) {
             rebufferStartedAt = timestamp
             emit("rebuffer_start", obj("bandwidthEstimate" to next.bandwidthEstimate,
@@ -236,25 +289,34 @@ internal class AllohaHttpTelemetry(
             emit("rebuffer_end", obj("rebufferDurationMs" to duration, "rebufferCountTotal" to rebufferCount,
                 "rebufferTotalMsSession" to rebufferTotalMs, "bandwidthEstimate" to next.bandwidthEstimate))
         }
+    }
+
+    private fun publishPlaybackReady(next: PlaybackRuntimeState, timestamp: Long) {
         if (viewStarted && !ready && next.durationMs > 0 && next.bufferedDurationMs > 0) {
             ready = true
             emit("playback_ready", obj("timeToPlaybackReadyMs" to playAttemptAt?.let { elapsed(timestamp, it) },
                 "bandwidthEstimate" to next.bandwidthEstimate))
         }
+    }
+
+    private fun publishFirstFrame(next: PlaybackRuntimeState, timestamp: Long): Boolean {
         val firstNativeFrame = next.renderedFirstFrame && !next.isSeeking && viewStarted && !firstFrame
-        if (firstNativeFrame) {
-            firstFrame = true
-            val firstFrameMs = playAttemptAt?.let { elapsed(timestamp, it) }
-            emit("first_frame", obj("timeToFirstFrameMs" to firstFrameMs,
-                "adDurationMs" to null, "viewStartSource" to "playing"))
-            if (!fileLoadComplete) {
-                fileLoadComplete = true
-                emit("file_load_complete", obj("fileChangeType" to "initial", "viewStartSource" to "playing",
-                    "totalFileChangeMs" to null, "backendMs" to null, "manifestLoadMs" to null,
-                    "userWaitMs" to null, "playToFirstFrameMs" to firstFrameMs,
-                    "adDurationMs" to null, "segmentLoadMs" to null, "autoplay" to null))
-            }
+        if (!firstNativeFrame) return false
+        firstFrame = true
+        val firstFrameMs = playAttemptAt?.let { elapsed(timestamp, it) }
+        emit("first_frame", obj("timeToFirstFrameMs" to firstFrameMs,
+            "adDurationMs" to null, "viewStartSource" to "playing"))
+        if (!fileLoadComplete) {
+            fileLoadComplete = true
+            emit("file_load_complete", obj("fileChangeType" to "initial", "viewStartSource" to "playing",
+                "totalFileChangeMs" to null, "backendMs" to null, "manifestLoadMs" to null,
+                "userWaitMs" to null, "playToFirstFrameMs" to firstFrameMs,
+                "adDurationMs" to null, "segmentLoadMs" to null, "autoplay" to null))
         }
+        return true
+    }
+
+    private fun publishSwitchCompletion(previous: PlaybackRuntimeState, next: PlaybackRuntimeState, timestamp: Long) {
         if (switchType != null && switchStartedAt != timestamp && next.isPlaying && !next.isBuffering &&
             next.renderedFirstFrame && (next.positionMs > previous.positionMs || !previous.isPlaying)) {
             emit("switch_complete", obj("switchType" to switchType,
@@ -264,20 +326,22 @@ internal class AllohaHttpTelemetry(
             switchType = null
             switchStartedAt = null
         }
-        if (viewStarted && next.durationMs > 0 && (next.isPlaying || next.positionMs > 0)) {
-            val exactPercent = next.positionMs.toDouble() / next.durationMs * 100
-            for (percent in MILESTONES) {
-                if (floor(exactPercent) >= percent && eventPercents.add(percent)) {
-                    emit("view_percent", obj("percent" to percent, "watchTimeSec" to playedSeconds.roundToLong()))
-                }
-            }
-            val statPercent = exactPercent.roundToLong().toInt()
-            if (statPercent in MILESTONES && statPercents.add(statPercent)) queueStat(statPercent)
-        }
-        // The provider flushes its genuine first-frame events immediately. A new native
-        // view has no browser batch to inherit and must not wait for the 30-second timer.
-        if (firstNativeFrame) flushLocked(false)
     }
+
+    private fun publishMilestones(next: PlaybackRuntimeState) {
+        if (!shouldPublishMilestones(next)) return
+        val exactPercent = next.positionMs.toDouble() / next.durationMs * 100
+        for (percent in MILESTONES) {
+            if (floor(exactPercent) >= percent && eventPercents.add(percent)) {
+                emit("view_percent", obj("percent" to percent, "watchTimeSec" to playedSeconds.roundToLong()))
+            }
+        }
+        val statPercent = exactPercent.roundToLong().toInt()
+        if (statPercent in MILESTONES && statPercents.add(statPercent)) queueStat(statPercent)
+    }
+
+    private fun shouldPublishMilestones(next: PlaybackRuntimeState): Boolean =
+        viewStarted && next.durationMs > 0 && (next.isPlaying || next.positionMs > 0)
 
     fun seek(positionMs: Long) = synchronized(lock) {
         if (finished && !stopped && !closing && restriction == null) resetViewLocked()
@@ -506,43 +570,51 @@ internal class AllohaHttpTelemetry(
         val outgoing = pending.removeFirst()
         val url = origin.newBuilder().encodedPath("/${outgoing.path}").build()
         try {
-            val builder = Request.Builder().url(url).post(outgoing.body)
-            val capturedHeaders = descriptor.endpointHeaders["/${outgoing.path}"] ?: descriptor.headers
-            capturedHeaders.forEach { (name, value) ->
-                if (name.lowercase() !in setOf("host", "content-length", "content-type", "connection", "transfer-encoding")) {
-                    builder.header(name, value)
-                }
-            }
-            if (capturedHeaders.keys.none { it.equals("Referer", true) }) builder.header("Referer", descriptor.providerPageUrl)
-            if (capturedHeaders.keys.none { it.equals("Origin", true) }) builder.header("Origin", origin.toString().removeSuffix("/"))
-            val call = http.newCall(builder.build())
-            inFlight = call
-            sentRequests++
-            call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) = synchronized(lock) {
-                    if (inFlight !== call) return@synchronized
-                    inFlight = null
-                    failedRequests++
-                    sendNextLocked()
-                }
-                override fun onResponse(call: Call, response: Response) {
-                    val code = response.use { it.code }
-                    synchronized(lock) {
-                        if (inFlight !== call) return@synchronized
-                        inFlight = null
-                        if (code !in 200..299) failedRequests++
-                        if (code == 403 || code == 429) {
-                            restriction = code
-                            stopLocked()
-                        } else sendNextLocked()
-                    }
-                }
-            })
+            dispatchRequestLocked(prepareRequest(outgoing, url))
         } catch (_: Exception) {
             inFlight = null
             failedRequests++
             sendNextLocked()
         }
+    }
+
+    private fun prepareRequest(outgoing: Pending, url: okhttp3.HttpUrl): Request {
+        val builder = Request.Builder().url(url).post(outgoing.body)
+        val capturedHeaders = descriptor.endpointHeaders["/${outgoing.path}"] ?: descriptor.headers
+        capturedHeaders.forEach { (name, value) ->
+            if (name.lowercase() !in setOf("host", "content-length", "content-type", "connection", "transfer-encoding")) {
+                builder.header(name, value)
+            }
+        }
+        if (capturedHeaders.keys.none { it.equals("Referer", true) }) builder.header("Referer", descriptor.providerPageUrl)
+        if (capturedHeaders.keys.none { it.equals("Origin", true) }) builder.header("Origin", origin.toString().removeSuffix("/"))
+        return builder.build()
+    }
+
+    private fun dispatchRequestLocked(request: Request) {
+        val call = http.newCall(request)
+        inFlight = call
+        sentRequests++
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) = synchronized(lock) {
+                if (inFlight !== call) return@synchronized
+                inFlight = null
+                failedRequests++
+                sendNextLocked()
+            }
+            override fun onResponse(call: Call, response: Response) {
+                val code = response.use { it.code }
+                synchronized(lock) {
+                    if (inFlight !== call) return@synchronized
+                    inFlight = null
+                    if (code !in 200..299) failedRequests++
+                    if (code == 403 || code == 429) {
+                        restriction = code
+                        stopLocked()
+                    } else sendNextLocked()
+                }
+            }
+        })
     }
 
     private fun stopLocked() {

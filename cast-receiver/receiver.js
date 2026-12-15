@@ -905,7 +905,7 @@ function setActiveSender(senderId) {
     if (activeSenderId === senderId) return;
     activeSenderId = senderId;
     selectionDirty = true;
-    playbackOverrides = {};
+    // Playback policy belongs to the loaded item. REQUEST_LOAD clears it for the next one.
     selectionStateSenderId = undefined;
     clearSelectionPending();
     clearEpisodeChangePending();

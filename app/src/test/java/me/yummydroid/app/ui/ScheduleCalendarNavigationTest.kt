@@ -28,15 +28,17 @@ class ScheduleCalendarNavigationTest {
     @Test
     fun rightNavigationAnchorsTargetAtReadableRightEdge() {
         val anchor = scheduleCalendarTargetScrollAnchor(
-            visibleItems = listOf(
-                VisibleScheduleCalendarItem(index = 20, offsetPx = 544, sizePx = 96),
-                VisibleScheduleCalendarItem(index = 21, offsetPx = 648, sizePx = 96),
-                VisibleScheduleCalendarItem(index = 22, offsetPx = 936, sizePx = 96),
+            ScheduleCalendarTargetScrollRequest(
+                visibleItems = listOf(
+                    VisibleScheduleCalendarItem(index = 20, offsetPx = 544, sizePx = 96),
+                    VisibleScheduleCalendarItem(index = 21, offsetPx = 648, sizePx = 96),
+                    VisibleScheduleCalendarItem(index = 22, offsetPx = 936, sizePx = 96),
+                ),
+                viewportStartPx = 232,
+                viewportEndPx = 892,
+                targetIndex = 22,
+                direction = 1,
             ),
-            viewportStartPx = 232,
-            viewportEndPx = 892,
-            targetIndex = 22,
-            direction = 1,
         )
 
         assertEquals(ScheduleCalendarScrollAnchor.End, anchor)
@@ -54,14 +56,16 @@ class ScheduleCalendarNavigationTest {
     @Test
     fun leftNavigationAnchorsTargetAtReadableLeftEdge() {
         val anchor = scheduleCalendarTargetScrollAnchor(
-            visibleItems = listOf(
-                VisibleScheduleCalendarItem(index = 20, offsetPx = 128, sizePx = 96),
-                VisibleScheduleCalendarItem(index = 21, offsetPx = 232, sizePx = 96),
+            ScheduleCalendarTargetScrollRequest(
+                visibleItems = listOf(
+                    VisibleScheduleCalendarItem(index = 20, offsetPx = 128, sizePx = 96),
+                    VisibleScheduleCalendarItem(index = 21, offsetPx = 232, sizePx = 96),
+                ),
+                viewportStartPx = 232,
+                viewportEndPx = 892,
+                targetIndex = 20,
+                direction = -1,
             ),
-            viewportStartPx = 232,
-            viewportEndPx = 892,
-            targetIndex = 20,
-            direction = -1,
         )
 
         assertEquals(ScheduleCalendarScrollAnchor.Start, anchor)
@@ -79,14 +83,16 @@ class ScheduleCalendarNavigationTest {
     @Test
     fun readableTargetDoesNotRequestScroll() {
         val anchor = scheduleCalendarTargetScrollAnchor(
-            visibleItems = listOf(
-                VisibleScheduleCalendarItem(index = 20, offsetPx = 336, sizePx = 96),
-                VisibleScheduleCalendarItem(index = 21, offsetPx = 440, sizePx = 96),
+            ScheduleCalendarTargetScrollRequest(
+                visibleItems = listOf(
+                    VisibleScheduleCalendarItem(index = 20, offsetPx = 336, sizePx = 96),
+                    VisibleScheduleCalendarItem(index = 21, offsetPx = 440, sizePx = 96),
+                ),
+                viewportStartPx = 232,
+                viewportEndPx = 892,
+                targetIndex = 21,
+                direction = 1,
             ),
-            viewportStartPx = 232,
-            viewportEndPx = 892,
-            targetIndex = 21,
-            direction = 1,
         )
 
         assertNull(anchor)

@@ -1,8 +1,5 @@
 package me.yummydroid.app.ui
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
@@ -28,9 +25,6 @@ internal data class BrowsePagerBinding(
     val runtime: BrowsePagerRuntime,
     val pagerPage: Int,
     val usePager: Boolean,
-    val tabPosition: Float?,
-    val topBarVisible: Boolean,
-    val topBarVisibilityProgress: State<Float>,
     val pagerSettledAtTarget: Boolean,
     val focusRequestNonce: Long,
     val onSectionSelected: (BrowseSection) -> Unit,
@@ -50,10 +44,6 @@ internal fun rememberBrowsePagerBinding(
     usePager: Boolean,
     dpadFocusEnabled: Boolean,
     dpadLayerFocusRequestNonce: Long,
-    isWide: Boolean,
-    forcedOfflineMode: Boolean,
-    browseCoordinator: BrowseRootUiCoordinator,
-    topBarCollapseDistancePx: Float,
     runtime: BrowsePagerRuntime,
     focusableContentSections: Set<BrowseSection>,
     onBrowseSectionChange: (BrowseSection) -> Unit,
@@ -61,25 +51,12 @@ internal fun rememberBrowsePagerBinding(
     onRequestSectionTabsFocus: (BrowseSection, Boolean) -> Boolean,
 ): BrowsePagerBinding {
     val pagerPage = pagerSections.indexOf(effectiveSection).takeIf { it >= 0 } ?: 0
-    val topBarProgressFor: (BrowseSection) -> Float = { section ->
-        if (isWide) {
-            1f
-        } else {
-            browseCoordinator.topBarVisibilityProgress(section, topBarCollapseDistancePx)
-        }
-    }
     val presentation = rememberBrowsePagerPresentation(
-        active = active,
         effectiveSection = effectiveSection,
         pagerSections = pagerSections,
         pagerPage = pagerPage,
         usePager = usePager,
-        isWide = isWide,
-        forcedOfflineMode = forcedOfflineMode,
-        browseCoordinator = browseCoordinator,
-        topBarCollapseDistancePx = topBarCollapseDistancePx,
         runtime = runtime,
-        topBarProgressFor = topBarProgressFor,
     )
     BrowsePagerBindingEffects(
         active = active,
@@ -90,7 +67,6 @@ internal fun rememberBrowsePagerBinding(
         dpadFocusEnabled = dpadFocusEnabled,
         runtime = runtime,
         pagerPosition = presentation.pagerPosition,
-        topBarProgressFor = topBarProgressFor,
         onBrowseSectionChange = onBrowseSectionChange,
         onHomeBrowseBackStateChange = onHomeBrowseBackStateChange,
         onRequestSectionTabsFocus = onRequestSectionTabsFocus,
@@ -103,7 +79,6 @@ internal fun rememberBrowsePagerBinding(
         usePager = usePager,
         dpadFocusEnabled = dpadFocusEnabled,
         focusableContentSections = focusableContentSections,
-        topBarProgressFor = topBarProgressFor,
         onRequestSectionTabsFocus = onRequestSectionTabsFocus,
         onBrowseSectionChange = onBrowseSectionChange,
     )
@@ -128,7 +103,6 @@ private fun BrowsePagerBindingEffects(
     dpadFocusEnabled: Boolean,
     runtime: BrowsePagerRuntime,
     pagerPosition: Float,
-    topBarProgressFor: (BrowseSection) -> Float,
     onBrowseSectionChange: (BrowseSection) -> Unit,
     onHomeBrowseBackStateChange: (HomeBrowseBackState) -> Unit,
     onRequestSectionTabsFocus: (BrowseSection, Boolean) -> Boolean,
@@ -141,7 +115,6 @@ private fun BrowsePagerBindingEffects(
         usePager = usePager,
         dpadFocusEnabled = dpadFocusEnabled,
         runtime = runtime,
-        topBarProgressFor = topBarProgressFor,
         onRequestSectionTabsFocus = onRequestSectionTabsFocus,
     )
     BrowsePagerSettlementEffect(
@@ -174,7 +147,6 @@ private fun rememberBrowseSectionSelector(
     usePager: Boolean,
     dpadFocusEnabled: Boolean,
     focusableContentSections: Set<BrowseSection>,
-    topBarProgressFor: (BrowseSection) -> Float,
     onRequestSectionTabsFocus: (BrowseSection, Boolean) -> Boolean,
     onBrowseSectionChange: (BrowseSection) -> Unit,
 ): (BrowseSection, Boolean) -> Boolean {
@@ -189,7 +161,6 @@ private fun rememberBrowseSectionSelector(
             dpadFocusEnabled = dpadFocusEnabled,
             keepTabsFocused = keepTabsFocused,
             targetContentFocusable = section in focusableContentSections,
-            topBarProgressFor = topBarProgressFor,
             onRequestSectionTabsFocus = onRequestSectionTabsFocus,
             onBrowseSectionChange = latestOnBrowseSectionChange,
         )
@@ -209,9 +180,6 @@ private fun createBrowsePagerBinding(
         runtime = runtime,
         pagerPage = pagerPage,
         usePager = usePager,
-        tabPosition = presentation.tabPosition,
-        topBarVisible = presentation.topBarVisible,
-        topBarVisibilityProgress = presentation.topBarVisibilityProgress,
         pagerSettledAtTarget = presentation.pagerSettledAtTarget,
         focusRequestNonce = focusRequestNonce,
         onSectionSelected = { section -> selectSection(section, true) },
@@ -245,7 +213,6 @@ private fun BrowsePagerRuntime.selectSection(
     dpadFocusEnabled: Boolean,
     keepTabsFocused: Boolean,
     targetContentFocusable: Boolean,
-    topBarProgressFor: (BrowseSection) -> Float,
     onRequestSectionTabsFocus: (BrowseSection, Boolean) -> Boolean,
     onBrowseSectionChange: (BrowseSection) -> Unit,
 ): Boolean {
@@ -264,7 +231,6 @@ private fun BrowsePagerRuntime.selectSection(
         prepareSectionTransition(
             targetPage = pagerSections.indexOf(section),
             sourcePage = pagerPage,
-            topBarTargetProgress = topBarProgressFor(section),
             requestContentFocus = focusPlan.requestContentFocus,
         )
     }
@@ -298,12 +264,9 @@ private fun BrowsePagerRuntime.applySectionFocusPlan(
 private fun BrowsePagerRuntime.prepareSectionTransition(
     targetPage: Int,
     sourcePage: Int,
-    topBarTargetProgress: Float,
     requestContentFocus: Boolean,
 ) {
     programmaticScrollTarget = targetPage
-    programmaticTabTargetPosition = targetPage.toFloat()
-    topBarProgrammaticTargetProgress = topBarTargetProgress
     transitionFocusSourcePage = sourcePage.takeIf { requestContentFocus }
     requestContentFocusOnFinish = requestContentFocus
 }
@@ -311,72 +274,20 @@ private fun BrowsePagerRuntime.prepareSectionTransition(
 // BrowsePagerPresentation
 internal data class BrowsePagerPresentation(
     val pagerPosition: Float,
-    val tabPosition: Float?,
-    val topBarVisible: Boolean,
-    val topBarVisibilityProgress: State<Float>,
     val pagerSettledAtTarget: Boolean,
 )
 
 @Composable
 internal fun rememberBrowsePagerPresentation(
-    active: Boolean,
     effectiveSection: BrowseSection,
     pagerSections: List<BrowseSection>,
     pagerPage: Int,
     usePager: Boolean,
-    isWide: Boolean,
-    forcedOfflineMode: Boolean,
-    browseCoordinator: BrowseRootUiCoordinator,
-    topBarCollapseDistancePx: Float,
     runtime: BrowsePagerRuntime,
-    topBarProgressFor: (BrowseSection) -> Float,
 ): BrowsePagerPresentation {
     val pagerPositionState = rememberBrowsePagerPosition(runtime)
-    val topBarTargetProgressState = rememberBrowseTopBarTargetProgress(
-        effectiveSection,
-        browseCoordinator,
-        topBarCollapseDistancePx,
-        isWide,
-        forcedOfflineMode,
-        topBarProgressFor,
-    )
-    val topBarEffectiveTargetProgressState = rememberBrowseTopBarEffectiveTargetProgress(
-        runtime,
-        topBarTargetProgressState,
-    )
-    val pagerDriven = runtime.isPagerDriven(usePager)
-    val topBarVisibilityProgressState = rememberBrowseTopBarVisibilityProgress(
-        pagerSections = pagerSections,
-        runtime = runtime,
-        browseCoordinator = browseCoordinator,
-        effectiveTargetProgress = topBarEffectiveTargetProgressState,
-        topBarCollapseDistancePx = topBarCollapseDistancePx,
-        isWide = isWide,
-        forcedOfflineMode = forcedOfflineMode,
-        pagerDriven = pagerDriven,
-        pagerPosition = pagerPositionState,
-        topBarProgressFor = topBarProgressFor,
-    )
-    val topBarVisibleState = rememberBrowseTopBarVisible(
-        topBarEffectiveTargetProgressState,
-        topBarVisibilityProgressState,
-    )
-    val programmaticTabPosition = rememberBrowseProgrammaticTabPosition(runtime, pagerPage)
     return BrowsePagerPresentation(
         pagerPosition = pagerPositionState.value,
-        tabPosition = resolveBrowseTabPosition(
-            active = active,
-            useBrowsePager = usePager,
-            pagerPage = pagerPage,
-            pagerPosition = pagerPositionState.value,
-            programmaticTabTargetPosition = runtime.programmaticTabTargetPosition,
-            programmaticTabPosition = programmaticTabPosition,
-            pagerDriven = runtime.hasPagerTransition(),
-            effectiveSectionVisible = effectiveSection in pagerSections,
-            programmaticScrollPending = runtime.programmaticScrollTarget != null,
-        ),
-        topBarVisible = topBarVisibleState.value,
-        topBarVisibilityProgress = topBarVisibilityProgressState,
         pagerSettledAtTarget = isBrowsePagerSettledAtTarget(
             effectiveSection = effectiveSection,
             pagerSections = pagerSections,
@@ -392,117 +303,6 @@ private fun rememberBrowsePagerPosition(runtime: BrowsePagerRuntime): State<Floa
     return remember(runtime.pagerState) {
         derivedStateOf { runtime.pagerState.currentPage + runtime.pagerState.currentPageOffsetFraction }
     }
-}
-
-@Composable
-private fun rememberBrowseTopBarTargetProgress(
-    effectiveSection: BrowseSection,
-    browseCoordinator: BrowseRootUiCoordinator,
-    topBarCollapseDistancePx: Float,
-    isWide: Boolean,
-    forcedOfflineMode: Boolean,
-    topBarProgressFor: (BrowseSection) -> Float,
-): State<Float> {
-    return remember(
-        effectiveSection,
-        browseCoordinator,
-        topBarCollapseDistancePx,
-        isWide,
-        forcedOfflineMode,
-    ) {
-        derivedStateOf { topBarProgressFor(effectiveSection) }
-    }
-}
-
-@Composable
-private fun rememberBrowseTopBarEffectiveTargetProgress(
-    runtime: BrowsePagerRuntime,
-    targetProgress: State<Float>,
-): State<Float> {
-    return remember(
-        runtime.topBarProgrammaticTargetProgress,
-        targetProgress,
-    ) {
-        derivedStateOf { runtime.topBarProgrammaticTargetProgress ?: targetProgress.value }
-    }
-}
-
-@Composable
-private fun rememberBrowseTopBarVisibilityProgress(
-    pagerSections: List<BrowseSection>,
-    runtime: BrowsePagerRuntime,
-    browseCoordinator: BrowseRootUiCoordinator,
-    effectiveTargetProgress: State<Float>,
-    topBarCollapseDistancePx: Float,
-    isWide: Boolean,
-    forcedOfflineMode: Boolean,
-    pagerDriven: Boolean,
-    pagerPosition: State<Float>,
-    topBarProgressFor: (BrowseSection) -> Float,
-): State<Float> {
-    return remember(
-        pagerSections,
-        runtime.pagerState,
-        browseCoordinator,
-        effectiveTargetProgress,
-        topBarCollapseDistancePx,
-        isWide,
-        forcedOfflineMode,
-        pagerDriven,
-    ) {
-        derivedStateOf {
-            resolveBrowseTopBarProgress(
-                pagerDriven = pagerDriven,
-                pagerSections = pagerSections,
-                pagerPosition = pagerPosition.value,
-                effectiveTargetProgress = effectiveTargetProgress.value,
-                topBarProgressFor = topBarProgressFor,
-            )
-        }
-    }
-}
-
-internal fun resolveBrowseTopBarProgress(
-    pagerDriven: Boolean,
-    pagerSections: List<BrowseSection>,
-    pagerPosition: Float,
-    effectiveTargetProgress: Float,
-    topBarProgressFor: (BrowseSection) -> Float,
-): Float {
-    if (!pagerDriven || pagerSections.isEmpty()) return effectiveTargetProgress
-    val maxPage = pagerSections.lastIndex
-    val position = pagerPosition.coerceIn(0f, maxPage.toFloat())
-    val startPage = position.toInt().coerceIn(0, maxPage)
-    val endPage = (startPage + 1).coerceAtMost(maxPage)
-    val fraction = (position - startPage).coerceIn(0f, 1f)
-    val startProgress = topBarProgressFor(pagerSections[startPage])
-    val endProgress = topBarProgressFor(pagerSections[endPage])
-    return startProgress + (endProgress - startProgress) * fraction
-}
-
-@Composable
-private fun rememberBrowseTopBarVisible(
-    effectiveTargetProgress: State<Float>,
-    visibilityProgress: State<Float>,
-): State<Boolean> {
-    return remember(effectiveTargetProgress, visibilityProgress) {
-        derivedStateOf {
-            effectiveTargetProgress.value > 0.001f || visibilityProgress.value > 0.001f
-        }
-    }
-}
-
-@Composable
-private fun rememberBrowseProgrammaticTabPosition(
-    runtime: BrowsePagerRuntime,
-    pagerPage: Int,
-): Float {
-    val position by animateFloatAsState(
-        targetValue = runtime.programmaticTabTargetPosition ?: pagerPage.toFloat(),
-        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
-        label = "browseProgrammaticTabPosition",
-    )
-    return position
 }
 
 internal fun isBrowsePagerSettledAtTarget(
@@ -533,8 +333,6 @@ internal class BrowsePagerRuntime(
     var keepTabsFocusedForSectionChange by mutableStateOf(false)
     var pendingTabsFocusSection by mutableStateOf<BrowseSection?>(null)
     var programmaticScrollTarget by mutableStateOf<Int?>(null)
-    var topBarProgrammaticTargetProgress by mutableStateOf<Float?>(null)
-    var programmaticTabTargetPosition by mutableStateOf<Float?>(null)
     var wasAligned by mutableStateOf(false)
 
     fun hasPagerTransition(): Boolean {
@@ -542,8 +340,6 @@ internal class BrowsePagerRuntime(
             programmaticScrollTarget != null ||
             transitionFocusSourcePage != null
     }
-
-    fun isPagerDriven(usePager: Boolean): Boolean = usePager && hasPagerTransition()
 
     fun alignment(): PagerAlignmentState {
         return PagerAlignmentState(
@@ -570,8 +366,6 @@ internal class BrowsePagerRuntime(
         transitionFocusSourcePage = null
         val requestContentFocus = requestContentFocusOnFinish && shouldRequestContentFocus
         requestContentFocusOnFinish = false
-        topBarProgrammaticTargetProgress = null
-        programmaticTabTargetPosition = null
         if (requestContentFocus) {
             pageFocusRequestNonce += 1L
         }
@@ -601,7 +395,6 @@ internal fun BrowsePagerControlledTransitionEffect(
     usePager: Boolean,
     dpadFocusEnabled: Boolean,
     runtime: BrowsePagerRuntime,
-    topBarProgressFor: (BrowseSection) -> Float,
     onRequestSectionTabsFocus: (BrowseSection, Boolean) -> Boolean,
 ) {
     val sectionChanged = runtime.pageFocusRequestSection != effectiveSection
@@ -627,7 +420,6 @@ internal fun BrowsePagerControlledTransitionEffect(
             // its target before focus work can suspend and settlement sees the old page.
             if (usePager && effectiveSection in pagerSections && !runtime.isSettledAt(pagerPage)) {
                 runtime.programmaticScrollTarget = pagerPage
-                runtime.topBarProgrammaticTargetProgress = topBarProgressFor(effectiveSection)
             }
             runtime.pageFocusRequestSection = effectiveSection
             if (!retainTabs) {
@@ -652,7 +444,6 @@ internal fun BrowsePagerControlledTransitionEffect(
             pagerPage = pagerPage,
             usePager = usePager,
             runtime = runtime,
-            topBarProgressFor = topBarProgressFor,
         )
     }
 }
@@ -785,14 +576,13 @@ private suspend fun alignBrowsePagerTarget(
     pagerPage: Int,
     usePager: Boolean,
     runtime: BrowsePagerRuntime,
-    topBarProgressFor: (BrowseSection) -> Float,
 ) {
     if (!usePager) {
         runtime.wasAligned = true
         return
     }
     if (targetNeedsAlignment(effectiveSection, pagerSections, pagerPage, runtime)) {
-        alignTargetPage(active, effectiveSection, pagerPage, runtime, topBarProgressFor)
+        alignTargetPage(active, pagerPage, runtime)
     } else if (runtime.programmaticScrollTarget == pagerPage) {
         runtime.finishProgrammaticTarget(pagerPage, pagerPage)
     }
@@ -811,15 +601,12 @@ private fun targetNeedsAlignment(
 
 private suspend fun alignTargetPage(
     active: Boolean,
-    effectiveSection: BrowseSection,
     pagerPage: Int,
     runtime: BrowsePagerRuntime,
-    topBarProgressFor: (BrowseSection) -> Float,
 ) {
     if (active && runtime.wasAligned) {
         if (runtime.programmaticScrollTarget == null) {
             runtime.programmaticScrollTarget = pagerPage
-            runtime.topBarProgrammaticTargetProgress = topBarProgressFor(effectiveSection)
         }
         try {
             runtime.pagerState.animateScrollToPage(pagerPage)

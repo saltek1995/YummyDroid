@@ -1,30 +1,28 @@
 package me.yummydroid.app.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.RemoveRedEye
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
@@ -36,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -47,9 +46,6 @@ import me.yummydroid.app.R
 import me.yummydroid.app.data.UserAnimeListMark
 import me.yummydroid.app.data.UserAnimeMark
 import me.yummydroid.app.readyDataOrNull
-import me.yummydroid.app.ui.components.dpadClickable
-import me.yummydroid.app.ui.theme.yummyActionBorder
-import me.yummydroid.app.ui.theme.yummyActionSurfaceColor
 
 private data class AnimeListMarkVisual(
     val icon: ImageVector,
@@ -64,8 +60,6 @@ private fun UserAnimeListMark.visual(): AnimeListMarkVisual = when (this) {
     UserAnimeListMark.Dropped -> AnimeListMarkVisual(Icons.Default.VisibilityOff, Color(0xFF9EA3AA))
 }
 
-private val FavoriteMarkColor = Color(0xFFC94DDB)
-
 internal val LocalAnimeCardMarks = compositionLocalOf<Map<Long, UserAnimeMark>> { emptyMap() }
 
 @Composable
@@ -78,7 +72,7 @@ internal fun AnimeMarkIcons(animeId: Long, modifier: Modifier = Modifier, vertic
             AnimeMarkIcon(visual.icon, list.localizedTitle(), visual.color, vertical)
         }
         if (mark.isFavorite) {
-            AnimeMarkIcon(Icons.Default.Favorite, uiText(UiStringKey.Favorites), FavoriteMarkColor, vertical)
+            AnimeMarkIcon(Icons.Default.Favorite, uiText(UiStringKey.Favorites), MaterialTheme.colorScheme.primary, vertical)
         }
     }
     if (vertical) {
@@ -185,7 +179,6 @@ internal fun AnimeMarkSegmentedControl(
     focusBlockKey: Any? = null,
     maxWidth: Dp = 392.dp,
 ) {
-    val shape = RoundedCornerShape(8.dp)
     val listMarks = UserAnimeListMark.displayOrder
     val totalMarks = listMarks.size + 1
     val internalFocusGridState = rememberVisualFocusGridState(size = totalMarks)
@@ -198,6 +191,7 @@ internal fun AnimeMarkSegmentedControl(
             options = listOf(null) + listMarks,
             selected = mark.list,
             optionTitle = { it?.localizedTitle() ?: uiText(R.string.ux_no_status) },
+            optionIcon = { StatusIcon(it) },
             onSelected = { choice ->
                 // The repository toggles a selected mark off on a repeated selection.
                 if (choice != mark.list) (choice ?: mark.list)?.let(onSelectListMark)
@@ -208,85 +202,71 @@ internal fun AnimeMarkSegmentedControl(
     Row(
         modifier = modifier.widthIn(max = maxWidth),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        val chooseStatus = uiText(R.string.ux_choose_status)
+        ShelfActionSurface(
             modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                .visualFocusGridItem(state = effectiveFocusGridState, index = effectiveFocusIndexOffset,
-                    horizontal = true, vertical = focusBlockKey != null, blockKey = focusBlockKey,
-                    blockEntryIndex = effectiveFocusIndexOffset)
-                .background(yummyActionSurfaceColor(), shape)
-                .dpadClickable(shape) { choosing = true }.padding(horizontal = 10.dp, vertical = 6.dp),
-        ) {
-            Text(mark.list?.localizedTitle() ?: uiText(R.string.ux_no_status), Modifier.weight(1f),
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
-            Icon(Icons.Default.ExpandMore, uiText(R.string.ux_choose_status))
-        }
-        Box(Modifier.size(48.dp).background(yummyActionSurfaceColor(), shape)) {
-            AnimeMarkSegment(
-                icon = Icons.Default.Favorite, title = uiText(UiStringKey.Favorites), color = FavoriteMarkColor,
-                selected = mark.isFavorite, onClick = onToggleFavorite, index = totalMarks - 1, total = totalMarks,
-                focusIndex = effectiveFocusIndexOffset + totalMarks - 1, focusGridState = effectiveFocusGridState,
-                focusBlockKey = focusBlockKey, focusBlockEntryIndex = effectiveFocusIndexOffset,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-    }
-}
-
-@Composable
-internal fun AnimeMarkSegment(
-    icon: ImageVector,
-    title: String,
-    color: Color,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    index: Int = -1,
-    total: Int = 0,
-    focusIndex: Int = index,
-    focusGridState: VisualFocusGridState? = null,
-    focusBlockKey: Any? = null,
-    focusBlockEntryIndex: Int = focusIndex,
-) {
-    val shape = RoundedCornerShape(6.dp)
-    val focusModifier = if (focusGridState != null && index in 0 until total && focusIndex >= 0) {
-        Modifier.visualFocusGridItem(
-            state = focusGridState,
-            index = focusIndex,
-            horizontal = true,
-            vertical = focusBlockKey != null,
-            blockKey = focusBlockKey,
-            blockEntryIndex = focusBlockEntryIndex,
-        )
-    } else {
-        Modifier
-    }
-    Box(
-        modifier = modifier
-            .fillMaxHeight()
-            .then(focusModifier)
-            .semantics { this.selected = selected }
-            .background(if (selected) color else Color.Transparent)
-            .dpadClickable(shape, onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = title,
-            tint = if (selected) Color.White else color,
-            modifier = Modifier.size(23.dp),
+                .visualFocusGridItem(
+                    state = effectiveFocusGridState,
+                    index = effectiveFocusIndexOffset,
+                    horizontal = true,
+                    vertical = focusBlockKey != null,
+                    blockKey = focusBlockKey,
+                    blockEntryIndex = effectiveFocusIndexOffset,
+                )
+                .semantics { contentDescription = chooseStatus },
+            primary = false,
+            enabled = true,
+            loading = false,
+            onClick = { choosing = true },
+        ) { _, focused -> StatusButtonContent(mark.list, focused) }
+        DialogActionIconButton(
+            icon = if (mark.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+            label = uiText(UiStringKey.Favorites),
+            primary = mark.isFavorite,
+            onClick = onToggleFavorite,
+            modifier = Modifier.visualFocusGridItem(
+                state = effectiveFocusGridState,
+                index = effectiveFocusIndexOffset + totalMarks - 1,
+                horizontal = true,
+                vertical = focusBlockKey != null,
+                blockKey = focusBlockKey,
+                blockEntryIndex = effectiveFocusIndexOffset,
+            ).semantics { selected = mark.isFavorite },
         )
     }
 }
 
 @Composable
-internal fun MarkDivider() {
-    Box(
-        modifier = Modifier
-            .fillMaxHeight()
-            .width(1.dp)
-            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
+private fun StatusIcon(status: UserAnimeListMark?, size: Dp = 22.dp, focused: Boolean = false) {
+    val visual = status?.visual()
+    Icon(
+        imageVector = visual?.icon ?: Icons.Default.RemoveCircleOutline,
+        contentDescription = null,
+        tint = if (focused) LocalContentColor.current else visual?.color ?: LocalContentColor.current,
+        modifier = Modifier.size(size),
     )
+}
+
+@Composable
+private fun StatusButtonContent(status: UserAnimeListMark?, focused: Boolean) {
+    BoxWithConstraints(contentAlignment = Alignment.CenterStart) {
+        // Keep the status visible even in the narrow poster column and at larger font scales.
+        val scale = LocalDensity.current.fontScale
+        val compact = maxWidth < 66.dp + 94.dp * scale
+        val showArrow = maxWidth >= 52.dp + 80.dp * scale
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = if (compact) 6.dp else 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            StatusIcon(status, size = if (compact) 18.dp else 22.dp, focused = focused)
+            Text(
+                text = status?.localizedTitle() ?: uiText(R.string.ux_no_status),
+                modifier = Modifier.weight(1f).padding(start = if (compact) 4.dp else 6.dp),
+                style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+            )
+            if (showArrow) Icon(Icons.Default.ExpandMore, contentDescription = null, modifier = Modifier.size(18.dp))
+        }
+    }
 }

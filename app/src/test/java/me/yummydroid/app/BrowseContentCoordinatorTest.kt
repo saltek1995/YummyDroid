@@ -107,6 +107,36 @@ class BrowseContentCoordinatorTest {
     }
 
     @Test
+    fun loginDuringCatalogRefreshLoadsTheNewSessionEvenForTheSameProfile() = runBlocking {
+        val profile = me.yummydroid.app.data.UserProfile(7L, "profile", "")
+        for (prior in listOf(null, profile)) {
+            for (alreadyLoaded in listOf(false, true)) {
+                val stale = CompletableDeferred<List<Anime>>()
+                val state = StateHolder(YummyDroidUiState(auth = AuthUiState(profile = prior)))
+                var calls = 0
+                val coordinator = coordinator(this, state, fetchCatalog = { _, _, _ ->
+                    if (++calls == 1) {
+                        if (alreadyLoaded) listOf(anime(1)) else stale.await()
+                    } else listOf(anime(2))
+                })
+                coordinator.invalidateAccountContent()
+                yield()
+                val previous = state.value
+                state.value = previous.withSignedInProfile(profile).withContentContextTransition(previous)
+                state.value.ensureRestoredVisibleContent(previous.contentContext(), coordinator::ensureLoaded) {
+                    error("Login on Home must stay on Home")
+                }
+                yield()
+                stale.complete(listOf(anime(1)))
+                yield()
+                assertEquals(2, calls)
+                assertEquals(listOf(2L), state.value.featured.readyListOrEmpty().map { it.id })
+                assertEquals(state.value.contentContext(), coordinator.catalogCache(state.value.filters)?.context)
+            }
+        }
+    }
+
+    @Test
     fun restoringProfileRestartsCatalogWithoutChangingTabsRegardlessOfFirstResponseTiming() = runBlocking {
         for (firstResponseAlreadyLoaded in listOf(false, true)) {
             val pendingGuestResponse = CompletableDeferred<List<Anime>>()

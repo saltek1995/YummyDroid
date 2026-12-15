@@ -684,15 +684,16 @@ internal class MainActivityInputRouter(
         if (event.keyCode == KeyEvent.KEYCODE_BACK) return null
         val action = inputActionForKeyCode(event.keyCode)
         if (event.action == KeyEvent.ACTION_UP && consumedKeyDowns.remove(event.keyCode)) return true
-        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount > 0 && action?.allowsInputRepeat == false) {
-            return true
-        }
+        if (event.isSuppressedRepeat(action)) return true
         return when {
             action == InputAction.Back -> interceptBackEvent(event)
             event.action == KeyEvent.ACTION_DOWN && action != null -> interceptActionEvent(event, action)
             else -> null
         }
     }
+
+    private fun KeyEvent.isSuppressedRepeat(actionType: InputAction?): Boolean =
+        action == KeyEvent.ACTION_DOWN && repeatCount > 0 && actionType?.allowsInputRepeat == false
 
     fun finishSystemDispatch(event: KeyEvent, handledBySystem: Boolean): Boolean {
         // An edge is not lost focus. Never replay an unhandled arrow as a restore command.

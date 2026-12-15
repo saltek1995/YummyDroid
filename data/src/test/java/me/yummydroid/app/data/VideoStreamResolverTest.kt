@@ -706,9 +706,7 @@ class VideoStreamResolverTest {
         preferredQuality: PreferredQuality = PreferredQuality.Auto,
     ): PlayerMetadataCapture {
         return metadataInspector.inspect(
-            url = url,
-            body = body,
-            requestHeaders = emptyMap(),
+            document = PlayerMetadataDocument(url, body, emptyMap()),
             sourceUrl = sourceUrl,
             siteBaseUrl = TEST_SITE_BASE_URL,
             preferredQuality = preferredQuality,

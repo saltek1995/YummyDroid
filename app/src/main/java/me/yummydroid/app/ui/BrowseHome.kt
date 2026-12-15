@@ -77,12 +77,10 @@ internal fun BrowseHomeBackStateEffect(
         }
     }
     val backState = resolveHomeBrowseBackState(
-        useBrowsePager = usePager,
         effectiveSection = effectiveSection,
-        pagerSections = pagerSections,
+        pagerSections = if (usePager) pagerSections else emptyList(),
         pagerPosition = pagerPosition,
-        pagerScrollInProgress = runtime.pagerState.isScrollInProgress,
-        pagerAwayFromTarget = pagerAwayFromTarget,
+        settledAtTarget = !pagerState.isScrollInProgress && !pagerAwayFromTarget,
     )
     LaunchedEffect(active, backState) {
         if (active) onHomeBrowseBackStateChange(backState)
@@ -630,31 +628,19 @@ internal fun PagerAlignmentState.isSettledAt(page: Int): Boolean {
         abs(offset) <= BrowsePagerAlignmentTolerance
 }
 
-internal fun browsePageCanReceiveFocus(
-    active: Boolean,
-    dpadFocusEnabled: Boolean,
-    contentFocusSuppressed: Boolean,
-    page: Int,
-    targetPage: Int,
-    pagerSettledAtTarget: Boolean,
-    programmaticScrollTarget: Int?,
-    transitionFocusSourcePage: Int?,
-): Boolean {
-    if (focusIsDisabled(active, dpadFocusEnabled, contentFocusSuppressed)) return false
-    return page.isSettledFocusTarget(targetPage, pagerSettledAtTarget) ||
-        page.isProgrammaticFocusTarget(targetPage, programmaticScrollTarget) ||
-        page.isTransitionFocusSource(
-            pagerSettledAtTarget = pagerSettledAtTarget,
-            programmaticScrollTarget = programmaticScrollTarget,
-            transitionFocusSourcePage = transitionFocusSourcePage,
-        )
+internal class BrowseFocusTransition(
+    private val targetPage: Int,
+    private val pagerSettledAtTarget: Boolean,
+    private val programmaticScrollTarget: Int?,
+    private val transitionFocusSourcePage: Int?,
+) {
+    fun canReceiveFocus(page: Int, enabled: Boolean, contentFocusSuppressed: Boolean): Boolean {
+        if (!enabled || contentFocusSuppressed) return false
+        return page.isSettledFocusTarget(targetPage, pagerSettledAtTarget) ||
+            page.isProgrammaticFocusTarget(targetPage, programmaticScrollTarget) ||
+            page.isTransitionFocusSource(pagerSettledAtTarget, programmaticScrollTarget, transitionFocusSourcePage)
+    }
 }
-
-private fun focusIsDisabled(
-    active: Boolean,
-    dpadFocusEnabled: Boolean,
-    contentFocusSuppressed: Boolean,
-): Boolean = !active || !dpadFocusEnabled || contentFocusSuppressed
 
 private fun Int.isSettledFocusTarget(
     targetPage: Int,
@@ -766,15 +752,13 @@ private fun BrowsePagerPage(
     page: Int,
 ) {
     val section = state.pagerSections.getOrNull(page) ?: BrowseSection.Catalog
-    val canReceiveFocus = browsePageCanReceiveFocus(
-        active = state.active,
-        dpadFocusEnabled = state.dpadFocusEnabled,
-        contentFocusSuppressed = section == state.suppressedContentFocusSection,
+    val transition = BrowseFocusTransition(
+        state.pagerPage, state.pagerSettledAtTarget, state.programmaticScrollTarget, state.transitionFocusSourcePage,
+    )
+    val canReceiveFocus = transition.canReceiveFocus(
         page = page,
-        targetPage = state.pagerPage,
-        pagerSettledAtTarget = state.pagerSettledAtTarget,
-        programmaticScrollTarget = state.programmaticScrollTarget,
-        transitionFocusSourcePage = state.transitionFocusSourcePage,
+        enabled = state.active && state.dpadFocusEnabled,
+        contentFocusSuppressed = section == state.suppressedContentFocusSection,
     )
     val focusRequestNonce = if (canReceiveFocus && page == state.pagerPage) {
         state.contentFocusRequestNonce
@@ -832,41 +816,19 @@ internal fun resolveBrowseSectionCorrection(
         .takeUnless { section -> section == requestedSection }
 }
 
-internal fun resolveBrowseTabPosition(
-    active: Boolean,
-    useBrowsePager: Boolean,
-    pagerPage: Int,
-    pagerPosition: Float,
-    programmaticTabTargetPosition: Float?,
-    programmaticTabPosition: Float,
-    pagerDriven: Boolean,
-    effectiveSectionVisible: Boolean,
-    programmaticScrollPending: Boolean,
-): Float? {
-    return when {
-        !active -> pagerPage.toFloat()
-        useBrowsePager && programmaticTabTargetPosition != null -> programmaticTabPosition
-        useBrowsePager && pagerDriven -> pagerPosition
-        effectiveSectionVisible || programmaticScrollPending -> pagerPage.toFloat()
-        else -> null
-    }
-}
-
 internal fun resolveHomeBrowseBackState(
-    useBrowsePager: Boolean,
     effectiveSection: BrowseSection,
     pagerSections: List<BrowseSection>,
     pagerPosition: Float,
-    pagerScrollInProgress: Boolean,
-    pagerAwayFromTarget: Boolean,
+    settledAtTarget: Boolean,
 ): HomeBrowseBackState {
-    if (!useBrowsePager || pagerSections.isEmpty()) {
+    if (pagerSections.isEmpty()) {
         return HomeBrowseBackState(effectiveSection, settledAtStateSection = true)
     }
     val visiblePage = pagerPosition.roundToInt().coerceIn(0, pagerSections.lastIndex)
     return HomeBrowseBackState(
         visualSection = pagerSections[visiblePage],
-        settledAtStateSection = !pagerScrollInProgress && !pagerAwayFromTarget,
+        settledAtStateSection = settledAtTarget,
     )
 }
 
@@ -1211,10 +1173,6 @@ internal class BrowseRootUiCoordinator(
         BrowseSection.Downloads -> null
     }
 
-    fun topBarVisible(section: BrowseSection, leadingScrollAnchorItems: Int = 0): Boolean {
-        return topBarVisibilityProgress(section, 1f, leadingScrollAnchorItems) > 0.999f
-    }
-
     fun topBarVisibilityProgress(
         section: BrowseSection,
         collapseDistancePx: Float,
@@ -1501,10 +1459,6 @@ internal fun rememberBrowseScreenNavigation(
         usePager = environment.usePager,
         dpadFocusEnabled = environment.dpadFocusEnabled,
         dpadLayerFocusRequestNonce = dpadLayerFocusRequestNonce,
-        isWide = environment.isWide,
-        forcedOfflineMode = environment.forcedOfflineMode,
-        browseCoordinator = config.browseCoordinator,
-        topBarCollapseDistancePx = environment.topBarCollapseDistancePx,
         runtime = pagerRuntime,
         focusableContentSections = focusableContentSections,
         onBrowseSectionChange = onBrowseSectionChange,
@@ -1635,7 +1589,7 @@ private fun BrowseCatalogSectionPage(
         onHorizontalExit = model.pagerBinding.onHorizontalExit,
         onRequestSectionTabsFocus = model.sectionTabsFocusRequester(),
         onRequestTopActionsFocus = model.focusActions.requestTopActionsFocus,
-        isWide = currentWindowSizeDp().width >= 800.dp,
+        isWide = currentWindowSizeDp().let { useShelfTopTabs(it.width, it.height) },
         forcedOfflineMode = model.forcedOfflineMode,
         onOpenAnime = actions.onOpenAnime,
     )
@@ -1716,7 +1670,7 @@ private fun BrowseHistorySectionPage(
             onHorizontalExit = model.pagerBinding.onHorizontalExit,
             onRequestSectionTabsFocus = model.sectionTabsFocusRequester(),
             onRequestTopActionsFocus = model.focusActions.requestTopActionsFocus,
-            isWide = currentWindowSizeDp().width >= 800.dp,
+            isWide = currentWindowSizeDp().let { useShelfTopTabs(it.width, it.height) },
             forcedOfflineMode = model.forcedOfflineMode,
             onOpenAnime = actions.onOpenAnime,
         )

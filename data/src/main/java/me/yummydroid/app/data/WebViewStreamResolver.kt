@@ -116,51 +116,66 @@ private class WebViewCaptureSession(
     private val captureNonce = java.util.UUID.randomUUID().toString()
     private val allohaSessionCapture = AllohaSessionCapture(sourceUrl, captureNonce)
 
-    @SuppressLint("SetJavaScriptEnabled")
     fun start() {
         markDiscoveryStage("webViewCreated")
-        continuation.invokeOnCancellation {
-            if (termination.tryTerminate()) {
-                handler.post(::cleanupAfterTermination)
-            }
-        }
-        if (!continuation.isActive || termination.isTerminated) return
+        registerCancellationCleanup()
+        if (!canStart()) return
 
-        runCatching {
-            installJavascriptBridge()
-            CookieManager.getInstance().setAcceptCookie(true)
-            CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
-            webView.settings.apply {
-                javaScriptEnabled = true
-                domStorageEnabled = true
-                // VK discovery only needs the manifest; audible autoplay belongs to the native player.
-                mediaPlaybackRequiresUserGesture = isVkIframe
-                mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                if (!isAllohaIframe) userAgentString = BROWSER_USER_AGENT
-                loadsImagesAutomatically = isVkIframe
-                blockNetworkImage = !isVkIframe
-            }
-
-            // VK's embedded player uses viewport/preview readiness before loading
-            // its manifest. An unattached discovery WebView otherwise has 0x0 bounds.
-            if (isVkIframe) {
-                webView.measure(
-                    View.MeasureSpec.makeMeasureSpec(1280, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(720, View.MeasureSpec.EXACTLY),
-                )
-                webView.layout(0, 0, 1280, 720)
-            }
-
-            if ((isAllohaIframe || isVkIframe) && WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) {
-                WebViewCompat.setAudioMuted(webView, true)
-            }
-            installDocumentStartScript()
-            installRequestInterceptor()
-            handler.postDelayed({ finishWithCapturedPlaybackOrFailure(deadlineReached = true) }, STREAM_WEBVIEW_RESOLVE_TIMEOUT_MS)
-            loadPlayerFrame()
-            markDiscoveryStage("loadRequested")
-        }.onFailure { failure ->
+        runCatching(::configureAndLoadWebView).onFailure { failure ->
             finish(Result.failure(failure))
+        }
+    }
+
+    private fun registerCancellationCleanup() {
+        continuation.invokeOnCancellation {
+            if (termination.tryTerminate()) handler.post(::cleanupAfterTermination)
+        }
+    }
+
+    private fun canStart(): Boolean = continuation.isActive && !termination.isTerminated
+
+    private fun configureAndLoadWebView() {
+        installJavascriptBridge()
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+        configureWebViewSettings()
+        configureVkViewport()
+        muteEmbeddedAudioIfSupported()
+        installDocumentStartScript()
+        installRequestInterceptor()
+        handler.postDelayed({ finishWithCapturedPlaybackOrFailure(deadlineReached = true) }, STREAM_WEBVIEW_RESOLVE_TIMEOUT_MS)
+        loadPlayerFrame()
+        markDiscoveryStage("loadRequested")
+    }
+
+    @SuppressLint("SetJavaScriptEnabled") // The embedded provider loads its playback manifest via JavaScript.
+    private fun configureWebViewSettings() {
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            // VK discovery only needs the manifest; audible autoplay belongs to the native player.
+            mediaPlaybackRequiresUserGesture = isVkIframe
+            mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            if (!isAllohaIframe) userAgentString = BROWSER_USER_AGENT
+            loadsImagesAutomatically = isVkIframe
+            blockNetworkImage = !isVkIframe
+        }
+    }
+
+    private fun configureVkViewport() {
+        // VK's embedded player uses viewport/preview readiness before loading
+        // its manifest. An unattached discovery WebView otherwise has 0x0 bounds.
+        if (!isVkIframe) return
+        webView.measure(
+            View.MeasureSpec.makeMeasureSpec(1280, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(720, View.MeasureSpec.EXACTLY),
+        )
+        webView.layout(0, 0, 1280, 720)
+    }
+
+    private fun muteEmbeddedAudioIfSupported() {
+        if ((isAllohaIframe || isVkIframe) && WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) {
+            WebViewCompat.setAudioMuted(webView, true)
         }
     }
 
@@ -227,9 +242,7 @@ private class WebViewCaptureSession(
         )
         val metadataCapture = runCatching {
             playerMetadataInspector.inspect(
-                url = url,
-                body = body,
-                requestHeaders = playbackHeaders,
+                document = PlayerMetadataDocument(url, body, playbackHeaders),
                 sourceUrl = sourceUrl,
                 siteBaseUrl = siteBaseUrl,
                 preferredQuality = preferredQuality,
@@ -509,9 +522,7 @@ private class WebViewCaptureSession(
         body: String,
     ): PlayerMetadataCapture {
         return playerMetadataInspector.inspect(
-            url = url,
-            body = body,
-            requestHeaders = requestHeaders,
+            document = PlayerMetadataDocument(url, body, requestHeaders),
             sourceUrl = sourceUrl,
             siteBaseUrl = siteBaseUrl,
             preferredQuality = preferredQuality,
@@ -626,87 +637,100 @@ private class WebViewCaptureSession(
     }
 
     private fun finishWithCapturedPlaybackOrFailure(deadlineReached: Boolean = false) {
-        val playback = capturedPlayback
-        if (playback != null) {
-            val browserLanguage = if (isAllohaIframe) allohaSessionCapture.browserAcceptLanguage(
-                WebViewCompat.getCurrentWebViewPackage(webView.context)?.versionName,
-            ) else null
-            val stream = playback.toStream(
-                subtitles = capturedSubtitleTracks.toList(),
-                embeddedSubtitles = capturedEmbeddedSubtitleTracks.toList(),
-                hasEmbeddedSubtitles = capturedHasEmbeddedSubtitles,
-            ).let { stream ->
-                if (!isAllohaIframe) stream else stream.copy(
-                    headers = stream.headers.filterKeys {
-                        !it.equals("User-Agent", true) &&
-                            (browserLanguage == null || !it.equals("Accept-Language", true))
-                    } + ("User-Agent" to webView.settings.userAgentString) +
-                        (browserLanguage?.let { mapOf("Accept-Language" to it) } ?: emptyMap()),
-                )
+        val playback = capturedPlayback ?: return finishWithoutCapturedPlayback()
+        capturedPlaybackResult(playback, deadlineReached)?.let(::finish)
+    }
+
+    private fun capturedPlaybackResult(playback: CapturedPlayback, deadlineReached: Boolean): Result<ResolvedVideoStream>? {
+        val browserLanguage = browserAcceptLanguage()
+        val stream = playbackStream(playback, browserLanguage)
+        val telemetry = telemetryDescriptor(browserLanguage)
+        val descriptor = sessionDescriptor(stream, browserLanguage)
+        if (!isAllohaSessionReady(descriptor, telemetry, deadlineReached)) return null
+        if (!isAllohaHandoffCaptured(deadlineReached)) return null
+        return Result.success(stream.copy(sessionDescriptor = descriptor?.copy(telemetry = telemetry)))
+    }
+
+    private fun browserAcceptLanguage(): String? = if (isAllohaIframe) allohaSessionCapture.browserAcceptLanguage(
+        WebViewCompat.getCurrentWebViewPackage(webView.context)?.versionName,
+    ) else null
+
+    private fun playbackStream(playback: CapturedPlayback, browserLanguage: String?): ResolvedVideoStream = playback.toStream(
+        subtitles = capturedSubtitleTracks.toList(),
+        embeddedSubtitles = capturedEmbeddedSubtitleTracks.toList(),
+        hasEmbeddedSubtitles = capturedHasEmbeddedSubtitles,
+    ).let { stream ->
+        if (!isAllohaIframe) stream else stream.copy(
+            headers = stream.headers.filterKeys {
+                !it.equals("User-Agent", true) && (browserLanguage == null || !it.equals("Accept-Language", true))
+            } + ("User-Agent" to webView.settings.userAgentString) +
+                (browserLanguage?.let { mapOf("Accept-Language" to it) } ?: emptyMap()),
+        )
+    }
+
+    private fun telemetryDescriptor(browserLanguage: String?) = if (isAllohaIframe) allohaSessionCapture.telemetryDescriptor { endpoint, observed ->
+        buildMap {
+            observed.forEach { (name, value) ->
+                if (name.lowercase() !in setOf("cookie", "user-agent", "referer", "origin",
+                        "accept-language", "connection", "host", "content-length", "content-type",
+                        "accept-encoding", "transfer-encoding", "te", "trailer", "upgrade",
+                        "proxy-authorization", "proxy-authenticate")) put(name, value)
             }
-            val telemetry = if (isAllohaIframe) allohaSessionCapture.telemetryDescriptor { endpoint, observed ->
-                buildMap {
-                    observed.forEach { (name, value) ->
-                        if (name.lowercase() !in setOf("cookie", "user-agent", "referer", "origin",
-                                "accept-language", "connection", "host", "content-length", "content-type",
-                                "accept-encoding", "transfer-encoding", "te", "trailer", "upgrade",
-                                "proxy-authorization", "proxy-authenticate")) put(name, value)
-                    }
-                    put("User-Agent", webView.settings.userAgentString)
-                    put("Referer", sourceUrl)
-                    put("Origin", sourceUrl.urlOrigin().orEmpty())
-                    browserLanguage?.let { put("Accept-Language", it) }
-                    if (keys.none { it.equals("Sec-Fetch-Site", true) }) put("Sec-Fetch-Site", "same-origin")
-                    if (keys.none { it.equals("Sec-Fetch-Mode", true) }) put("Sec-Fetch-Mode", "cors")
-                    if (keys.none { it.equals("Sec-Fetch-Dest", true) }) put("Sec-Fetch-Dest", "empty")
-                    CookieManager.getInstance().getCookie(endpoint)?.takeIf { it.isNotBlank() }
-                        ?.let { put("Cookie", it) }
-                }
-            } else null
-            val descriptor = if (isAllohaIframe) allohaSessionCapture.descriptor(stream) { socketUrl ->
-                buildMap {
-                    put("Origin", sourceUrl.urlOrigin() ?: "https://alloha.yani.tv")
-                    put("User-Agent", webView.settings.userAgentString)
-                    browserLanguage?.let { put("Accept-Language", it) }
-                    val cookieUrl = socketUrl.replaceFirst(Regex("^ws"), "http")
-                    CookieManager.getInstance().getCookie(cookieUrl)?.takeIf { it.isNotBlank() }
-                        ?.let { put("Cookie", it) }
-                }
-            } else null
-            if (isAllohaIframe && (!allohaSessionCapture.contentOnlyReady || descriptor == null || telemetry == null)) {
-                if (deadlineReached) finish(Result.failure(IOException("Alloha: playback session initialization did not complete (${allohaSessionCapture.readinessSummary()})")))
-                return
+            put("User-Agent", webView.settings.userAgentString)
+            put("Referer", sourceUrl)
+            put("Origin", sourceUrl.urlOrigin().orEmpty())
+            browserLanguage?.let { put("Accept-Language", it) }
+            if (keys.none { it.equals("Sec-Fetch-Site", true) }) put("Sec-Fetch-Site", "same-origin")
+            if (keys.none { it.equals("Sec-Fetch-Mode", true) }) put("Sec-Fetch-Mode", "cors")
+            if (keys.none { it.equals("Sec-Fetch-Dest", true) }) put("Sec-Fetch-Dest", "empty")
+            CookieManager.getInstance().getCookie(endpoint)?.takeIf { it.isNotBlank() }?.let { put("Cookie", it) }
+        }
+    } else null
+
+    private fun sessionDescriptor(stream: ResolvedVideoStream, browserLanguage: String?) = if (isAllohaIframe) {
+        allohaSessionCapture.descriptor(stream) { socketUrl ->
+            buildMap {
+                put("Origin", sourceUrl.urlOrigin() ?: "https://alloha.yani.tv")
+                put("User-Agent", webView.settings.userAgentString)
+                browserLanguage?.let { put("Accept-Language", it) }
+                val cookieUrl = socketUrl.replaceFirst(Regex("^ws"), "http")
+                CookieManager.getInstance().getCookie(cookieUrl)?.takeIf { it.isNotBlank() }?.let { put("Cookie", it) }
             }
-            if (isAllohaIframe && !handoffCaptured) {
-                markDiscoveryStage("sessionReady")
-                if (deadlineReached) {
-                    finish(Result.failure(IOException("Alloha: final session capture did not complete (${allohaSessionCapture.readinessSummary()},handoffPending=$handoffPending)")))
-                } else if (!handoffPending) {
-                    handoffPending = true
-                    markDiscoveryStage("handoffRequested")
-                    webView.evaluateJavascript(
-                        "document.querySelector('iframe').contentWindow.postMessage('__yummySessionHandoff', " +
-                            "${JsonPrimitive(sourceUrl.urlOrigin().orEmpty())});", null,
-                    )
-                }
-                return
-            }
-            finish(
-                Result.success(
-                    stream.copy(sessionDescriptor = descriptor?.copy(telemetry = telemetry)),
-                ),
-            )
-        } else {
-            val timeoutSeconds = STREAM_WEBVIEW_RESOLVE_TIMEOUT_MS / 1_000L
-            finish(
-                Result.failure(
-                    IOException(
-                        if (isAllohaIframe) "Alloha: no stream after $timeoutSeconds seconds (${allohaSessionCapture.readinessSummary()},handoffPending=$handoffPending)"
-                        else "Could not capture an HLS/MP4/DASH player stream in $timeoutSeconds seconds. Iframe: $sourceUrl",
-                    ),
-                ),
+        }
+    } else null
+
+    private fun isAllohaSessionReady(
+        descriptor: AllohaSessionDescriptor?,
+        telemetry: AllohaHttpTelemetryDescriptor?,
+        deadlineReached: Boolean,
+    ): Boolean {
+        if (!isAllohaIframe || allohaSessionCapture.contentOnlyReady && descriptor != null && telemetry != null) return true
+        if (deadlineReached) finish(Result.failure(IOException("Alloha: playback session initialization did not complete (${allohaSessionCapture.readinessSummary()})")))
+        return false
+    }
+
+    private fun isAllohaHandoffCaptured(deadlineReached: Boolean): Boolean {
+        if (!isAllohaIframe || handoffCaptured) return true
+        markDiscoveryStage("sessionReady")
+        if (deadlineReached) {
+            finish(Result.failure(IOException("Alloha: final session capture did not complete (${allohaSessionCapture.readinessSummary()},handoffPending=$handoffPending)")))
+        } else if (!handoffPending) {
+            handoffPending = true
+            markDiscoveryStage("handoffRequested")
+            webView.evaluateJavascript(
+                "document.querySelector('iframe').contentWindow.postMessage('__yummySessionHandoff', " +
+                    "${JsonPrimitive(sourceUrl.urlOrigin().orEmpty())});", null,
             )
         }
+        return false
+    }
+
+    private fun finishWithoutCapturedPlayback() {
+        val timeoutSeconds = STREAM_WEBVIEW_RESOLVE_TIMEOUT_MS / 1_000L
+        finish(Result.failure(IOException(
+            if (isAllohaIframe) "Alloha: no stream after $timeoutSeconds seconds (${allohaSessionCapture.readinessSummary()},handoffPending=$handoffPending)"
+            else "Could not capture an HLS/MP4/DASH player stream in $timeoutSeconds seconds. Iframe: $sourceUrl",
+        )))
     }
 
     private fun finish(result: Result<ResolvedVideoStream>) {

@@ -2,6 +2,7 @@ package me.yummydroid.app.ui
 
 import me.yummydroid.app.R
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import android.content.res.Configuration
 import androidx.compose.runtime.LaunchedEffect
 
@@ -596,7 +597,8 @@ internal fun FiltersDialogActions(
     activeCount: Int = 0,
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        if (maxWidth < 300.dp) {
+        val buttonRowWidth = if (activeCount > 0) 344.dp else 320.dp
+        if (maxWidth < buttonRowWidth * LocalDensity.current.fontScale.coerceAtLeast(1f)) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(YummySpacing.sm),

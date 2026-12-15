@@ -4,8 +4,6 @@ import android.app.Activity
 import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
-import android.view.SurfaceHolder
-import android.view.SurfaceView
 import androidx.media3.common.C
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,18 +39,18 @@ internal class DisplayModePlayer(
         private set
     private var holdingPlayback = false
     private var videoOutput: Any? = null
-    private var surfaceHolder: SurfaceHolder? = null
-    private val surfaceCallback = object : SurfaceHolder.Callback {
-        override fun surfaceCreated(holder: SurfaceHolder) = holdForNewSurface()
-        override fun surfaceDestroyed(holder: SurfaceHolder) = holdForNewSurface()
-        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
-    }
     private var requestedPlayWhenReady = false
     private var heldFirstFrame = false
     private var hasVideoFrame = false
     private var handoff: Job? = null
     private var generation = 0L
     private val firstFrameListener = object : Player.Listener {
+        override fun onSurfaceSizeChanged(width: Int, height: Int) {
+            // ExoPlayer owns the TextureView listener. A destroyed texture reports 0x0 even
+            // when the same view remains bound. Normal resizes need no new first frame.
+            if (videoOutput != null && width == 0 && height == 0) holdForNewSurface()
+        }
+
         override fun onRenderedFirstFrame() {
             hasVideoFrame = true
             if (holdingPlayback) heldFirstFrame = true
@@ -173,14 +171,7 @@ internal class DisplayModePlayer(
 
     override fun handleSetVideoOutput(videoOutput: Any): ListenableFuture<*> {
         if (this.videoOutput !== videoOutput) {
-            surfaceHolder?.removeCallback(surfaceCallback)
             this.videoOutput = videoOutput
-            surfaceHolder = when (videoOutput) {
-                is SurfaceView -> videoOutput.holder
-                is SurfaceHolder -> videoOutput
-                else -> null
-            }
-            surfaceHolder?.addCallback(surfaceCallback)
             holdForNewSurface()
         }
         return super.handleSetVideoOutput(videoOutput)
@@ -188,8 +179,6 @@ internal class DisplayModePlayer(
 
     override fun handleClearVideoOutput(videoOutput: Any?): ListenableFuture<*> {
         if (videoOutput == null || this.videoOutput === videoOutput) {
-            surfaceHolder?.removeCallback(surfaceCallback)
-            surfaceHolder = null
             this.videoOutput = null
             holdForNewSurface()
         }
@@ -201,7 +190,7 @@ internal class DisplayModePlayer(
         heldFirstFrame = false
         if (localPlayer.playbackState == STATE_IDLE || localPlayer.playbackState == STATE_ENDED ||
             localPlayer.currentTracks.groups.none { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }) return
-        // A mode switch can recreate the SurfaceView. Keep that same sequential preparation running;
+        // A mode switch can recreate the video surface. Keep that same sequential preparation running;
         // cancelling it here would skip its display confirmation/settling on the next attempt.
         if (holdingPlayback && presentationToken == null && handoff?.isActive == true) return
         val intent = if (holdingPlayback) requestedPlayWhenReady else localPlayer.playWhenReady
@@ -246,7 +235,6 @@ internal class DisplayModePlayer(
     }
 
     override fun handleRelease(): ListenableFuture<*> {
-        surfaceHolder?.removeCallback(surfaceCallback)
         localPlayer.removeListener(firstFrameListener)
         cancelHandoff()
         return super.handleRelease()
@@ -323,7 +311,7 @@ internal suspend fun Activity.prepareVideoDisplayMode(player: Player) {
         // Cancel an unfulfilled request so it cannot interrupt playback later.
         window.attributes = window.attributes.apply { preferredDisplayModeId = display.mode.modeId }
     } else {
-        // Allow the SurfaceView to settle after the display mode notification.
+        // Allow the video surface to settle after the display mode notification.
         delay(300L)
     }
 }

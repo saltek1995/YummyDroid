@@ -202,7 +202,6 @@ internal data class DetailsContentActions(
 
 // DetailsContentPresentation
 internal data class DetailsContentPresentation(
-    val isWide: Boolean,
     val readyVideos: List<VideoVariant>,
     val playableVideos: List<VideoVariant>,
     val downloadedSummary: String?,
@@ -217,8 +216,6 @@ internal data class DetailsContentPresentation(
 
 @Composable
 internal fun rememberDetailsContentPresentation(model: DetailsContentModel): DetailsContentPresentation {
-    val windowSize = currentResponsiveWindowSizeDp()
-    val isLandscape = windowSize.width > windowSize.height
     val readyVideos = model.videos.readyListOrEmpty()
     val playableVideos = remember(readyVideos, model.forcedOfflineMode) {
         if (model.forcedOfflineMode) readyVideos.filter { it.isOfflineAvailable } else readyVideos
@@ -248,7 +245,6 @@ internal fun rememberDetailsContentPresentation(model: DetailsContentModel): Det
         }
     }
     return DetailsContentPresentation(
-        isWide = windowSize.width >= 900.dp || (isLandscape && windowSize.width >= 600.dp),
         readyVideos = readyVideos,
         playableVideos = playableVideos,
         downloadedSummary = downloadedVideos.downloadedEpisodeSummary(),
@@ -374,7 +370,6 @@ private fun DetailsContentModel.toDetailsHeroModel(
     details = details,
     interactive = interactive,
     activeFocusRequestNonce = activeFocusRequestNonce,
-    isWide = presentation.isWide,
     watchVideo = presentation.watchVideo,
     resumeTarget = presentation.resumeTarget,
     downloadVideos = presentation.playableVideos,

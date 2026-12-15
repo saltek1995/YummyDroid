@@ -71,10 +71,7 @@ internal fun rememberPlayerViewContent(): PlayerViewContent {
         // Loading and ready content share the actual view tree, including its video surface.
         movableContentOf<Modifier, (PlayerView) -> Unit> { modifier, update ->
             AndroidView(
-                factory = { context ->
-                    val themed = ContextThemeWrapper(context, R.style.Theme_YummyDroid_Player)
-                    LayoutInflater.from(themed).inflate(R.layout.yummy_player_view, FrameLayout(themed), false) as YummyPlayerView
-                },
+                factory = ::inflateYummyPlayerView,
                 modifier = modifier,
                 onReset = { it.touchGestures?.cancel() },
                 onRelease = { view ->
@@ -86,6 +83,14 @@ internal fun rememberPlayerViewContent(): PlayerViewContent {
             )
         }
     }
+}
+
+// Compose video and controls in one window. A separate hardware video layer can appear
+// black on the panel even while Android screenshots and the decoder show valid frames.
+@OptIn(UnstableApi::class)
+internal fun inflateYummyPlayerView(context: Context): YummyPlayerView {
+    val themed = ContextThemeWrapper(context, R.style.Theme_YummyDroid_Player)
+    return LayoutInflater.from(themed).inflate(R.layout.yummy_player_view, FrameLayout(themed), false) as YummyPlayerView
 }
 
 // PlayerVideoZoom
@@ -866,8 +871,7 @@ private fun PlayerView.bindStaticShellControls(
         bindPlayerSubscriptionButton(
             visible = allowSubscription,
             subscriptionActive = subscriptionActive,
-            subscriptionLabel = texts.subscription,
-            subscribedLabel = texts.subscribed,
+            texts = texts,
             onToggleSubscription = {
                 showPlayerControls()
                 onToggleSubscription()

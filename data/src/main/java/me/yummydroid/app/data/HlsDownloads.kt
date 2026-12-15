@@ -180,13 +180,6 @@ fun Iterable<VideoVariant>.downloadCoverageQualityTitles(
         .map { "${it}p" }
 }
 
-fun Iterable<VideoVariant>.sourceQualitiesForSameEpisodeVoice(
-    currentVideo: VideoVariant,
-): List<SourceQuality> {
-    return filter { it.isSameEpisodeAs(currentVideo) && it.matchingVoiceKey == currentVideo.matchingVoiceKey }
-        .flatMap { it.sourceQualities }
-}
-
 fun Iterable<VideoVariant>.knownSourceQualityHeights(): List<Int> {
     return flatMap { it.sourceQualities }
         .mapNotNull { it.height.validVideoQualityHeight() }

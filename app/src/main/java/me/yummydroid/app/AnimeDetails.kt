@@ -315,17 +315,18 @@ internal fun YummyDroidUiState.withLoadedAnimeDetails(
     } else {
         navigationBackStack
     }
+    val offline = forcedOfflineMode || loaded.offlineMode
     val progressGroup = playbackProgress
         ?.takeIf { progress -> progress.animeId == loaded.details.id }
         ?.groupKey
-        ?.let { loaded.videos.automaticGroupForVoice(it, forcedOfflineMode || loaded.offlineMode) }
+        ?.let { loaded.videos.automaticGroupForVoice(it, offline) }
     return copy(
         route = targetRoute,
         navigationBackStack = backStack,
         details = LoadState.Ready(loaded.details),
-        detailsContentContext = contentContext().copy(offline = forcedOfflineMode || loaded.offlineMode),
+        detailsContentContext = contentContext().copy(offline = offline),
         videos = LoadState.Ready(loaded.videos),
-        forcedOfflineMode = forcedOfflineMode || loaded.offlineMode,
+        forcedOfflineMode = offline,
         selectedVideoGroup = loaded.restoredVideoGroup ?: progressGroup ?: loaded.selectedVideoGroup,
         detailsExtras = if (loaded.offlineMode) LoadState.Ready(AnimeDetailsExtras()) else detailsExtras,
         animeMark = if (loaded.offlineMode) LoadState.Ready(null) else animeMark,
@@ -344,7 +345,6 @@ internal fun animeDetailsLoadFailurePlan(
     state: YummyDroidUiState,
     animeId: Long,
     offlineUnavailable: Boolean,
-    offlineMessage: String,
     errorMessage: String,
 ): AnimeDetailsLoadFailurePlan {
     if ((state.route as? AppRoute.Details)?.animeId != animeId) {
@@ -360,8 +360,8 @@ internal fun animeDetailsLoadFailurePlan(
         }
         return AnimeDetailsLoadFailurePlan.Publish(
             state.copy(
-                details = LoadState.Error(offlineMessage),
-                videos = LoadState.Error(offlineMessage),
+                details = LoadState.Error(errorMessage),
+                videos = LoadState.Error(errorMessage),
                 detailsExtras = LoadState.Ready(AnimeDetailsExtras()),
                 animeMark = LoadState.Ready(null),
                 playbackProgress = null,
@@ -417,6 +417,7 @@ internal class AnimeMarkCoordinator(
         }
     }
 
+    private data class MarkTarget(val animeId: Long, val profileId: Long, val epoch: Long)
     private data class PendingMutation(val id: Long, val intent: MarkIntent, val automatic: Boolean)
     private class MarkRecord(var confirmed: LoadState<UserAnimeMark?>) {
         val pending = mutableListOf<PendingMutation>()
@@ -433,7 +434,7 @@ internal class AnimeMarkCoordinator(
         val state = currentState()
         val profileId = state.auth.profile?.id
         if (state.forcedOfflineMode || profileId == null) {
-            updateState { if ((it.route as? AppRoute.Details)?.animeId == animeId) it.copy(animeMark = LoadState.Ready(null)) else it }
+            clearVisibleMark(animeId)
             return
         }
         val epoch = ensureProfile(profileId)
@@ -441,27 +442,34 @@ internal class AnimeMarkCoordinator(
         val revision = readRevision
         readAnimeId = animeId
         updateState { if (it.acceptsAnimeMarkLoad(animeId, profileId)) it.copy(animeMark = LoadState.Loading) else it }
+        val target = MarkTarget(animeId, profileId, epoch)
         operations.launch(scope) {
-            if (!acceptsRead(animeId, profileId, epoch, revision)) return@launch
+            if (!target.acceptsRead(revision)) return@launch
             try {
-                val mark = readMark(animeId)
-                if (acceptsRead(animeId, profileId, epoch, revision)) {
-                    record.confirmed = LoadState.Ready(mark)
-                    publish(animeId, profileId, record)
-                }
-            } catch (failure: Throwable) {
-                if (failure is CancellationException) {
-                    currentCoroutineContext().ensureActive()
-                    return@launch
-                }
-                if (acceptsRead(animeId, profileId, epoch, revision)) {
-                    record.confirmed = LoadState.Error(failure.userMessage())
+                val confirmed = readConfirmedMark(animeId) ?: return@launch
+                if (target.acceptsRead(revision)) {
+                    record.confirmed = confirmed
                     publish(animeId, profileId, record)
                 }
             } finally {
                 if (revision == readRevision && readAnimeId == animeId) readAnimeId = null
             }
         }
+    }
+
+    private fun clearVisibleMark(animeId: Long) {
+        updateState { state ->
+            if ((state.route as? AppRoute.Details)?.animeId == animeId) state.copy(animeMark = LoadState.Ready(null)) else state
+        }
+    }
+
+    private suspend fun readConfirmedMark(animeId: Long): LoadState<UserAnimeMark?>? = try {
+        LoadState.Ready(readMark(animeId))
+    } catch (cancelled: CancellationException) {
+        currentCoroutineContext().ensureActive()
+        null
+    } catch (failure: Throwable) {
+        LoadState.Error(failure.userMessage())
     }
 
     private suspend fun readMark(animeId: Long): UserAnimeMark? = supervisorScope {
@@ -492,7 +500,7 @@ internal class AnimeMarkCoordinator(
     }
     private fun isCurrentAccount(profileId: Long, epoch: Long) = accountEpoch == epoch &&
         activeProfileId == profileId && currentState().auth.profile?.id == profileId
-    private fun acceptsRead(animeId: Long, profileId: Long, epoch: Long, revision: Long) =
+    private fun MarkTarget.acceptsRead(revision: Long) =
         isCurrentAccount(profileId, epoch) && !currentState().forcedOfflineMode &&
             revision == readRevision && readAnimeId == animeId
     private fun recordFor(animeId: Long) = records.getOrPut(animeId) {
@@ -507,7 +515,7 @@ internal class AnimeMarkCoordinator(
         if (state.forcedOfflineMode) return
         val epoch = ensureProfile(profileId)
         val current = recordFor(animeId).projected().readyDataOrNull() ?: UserAnimeMark()
-        enqueueMutation(animeId, profileId, epoch, MarkIntent.ListMark(if (current.list == mark) null else mark), false)
+        enqueueMutation(MarkTarget(animeId, profileId, epoch), MarkIntent.ListMark(if (current.list == mark) null else mark), false)
     }
     fun toggleFavorite() {
         val animeId = authenticatedDetailsAnimeId() ?: return
@@ -516,7 +524,7 @@ internal class AnimeMarkCoordinator(
         if (state.forcedOfflineMode) return
         val epoch = ensureProfile(profileId)
         val current = recordFor(animeId).projected().readyDataOrNull() ?: UserAnimeMark()
-        enqueueMutation(animeId, profileId, epoch, MarkIntent.Favorite(!current.isFavorite), false)
+        enqueueMutation(MarkTarget(animeId, profileId, epoch), MarkIntent.Favorite(!current.isFavorite), false)
     }
     fun maybeMarkWatching(video: VideoVariant) {
         val state = currentState()
@@ -535,9 +543,10 @@ internal class AnimeMarkCoordinator(
         val state = currentState()
         val profileId = state.auth.profile?.id ?: return
         if (state.forcedOfflineMode) return
-        enqueueMutation(animeId, profileId, ensureProfile(profileId), MarkIntent.ListMark(mark, preserveWatched), true)
+        enqueueMutation(MarkTarget(animeId, profileId, ensureProfile(profileId)), MarkIntent.ListMark(mark, preserveWatched), true)
     }
-    private fun enqueueMutation(animeId: Long, profileId: Long, epoch: Long, intent: MarkIntent, automatic: Boolean) {
+    private fun enqueueMutation(target: MarkTarget, intent: MarkIntent, automatic: Boolean) {
+        val (animeId, profileId, epoch) = target
         if (!isCurrentAccount(profileId, epoch) || currentState().forcedOfflineMode) return
         if (readAnimeId == animeId) cancelLoad()
         val record = recordFor(animeId)
@@ -545,53 +554,83 @@ internal class AnimeMarkCoordinator(
         record.pending += mutation
         invalidateDetailsRouteState(animeId)
         publish(animeId, profileId, record)
-        operations.launch(scope) { performMutation(animeId, profileId, epoch, record, mutation) }
+        operations.launch(scope) { target.performMutation(record, mutation) }
     }
-    private suspend fun performMutation(animeId: Long, profileId: Long, epoch: Long, record: MarkRecord, mutation: PendingMutation) {
+
+    private suspend fun MarkTarget.performMutation(record: MarkRecord, mutation: PendingMutation) {
         var failure: Throwable? = null
         var cancelled = false
         try {
             if (!isCurrentAccount(profileId, epoch) || currentState().forcedOfflineMode) return
             val intent = mutation.intent
-            if (mutation.automatic && intent is MarkIntent.ListMark) {
-                if (record.confirmed !is LoadState.Ready) {
-                    val current = getAnimeMark(animeId)
-                    if (!isCurrentAccount(profileId, epoch)) return
-                    record.confirmed = LoadState.Ready(current)
-                }
-                if (record.confirmed.readyDataOrNull().alreadyHas(requireNotNull(intent.value), intent.preserveWatched)) return
-                if (currentState().forcedOfflineMode) return
-            }
-            val confirmed = when (intent) {
-                is MarkIntent.Favorite -> setFavorite(animeId, intent.value)
-                is MarkIntent.ListMark -> intent.value?.let { setAnimeListMark(animeId, it) } ?: removeAnimeListMark(animeId)
-            }
+            if (!shouldWrite(record, mutation)) return
+            val confirmed = writeMark(animeId, intent)
             if (isCurrentAccount(profileId, epoch)) record.confirmed = LoadState.Ready(confirmed)
-        } catch (throwable: Throwable) {
-            if (throwable is CancellationException) { cancelled = true; throw throwable }
+        } catch (cause: CancellationException) {
+            cancelled = true
+            throw cause
+        } catch (cause: Throwable) {
             if (!isCurrentAccount(profileId, epoch)) return
-            failure = throwable
-            if (throwable is CommittedMutationRefreshException) {
-                record.confirmed = LoadState.Ready(mutation.intent.applyTo(record.confirmed.readyDataOrNull() ?: UserAnimeMark()))
-            } else if (record.confirmed is LoadState.Loading) record.confirmed = LoadState.Error(throwable.userMessage())
+            failure = cause
+            record.applyFailure(mutation.intent, cause)
         } finally {
-            if (isCurrentAccount(profileId, epoch)) {
-                record.pending.removeAll { it.id == mutation.id }
-                invalidateDetailsRouteState(animeId)
-                if (!cancelled) {
-                    val accepted = publish(animeId, profileId, record)
-                    failure?.let {
-                        if (mutation.automatic) onAutoMarkFailure(it)
-                        else if (accepted) {
-                            if (it is CaptchaRequiredException) requestCaptchaRetry(it) {
-                                enqueueMutation(animeId, profileId, epoch, mutation.intent, false)
-                            } else onMutationFailure((if (it is CommittedMutationRefreshException) it.cause ?: it else it).userMessage())
-                        }
-                    }
-                }
+            finishMutation(record, mutation, failure, cancelled)
+        }
+    }
+
+    private fun MarkTarget.finishMutation(
+        record: MarkRecord, mutation: PendingMutation, failure: Throwable?, cancelled: Boolean,
+    ) {
+        if (!isCurrentAccount(profileId, epoch)) return
+        record.pending.removeAll { it.id == mutation.id }
+        invalidateDetailsRouteState(animeId)
+        if (!cancelled) publishResult(record, mutation, failure)
+    }
+
+    private suspend fun MarkTarget.shouldWrite(record: MarkRecord, mutation: PendingMutation): Boolean {
+        val intent = mutation.intent
+        return !mutation.automatic || intent !is MarkIntent.ListMark || needsAutoMark(record, intent)
+    }
+
+    private suspend fun MarkTarget.needsAutoMark(record: MarkRecord, intent: MarkIntent.ListMark): Boolean {
+        if (record.confirmed !is LoadState.Ready) {
+            val current = getAnimeMark(animeId)
+            if (!isCurrentAccount(profileId, epoch)) return false
+            record.confirmed = LoadState.Ready(current)
+        }
+        return !record.confirmed.readyDataOrNull().alreadyHas(requireNotNull(intent.value), intent.preserveWatched) &&
+            !currentState().forcedOfflineMode
+    }
+
+    private suspend fun writeMark(animeId: Long, intent: MarkIntent): UserAnimeMark = when (intent) {
+        is MarkIntent.Favorite -> setFavorite(animeId, intent.value)
+        is MarkIntent.ListMark -> intent.value?.let { setAnimeListMark(animeId, it) } ?: removeAnimeListMark(animeId)
+    }
+
+    private fun MarkRecord.applyFailure(intent: MarkIntent, failure: Throwable) {
+        if (failure is CommittedMutationRefreshException) {
+            confirmed = LoadState.Ready(intent.applyTo(confirmed.readyDataOrNull() ?: UserAnimeMark()))
+        } else if (confirmed is LoadState.Loading) {
+            confirmed = LoadState.Error(failure.userMessage())
+        }
+    }
+
+    private fun MarkTarget.publishResult(record: MarkRecord, mutation: PendingMutation, failure: Throwable?) {
+        val accepted = publish(animeId, profileId, record)
+        when {
+            failure == null -> return
+            mutation.automatic -> onAutoMarkFailure(failure)
+            !accepted -> return
+            failure is CaptchaRequiredException -> requestCaptchaRetry(failure) {
+                enqueueMutation(this, mutation.intent, false)
+            }
+            else -> {
+                val cause = if (failure is CommittedMutationRefreshException) failure.cause ?: failure else failure
+                onMutationFailure(cause.userMessage())
             }
         }
     }
+
     private fun publish(animeId: Long, profileId: Long, record: MarkRecord): Boolean {
         onMarkChanged(profileId, animeId, record.projected(), record.confirmed)
         var accepted = false
@@ -889,8 +928,7 @@ internal class AnimeCommentSubmissionCoordinator(
 ) {
     fun submit(animeId: Long, profileId: Long, text: String) {
         val state = currentState()
-        if (!state.acceptsCommentSubmission(animeId, profileId) || text.isBlank()) return
-        if (state.commentSubmission?.status == CommentSubmissionStatus.Sending) return
+        if (!state.canSubmitComment(animeId, profileId, text)) return
         val request = AnimeCommentSubmission(animeId, profileId, text.trim())
         updateState { it.copy(commentSubmission = request) }
         operations.launch(scope) {
@@ -916,6 +954,10 @@ internal class AnimeCommentSubmissionCoordinator(
         }
     }
 }
+
+private fun YummyDroidUiState.canSubmitComment(animeId: Long, profileId: Long, text: String) =
+    acceptsCommentSubmission(animeId, profileId) && text.isNotBlank() &&
+        commentSubmission?.status != CommentSubmissionStatus.Sending
 
 private fun YummyDroidUiState.acceptsCommentSubmission(animeId: Long, profileId: Long): Boolean =
     !forcedOfflineMode && auth.profile?.id == profileId && (route as? AppRoute.Details)?.animeId == animeId
@@ -1023,32 +1065,7 @@ internal class AnimeDetailsStateRuntime(
             ?.takeIf { it.context == currentState().contentContext() }
             .takeIf { target.animeAlias == null }
             .takeUnless { reload }
-        updateState { state ->
-            val targetRoute = AppRoute.Details(animeId)
-            val canReturnToCurrent = state.route != targetRoute && state.route != AppRoute.Details(0L)
-            val retainedProgress = state.playbackProgress?.takeIf { it.animeId == animeId }
-            val retainedHistory = state.playbackHistory.takeIf { history ->
-                history.any { it.animeId == animeId }
-            }.orEmpty()
-            state.copy(
-                navigationBackStack = state.navigationStackAfterOptionalPush(pushCurrent && canReturnToCurrent),
-                route = targetRoute,
-                details = LoadState.Loading,
-                videos = LoadState.Loading,
-                detailsExtras = LoadState.Loading,
-                selectedVideoGroup = null,
-                animeMark = LoadState.Loading,
-                playbackProgress = retainedProgress,
-                playbackHistory = retainedHistory,
-                playbackHistoryLoading = shouldAwaitPlaybackHistoryForDetails(
-                    animeId = animeId,
-                    isAuthenticated = state.auth.profile != null,
-                    forcedOfflineMode = state.forcedOfflineMode,
-                    playbackProgress = retainedProgress,
-                    playbackHistory = retainedHistory,
-                ),
-            )
-        }
+        showLoadingDetails(animeId, pushCurrent)
         if (cachedRoute != null) {
             val context = currentState().contentContext()
             val pendingTarget = pendingOpenTarget.current
@@ -1076,6 +1093,35 @@ internal class AnimeDetailsStateRuntime(
         loadAnimeDetails(animeId, target.animeAlias)
     }
 
+    private fun showLoadingDetails(animeId: Long, pushCurrent: Boolean) {
+        updateState { state ->
+            val targetRoute = AppRoute.Details(animeId)
+            val canReturnToCurrent = state.route != targetRoute && state.route != AppRoute.Details(0L)
+            val retainedProgress = state.playbackProgress?.takeIf { it.animeId == animeId }
+            val retainedHistory = state.playbackHistory.takeIf { history ->
+                history.any { it.animeId == animeId }
+            }.orEmpty()
+            state.copy(
+                navigationBackStack = state.navigationStackAfterOptionalPush(pushCurrent && canReturnToCurrent),
+                route = targetRoute,
+                details = LoadState.Loading,
+                videos = LoadState.Loading,
+                detailsExtras = LoadState.Loading,
+                selectedVideoGroup = null,
+                animeMark = LoadState.Loading,
+                playbackProgress = retainedProgress,
+                playbackHistory = retainedHistory,
+                playbackHistoryLoading = shouldAwaitPlaybackHistoryForDetails(
+                    animeId = animeId,
+                    isAuthenticated = state.auth.profile != null,
+                    forcedOfflineMode = state.forcedOfflineMode,
+                    playbackProgress = retainedProgress,
+                    playbackHistory = retainedHistory,
+                ),
+            )
+        }
+    }
+
     fun refreshPlaybackProgressSnapshot(animeId: Long) {
         refreshLocalPlaybackProgressSnapshot(animeId)
     }
@@ -1083,6 +1129,12 @@ internal class AnimeDetailsStateRuntime(
     fun loadAnimeDetails(animeId: Long) {
         loadAnimeDetails(animeId, animeAlias = pendingOpenTarget.aliasFor(animeId, currentState().route))
     }
+
+    private fun StateOperationLease.acceptsContext(context: ContentContext) =
+        isCurrent && currentState().contentContext() == context
+
+    private fun StateOperationLease.acceptsDetailsResult(context: ContentContext, animeId: Long) =
+        acceptsContext(context) && isCurrentDetailsAnime(animeId)
 
     private fun loadAnimeDetails(animeId: Long, animeAlias: String?) {
         val context = currentState().contentContext()
@@ -1092,11 +1144,11 @@ internal class AnimeDetailsStateRuntime(
                 val loaded = animeDetailsLoadCoordinator.load(animeId, animeAlias, context.offline) {
                     context.profileId != null && currentState().contentContext() == context
                 }
-                if (!lease.isCurrent || currentState().contentContext() != context) return@launchLatest
+                if (!lease.acceptsContext(context)) return@launchLatest
                 val canonicalAnimeId = loaded.details.id
                 playbackSnapshotLoader.publish(
                     canonicalAnimeId,
-                    isCurrent = { lease.isCurrent && currentState().contentContext() == context &&
+                    isCurrent = { lease.acceptsContext(context) &&
                         currentState().route == AppRoute.Details(animeId) },
                 ) { snapshot ->
                     updateState { state ->
@@ -1113,17 +1165,21 @@ internal class AnimeDetailsStateRuntime(
                 }
                 pendingOpenTarget.complete(pendingTarget)
                 cacheDetailsRouteState(canonicalAnimeId)
-                if (currentState().forcedOfflineMode) {
-                    animeMarkCoordinator.cancelLoad()
-                    detailsExtrasOperations.cancel()
-                } else {
-                    animeMarkCoordinator.load(canonicalAnimeId)
-                    loadAnimeExtras(canonicalAnimeId)
-                }
+                loadOnlineDetails(canonicalAnimeId)
             } catch (throwable: Throwable) {
                 if (throwable is CancellationException) throw throwable
-                if (lease.isCurrent && currentState().contentContext() == context) applyAnimeDetailsLoadFailure(animeId, throwable)
+                if (lease.acceptsContext(context)) applyAnimeDetailsLoadFailure(animeId, throwable)
             }
+        }
+    }
+
+    private fun loadOnlineDetails(animeId: Long) {
+        if (currentState().forcedOfflineMode) {
+            animeMarkCoordinator.cancelLoad()
+            detailsExtrasOperations.cancel()
+        } else {
+            animeMarkCoordinator.load(animeId)
+            loadAnimeExtras(animeId)
         }
     }
 
@@ -1149,12 +1205,12 @@ internal class AnimeDetailsStateRuntime(
         detailsExtrasOperations.launchLatest(scope) { lease ->
             try {
                 val loaded = animeDetailsExtrasCoordinator.load(request)
-                if (!lease.isCurrent || currentState().contentContext() != context || !isCurrentDetailsAnime(animeId)) return@launchLatest
+                if (!lease.acceptsDetailsResult(context, animeId)) return@launchLatest
                 updateState { state -> state.withLoadedAnimeDetailsExtras(animeId, loaded) }
                 cacheDetailsRouteState(animeId)
             } catch (throwable: Throwable) {
                 if (throwable is CancellationException) throw throwable
-                if (!lease.isCurrent || currentState().contentContext() != context || !isCurrentDetailsAnime(animeId)) return@launchLatest
+                if (!lease.acceptsDetailsResult(context, animeId)) return@launchLatest
                 updateState { state ->
                     if (state.isShowingDetailsAnime(animeId)) {
                         state.copy(detailsExtras = LoadState.Error(throwable.userMessage()))
@@ -1182,32 +1238,23 @@ internal class AnimeDetailsStateRuntime(
         commentsOperations.launchLatest(scope) { lease ->
             try {
                 val comments = animeDetailsExtrasCoordinator.loadCommentsPage(animeId, offset)
-                if (!lease.isCurrent || currentState().contentContext() != context) return@launchLatest
-                updateState { state ->
-                    if ((state.route as? AppRoute.Details)?.animeId != animeId) return@updateState state
-                    val current = state.detailsExtras.readyDataOrNull() ?: return@updateState state
-                    state.copy(
-                        detailsExtras = LoadState.Ready(
-                            animeDetailsExtrasCoordinator.mergeCommentsPage(current, comments),
-                        ),
-                    )
-                }
-                cacheDetailsRouteState(animeId)
+                if (!lease.acceptsContext(context)) return@launchLatest
+                updateAnimeComments(animeId) { animeDetailsExtrasCoordinator.mergeCommentsPage(it, comments) }
             } catch (throwable: Throwable) {
                 if (throwable is CancellationException) throw throwable
-                if (!lease.isCurrent) return@launchLatest
-                updateState { state ->
-                    if ((state.route as? AppRoute.Details)?.animeId != animeId) return@updateState state
-                    val current = state.detailsExtras.readyDataOrNull() ?: return@updateState state
-                    state.copy(
-                        detailsExtras = LoadState.Ready(
-                            current.withAnimeCommentsFailure(throwable.userMessage()),
-                        ),
-                    )
-                }
-                cacheDetailsRouteState(animeId)
+                if (!lease.acceptsContext(context)) return@launchLatest
+                updateAnimeComments(animeId) { it.withAnimeCommentsFailure(throwable.userMessage()) }
             }
         }
+    }
+
+    private fun updateAnimeComments(animeId: Long, transform: (AnimeDetailsExtras) -> AnimeDetailsExtras) {
+        updateState { state ->
+            if ((state.route as? AppRoute.Details)?.animeId != animeId) return@updateState state
+            val current = state.detailsExtras.readyDataOrNull() ?: return@updateState state
+            state.copy(detailsExtras = LoadState.Ready(transform(current)))
+        }
+        cacheDetailsRouteState(animeId)
     }
 
     private val commentSubmissionCoordinator = AnimeCommentSubmissionCoordinator(
@@ -1288,7 +1335,6 @@ internal class AnimeDetailsStateRuntime(
             state = failedState,
             animeId = animeId,
             offlineUnavailable = offlineUnavailable,
-            offlineMessage = offlineMessage,
             errorMessage = errorMessage,
         )) {
             AnimeDetailsLoadFailurePlan.Ignore -> Unit
@@ -1303,7 +1349,6 @@ internal class AnimeDetailsStateRuntime(
                     state = current,
                     animeId = animeId,
                     offlineUnavailable = offlineUnavailable,
-                    offlineMessage = offlineMessage,
                     errorMessage = errorMessage,
                 )
                 (currentPlan as? AnimeDetailsLoadFailurePlan.Publish)?.state ?: current
@@ -1371,15 +1416,21 @@ internal class AnimeRatingStateRuntime(
                     invalidateDetailsRouteState(animeId)
                     updateState { state -> state.withOptimisticAnimeRating(animeId, coordinator.snapshot()[animeId]) }
                     cacheDetailsRouteState(animeId)
-                    if (throwable is CaptchaRequiredException && (currentState().route as? AppRoute.Details)?.animeId == animeId) {
-                        requestCaptchaRetry(throwable) {
-                            if (acceptsResult(animeId, profileId, stagedRating) &&
-                                (currentState().route as? AppRoute.Details)?.animeId == animeId) setRating(rating)
-                        }
-                    } else if ((currentState().route as? AppRoute.Details)?.animeId == animeId) {
-                        showErrorNotice(throwable.userMessage())
-                    }
+                    reportRatingFailure(throwable, stagedRating, profileId)
                 }
+        }
+    }
+
+    private fun reportRatingFailure(failure: Throwable, rating: StagedAnimeRating, profileId: Long) {
+        val animeId = rating.animeId
+        if ((currentState().route as? AppRoute.Details)?.animeId != animeId) return
+        if (failure is CaptchaRequiredException) {
+            requestCaptchaRetry(failure) {
+                if (acceptsResult(animeId, profileId, rating) &&
+                    (currentState().route as? AppRoute.Details)?.animeId == animeId) setRating(rating.requestedRating)
+            }
+        } else {
+            showErrorNotice(failure.userMessage())
         }
     }
 

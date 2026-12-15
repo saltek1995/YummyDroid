@@ -399,6 +399,31 @@ test('autoplay and skip policy changes override the loaded item without reloadin
     assert.equal(receiver.sent.some(([, , message]) => message.type === 'episode-navigation'), false);
 });
 
+test('disconnect keeps the current playback policy until the next load', () => {
+    const receiver = readyReceiver();
+    Object.assign(receiver.playerData.media.customData.yummydroid, {
+        autoplayNextEpisode: true,
+        skipOpeningsAndEndings: true,
+        video: { skipSegments: [{ kind: 'opening', startMs: 0, endMs: 60_000 }] },
+    });
+    receiver.emit('message', 'urn:x-cast:me.yummydroid.control', {
+        senderId: 'sender',
+        data: { ...selectionMessage, autoplayNextEpisode: false, skipOpeningsAndEndings: false },
+    });
+    receiver.emit('system', 'SENDER_DISCONNECTED', { senderId: 'sender' });
+    receiver.emit('data', 'ANY_CHANGE');
+    assert.equal(receiver.run('skipController.visible'), false);
+    assert.equal(receiver.run('playbackPayload().autoplayNextEpisode'), false);
+    receiver.advance(10_000);
+    receiver.emit('data', 'ANY_CHANGE');
+    assert.deepEqual(receiver.seeks, []);
+
+    receiver.emit('player', 'REQUEST_LOAD', { senderId: 'other' });
+    receiver.emit('data', 'ANY_CHANGE');
+    assert.equal(receiver.run('skipController.visible'), true);
+    assert.equal(receiver.run('playbackPayload().autoplayNextEpisode'), true);
+});
+
 test('late sender updates neither hijack timeline focus nor reopen dismissed controls', () => {
     const receiver = readyReceiver();
     const update = () => receiver.emit('message', 'urn:x-cast:me.yummydroid.control', {

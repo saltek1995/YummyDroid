@@ -445,8 +445,7 @@ class AnimeDetailsLoadStateTest {
             state = state,
             animeId = 10,
             offlineUnavailable = true,
-            offlineMessage = "offline",
-            errorMessage = "ignored",
+            errorMessage = "offline",
         )
 
         val restore = assertIs<AnimeDetailsLoadFailurePlan.RestorePrevious>(plan)
@@ -468,8 +467,7 @@ class AnimeDetailsLoadStateTest {
             state = state,
             animeId = 10,
             offlineUnavailable = true,
-            offlineMessage = "offline",
-            errorMessage = "ignored",
+            errorMessage = "offline",
         )
         val published = assertIs<AnimeDetailsLoadFailurePlan.Publish>(plan).state
 
@@ -494,7 +492,6 @@ class AnimeDetailsLoadStateTest {
             state = state,
             animeId = 10,
             offlineUnavailable = false,
-            offlineMessage = "ignored",
             errorMessage = "server",
         )
         val published = assertIs<AnimeDetailsLoadFailurePlan.Publish>(plan).state
@@ -513,7 +510,6 @@ class AnimeDetailsLoadStateTest {
             state = YummyDroidUiState(route = AppRoute.Details(20)),
             animeId = 10,
             offlineUnavailable = false,
-            offlineMessage = "offline",
             errorMessage = "server",
         )
 

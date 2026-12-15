@@ -209,6 +209,14 @@ internal data class SourceOption(
     val video: VideoVariant,
 )
 
+private data class SourceOptionLabelContext(
+    val episodeLabelsBySource: Map<String, String>,
+    val localEpisodeLabel: String,
+    val sourceSubtitleSourceKeys: Set<String>,
+    val sourceSubtitleSelectionKeys: Set<String>,
+    val sourceSubtitleLabel: String,
+)
+
 internal fun List<VideoVariant>.sourceOptionsFor(
     currentVideo: VideoVariant,
     selectedVoiceKey: String?,
@@ -217,14 +225,7 @@ internal fun List<VideoVariant>.sourceOptionsFor(
     sourceSubtitleLabel: String = "Has subtitles",
 ): List<SourceOption> {
     val requestedVoiceKey = selectedVoiceKey?.takeIf { it.isNotBlank() } ?: currentVideo.matchingVoiceKey
-    val voiceKey = requestedVoiceKey
-        .takeIf { key ->
-            any { candidate ->
-                candidate.animeId == currentVideo.animeId &&
-                    candidate.matchingVoiceKey == key
-            }
-        }
-        ?: currentVideo.matchingVoiceKey
+    val voiceKey = sourceOptionVoiceKey(currentVideo, requestedVoiceKey)
     val voiceVideos = filter { candidate ->
         candidate.animeId == currentVideo.animeId &&
             candidate.matchingVoiceKey == voiceKey
@@ -235,7 +236,32 @@ internal fun List<VideoVariant>.sourceOptionsFor(
     val localVideos = voiceVideos.filter { it.isOfflineAvailable }
         .ifEmpty { listOfNotNull(currentVideo.takeIf { it.isOfflineAvailable }) }
     val localEpisodeLabel = localVideos.availableEpisodeLabel(titleEpisodeCount)
+    val labelContext = SourceOptionLabelContext(
+        episodeLabelsBySource = episodeLabelsBySource,
+        localEpisodeLabel = localEpisodeLabel,
+        sourceSubtitleSourceKeys = sourceSubtitleSourceKeys,
+        sourceSubtitleSelectionKeys = sourceSubtitleSelectionKeys,
+        sourceSubtitleLabel = sourceSubtitleLabel,
+    )
 
+    return sourceOptionVideosFor(currentVideo, voiceKey).map { video ->
+        video.sourceOptionFor(labelContext)
+    }
+}
+
+private fun List<VideoVariant>.sourceOptionVoiceKey(
+    currentVideo: VideoVariant,
+    requestedVoiceKey: String?,
+): String {
+    return requestedVoiceKey
+        .takeIf { key -> any { it.animeId == currentVideo.animeId && it.matchingVoiceKey == key } }
+        ?: currentVideo.matchingVoiceKey
+}
+
+private fun List<VideoVariant>.sourceOptionVideosFor(
+    currentVideo: VideoVariant,
+    voiceKey: String?,
+): List<VideoVariant> {
     return filter { candidate ->
         candidate.animeId == currentVideo.animeId &&
             candidate.isSameEpisodeAs(currentVideo) &&
@@ -253,28 +279,27 @@ internal fun List<VideoVariant>.sourceOptionsFor(
                 .thenBy { it.id },
         )
         .distinctBy { it.sourceSelectionKey }
-        .map { video ->
-            if (video.isOfflineAvailable) {
-                return@map SourceOption(key = video.sourceSelectionKey, label = "Local ($localEpisodeLabel)", video = video)
-            }
-            val sourceLabel = video.playbackSourceLabel(false)
-            val sourceEpisodeLabel = episodeLabelsBySource[video.matchingSourceKey]
-            val suffixParts = buildList {
-                sourceEpisodeLabel?.let { add(it) }
-                if (
-                    video.matchingSourceKey in sourceSubtitleSourceKeys ||
-                    video.sourceSelectionKey in sourceSubtitleSelectionKeys
-                ) {
-                    add(sourceSubtitleLabel)
-                }
-            }
-            val suffix = suffixParts.takeIf { it.isNotEmpty() }?.joinToString(", ", prefix = " (", postfix = ")").orEmpty()
-            SourceOption(
-                key = video.sourceSelectionKey,
-                label = "$sourceLabel$suffix",
-                video = video,
-            )
+}
+
+private fun VideoVariant.sourceOptionFor(labelContext: SourceOptionLabelContext): SourceOption {
+    if (isOfflineAvailable) {
+        return SourceOption(key = sourceSelectionKey, label = "Local (${labelContext.localEpisodeLabel})", video = this)
+    }
+    val suffixParts = buildList {
+        labelContext.episodeLabelsBySource[matchingSourceKey]?.let { add(it) }
+        if (
+            matchingSourceKey in labelContext.sourceSubtitleSourceKeys ||
+            sourceSelectionKey in labelContext.sourceSubtitleSelectionKeys
+        ) {
+            add(labelContext.sourceSubtitleLabel)
         }
+    }
+    val suffix = suffixParts.takeIf { it.isNotEmpty() }?.joinToString(", ", prefix = " (", postfix = ")").orEmpty()
+    return SourceOption(
+        key = sourceSelectionKey,
+        label = "${playbackSourceLabel(false)}$suffix",
+        video = this,
+    )
 }
 
 internal fun List<SourceOption>.withCurrentSubtitleMarker(
@@ -824,44 +849,59 @@ internal fun PlayerView.bindPlayerQualityControl(binding: PlayerControllerBindin
 
 internal fun PlayerView.bindPlayerSubtitleControl(binding: PlayerControllerBinding) {
     findViewById<ImageButton>(R.id.yummy_player_subtitles)?.apply {
-        val popup = if (binding.subtitleOptions.isNotEmpty()) {
-            prepareSubtitlePopup(
-                anchor = this,
-                player = binding.player,
-                options = binding.subtitleOptions,
-                selectedSubtitleKey = binding.selectedSubtitleKey,
-                texts = binding.texts,
-                onRememberPlayerControlFocus = binding.onRememberPlayerControlFocus,
-                onSelectedSubtitleKeyChange = binding.onSelectedSubtitleKeyChange,
-                retry = binding.retrySubtitles,
-            )
-        } else {
-            clearCachedPlayerPopupMenu()
-            null
-        }
+        val popup = preparePlayerSubtitlePopup(binding)
         val hadFocus = isFocused
         val retry = binding.retrySubtitles
-        val label = if (retry != null && binding.subtitleOptions.isEmpty()) {
-            context.getString(R.string.ux_retry_subtitles)
-        } else if (binding.subtitlesLoading && binding.subtitleOptions.isEmpty()) {
-            context.getString(R.string.ux_subtitles_loading)
-        } else {
-            binding.texts.subtitles
-        }
+        val label = playerSubtitleControlLabel(binding, retry)
         applyPlayerIconControl(
             iconResId = R.drawable.ic_player_subtitles,
             label = label,
             active = binding.selectedSubtitleKey != SUBTITLE_OFF_KEY && binding.subtitleOptions.isNotEmpty(),
         )
-        val visible = popup != null || binding.subtitlesLoading || retry != null
-        visibility = if (visible) View.VISIBLE else View.GONE
-        if (visible && popup == null) setImageResource(android.R.drawable.ic_popup_sync)
-        setPlayerControlEnabled(visible)
-        setOnClickListener { if (popup != null) popup.show() else retry?.invoke() }
-        isClickable = popup != null || retry != null
-        requestLayout()
+        val visible = configurePlayerSubtitleInteraction(popup, retry, binding.subtitlesLoading)
         if (hadFocus && !visible) this@bindPlayerSubtitleControl.requestDefaultPlayerControlFocus()
     }
+}
+
+private fun ImageButton.configurePlayerSubtitleInteraction(
+    popup: PopupMenu?,
+    retry: (() -> Unit)?,
+    subtitlesLoading: Boolean,
+): Boolean {
+    val visible = popup != null || subtitlesLoading || retry != null
+    visibility = if (visible) View.VISIBLE else View.GONE
+    if (visible && popup == null) setImageResource(android.R.drawable.ic_popup_sync)
+    setPlayerControlEnabled(visible)
+    setOnClickListener { if (popup != null) popup.show() else retry?.invoke() }
+    isClickable = popup != null || retry != null
+    requestLayout()
+    return visible
+}
+
+private fun ImageButton.preparePlayerSubtitlePopup(binding: PlayerControllerBinding): PopupMenu? {
+    if (binding.subtitleOptions.isEmpty()) {
+        clearCachedPlayerPopupMenu()
+        return null
+    }
+    return prepareSubtitlePopup(
+        anchor = this,
+        player = binding.player,
+        options = binding.subtitleOptions,
+        selectedSubtitleKey = binding.selectedSubtitleKey,
+        texts = binding.texts,
+        onRememberPlayerControlFocus = binding.onRememberPlayerControlFocus,
+        onSelectedSubtitleKeyChange = binding.onSelectedSubtitleKeyChange,
+        retry = binding.retrySubtitles,
+    )
+}
+
+private fun ImageButton.playerSubtitleControlLabel(
+    binding: PlayerControllerBinding,
+    retry: (() -> Unit)?,
+): String = when {
+    retry != null && binding.subtitleOptions.isEmpty() -> context.getString(R.string.ux_retry_subtitles)
+    binding.subtitlesLoading && binding.subtitleOptions.isEmpty() -> context.getString(R.string.ux_subtitles_loading)
+    else -> binding.texts.subtitles
 }
 
 // PlayerTrackSelection

@@ -231,8 +231,12 @@ private class Bootstrap(
     }
 
     private fun capture(body: String): PlayerMetadataCapture = inspector.inspect(
-        url = sourceUrl, body = VIDEO_RESOLVER_JSON.parseToJsonElement(body).jsonObject.withAllohaBootstrapSelection().toString(),
-        requestHeaders = identityHeaders(), sourceUrl = sourceUrl,
+        document = PlayerMetadataDocument(
+            url = sourceUrl,
+            body = VIDEO_RESOLVER_JSON.parseToJsonElement(body).jsonObject.withAllohaBootstrapSelection().toString(),
+            requestHeaders = identityHeaders(),
+        ),
+        sourceUrl = sourceUrl,
         siteBaseUrl = siteBaseUrl, preferredQuality = quality,
     )
 

@@ -330,6 +330,9 @@ private fun ProfileNotificationActionChip(
     }
 }
 
+@Composable
+private fun statusPaneHeight() = if (currentWindowSizeDp().height < 420.dp) 96.dp else 160.dp
+
 // ProfileNotificationsDialogContent
 @Composable
 internal fun ProfileNotificationsDialogContent(
@@ -344,7 +347,7 @@ internal fun ProfileNotificationsDialogContent(
                 LoadingPane(
                     Modifier
                         .fillMaxWidth()
-                        .height(140.dp),
+                        .height(statusPaneHeight()),
                 )
             }
             is LoadState.Error -> ProfileNotificationMessageBox {
@@ -436,7 +439,7 @@ private fun ProfileNotificationMessageBox(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 160.dp, max = 460.dp)
+            .heightIn(min = statusPaneHeight(), max = 460.dp)
             .navigationVerticalScroll(rememberScrollState()),
         contentAlignment = contentAlignment,
         content = content,
@@ -488,7 +491,7 @@ private fun ProfileSubscriptionsContent(
             LoadingPane(
                 Modifier
                     .fillMaxWidth()
-                    .height(140.dp),
+                    .height(statusPaneHeight()),
             )
         }
         is LoadState.Error -> ProfileSubscriptionsStatusPane(Alignment.CenterStart) {
@@ -512,7 +515,7 @@ private fun ProfileSubscriptionsStatusPane(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 160.dp, max = 420.dp)
+            .heightIn(min = statusPaneHeight(), max = 420.dp)
             .navigationVerticalScroll(rememberScrollState()),
         contentAlignment = contentAlignment,
     ) {

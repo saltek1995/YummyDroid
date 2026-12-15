@@ -103,19 +103,14 @@ internal class AuthStateRuntime(
                     commentsOperations.cancel()
                     commentMutations.cancel()
                     pendingCaptchaAction = null
-                    updateState {
-                        it.copy(
-                            auth = AuthUiState(profile = profile),
-                            contentSessionRevision = it.contentSessionRevision + 1L,
-                            localWatchHistoryMergePrompt = null,
-                        )
-                    }
+                    val previousContext = currentState().contentContext()
+                    updateState { it.withSignedInProfile(profile) }
                     animeRatingCoordinator.restore(profile.id)
+                    // A repository notification can reload Home before the new profile is published.
+                    // Bind the visible request to this session before starting its history sync.
+                    ensureRestoredVisibleContent(previousContext)
                     syncPlaybackHistoryFromSite(false, null, true)
                     videoSubscriptionStateCoordinator.synchronize()
-                    (currentState().route as? AppRoute.Details)?.let { route ->
-                        loadAnimeDetails(route.animeId)
-                    }
                 }
                 .onFailure { throwable ->
                     if (throwable is CancellationException) throw throwable
@@ -250,6 +245,12 @@ internal class AuthStateRuntime(
         return !current.forcedOfflineMode && current.auth.profile?.id == profileId
     }
 }
+
+internal fun YummyDroidUiState.withSignedInProfile(profile: UserProfile): YummyDroidUiState = copy(
+    auth = AuthUiState(profile = profile),
+    contentSessionRevision = contentSessionRevision + 1L,
+    localWatchHistoryMergePrompt = null,
+)
 
 internal fun YummyDroidUiState.ensureRestoredVisibleContent(
     previousContext: ContentContext,

@@ -36,14 +36,14 @@ class VisualGridPagingTest {
 
     @Test
     fun horizontalPageTargetKeepsVisualRowAcrossPages() {
-        assertEquals(4, visualGridHorizontalPageTarget(0, 20, 20, 5, VisualGridDirection.Left))
-        assertEquals(5, visualGridHorizontalPageTarget(9, 20, 20, 5, VisualGridDirection.Right))
+        assertEquals(4, VisualGridPage(20, 5).horizontalTarget(0, 20, VisualGridDirection.Left))
+        assertEquals(5, VisualGridPage(20, 5).horizontalTarget(9, 20, VisualGridDirection.Right))
     }
 
     @Test
     fun horizontalPageTargetClampsToShortTargetPageAndRejectsInnerColumns() {
-        assertEquals(5, visualGridHorizontalPageTarget(19, 20, 6, 5, VisualGridDirection.Right))
-        assertNull(visualGridHorizontalPageTarget(7, 20, 20, 5, VisualGridDirection.Right))
-        assertNull(visualGridHorizontalPageTarget(0, 20, 20, 5, VisualGridDirection.Up))
+        assertEquals(5, VisualGridPage(20, 5).horizontalTarget(19, 6, VisualGridDirection.Right))
+        assertNull(VisualGridPage(20, 5).horizontalTarget(7, 20, VisualGridDirection.Right))
+        assertNull(VisualGridPage(20, 5).horizontalTarget(0, 20, VisualGridDirection.Up))
     }
 }

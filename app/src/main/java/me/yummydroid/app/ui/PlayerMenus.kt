@@ -24,6 +24,9 @@ import androidx.core.view.isVisible
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
 import java.util.WeakHashMap
 import kotlin.math.ceil
 import me.yummydroid.app.InputAction
@@ -333,19 +336,20 @@ internal class PopupMenu(
         val source = anchor.popupSource()
         source.getLocationOnScreen(anchorLocation)
         playerView.getLocationOnScreen(playerLocation)
-        val playerWidth = playerView.width.takeIf { it > 0 } ?: layout.screenWidth
-        val playerHeight = playerView.height.takeIf { it > 0 } ?: layout.screenHeight
-        val anchorLeft = anchorLocation[0] - playerLocation[0]
-        val anchorTop = anchorLocation[1] - playerLocation[1]
+        val playerSize = IntSize(
+            playerView.width.takeIf { it > 0 } ?: layout.screenWidth,
+            playerView.height.takeIf { it > 0 } ?: layout.screenHeight,
+        )
+        val anchorBounds = IntRect(
+            left = anchorLocation[0] - playerLocation[0],
+            top = anchorLocation[1] - playerLocation[1],
+            right = anchorLocation[0] - playerLocation[0] + source.width,
+            bottom = anchorLocation[1] - playerLocation[1] + source.height,
+        )
         val placement = playerPopupPlacement(
-            playerWidth = playerWidth,
-            playerHeight = playerHeight,
-            anchorLeft = anchorLeft,
-            anchorTop = anchorTop,
-            anchorWidth = source.width,
-            anchorHeight = source.height,
-            popupWidth = layout.width,
-            popupHeight = layout.height,
+            playerSize = playerSize,
+            anchorBounds = anchorBounds,
+            popupSize = IntSize(layout.width, layout.height),
             margin = layout.margin,
             gap = context.playerMenuDp(10),
         )
@@ -643,7 +647,9 @@ internal class PlayerPopupHost(context: Context) : FrameLayout(context) {
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val list = popup ?: return false
         return when (playerPopupTouchAction(
-            event.actionMasked, event.x, event.y, list.left, list.top, list.right, list.bottom,
+            actionMasked = event.actionMasked,
+            touchPosition = Offset(event.x, event.y),
+            popupBounds = IntRect(list.left, list.top, list.right, list.bottom),
         )) {
             PlayerPopupTouchAction.PassToPopup -> false
             PlayerPopupTouchAction.ConsumeOutside -> true
@@ -743,22 +749,17 @@ internal fun View.clearCachedPlayerPopupMenu() {
 }
 
 internal fun playerPopupPlacement(
-    playerWidth: Int,
-    playerHeight: Int,
-    anchorLeft: Int,
-    anchorTop: Int,
-    anchorWidth: Int,
-    anchorHeight: Int,
-    popupWidth: Int,
-    popupHeight: Int,
+    playerSize: IntSize,
+    anchorBounds: IntRect,
+    popupSize: IntSize,
     margin: Int,
     gap: Int,
 ): PlayerPopupPlacement {
-    val maxX = (playerWidth - popupWidth - margin).coerceAtLeast(margin)
-    val x = (anchorLeft + anchorWidth / 2 - popupWidth / 2).coerceIn(margin, maxX)
-    val aboveY = anchorTop - popupHeight - gap
-    val belowY = anchorTop + anchorHeight + gap
-    val maxY = (playerHeight - popupHeight - margin).coerceAtLeast(margin)
+    val maxX = (playerSize.width - popupSize.width - margin).coerceAtLeast(margin)
+    val x = (anchorBounds.left + anchorBounds.width / 2 - popupSize.width / 2).coerceIn(margin, maxX)
+    val aboveY = anchorBounds.top - popupSize.height - gap
+    val belowY = anchorBounds.bottom + gap
+    val maxY = (playerSize.height - popupSize.height - margin).coerceAtLeast(margin)
     val y = if (aboveY >= margin) aboveY else belowY.coerceIn(margin, maxY)
     return PlayerPopupPlacement(x = x, y = y)
 }
@@ -877,14 +878,13 @@ internal enum class PlayerPopupTouchAction {
 
 internal fun playerPopupTouchAction(
     actionMasked: Int,
-    x: Float,
-    y: Float,
-    popupLeft: Int,
-    popupTop: Int,
-    popupRight: Int,
-    popupBottom: Int,
+    touchPosition: Offset,
+    popupBounds: IntRect,
 ): PlayerPopupTouchAction {
-    if (x >= popupLeft && x < popupRight && y >= popupTop && y < popupBottom) {
+    if (
+        touchPosition.x >= popupBounds.left && touchPosition.x < popupBounds.right &&
+        touchPosition.y >= popupBounds.top && touchPosition.y < popupBounds.bottom
+    ) {
         return PlayerPopupTouchAction.PassToPopup
     }
     return when (actionMasked) {
@@ -1086,25 +1086,56 @@ internal fun prepareQualityPopup(
     val effectiveSelectedQualityKey = anchor.tagValue<String>(R.id.yummy_player_quality)
         ?: selectedQualityKey
         ?: player.currentQualityKey()
-    val popup = anchor.cachedPlayerPopupMenu(
-        PlayerPopupMenuCacheKey(
-            kind = PlayerPopupMenuKind.Quality,
-            entries = options.map { option -> "${option.qualityOptionIdentity()}\u0000${option.label}" },
-        ),
-    ) {
-        PopupMenu(anchor.context, anchor).apply {
-            addCheckableItems(
-                groupId = QUALITY_MENU_GROUP_ID,
-                entries = options,
-                title = { _, option -> option.label },
-                selected = { option -> option.matchesSelectedQualityKey(effectiveSelectedQualityKey) },
-            )
-        }
-    }
+    val popup = anchor.qualityPopupItems(options, effectiveSelectedQualityKey)
     popup.updateCheckedItems { item ->
         options.getOrNull(item.itemId)?.matchesSelectedQualityKey(effectiveSelectedQualityKey) == true
     }
-    popup.setOnMenuItemClickListener { item ->
+    popup.bindQualitySelection(
+        anchor = anchor,
+        player = player,
+        options = options,
+        selectionPending = selectionPending,
+        onRememberPlayerControlFocus = onRememberPlayerControlFocus,
+        onSelectedQualityKeyChange = onSelectedQualityKeyChange,
+        onSelectLocalQuality = onSelectLocalQuality,
+        onSelectPreferredQuality = onSelectPreferredQuality,
+        onPlaybackSelectionStarted = onPlaybackSelectionStarted,
+    )
+    return popup
+}
+
+private fun View.qualityPopupItems(
+    options: List<QualityOption>,
+    selectedQualityKey: String?,
+): PopupMenu = cachedPlayerPopupMenu(
+    PlayerPopupMenuCacheKey(
+        kind = PlayerPopupMenuKind.Quality,
+        entries = options.map { option -> "${option.qualityOptionIdentity()}\u0000${option.label}" },
+    ),
+) {
+    PopupMenu(context, this).apply {
+        addCheckableItems(
+            groupId = QUALITY_MENU_GROUP_ID,
+            entries = options,
+            title = { _, option -> option.label },
+            selected = { option -> option.matchesSelectedQualityKey(selectedQualityKey) },
+        )
+    }
+}
+
+@OptIn(UnstableApi::class)
+private fun PopupMenu.bindQualitySelection(
+    anchor: View,
+    player: ExoPlayer,
+    options: List<QualityOption>,
+    selectionPending: Boolean,
+    onRememberPlayerControlFocus: (Int) -> Unit,
+    onSelectedQualityKeyChange: (String) -> Unit,
+    onSelectLocalQuality: (OfflineVideoFile) -> Unit,
+    onSelectPreferredQuality: (PreferredQuality) -> Unit,
+    onPlaybackSelectionStarted: () -> Unit,
+) {
+    setOnMenuItemClickListener { item ->
         val option = options.getOrNull(item.itemId) ?: return@setOnMenuItemClickListener false
         anchor.rememberPlayerControlFocus(onRememberPlayerControlFocus)
         // An observed adaptive height is still selectable as a fixed quality.
@@ -1129,7 +1160,6 @@ internal fun prepareQualityPopup(
         }
         true
     }
-    return popup
 }
 
 internal fun prepareEpisodePopup(
@@ -1250,30 +1280,7 @@ internal fun prepareSubtitlePopup(
     val retryTitle = retry?.let { anchor.context.getString(R.string.ux_retry_subtitles) }
     val effectiveSelectedSubtitleKey = anchor.tagValue<String>(R.id.yummy_player_subtitles)
         ?: selectedSubtitleKey
-    val popup = anchor.cachedPlayerPopupMenu(
-        PlayerPopupMenuCacheKey(
-            kind = PlayerPopupMenuKind.Subtitle,
-            entries = listOf("$SUBTITLE_OFF_KEY\u0000${texts.subtitlesOff}") + options.map { option ->
-                "${option.subtitleOptionIdentity()}\u0000${option.label}"
-            } + listOfNotNull(retryTitle),
-        ),
-    ) {
-        PopupMenu(anchor.context, anchor).apply {
-            menu.add(SUBTITLE_MENU_GROUP_ID, 0, 0, texts.subtitlesOff).apply {
-                isCheckable = true
-                isChecked = effectiveSelectedSubtitleKey == SUBTITLE_OFF_KEY
-            }
-            addCheckableItems(
-                groupId = SUBTITLE_MENU_GROUP_ID,
-                entries = options,
-                itemIdOffset = 1,
-                title = { _, option -> option.label },
-                selected = { option -> option.matchesSelectedSubtitleKey(effectiveSelectedSubtitleKey) },
-            )
-            if (retryTitle != null) menu.add(0, options.size + 1, options.size + 1, retryTitle)
-            menu.setGroupCheckable(SUBTITLE_MENU_GROUP_ID, true, true)
-        }
-    }
+    val popup = anchor.subtitlePopupItems(options, texts, retryTitle, effectiveSelectedSubtitleKey)
     popup.updateCheckedItems { item ->
         if (item.itemId == 0) {
             effectiveSelectedSubtitleKey == SUBTITLE_OFF_KEY
@@ -1281,7 +1288,57 @@ internal fun prepareSubtitlePopup(
             options.getOrNull(item.itemId - 1)?.matchesSelectedSubtitleKey(effectiveSelectedSubtitleKey) == true
         }
     }
-    popup.setOnMenuItemClickListener { item ->
+    popup.bindSubtitleSelection(
+        anchor = anchor,
+        player = player,
+        options = options,
+        retry = retry,
+        onRememberPlayerControlFocus = onRememberPlayerControlFocus,
+        onSelectedSubtitleKeyChange = onSelectedSubtitleKeyChange,
+    )
+    return popup
+}
+
+private fun View.subtitlePopupItems(
+    options: List<SubtitleOption>,
+    texts: PlayerControlTexts,
+    retryTitle: String?,
+    selectedSubtitleKey: String,
+): PopupMenu = cachedPlayerPopupMenu(
+        PlayerPopupMenuCacheKey(
+            kind = PlayerPopupMenuKind.Subtitle,
+            entries = listOf("$SUBTITLE_OFF_KEY\u0000${texts.subtitlesOff}") + options.map { option ->
+                "${option.subtitleOptionIdentity()}\u0000${option.label}"
+            } + listOfNotNull(retryTitle),
+        ),
+    ) {
+        PopupMenu(context, this).apply {
+            menu.add(SUBTITLE_MENU_GROUP_ID, 0, 0, texts.subtitlesOff).apply {
+                isCheckable = true
+                isChecked = selectedSubtitleKey == SUBTITLE_OFF_KEY
+            }
+            addCheckableItems(
+                groupId = SUBTITLE_MENU_GROUP_ID,
+                entries = options,
+                itemIdOffset = 1,
+                title = { _, option -> option.label },
+                selected = { option -> option.matchesSelectedSubtitleKey(selectedSubtitleKey) },
+            )
+            if (retryTitle != null) menu.add(0, options.size + 1, options.size + 1, retryTitle)
+            menu.setGroupCheckable(SUBTITLE_MENU_GROUP_ID, true, true)
+        }
+    }
+
+@OptIn(UnstableApi::class)
+private fun PopupMenu.bindSubtitleSelection(
+    anchor: View,
+    player: ExoPlayer,
+    options: List<SubtitleOption>,
+    retry: (() -> Unit)?,
+    onRememberPlayerControlFocus: (Int) -> Unit,
+    onSelectedSubtitleKeyChange: (String) -> Unit,
+) {
+    setOnMenuItemClickListener { item ->
         anchor.rememberPlayerControlFocus(onRememberPlayerControlFocus)
         if (retry != null && item.itemId == options.size + 1) {
             retry()
@@ -1300,7 +1357,6 @@ internal fun prepareSubtitlePopup(
         onSelectedSubtitleKeyChange(stableKey)
         true
     }
-    return popup
 }
 
 // PlayerVoicePopupMenu

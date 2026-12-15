@@ -1157,48 +1157,54 @@ internal class AppContentRefreshRuntime(
     fun startOfflineRecoveryMonitor() {
         offlineRecoveryJob?.cancel()
         offlineRecoveryJob = scope.launch {
-            val retryTicks = flow {
-                while (true) {
-                    delay(OFFLINE_RECOVERY_CHECK_INTERVAL_MS)
-                    emit(Unit)
-                }
-            }
-            combine(appForeground, merge(networkChanges, retryTicks, manualCheck).onStart { emit(Unit) }) { foreground, _ ->
-                foreground
-            }.collectLatest { foreground ->
-                if (!foreground || !appForeground.value) return@collectLatest
-                val checking = currentState().forcedOfflineMode
-                if (checking) updateState { it.copy(checkingConnection = true) }
-                try {
-                    if (!repository.isNetworkAvailable()) {
-                        awaitOfflineConfirmation()
-                        if (!appForeground.value) return@collectLatest
-                        if (!repository.isNetworkAvailable()) {
-                            if (!currentState().forcedOfflineMode) onOffline()
-                            return@collectLatest
-                        }
-                    }
-                    if (!currentState().forcedOfflineMode) return@collectLatest
-                    val reachableBaseUrl = try {
-                        checkReachableSiteBaseUrl()
-                    } catch (throwable: Throwable) {
-                        if (throwable is CancellationException) throw throwable
-                        null
-                    } ?: return@collectLatest
-                    if (!appForeground.value || !repository.isNetworkAvailable()) return@collectLatest
-                    updateState {
-                        it.copy(
-                            forcedOfflineMode = false,
-                            siteBaseUrl = reachableBaseUrl,
-                        )
-                    }
-                    onReconnect()
-                    reloadCurrentRoute(currentState().route)
-                } finally {
-                    if (checking) updateState { it.copy(checkingConnection = false, networkUnavailable = !repository.isNetworkAvailable()) }
-                }
+            offlineRecoveryForeground().collectLatest { foreground ->
+                if (foreground && appForeground.value) recoverOfflineConnection()
             }
         }
+    }
+
+    private fun offlineRecoveryForeground(): Flow<Boolean> = combine(
+        appForeground,
+        merge(networkChanges, offlineRecoveryTicks(), manualCheck).onStart { emit(Unit) },
+    ) { foreground, _ -> foreground }
+
+    private fun offlineRecoveryTicks(): Flow<Unit> = flow {
+        while (true) {
+            delay(OFFLINE_RECOVERY_CHECK_INTERVAL_MS)
+            emit(Unit)
+        }
+    }
+
+    private suspend fun recoverOfflineConnection() {
+        val checking = currentState().forcedOfflineMode
+        if (checking) updateState { it.copy(checkingConnection = true) }
+        try {
+            if (!networkAvailableAfterConfirmation()) return
+            if (!currentState().forcedOfflineMode) return
+            val reachableBaseUrl = reachableSiteBaseUrl() ?: return
+            if (!appForeground.value || !repository.isNetworkAvailable()) return
+            updateState { it.copy(forcedOfflineMode = false, siteBaseUrl = reachableBaseUrl) }
+            onReconnect()
+            reloadCurrentRoute(currentState().route)
+        } finally {
+            if (checking) updateState { it.copy(checkingConnection = false, networkUnavailable = !repository.isNetworkAvailable()) }
+        }
+    }
+
+    private suspend fun networkAvailableAfterConfirmation(): Boolean {
+        if (repository.isNetworkAvailable()) return true
+        awaitOfflineConfirmation()
+        if (!appForeground.value) return false
+        if (repository.isNetworkAvailable()) return true
+        if (!currentState().forcedOfflineMode) onOffline()
+        return false
+    }
+
+    private suspend fun reachableSiteBaseUrl(): String? = try {
+        checkReachableSiteBaseUrl()
+    } catch (throwable: Throwable) {
+        if (throwable is CancellationException) throw throwable
+        null
     }
 
     private companion object {

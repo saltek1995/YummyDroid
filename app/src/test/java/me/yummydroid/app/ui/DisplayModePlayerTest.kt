@@ -333,7 +333,7 @@ class DisplayModePlayerTest {
         raw.videoFormat = Format.Builder().setSampleMimeType("video/avc")
             .setWidth(1920).setHeight(1080).setFrameRate(24f).build()
         load("first-open")
-        raw.ready() // Audio is ready, but the SurfaceView has not shown its first video frame.
+        raw.ready() // Audio is ready, but the TextureView has not shown its first video frame.
         flush()
         assertTrue(player.preparingDisplay)
         assertFalse(raw.playWhenReady)
@@ -390,8 +390,31 @@ class DisplayModePlayerTest {
         flush()
         drawPresentation()
         assertTrue(raw.playWhenReady)
-        val output = android.view.SurfaceView(RuntimeEnvironment.getApplication())
-        player.setVideoSurfaceView(output)
+        val output = android.view.TextureView(RuntimeEnvironment.getApplication())
+        player.setVideoTextureView(output)
+        flush()
+        assertTrue(player.preparingDisplay)
+        assertFalse(raw.playWhenReady)
+        assertNull(player.presentationToken)
+        raw.renderFirstFrame()
+        flush()
+        drawPresentation()
+        assertTrue(raw.playWhenReady)
+    }
+
+    @Test fun aRecreatedTextureOnTheSameViewRequiresAnotherFrameButResizingDoesNot() {
+        enabled = false
+        raw.videoFormat = Format.Builder().setSampleMimeType("video/avc").setWidth(852).setHeight(480).build()
+        player.setVideoTextureView(android.view.TextureView(RuntimeEnvironment.getApplication()))
+        load("one")
+        raw.ready()
+        raw.renderFirstFrame()
+        flush()
+        drawPresentation()
+        raw.surfaceSize(1920, 1080)
+        assertTrue(raw.playWhenReady)
+        raw.surfaceSize(0, 0)
+        raw.surfaceSize(1920, 1080)
         flush()
         assertTrue(player.preparingDisplay)
         assertFalse(raw.playWhenReady)
@@ -461,7 +484,7 @@ class DisplayModePlayerTest {
         raw.renderFirstFrame()
         flush()
         val oldToken = requireNotNull(player.presentationToken)
-        player.setVideoSurfaceView(android.view.SurfaceView(RuntimeEnvironment.getApplication()))
+        player.setVideoTextureView(android.view.TextureView(RuntimeEnvironment.getApplication()))
         flush()
         player.acknowledgeVideoPresentation(oldToken)
         assertFalse(raw.playWhenReady)
@@ -498,7 +521,7 @@ class DisplayModePlayerTest {
         raw.ready()
         raw.renderFirstFrame()
         flush()
-        player.setVideoSurfaceView(android.view.SurfaceView(RuntimeEnvironment.getApplication()))
+        player.setVideoTextureView(android.view.TextureView(RuntimeEnvironment.getApplication()))
         flush()
         assertEquals(1, switches.size)
         switches.single().complete(Unit)
@@ -517,7 +540,7 @@ class DisplayModePlayerTest {
         load("one")
         raw.ready()
         raw.renderFirstFrame(dispatchEvents = false)
-        player.setVideoSurfaceView(android.view.SurfaceView(RuntimeEnvironment.getApplication()))
+        player.setVideoTextureView(android.view.TextureView(RuntimeEnvironment.getApplication()))
         raw.flushFrameEvents()
         switches.single().complete(Unit)
         flush()
@@ -598,6 +621,10 @@ class DisplayModePlayerTest {
         fun renderFirstFrame(dispatchEvents: Boolean = true) {
             listeners.toList().forEach { it.onRenderedFirstFrame() }
             if (dispatchEvents) flushFrameEvents()
+        }
+        fun surfaceSize(width: Int, height: Int) {
+            listeners.toList().forEach { it.onSurfaceSizeChanged(width, height) }
+            events(EVENT_SURFACE_SIZE_CHANGED)
         }
         fun flushFrameEvents() = events(EVENT_RENDERED_FIRST_FRAME)
         private fun events(event: Int) {

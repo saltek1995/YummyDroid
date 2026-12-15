@@ -260,7 +260,7 @@ internal fun DialogActionButton(
     compact: Boolean = false,
     badgeText: String? = null,
 ) {
-    DialogActionSurface(
+    ShelfActionSurface(
         modifier = modifier
             .dialogActionSize(compact)
             .defaultMinSize(minWidth = 0.dp, minHeight = YummySizes.dialogButtonHeight),
@@ -288,7 +288,7 @@ internal fun DialogActionIconButton(
     modifier: Modifier = Modifier,
     primary: Boolean = false,
 ) {
-    DialogActionSurface(
+    ShelfActionSurface(
         modifier = modifier.size(48.dp).semantics {
             role = Role.Button
             contentDescription = label
@@ -305,7 +305,7 @@ internal fun DialogActionIconButton(
 }
 
 @Composable
-private fun DialogActionSurface(
+internal fun ShelfActionSurface(
     modifier: Modifier,
     primary: Boolean,
     enabled: Boolean,

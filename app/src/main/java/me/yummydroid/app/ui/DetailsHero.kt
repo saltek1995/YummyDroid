@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -44,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -87,11 +87,7 @@ import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.formatDuration
 import me.yummydroid.app.formatRating
 import me.yummydroid.app.ui.components.dpadClickable
-import me.yummydroid.app.ui.components.focusRing
 import me.yummydroid.app.ui.theme.YummyColors
-import me.yummydroid.app.ui.theme.yummyActionBorder
-import me.yummydroid.app.ui.theme.yummyActionContentColor
-import me.yummydroid.app.ui.theme.yummyActionSurfaceColor
 
 // DetailsHeroRuntime
 @Composable
@@ -123,9 +119,8 @@ internal fun DetailsHeroModern(
             actions = actions,
             heroFocusGridState = focusGridState ?: localHeroFocusGridState,
             modifier = Modifier
-                .align(if (model.isWide) Alignment.BottomStart else Alignment.TopStart)
                 .fillMaxWidth()
-                .then(if (!model.isWide) Modifier.statusBarsPadding() else Modifier),
+                .statusBarsPadding(),
         )
     }
 }
@@ -159,106 +154,78 @@ internal fun DetailsHeroSiteLayout(
             windowHeight = windowSize.height,
             responsiveWidth = responsiveWindowSize.width,
             responsiveHeight = responsiveWindowSize.height,
+            fontScale = LocalDensity.current.fontScale,
         )
-        val wide = maxWidth >= 640.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
-        if (wide) {
-            val poster = minOf(maxWidth * 0.30f, windowSize.height * 0.44f, 300.dp).coerceAtLeast(150.dp)
-            DetailsHeroWideLayout(model, actions, heroFocusGridState, geometry.copy(
-                expanded = true, compact = false, posterWidth = poster, markMaxWidth = poster,
-                horizontalPadding = 20.dp, verticalPadding = 16.dp, gap = 20.dp,
-            ))
-        } else {
-            val poster = minOf(maxWidth * 0.27f, windowSize.height * 0.28f, 144.dp)
-            DetailsHeroSiteInfo(
-                model, actions, compact = false, isWide = false, heroFocusGridState = heroFocusGridState,
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                thumbnail = {
-                    DetailsHeroMediaCard(model, actions, heroFocusGridState, poster, Modifier.width(poster), showMarks = false)
-                },
-                marks = { HeroMarks(model, actions, heroFocusGridState, (maxWidth - 32.dp).coerceAtLeast(0.dp)) },
-            )
-        }
+        DetailsHeroLayout(model, actions, heroFocusGridState, geometry)
     }
 }
 
 @Composable
-private fun DetailsHeroWideLayout(
+internal fun DetailsHeroLayout(
     model: DetailsHeroModel,
     actions: DetailsHeroActions,
     focusGridState: VisualFocusGridState,
     geometry: DetailsHeroLayoutGeometry,
 ) {
+    // Keep the poster viewer and status picker alive when the controls move to the side.
+    val latestModel by rememberUpdatedState(model)
+    val latestActions by rememberUpdatedState(actions)
+    val poster = remember(model.details.id, focusGridState) {
+        movableContentOf<Dp> { width -> HeroPoster(latestModel, latestActions, focusGridState, width) }
+    }
+    val marks = remember(model.details.id, focusGridState) {
+        movableContentOf<Dp> { width -> HeroMarks(latestModel, latestActions, focusGridState, width) }
+    }
+    val wide = geometry.expanded
+    val compact = wide && geometry.compact
+    val details = model.details
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(
-                horizontal = geometry.horizontalPadding,
-                vertical = geometry.verticalPadding,
-            ),
+        modifier = Modifier.fillMaxWidth().padding(geometry.horizontalPadding, geometry.verticalPadding),
         horizontalArrangement = Arrangement.spacedBy(geometry.gap),
-        verticalAlignment = Alignment.Top,
     ) {
-        DetailsHeroInfoBlock(
-            model = model,
-            actions = actions,
-            compact = geometry.compact,
-            isWide = true,
-            focusGridState = focusGridState,
-            modifier = Modifier.weight(1f),
-        )
-        DetailsHeroMediaCard(
-            model = model,
-            actions = actions,
-            focusGridState = focusGridState,
-            markMaxWidth = geometry.markMaxWidth,
-            modifier = Modifier.width(geometry.posterWidth),
-        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 10.dp)) {
+            DetailsHeroHeader(model, actions, focusGridState, geometry, poster)
+            DetailsHeroActionPanel(model, actions, focusGridState)
+            if (wide) HeroProgress(model) else marks(geometry.markMaxWidth)
+            DetailsHeroFactRows(
+                details = details,
+                apiEpisodeCount = model.apiEpisodeCount,
+                compact = compact,
+                onGenreFilterSelected = { actions.onGenreFilterSelected(details.id, it) },
+                onYearFilterSelected = { actions.onYearFilterSelected(details.id, it) },
+                onStudioFilterSelected = { actions.onStudioFilterSelected(details.id, it) },
+                onCreatorFilterSelected = { actions.onCreatorFilterSelected(details.id, it) },
+                heroFocusGridState = focusGridState,
+            )
+        }
+        if (wide) {
+            Column(Modifier.width(geometry.posterWidth), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                poster(geometry.posterWidth)
+                marks(geometry.markMaxWidth)
+            }
+        }
     }
 }
 
 @Composable
-private fun DetailsHeroInfoBlock(
+private fun DetailsHeroHeader(
     model: DetailsHeroModel,
     actions: DetailsHeroActions,
-    compact: Boolean,
-    isWide: Boolean,
     focusGridState: VisualFocusGridState,
-    modifier: Modifier,
+    geometry: DetailsHeroLayoutGeometry,
+    poster: @Composable (Dp) -> Unit,
 ) {
-    DetailsHeroSiteInfo(
-        model = model,
-        actions = actions,
-        compact = compact,
-        isWide = isWide,
-        heroFocusGridState = focusGridState,
-        modifier = modifier,
-    )
-}
-
-// DetailsHeroInfo
-@Composable
-internal fun DetailsHeroSiteInfo(
-    model: DetailsHeroModel,
-    actions: DetailsHeroActions,
-    compact: Boolean,
-    isWide: Boolean,
-    heroFocusGridState: VisualFocusGridState?,
-    modifier: Modifier = Modifier,
-    thumbnail: (@Composable () -> Unit)? = null,
-    marks: (@Composable () -> Unit)? = null,
-) {
+    val wide = geometry.expanded
+    val compact = wide && geometry.compact
     val details = model.details
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 10.dp),
-    ) {
-        val fullWidthTitle = thumbnail != null && currentWindowSizeDp().width / LocalDensity.current.fontScale < 300.dp
-        if (fullWidthTitle) HeroTitle(details.title, compact, isWide)
-        val heading: @Composable () -> Unit = {
+    val fullWidthTitle = !wide && currentWindowSizeDp().width / LocalDensity.current.fontScale < 300.dp
+    if (fullWidthTitle) HeroTitle(details.title, compact, isWide = false)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(geometry.gap)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (wide) 7.dp else 4.dp)) {
             DetailsHeroHeading(
                 details = details,
                 compact = compact,
-                isWide = isWide,
+                isWide = wide,
                 showTitle = !fullWidthTitle,
                 detailsExtras = model.detailsExtras,
                 auth = model.auth,
@@ -266,82 +233,47 @@ internal fun DetailsHeroSiteInfo(
                 onSetAnimeRating = actions.onSetAnimeRating,
                 onRegisterModalInputActionHandler = actions.onRegisterModalInputActionHandler,
                 interactive = model.interactive,
-                heroFocusGridState = heroFocusGridState,
+                heroFocusGridState = focusGridState,
             )
+            if (!wide) HeroProgress(model)
         }
-        if (thumbnail == null) heading() else {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    heading()
-                    DetailsHeroProgressSummary(model.episodeSummary, model.downloadedSummary, model.episodeAvailabilitySummary)
-                }
-                thumbnail()
-            }
-        }
-        DetailsHeroActionPanel(
-            model = model,
-            actions = actions,
-            heroFocusGridState = heroFocusGridState,
-        )
-        if (thumbnail == null) DetailsHeroProgressSummary(
-            episodeSummary = model.episodeSummary,
-            downloadedSummary = model.downloadedSummary,
-            episodeAvailabilitySummary = model.episodeAvailabilitySummary,
-        )
-        marks?.invoke()
-        DetailsHeroFactRows(
-            details = details,
-            apiEpisodeCount = model.apiEpisodeCount,
-            narrow = !isWide,
-            compact = compact,
-            onGenreFilterSelected = { genre -> actions.onGenreFilterSelected(details.id, genre) },
-            onYearFilterSelected = { year -> actions.onYearFilterSelected(details.id, year) },
-            onStudioFilterSelected = { studio -> actions.onStudioFilterSelected(details.id, studio) },
-            onCreatorFilterSelected = { creator -> actions.onCreatorFilterSelected(details.id, creator) },
-            heroFocusGridState = heroFocusGridState,
-        )
+        if (!wide) poster(geometry.posterWidth)
     }
 }
 
-// DetailsHeroMediaCard
 @Composable
-internal fun DetailsHeroMediaCard(
+private fun HeroProgress(model: DetailsHeroModel) =
+    DetailsHeroProgressSummary(model.episodeSummary, model.downloadedSummary, model.episodeAvailabilitySummary)
+
+@Composable
+private fun HeroPoster(
     model: DetailsHeroModel,
     actions: DetailsHeroActions,
     focusGridState: VisualFocusGridState,
-    markMaxWidth: Dp,
-    modifier: Modifier,
-    showMarks: Boolean = model.showMarkPanel,
+    width: Dp,
 ) {
     var posterViewerOpen by remember(model.details.posterUrl) { mutableStateOf(false) }
     LaunchedEffect(model.interactive) {
         if (!model.interactive) posterViewerOpen = false
     }
-    Column(
-        modifier = modifier,
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(0.dp),
-    ) {
-        DetailsPoster(
-            posterUrl = model.details.posterUrl,
-            title = model.details.title,
-            onClick = model.details.posterUrl
-                .takeIf { it.isNotBlank() }
-                ?.let { { posterViewerOpen = true } },
-            modifier = Modifier
-                .fillMaxWidth()
-                .visualFocusGridItem(
-                    state = focusGridState,
-                    index = DetailsHeroFocusIndex.Poster,
-                    horizontal = true,
-                    vertical = true,
-                    blockKey = DetailsFocusBlockKey.HeroPoster,
-                    blockEntryIndex = DetailsHeroFocusIndex.Poster,
-                    blockedDirections = setOf(VisualGridDirection.Right),
-                ),
-        )
-        if (showMarks) HeroMarks(model, actions, focusGridState, markMaxWidth)
-    }
+    DetailsPoster(
+        posterUrl = model.details.posterUrl,
+        title = model.details.title,
+        onClick = model.details.posterUrl
+            .takeIf { it.isNotBlank() }
+            ?.let { { posterViewerOpen = true } },
+        modifier = Modifier
+            .width(width)
+            .visualFocusGridItem(
+                state = focusGridState,
+                index = DetailsHeroFocusIndex.Poster,
+                horizontal = true,
+                vertical = true,
+                blockKey = DetailsFocusBlockKey.HeroPoster,
+                blockEntryIndex = DetailsHeroFocusIndex.Poster,
+                blockedDirections = setOf(VisualGridDirection.Right),
+            ),
+    )
     if (model.interactive && posterViewerOpen) {
         ScreenshotViewerDialog(
             screenshots = listOf(model.details.posterUrl),
@@ -419,7 +351,6 @@ internal data class DetailsHeroModel(
     val details: AnimeDetails,
     val interactive: Boolean,
     val activeFocusRequestNonce: Long,
-    val isWide: Boolean,
     val watchVideo: VideoVariant?,
     val resumeTarget: HeroResumeTarget?,
     val downloadVideos: List<VideoVariant>,
@@ -451,8 +382,10 @@ internal fun DetailsHeroActionButtons(
     val shareError = uiText(UiStringKey.CouldNotShareAnimeLink)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val secondaryCount = listOf(policy.showDownload, policy.showReset, actions.onJumpEpisodes != null, true).count { it }
-        val compactActions = maxWidth < 56.dp * secondaryCount + 148.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val compactActions = maxWidth < 56.dp * secondaryCount + 148.dp * scale
         FlowRow(
+            modifier = if (maxWidth < 540.dp) Modifier.fillMaxWidth() else Modifier.widthIn(max = 56.dp * secondaryCount + 224.dp * scale),
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -514,17 +447,16 @@ private fun DetailsHeroPrimaryAction(
 ) {
     val primaryVideo = policy.primaryVideo ?: return
     val resumeTarget = policy.resumeTarget
-    val shape = RoundedCornerShape(12.dp)
-    Surface(
-        color = MaterialTheme.colorScheme.primary,
-        contentColor = MaterialTheme.colorScheme.onPrimary,
-        shape = shape,
-        modifier = with(focus) { modifier.actionModifier(DetailsHeroFocusIndex.PrimaryAction) }.heightIn(min = 48.dp).focusRing(shape),
+    ShelfActionSurface(
+        modifier = with(focus) { modifier.actionModifier(DetailsHeroFocusIndex.PrimaryAction) }.heightIn(min = 48.dp),
+        primary = true,
+        enabled = true,
+        loading = false,
         onClick = {
             if (resumeTarget != null) actions.onPlayVideoAt(resumeTarget.video, resumeTarget.positionMs)
             else actions.onPlayVideo(primaryVideo)
         },
-    ) {
+    ) { _, _ ->
         Row(
             Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
@@ -725,8 +657,7 @@ internal fun DetailsHeroActionPanel(
     val policy = resolveDetailsHeroActionPolicy(
         watchVideo = model.watchVideo,
         resumeTarget = model.resumeTarget,
-        canDownload = model.canDownload,
-        hasDownloadVideos = model.downloadVideos.isNotEmpty(),
+        downloadAvailable = model.canDownload && model.downloadVideos.isNotEmpty(),
         hasWatchProgress = model.hasWatchProgress,
     )
     val dialogState = rememberDetailsHeroActionDialogState(
@@ -801,14 +732,13 @@ internal data class DetailsHeroActionPolicy(
 internal fun resolveDetailsHeroActionPolicy(
     watchVideo: VideoVariant?,
     resumeTarget: HeroResumeTarget?,
-    canDownload: Boolean,
-    hasDownloadVideos: Boolean,
+    downloadAvailable: Boolean,
     hasWatchProgress: Boolean,
 ): DetailsHeroActionPolicy = DetailsHeroActionPolicy(
     primaryVideo = watchVideo,
     resumeTarget = resumeTarget,
     selectedDownloadVideo = resumeTarget?.video ?: watchVideo,
-    showDownload = watchVideo != null && canDownload && hasDownloadVideos,
+    showDownload = watchVideo != null && downloadAvailable,
     showReset = hasWatchProgress,
 )
 
@@ -873,68 +803,6 @@ private fun HeroExternalRatingItem(entry: ExternalRatingDisplay) {
 internal fun RatingDetails.hasExternalRatings(): Boolean {
     return detailsHeroExternalRatingDisplays(this).isNotEmpty()
 }
-// DetailsHeroFactComponents
-@Composable
-internal fun DetailsHeroValueRow(
-    label: String,
-    narrow: Boolean,
-    compact: Boolean,
-    content: @Composable RowScope.() -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.Top,
-    ) {
-        DetailsHeroFactLabel(label, narrow, compact)
-        content()
-    }
-}
-
-@Composable
-internal fun DetailsHeroFactLabel(text: String, narrow: Boolean, compact: Boolean) {
-    val labelText = if (compact && !text.endsWith(":")) "$text:" else text
-    val labelModifier = when {
-        compact -> Modifier
-        narrow -> Modifier.width(160.dp)
-        else -> Modifier.width(200.dp)
-    }
-    Text(
-        text = labelText,
-        style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        fontWeight = FontWeight.Bold,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-        modifier = labelModifier,
-    )
-}
-
-@Composable
-internal fun DetailsHeroInfoBadge(
-    text: String,
-    modifier: Modifier = Modifier,
-    onClick: (() -> Unit)? = null,
-) {
-    val shape = RoundedCornerShape(8.dp)
-    val interactiveModifier = onClick?.let { Modifier.dpadClickable(shape, it) } ?: Modifier
-    Surface(
-        modifier = modifier.then(interactiveModifier),
-        color = yummyActionSurfaceColor(),
-        contentColor = yummyActionContentColor(),
-        border = yummyActionBorder(),
-        shape = shape,
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-        )
-    }
-}
 // DetailsHeroFacts
 internal data class DetailsHeroFact(
     val label: UiStringKey,
@@ -970,7 +838,6 @@ internal fun detailsHeroFactLimits(compact: Boolean): DetailsHeroFactLimits =
 internal fun DetailsHeroFactRows(
     details: AnimeDetails,
     apiEpisodeCount: Int,
-    narrow: Boolean,
     compact: Boolean,
     onGenreFilterSelected: (FilterOption) -> Unit,
     onYearFilterSelected: (Int) -> Unit,
@@ -1037,7 +904,7 @@ private fun AdaptiveTitleFacts(
                     genre.title, color = colors.onSurface, style = MaterialTheme.typography.labelLarge,
                     modifier = Modifier.factTarget(focus, DetailsHeroFocusIndex.FactGenreStart + index)
                         .background(colors.surface, shape).dpadClickable(shape) { genreSelected(genre) }
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                        .padding(horizontal = 9.dp, vertical = 6.dp),
                 )
             }
         }
@@ -1093,21 +960,13 @@ private fun AnimeDetails.heroFacts(apiEpisodeCount: Int): List<DetailsHeroFact> 
         )
         else -> formatDuration(durationSeconds)
     }
-    val linkedValues = buildSet {
-        year?.takeIf { it > 0 }?.let { add(it.toString()) }
-        studios.takeIf { it.isNotEmpty() }?.let { add(it.joinToString { studio -> studio.title }) }
-        creators.takeIf { it.isNotEmpty() }?.let { add(it.joinToString { creator -> creator.title }) }
-    }
     return buildList {
         add(DetailsHeroFact(UiStringKey.Type, type))
         add(DetailsHeroFact(UiStringKey.AgeRating, minAge))
         add(DetailsHeroFact(UiStringKey.Status, status))
-        year?.let { add(DetailsHeroFact(UiStringKey.Year92264e, it.toString())) }
-        if (studios.isNotEmpty()) add(DetailsHeroFact(UiStringKey.Studio, studios.joinToString { it.title }))
-        if (creators.isNotEmpty()) add(DetailsHeroFact(UiStringKey.Director, creators.joinToString { it.title }))
-        apiEpisodeCount.takeIf { it > 0 }?.let { add(DetailsHeroFact(UiStringKey.EpisodeCount, it.toString())) }
+        if (apiEpisodeCount > 1) add(DetailsHeroFact(UiStringKey.EpisodeCount, apiEpisodeCount.toString()))
         if (durationSeconds > 0 && duration != null) add(DetailsHeroFact(UiStringKey.Duration, duration))
-    }.filter { it.value.isPresentFactValue() && it.value !in linkedValues }
+    }.filter { it.value.isPresentFactValue() }
 }
 // DetailsHeroHeading
 @Composable
@@ -1146,9 +1005,8 @@ private fun HeroTitle(title: String, compact: Boolean, isWide: Boolean) {
         text = title,
         style = when {
             !isWide -> MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp, lineHeight = 26.sp)
-            !isWide -> MaterialTheme.typography.headlineSmall
-            compact -> MaterialTheme.typography.headlineMedium
-            else -> MaterialTheme.typography.displaySmall
+            compact -> MaterialTheme.typography.headlineSmall
+            else -> MaterialTheme.typography.headlineMedium.copy(fontSize = 30.sp, lineHeight = 36.sp)
         },
         fontWeight = FontWeight.Black,
     )
@@ -1170,129 +1028,25 @@ internal fun resolveDetailsHeroLayoutGeometry(
     windowHeight: Dp,
     responsiveWidth: Dp = maxWidth,
     responsiveHeight: Dp = windowHeight,
+    fontScale: Float = 1f,
 ): DetailsHeroLayoutGeometry {
-    val expanded = responsiveWidth > 700.dp
-    val compact = responsiveWidth <= 500.dp || responsiveHeight <= 500.dp
-    val horizontalPadding = if (expanded) 24.dp else 18.dp
-    val verticalPadding = when {
-        !expanded -> 14.dp
-        compact -> 14.dp
-        else -> 22.dp
+    val expanded = minOf(maxWidth, responsiveWidth) >= 600.dp && maxWidth >= 600.dp * fontScale.coerceIn(1f, 1.4f)
+    val compact = !expanded || responsiveHeight < 460.dp
+    val horizontalPadding = if (maxWidth < 340.dp) 12.dp else 16.dp
+    val posterWidth = if (expanded) {
+        minOf(maxWidth * 0.27f, windowHeight * 0.38f, 216.dp).coerceAtLeast(168.dp)
+    } else {
+        minOf(maxWidth * 0.26f, windowHeight * 0.30f, 132.dp)
     }
-    val posterWidth = if (expanded) 264.dp.coerceAtMost(maxWidth * 0.34f) else maxWidth
     return DetailsHeroLayoutGeometry(
         expanded = expanded,
         compact = compact,
         horizontalPadding = horizontalPadding,
-        verticalPadding = verticalPadding,
-        gap = 10.dp,
+        verticalPadding = if (responsiveHeight < 460.dp) 12.dp else 16.dp,
+        gap = if (compact) 14.dp else 20.dp,
         posterWidth = posterWidth,
-        markMaxWidth = if (expanded) posterWidth else maxWidth,
+        markMaxWidth = if (expanded) posterWidth else (maxWidth - horizontalPadding * 2).coerceAtLeast(0.dp),
     )
-}
-// DetailsHeroLinkedFacts
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun DetailsHeroGenreRow(
-    details: AnimeDetails,
-    narrow: Boolean,
-    compact: Boolean,
-    onSelected: (FilterOption) -> Unit,
-    heroFocusGridState: VisualFocusGridState?,
-) {
-    if (details.genreTags.isEmpty()) return
-    val genres = details.genreTags.take(detailsHeroFactLimits(compact).genres)
-    DetailsHeroOptionRow(
-        label = uiText(UiStringKey.Genres),
-        narrow = narrow,
-        compact = compact,
-        options = genres,
-        onSelected = onSelected,
-        localFocusKey = details.id to "genres" to genres.map { it.value },
-        focusGridState = heroFocusGridState,
-        focusIndexOffset = DetailsHeroFocusIndex.FactGenreStart,
-        focusBlockKey = DetailsFocusBlockKey.HeroFacts,
-    )
-}
-
-@Composable
-internal fun DetailsHeroYearRow(
-    animeId: Long,
-    year: Int,
-    narrow: Boolean,
-    compact: Boolean,
-    onSelected: (Int) -> Unit,
-    heroFocusGridState: VisualFocusGridState?,
-) {
-    val localFocusGridState = rememberVisualFocusGridState(
-        size = 1,
-        key = animeId to "year" to year,
-    )
-    val focusGridState = heroFocusGridState ?: localFocusGridState
-    val focusIndex = if (heroFocusGridState != null) DetailsHeroFocusIndex.FactYear else 0
-    val blockKey = if (heroFocusGridState != null) DetailsFocusBlockKey.HeroFacts else null
-    DetailsHeroValueRow(uiText(UiStringKey.Year92264e), narrow, compact) {
-        DetailsHeroInfoBadge(
-            text = year.toString(),
-            onClick = { onSelected(year) },
-            modifier = Modifier.heroFactFocusItem(focusGridState, focusIndex, blockKey),
-        )
-    }
-}
-
-@Composable
-internal fun DetailsHeroOptionalYearRow(
-    animeId: Long,
-    year: Int?,
-    narrow: Boolean,
-    compact: Boolean,
-    onSelected: (Int) -> Unit,
-    heroFocusGridState: VisualFocusGridState?,
-) {
-    if (year == null) return
-    DetailsHeroYearRow(animeId, year, narrow, compact, onSelected, heroFocusGridState)
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun DetailsHeroOptionRow(
-    label: String,
-    narrow: Boolean,
-    compact: Boolean,
-    options: List<FilterOption>,
-    onSelected: (FilterOption) -> Unit,
-    localFocusKey: Any? = null,
-    focusGridState: VisualFocusGridState? = null,
-    focusIndexOffset: Int = 0,
-    focusBlockKey: Any? = null,
-) {
-    if (options.isEmpty()) return
-    val localFocusGridState = rememberVisualFocusGridState(
-        size = options.size,
-        key = localFocusKey ?: (label to options.map { it.value }),
-    )
-    val effectiveGridState = focusGridState ?: localFocusGridState
-    val effectiveIndexOffset = if (focusGridState != null) focusIndexOffset else 0
-    val effectiveBlockKey = if (focusGridState != null) focusBlockKey else null
-    DetailsHeroValueRow(label, narrow, compact) {
-        FlowRow(
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            options.forEachIndexed { index, option ->
-                DetailsHeroInfoBadge(
-                    text = option.title,
-                    onClick = { onSelected(option) },
-                    modifier = Modifier.heroFactFocusItem(
-                        effectiveGridState,
-                        effectiveIndexOffset + index,
-                        effectiveBlockKey,
-                    ),
-                )
-            }
-        }
-    }
 }
 
 private fun Modifier.heroFactFocusItem(
@@ -1477,12 +1231,11 @@ internal fun DetailsHeroAlternateTitles(
     val alternateTitle = details.otherTitles
         .filter { it.isPresentFactValue() && !it.equals(details.title, ignoreCase = true) }
         .take(if (compact) 2 else 3)
-        .joinToString(" | ")
-        .ifBlank { "" }
+        .joinToString("  ·  ")
     if (alternateTitle.isBlank()) return
     Text(
         text = alternateTitle,
-        style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium,
+        style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }

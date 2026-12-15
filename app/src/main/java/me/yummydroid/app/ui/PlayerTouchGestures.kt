@@ -9,6 +9,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DecoderCounters
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerControlView
 import androidx.media3.ui.PlayerView
@@ -32,18 +33,23 @@ internal fun sustainableHoldSpeed(
     underruns: Long,
     averageFrameOffsetUs: Long = 0L,
 ): Float {
-    if (speed <= 2f || elapsedMs < SPEED_SAMPLE_MS || rendered < 0 || dropped < 0) return speed
+    if (!hasUsableHoldSpeedSample(speed, elapsedMs, rendered, dropped)) return speed
     // Slow codecs sometimes force-render stale frames without counting them as dropped.
     // Avoid penalizing deliberately low frame rates when presentation is still on time.
     if (rendered * 1_000L < 12 * elapsedMs && averageFrameOffsetUs < -500_000L) return 2f
     val sparseVideo = dropped > rendered && rendered * 1_000L < 24 * elapsedMs
     if (!sparseVideo && underruns < 2) return speed
-    val step = when {
-        underruns >= 4 || (speed > 3f && dropped > rendered * 2) -> 1f
-        speed <= 2.5f -> 0.25f
-        else -> 0.5f
-    }
-    return (speed - step).coerceAtLeast(2f)
+    return (speed - holdSpeedReduction(speed, dropped, rendered, underruns)).coerceAtLeast(2f)
+}
+
+private fun hasUsableHoldSpeedSample(speed: Float, elapsedMs: Long, rendered: Int, dropped: Int): Boolean {
+    return speed > 2f && elapsedMs >= SPEED_SAMPLE_MS && rendered >= 0 && dropped >= 0
+}
+
+private fun holdSpeedReduction(speed: Float, dropped: Int, rendered: Int, underruns: Long): Float = when {
+    underruns >= 4 || (speed > 3f && dropped > rendered * 2) -> 1f
+    speed <= 2.5f -> 0.25f
+    else -> 0.5f
 }
 
 internal fun holdPlaybackSpeed(original: Float, distanceFraction: Float): Float {
@@ -123,21 +129,26 @@ internal class PlayerTouchGestures(
         feedback.hide()
         // Edge taps wait for a possible second tap. The controls may change during that delay.
         if (!controlsVisibleOnDown || !fullControlsVisible()) {
-            if (view.isSkipOnlyControllerMode()) view.setSkipOnlyControllerMode(false)
-            view.showPlayerControls()
-            view.clearPlayerControlFocusAfterTouch()
+            revealControlsAfterSingleTap()
             return@Runnable
         }
+        togglePlaybackAfterSingleTap()
+    }
+
+    private fun revealControlsAfterSingleTap() {
+        if (view.isSkipOnlyControllerMode()) view.setSkipOnlyControllerMode(false)
+        view.showPlayerControls()
+        view.clearPlayerControlFocusAfterTouch()
+    }
+
+    private fun togglePlaybackAfterSingleTap() {
         val pausing = view.player?.playWhenReady == true
         // Only a confirmed single tap is a click. A hold, scrub or second tap never gets here.
         val playPause = view.findViewById<View>(Media3R.id.exo_play_pause)
         if (playPause?.isEnabled != true || !playPause.performClick()) {
             view.togglePlayerPlayback(view.requestPlayCallback(), view.pausePlaybackCallback())
         }
-        if (pausing) {
-            view.showPlayerControls()
-            view.clearPlayerControlFocusAfterTouch()
-        } else view.hideVisiblePlayerControls()
+        if (pausing) revealControlsAfterSingleTap() else view.hideVisiblePlayerControls()
     }
     private val hold = Runnable {
         val player = owner ?: return@Runnable
@@ -153,16 +164,25 @@ internal class PlayerTouchGestures(
     fun handle(event: MotionEvent): Boolean {
         if (!enabled || view.player == null) return false
         val action = event.actionMasked
-        if (action == MotionEvent.ACTION_DOWN) {
-            if (mode != Mode.Idle) cancel()
-            if (view.isInsideInteractivePlayerControl(event)) {
-                cancel()
-                return false
-            }
-            begin(event)
-        } else if (mode == Mode.Idle) return false
+        if (action == MotionEvent.ACTION_DOWN && !beginTouch(event)) return false
+        if (action != MotionEvent.ACTION_DOWN && mode == Mode.Idle) return false
 
         scaleDetector.onTouchEvent(event)
+        handleTouchAction(action, event)
+        return true
+    }
+
+    private fun beginTouch(event: MotionEvent): Boolean {
+        if (mode != Mode.Idle) cancel()
+        if (view.isInsideInteractivePlayerControl(event)) {
+            cancel()
+            return false
+        }
+        begin(event)
+        return true
+    }
+
+    private fun handleTouchAction(action: Int, event: MotionEvent) {
         when (action) {
             MotionEvent.ACTION_POINTER_DOWN -> {
                 // A pinch owns the sequence until the last pointer is up.
@@ -180,7 +200,6 @@ internal class PlayerTouchGestures(
             }
             MotionEvent.ACTION_CANCEL -> cancel()
         }
-        return true
     }
 
     private fun begin(event: MotionEvent) {
@@ -190,15 +209,8 @@ internal class PlayerTouchGestures(
         val side = edge(event.x)
         burst = burst?.takeIf { it.side == side && event.eventTime <= it.until }
         val timeout = ViewConfiguration.getDoubleTapTimeout().toLong()
-        secondTap = pendingTapAt >= 0L && event.eventTime - pendingTapAt in 0L..timeout &&
-            side != 0 && side == edge(startX) &&
-            abs(event.x - startX) <= config.scaledDoubleTapSlop &&
-            abs(event.y - startY) <= config.scaledDoubleTapSlop
-        if (pendingTapAt >= 0L) {
-            view.removeCallbacks(singleTap)
-            if (!secondTap) singleTap.run()
-            pendingTapAt = -1L
-        }
+        secondTap = isSecondEdgeTap(event, side, timeout)
+        handlePendingTap()
         controlsVisibleOnDown = controlsVisible
         mode = Mode.Tap
         startX = event.x
@@ -207,6 +219,20 @@ internal class PlayerTouchGestures(
         lastY = startY
         owner = view.player
         view.postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
+    }
+
+    private fun isSecondEdgeTap(event: MotionEvent, side: Int, timeout: Long): Boolean {
+        return pendingTapAt >= 0L && event.eventTime - pendingTapAt in 0L..timeout &&
+            side != 0 && side == edge(startX) &&
+            abs(event.x - startX) <= config.scaledDoubleTapSlop &&
+            abs(event.y - startY) <= config.scaledDoubleTapSlop
+    }
+
+    private fun handlePendingTap() {
+        if (pendingTapAt < 0L) return
+        view.removeCallbacks(singleTap)
+        if (!secondTap) singleTap.run()
+        pendingTapAt = -1L
     }
 
     private fun edge(x: Float): Int = when {
@@ -219,41 +245,49 @@ internal class PlayerTouchGestures(
         val dx = event.x - startX
         val dy = event.y - startY
         val width = view.width.coerceAtLeast(1)
-        if (mode == Mode.Tap) {
-            if (maxOf(abs(dx), abs(dy)) <= config.scaledTouchSlop) return
-            view.removeCallbacks(hold)
-            burst = null
-            mode = when {
-                zoom.scale > 1f -> Mode.Pan
-                abs(dx) > abs(dy) && prepareSeek() -> {
-                    beginPreview()
-                    Mode.Scrub
-                }
-                abs(dy) > abs(dx) -> Mode.Vertical
-                else -> Mode.Ignore
-            }
-        }
+        if (mode == Mode.Tap && !startMoving(dx, dy)) return
+        moveInCurrentMode(event, dx, width)
+    }
+
+    private fun startMoving(dx: Float, dy: Float): Boolean {
+        if (maxOf(abs(dx), abs(dy)) <= config.scaledTouchSlop) return false
+        view.removeCallbacks(hold)
+        burst = null
+        mode = movementMode(dx, dy)
+        return true
+    }
+
+    private fun movementMode(dx: Float, dy: Float): Mode = when {
+        zoom.scale > 1f -> Mode.Pan
+        abs(dx) > abs(dy) && prepareSeek() -> Mode.Scrub.also { beginPreview() }
+        abs(dy) > abs(dx) -> Mode.Vertical
+        else -> Mode.Ignore
+    }
+
+    private fun moveInCurrentMode(event: MotionEvent, dx: Float, width: Int) {
         when (mode) {
             Mode.Speed -> adjustSpeed(dx / width)
-            Mode.Scrub -> {
-                targetMs = dragSeekPosition(originMs, durationMs, dx / width)
-                preview?.let { state ->
-                    if (state.pendingPositionMs != targetMs) {
-                        state.pendingPositionMs = targetMs
-                        view.renderTimelineScrubPosition(state)
-                        feedback.position(originMs, targetMs, durationMs)
-                    }
-                }
-            }
-            Mode.Pan -> {
-                zoom.offsetX += event.x - lastX
-                zoom.offsetY += event.y - lastY
-                lastX = event.x
-                lastY = event.y
-                view.applyVideoZoom(zoom)
-            }
+            Mode.Scrub -> updateScrubPreview(dx / width)
+            Mode.Pan -> panVideo(event)
             else -> Unit
         }
+    }
+
+    private fun updateScrubPreview(distanceFraction: Float) {
+        targetMs = dragSeekPosition(originMs, durationMs, distanceFraction)
+        val state = preview ?: return
+        if (state.pendingPositionMs == targetMs) return
+        state.pendingPositionMs = targetMs
+        view.renderTimelineScrubPosition(state)
+        feedback.position(originMs, targetMs, durationMs)
+    }
+
+    private fun panVideo(event: MotionEvent) {
+        zoom.offsetX += event.x - lastX
+        zoom.offsetY += event.y - lastY
+        lastX = event.x
+        lastY = event.y
+        view.applyVideoZoom(zoom)
     }
 
     private fun adjustSpeed(distance: Float) {
@@ -291,12 +325,9 @@ internal class PlayerTouchGestures(
 
     private fun checkPlaybackHealth() {
         val player = localDecoder() ?: return
-        if (mode != Mode.Speed || owner !== view.player || owner?.playbackParameters?.speed != temporarySpeed) return
+        if (!isCheckingCurrentHoldSpeed()) return
         val counters = player.videoDecoderCounters
-        val samples = (counters?.videoFrameProcessingOffsetCount ?: 0) - initialFrameCount
-        val frameOffset = if (counters != null && samples >= 2 && player.isPlaying) {
-            (counters.totalVideoFrameProcessingOffsetUs - initialFrameOffsetUs) / samples
-        } else 0L
+        val frameOffset = averageFrameOffset(player, counters)
         val speed = sustainableHoldSpeed(
             temporarySpeed, SystemClock.elapsedRealtime() - sampleStart,
             (counters?.renderedOutputBufferCount ?: 0) - initialRendered,
@@ -310,6 +341,16 @@ internal class PlayerTouchGestures(
             holdLimit = speed
             applyHoldSpeed(speed)
         } else startSample(player)
+    }
+
+    private fun isCheckingCurrentHoldSpeed(): Boolean {
+        return mode == Mode.Speed && owner === view.player && owner?.playbackParameters?.speed == temporarySpeed
+    }
+
+    private fun averageFrameOffset(player: ExoPlayer, counters: DecoderCounters?): Long {
+        val samples = (counters?.videoFrameProcessingOffsetCount ?: 0) - initialFrameCount
+        if (counters == null || samples < 2 || !player.isPlaying) return 0L
+        return (counters.totalVideoFrameProcessingOffsetUs - initialFrameOffsetUs) / samples
     }
 
     private fun stopHold() {

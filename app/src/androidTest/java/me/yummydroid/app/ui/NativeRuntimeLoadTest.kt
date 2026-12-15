@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.Player
-import androidx.media3.ui.PlayerView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import me.yummydroid.app.data.AppSettings
@@ -56,7 +55,7 @@ class NativeRuntimeLoadTest {
                         val runtimeSession = rememberNativeVideoPlayerRuntimeSession(current.value)
                         BindNativeVideoPlayerRuntimeEffects(current.value, runtimeSession)
                         AndroidView(modifier = Modifier.fillMaxSize().nativeVideoPresentation(runtimeSession),
-                            factory = { context -> PlayerView(context).apply {
+                            factory = { context -> inflateYummyPlayerView(context).apply {
                             player = runtimeSession.displayModePlayer
                             useController = false
                         } }, update = { runtimeSession.playerView.value = it })

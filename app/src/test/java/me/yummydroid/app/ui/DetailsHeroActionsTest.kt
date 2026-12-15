@@ -90,8 +90,7 @@ class DetailsHeroActionsTest {
     ): DetailsHeroActionPolicy = resolveDetailsHeroActionPolicy(
         watchVideo = watchVideo,
         resumeTarget = resumeTarget,
-        canDownload = canDownload,
-        hasDownloadVideos = hasDownloadVideos,
+        downloadAvailable = canDownload && hasDownloadVideos,
         hasWatchProgress = hasWatchProgress,
     )
 

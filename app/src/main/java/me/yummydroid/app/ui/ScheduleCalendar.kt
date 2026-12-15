@@ -1,7 +1,6 @@
 package me.yummydroid.app.ui
 
 import androidx.compose.runtime.snapshotFlow
-import kotlinx.coroutines.flow.first
 import me.yummydroid.app.R
 
 import androidx.compose.animation.core.AnimationSpec
@@ -25,12 +24,14 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -77,11 +78,16 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import java.time.Instant
 import java.time.LocalDate
@@ -100,12 +106,9 @@ import me.yummydroid.app.ui.components.clearFocusAfterTouch
 import me.yummydroid.app.ui.components.horizontalScrollEdgeContentFade
 import me.yummydroid.app.ui.components.physicalEdgeContentFade
 import me.yummydroid.app.ui.components.rememberHorizontalScrollEdgeVisibility
-import me.yummydroid.app.ui.theme.YummyColors
 import me.yummydroid.app.ui.theme.YummyRadii
 import me.yummydroid.app.ui.theme.YummySurfaceRole
-import me.yummydroid.app.ui.theme.yummyActionBorder
 import me.yummydroid.app.ui.theme.yummyActionContentColor
-import me.yummydroid.app.ui.theme.yummyActionSurfaceColor
 import me.yummydroid.app.ui.theme.yummySurfaceContentColor
 
 // ScheduleCalendar
@@ -122,25 +125,28 @@ internal fun ScheduleCalendarBlock(
     onExitDown: () -> Boolean,
     onSelectDay: (Long) -> Unit,
 ) {
-    val runtime = rememberScheduleCalendarRuntime(
-        dayGroups = dayGroups,
-        selectedEpochDay = selectedEpochDay,
-        locale = locale,
-        onSelectDay = onSelectDay,
-    )
-    ScheduleCalendarEffects(
-        runtime = runtime,
-        focusRequestNonce = focusRequestNonce,
-        focusEnabled = focusEnabled,
-    )
-    ScheduleCalendarContent(
-        runtime = runtime,
-        modifier = modifier,
-        focusEnabled = focusEnabled,
-        onCalendarFocusChanged = onCalendarFocusChanged,
-        onExitUp = { runtime.exitCalendar(onExitUp) },
-        onExitDown = { runtime.exitCalendar(onExitDown) },
-    )
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val runtime = rememberScheduleCalendarRuntime(
+            availableWidth = maxWidth,
+            dayGroups = dayGroups,
+            selectedEpochDay = selectedEpochDay,
+            locale = locale,
+            onSelectDay = onSelectDay,
+        )
+        ScheduleCalendarEffects(
+            runtime = runtime,
+            focusRequestNonce = focusRequestNonce,
+            focusEnabled = focusEnabled,
+        )
+        ScheduleCalendarContent(
+            runtime = runtime,
+            modifier = Modifier,
+            focusEnabled = focusEnabled,
+            onCalendarFocusChanged = onCalendarFocusChanged,
+            onExitUp = { runtime.exitCalendar(onExitUp) },
+            onExitDown = { runtime.exitCalendar(onExitDown) },
+        )
+    }
 }
 
 // ScheduleCalendarRuntime
@@ -149,11 +155,9 @@ internal class ScheduleCalendarRuntime(
     val selectedEpochDay: Long,
     val locale: Locale,
     val listState: LazyListState,
-    val itemGap: Dp,
-    val bottomPadding: Dp,
-    val monthSlotWidthPx: Float,
-    val dayTileWidthPx: Float,
-    private val edgeFadeWidthPx: Float,
+    val today: LocalDate,
+    private val density: Density,
+    val widths: ScheduleDayWidths,
     val dayKeys: List<Long>,
     val focusRequester: FocusRequester,
     val entries: List<ScheduleCalendarEntry>,
@@ -163,6 +167,9 @@ internal class ScheduleCalendarRuntime(
     private val handledFocusRequestNonceState: MutableLongState,
     private val onSelectDay: (Long) -> Unit,
 ) {
+    val monthSlotWidthPx = with(density) { scheduleCalendarDayLayerBackwardEdgeInset(ScheduleDayGap).toPx() }
+    private val edgeFadeWidthPx = with(density) { ScheduleCalendarEdgeFadeWidth.toPx() }
+
     var navigationEpochDay: Long
         get() = navigationEpochDayState.longValue
         set(value) {
@@ -250,11 +257,13 @@ internal class ScheduleCalendarRuntime(
         val viewportEndPx = navigationViewportEndPx(layoutInfo.viewportSize.width)
         val viewportStartPx = navigationViewportStartPx(viewportEndPx)
         val scrollAnchor = scheduleCalendarTargetScrollAnchor(
-            visibleItems = visibleItems,
-            viewportStartPx = viewportStartPx,
-            viewportEndPx = viewportEndPx,
-            targetIndex = targetIndex,
-            direction = direction,
+            ScheduleCalendarTargetScrollRequest(
+                visibleItems = visibleItems,
+                viewportStartPx = viewportStartPx,
+                viewportEndPx = viewportEndPx,
+                targetIndex = targetIndex,
+                direction = direction,
+            ),
         )
             ?: return
         val entryIndex = calendarEntryIndexForDay(targetIndex)
@@ -262,10 +271,12 @@ internal class ScheduleCalendarRuntime(
             anchor = scrollAnchor,
             viewportStartPx = viewportStartPx,
             viewportEndPx = viewportEndPx,
-            dayTileWidthPx = dayTileWidthPx,
+            dayTileWidthPx = with(density) { dayWidth(targetIndex).toPx() },
         )
         listState.requestScrollToItem(entryIndex, scrollOffset)
     }
+
+    fun dayWidth(index: Int): Dp = if (dayGroups[index].date == today) widths.today else widths.day
 
     private fun currentVisibleDayItems(): List<VisibleScheduleCalendarItem> {
         val layoutInfo = listState.layoutInfo
@@ -303,11 +314,6 @@ internal class ScheduleCalendarRuntime(
 }
 
 private data class ScheduleCalendarLayoutState(
-    val itemGap: Dp,
-    val bottomPadding: Dp,
-    val monthSlotWidthPx: Float,
-    val dayTileWidthPx: Float,
-    val edgeFadeWidthPx: Float,
     val dayKeys: List<Long>,
     val entries: List<ScheduleCalendarEntry>,
     val dayEntryIndices: IntArray,
@@ -318,24 +324,10 @@ private fun rememberScheduleCalendarLayoutState(
     dayGroups: List<ScheduleDayGroup>,
     locale: Locale,
 ): ScheduleCalendarLayoutState {
-    val isWide = currentResponsiveWindowSizeDp().width >= 720.dp
-    val itemGap = if (isWide) ScheduleDayTileWideGap else ScheduleDayTilePhoneGap
-    val bottomPadding = if (isWide) ScheduleCalendarWideBottomPadding else ScheduleCalendarPhoneBottomPadding
     val dayKeys = remember(dayGroups) { dayGroups.map { it.epochDay } }
-    val density = LocalDensity.current
-    val monthSlotWidthPx = remember(density, itemGap) {
-        with(density) { (ScheduleMonthInlineLabelWidth + itemGap).toPx() }
-    }
-    val dayTileWidthPx = remember(density) { with(density) { ScheduleDayTileWidth.toPx() } }
-    val edgeFadeWidthPx = remember(density) { with(density) { ScheduleCalendarEdgeFadeWidth.toPx() } }
     val entries = remember(dayGroups, locale) { scheduleCalendarEntries(dayGroups, locale) }
     val dayEntryIndices = remember(dayGroups, entries) { scheduleCalendarDayEntryIndices(dayGroups.size, entries) }
     return ScheduleCalendarLayoutState(
-        itemGap = itemGap,
-        bottomPadding = bottomPadding,
-        monthSlotWidthPx = monthSlotWidthPx,
-        dayTileWidthPx = dayTileWidthPx,
-        edgeFadeWidthPx = edgeFadeWidthPx,
         dayKeys = dayKeys,
         entries = entries,
         dayEntryIndices = dayEntryIndices,
@@ -353,6 +345,7 @@ private fun scheduleCalendarDayEntryIndices(
 
 @Composable
 internal fun rememberScheduleCalendarRuntime(
+    availableWidth: Dp,
     dayGroups: List<ScheduleDayGroup>,
     selectedEpochDay: Long,
     locale: Locale,
@@ -360,6 +353,11 @@ internal fun rememberScheduleCalendarRuntime(
 ): ScheduleCalendarRuntime {
     val listState = rememberLazyListState()
     val layout = rememberScheduleCalendarLayoutState(dayGroups, locale)
+    val today = LocalDate.now(ZoneId.systemDefault())
+    val density = LocalDensity.current
+    val widths = remember(availableWidth, density, layout.dayKeys, today) {
+        scheduleDayWidths(availableWidth, density, today.toEpochDay() in layout.dayKeys)
+    }
     val navigationEpochDayState = remember(layout.dayKeys) { mutableLongStateOf(selectedEpochDay) }
     val pendingSelectionEpochDayState = remember(layout.dayKeys) {
         mutableLongStateOf(NoPendingScheduleCalendarSelection)
@@ -371,11 +369,9 @@ internal fun rememberScheduleCalendarRuntime(
         selectedEpochDay = selectedEpochDay,
         locale = locale,
         listState = listState,
-        itemGap = layout.itemGap,
-        bottomPadding = layout.bottomPadding,
-        monthSlotWidthPx = layout.monthSlotWidthPx,
-        dayTileWidthPx = layout.dayTileWidthPx,
-        edgeFadeWidthPx = layout.edgeFadeWidthPx,
+        today = today,
+        density = density,
+        widths = widths,
         dayKeys = layout.dayKeys,
         focusRequester = focusRequester,
         entries = layout.entries,
@@ -393,10 +389,11 @@ internal fun ScheduleCalendarEffects(
     focusRequestNonce: Long,
     focusEnabled: Boolean,
 ) {
-    LaunchedEffect(runtime.dayKeys, runtime.selectedEpochDay, runtime.dayTileWidthPx) {
+    LaunchedEffect(runtime.dayKeys, runtime.selectedEpochDay, runtime.widths, runtime.today) {
         if (runtime.dayKeys.isEmpty()) return@LaunchedEffect
-        snapshotFlow { runtime.listState.layoutInfo.viewportSize.width }.first { it > 0 }
-        runtime.synchronizeSelectedDay()
+        snapshotFlow { runtime.listState.layoutInfo.viewportSize.width }.collect { width ->
+            if (width > 0) runtime.synchronizeSelectedDay()
+        }
     }
     val shouldRequestFocus = shouldHandleScheduleCalendarFocusRequest(
         focusEnabled = focusEnabled,
@@ -526,35 +523,39 @@ internal enum class ScheduleCalendarScrollAnchor {
     End,
 }
 
+internal data class ScheduleCalendarTargetScrollRequest(
+    val visibleItems: List<VisibleScheduleCalendarItem>,
+    val viewportStartPx: Int,
+    val viewportEndPx: Int,
+    val targetIndex: Int,
+    val direction: Int,
+)
+
 internal fun scheduleCalendarTargetScrollAnchor(
-    visibleItems: List<VisibleScheduleCalendarItem>,
-    viewportStartPx: Int,
-    viewportEndPx: Int,
-    targetIndex: Int,
-    direction: Int,
+    request: ScheduleCalendarTargetScrollRequest,
 ): ScheduleCalendarScrollAnchor? {
-    val visible = visibleItems.sortedBy { item -> item.index }
-    val target = visible.firstOrNull { item -> item.index == targetIndex }
+    val visible = request.visibleItems.sortedBy { item -> item.index }
+    val target = visible.firstOrNull { item -> item.index == request.targetIndex }
     if (target != null) {
         val targetEndPx = target.offsetPx + target.sizePx
-        if (target.offsetPx >= viewportStartPx && targetEndPx <= viewportEndPx) return null
+        if (target.offsetPx >= request.viewportStartPx && targetEndPx <= request.viewportEndPx) return null
         return when {
-            target.offsetPx < viewportStartPx -> ScheduleCalendarScrollAnchor.Start
-            targetEndPx > viewportEndPx -> ScheduleCalendarScrollAnchor.End
-            direction > 0 -> ScheduleCalendarScrollAnchor.End
+            target.offsetPx < request.viewportStartPx -> ScheduleCalendarScrollAnchor.Start
+            targetEndPx > request.viewportEndPx -> ScheduleCalendarScrollAnchor.End
+            request.direction > 0 -> ScheduleCalendarScrollAnchor.End
             else -> ScheduleCalendarScrollAnchor.Start
         }
     }
-    val first = visible.firstOrNull() ?: return if (direction > 0) {
+    val first = visible.firstOrNull() ?: return if (request.direction > 0) {
         ScheduleCalendarScrollAnchor.End
     } else {
         ScheduleCalendarScrollAnchor.Start
     }
     val last = visible.last()
     return when {
-        targetIndex <= first.index -> ScheduleCalendarScrollAnchor.Start
-        targetIndex >= last.index -> ScheduleCalendarScrollAnchor.End
-        direction > 0 -> ScheduleCalendarScrollAnchor.End
+        request.targetIndex <= first.index -> ScheduleCalendarScrollAnchor.Start
+        request.targetIndex >= last.index -> ScheduleCalendarScrollAnchor.End
+        request.direction > 0 -> ScheduleCalendarScrollAnchor.End
         else -> ScheduleCalendarScrollAnchor.Start
     }
 }
@@ -781,54 +782,44 @@ internal fun ScheduleMonthInlineChip(
     title: String,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier = modifier
-            .width(ScheduleMonthInlineLabelWidth)
-            .height(ScheduleDayTileHeight),
-        color = yummyActionSurfaceColor(),
-        contentColor = yummyActionContentColor(),
-        shape = RoundedCornerShape(8.dp),
+    Box(
+        modifier = modifier.width(ScheduleMonthInlineLabelWidth).height(ScheduleDayTileHeight)
+            .background(MaterialTheme.colorScheme.surface, ScheduleTileShape)
+            .padding(horizontal = 6.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Black,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Box(
-                modifier = Modifier
-                    .padding(top = 6.dp)
-                    .fillMaxWidth(0.72f)
-                    .height(ScheduleMonthInlineLabelAccentHeight)
-                    .background(
-                        color = MaterialTheme.colorScheme.primary,
-                        shape = YummyRadii.pillShape,
-                    ),
-            )
-        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.SemiBold,
+            autoSize = TextAutoSize.StepBased(7.sp, 14.sp),
+            lineHeight = 1.2.em,
+            maxLines = 1,
+        )
     }
 }
 
-internal val ScheduleDayTileWidth = 96.dp
-internal val ScheduleDayTileHeight = 78.dp
-internal val ScheduleDayTilePhoneGap = BrowseChromeItemGap
-internal val ScheduleDayTileWideGap = BrowseChromeItemGap
-internal val ScheduleCalendarOuterHorizontalPadding = 0.dp
-internal val ScheduleCalendarHorizontalPadding = 0.dp
-internal val ScheduleMonthInlineLabelWidth = ScheduleDayTileWidth
-internal val ScheduleCalendarEdgeFadeWidth = ScheduleDayTileWidth + 32.dp
-private val ScheduleMonthInlineLabelAccentHeight = 2.dp
-internal val ScheduleCalendarPhoneBottomPadding = 0.dp
-internal val ScheduleCalendarWideBottomPadding = 0.dp
-internal val ScheduleCalendarTopGap = 0.dp
+private val ScheduleTileShape = RoundedCornerShape(10.dp)
+internal val ScheduleDayTileHeight = 40.dp
+private val ScheduleDayGap = 6.dp
+internal val ScheduleMonthInlineLabelWidth = 84.dp
+internal val ScheduleCalendarEdgeFadeWidth = 6.dp
+
+internal data class ScheduleDayWidths(val day: Dp, val today: Dp)
+
+// Reserve one fixed month slot, plus space for the longer label on today's date.
+// Rounding each slot down in pixels keeps the last counter clear of the edge fade.
+internal fun scheduleDayWidths(width: Dp, density: Density, hasToday: Boolean): ScheduleDayWidths = with(density) {
+    val scale = fontScale.coerceIn(1f, 1.35f)
+    val extra = (36.dp * scale).roundToPx()
+    val gap = ScheduleDayGap.roundToPx()
+    val available = width.roundToPx() - ScheduleMonthInlineLabelWidth.roundToPx() -
+        ScheduleCalendarEdgeFadeWidth.roundToPx() - (if (hasToday) extra else 0)
+    val slots = (available / ((77.dp * scale).roundToPx() + gap)).coerceAtLeast(1)
+    val day = (available / slots - gap).coerceIn((76.dp * scale).roundToPx(), (110.dp * scale).roundToPx())
+    ScheduleDayWidths(day.toDp(), (day + extra).toDp())
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
@@ -856,7 +847,6 @@ internal fun ScheduleCalendarContent(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = ScheduleCalendarOuterHorizontalPadding)
             .nestedScroll(ScheduleCalendarPagerBoundary),
         color = Color.Transparent,
         contentColor = yummySurfaceContentColor(YummySurfaceRole.Panel),
@@ -886,8 +876,50 @@ private fun ScheduleCalendarDayList(
     onExitUp: () -> Boolean,
     onExitDown: () -> Boolean,
 ) {
+    val state = rememberScheduleCalendarDayListState(runtime)
+    var calendarFocused by remember { mutableStateOf(false) }
+    val inputModeManager = LocalInputModeManager.current
+    val showFocusedSelection = calendarFocused && inputModeManager.inputMode != InputMode.Touch
+    Box(modifier = Modifier.fillMaxWidth()) {
+        ScheduleCalendarMonthLayer(
+            monthOverlay = state.monthOverlay,
+            viewportEndPx = state.viewportEndPx,
+            edgeVisibility = state.edgeVisibility,
+            dragState = state.monthDragState,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .zIndex(1f)
+                .focusProperties { canFocus = false },
+        )
+        ScheduleCalendarDayRow(
+            runtime = runtime,
+            state = state,
+            focusEnabled = focusEnabled,
+            showFocusedSelection = showFocusedSelection,
+            onFocusChanged = { focused ->
+                calendarFocused = focused
+                onCalendarFocusChanged(focused)
+            },
+            onExitUp = onExitUp,
+            onExitDown = onExitDown,
+        )
+    }
+}
+
+private data class ScheduleCalendarDayListState(
+    val monthOverlay: ScheduleCalendarMonthOverlay?,
+    val dayLayerBackwardEdgeInset: Dp,
+    val edgeVisibility: HorizontalScrollEdgeVisibility,
+    val monthDragState: ScrollableState,
+    val viewportEndPx: Float,
+)
+
+@Composable
+private fun rememberScheduleCalendarDayListState(
+    runtime: ScheduleCalendarRuntime,
+): ScheduleCalendarDayListState {
     val monthOverlay by rememberScheduleCalendarMonthOverlay(runtime)
-    val dayLayerBackwardEdgeInset = scheduleCalendarDayLayerBackwardEdgeInset(runtime.itemGap)
+    val dayLayerBackwardEdgeInset = scheduleCalendarDayLayerBackwardEdgeInset(ScheduleDayGap)
     val edgeVisibility = rememberHorizontalScrollEdgeVisibility(
         state = runtime.listState,
         edgeWidth = ScheduleCalendarEdgeFadeWidth,
@@ -897,58 +929,64 @@ private fun ScheduleCalendarDayList(
     val viewportEndPx by remember(runtime.listState) {
         derivedStateOf { runtime.listState.layoutInfo.viewportSize.width.toFloat() }
     }
-    var calendarFocused by remember { mutableStateOf(false) }
-    val inputModeManager = LocalInputModeManager.current
-    val showFocusedSelection = calendarFocused && inputModeManager.inputMode != InputMode.Touch
-    Box(modifier = Modifier.fillMaxWidth()) {
-        ScheduleCalendarMonthLayer(
-            monthOverlay = monthOverlay,
-            viewportEndPx = viewportEndPx,
-            edgeVisibility = edgeVisibility,
-            dragState = monthDragState,
+    return ScheduleCalendarDayListState(
+        monthOverlay = monthOverlay,
+        dayLayerBackwardEdgeInset = dayLayerBackwardEdgeInset,
+        edgeVisibility = edgeVisibility,
+        monthDragState = monthDragState,
+        viewportEndPx = viewportEndPx,
+    )
+}
+
+@Composable
+@OptIn(ExperimentalFoundationApi::class)
+private fun ScheduleCalendarDayRow(
+    runtime: ScheduleCalendarRuntime,
+    state: ScheduleCalendarDayListState,
+    focusEnabled: Boolean,
+    showFocusedSelection: Boolean,
+    onFocusChanged: (Boolean) -> Unit,
+    onExitUp: () -> Boolean,
+    onExitDown: () -> Boolean,
+) {
+    val clippedDayKey by remember(runtime.listState, runtime.monthSlotWidthPx) {
+        derivedStateOf {
+            val state = runtime.listState
+            if (state.isScrollInProgress) null else state.layoutInfo.visibleItemsInfo.firstOrNull {
+                scheduleCounterOnlyVisible(it.offset, it.size, runtime.monthSlotWidthPx.roundToInt())
+            }?.key
+        }
+    }
+    CompositionLocalProvider(LocalBringIntoViewSpec provides ScheduleCalendarBringIntoViewSpec) {
+        LazyRow(
+            state = runtime.listState,
             modifier = Modifier
-                .align(Alignment.TopStart)
-                .zIndex(1f)
-                .focusProperties { canFocus = false },
-        )
-        CompositionLocalProvider(LocalBringIntoViewSpec provides ScheduleCalendarBringIntoViewSpec) {
-            LazyRow(
-                state = runtime.listState,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScrollEdgeContentFade(
-                        visibility = edgeVisibility,
-                        edgeWidth = ScheduleCalendarEdgeFadeWidth,
-                        backwardEdgeInset = dayLayerBackwardEdgeInset,
-                    )
-                    .focusProperties { canFocus = focusEnabled }
-                    .focusRequester(runtime.focusRequester)
-                    .onFocusChanged { focusState ->
-                        calendarFocused = focusState.isFocused || focusState.hasFocus
-                        onCalendarFocusChanged(calendarFocused)
-                    }
-                    .scheduleDayTileKeyNavigation(
-                        onMovePrevious = { runtime.moveSelectedDay(-1) },
-                        onMoveNext = { runtime.moveSelectedDay(1) },
-                        onExitUp = onExitUp,
-                        onExitDown = onExitDown,
-                    )
-                    .focusable(),
-                contentPadding = PaddingValues(
-                    start = 0.dp,
-                    top = 0.dp,
-                    end = ScheduleCalendarHorizontalPadding,
-                    bottom = runtime.bottomPadding,
-                ),
-                horizontalArrangement = Arrangement.spacedBy(runtime.itemGap),
-            ) {
-                runtime.entries.forEach { entry ->
-                    item(key = entry.key, contentType = entry.type) {
-                        ScheduleCalendarDayLayerSlot(
-                            runtime = runtime,
-                            entry = entry,
-                            showFocusedSelection = showFocusedSelection,
-                        )
+                .fillMaxWidth()
+                .horizontalScrollEdgeContentFade(
+                    visibility = state.edgeVisibility,
+                    edgeWidth = ScheduleCalendarEdgeFadeWidth,
+                    backwardEdgeInset = state.dayLayerBackwardEdgeInset,
+                )
+                .focusProperties { canFocus = focusEnabled }
+                .focusRequester(runtime.focusRequester)
+                .onFocusChanged { focusState ->
+                    onFocusChanged(focusState.isFocused || focusState.hasFocus)
+                }
+                .scheduleDayTileKeyNavigation(
+                    onMovePrevious = { runtime.moveSelectedDay(-1) },
+                    onMoveNext = { runtime.moveSelectedDay(1) },
+                    onExitUp = onExitUp,
+                    onExitDown = onExitDown,
+                )
+                .focusable(),
+            horizontalArrangement = Arrangement.spacedBy(ScheduleDayGap),
+        ) {
+            runtime.entries.forEach { entry ->
+                item(key = entry.key, contentType = entry.type) {
+                    when {
+                        entry.type == ScheduleCalendarEntryType.Month -> ScheduleCalendarEmptySlot(ScheduleMonthInlineLabelWidth)
+                        entry.key == clippedDayKey -> ScheduleCalendarEmptySlot(runtime.dayWidth(entry.dayIndex))
+                        else -> ScheduleCalendarDayEntry(runtime, entry.dayIndex, showFocusedSelection)
                     }
                 }
             }
@@ -956,30 +994,16 @@ private fun ScheduleCalendarDayList(
     }
 }
 
-@Composable
-private fun ScheduleCalendarDayLayerSlot(
-    runtime: ScheduleCalendarRuntime,
-    entry: ScheduleCalendarEntry,
-    showFocusedSelection: Boolean,
-) {
-    when (entry.type) {
-        ScheduleCalendarEntryType.Month -> ScheduleCalendarEmptySlot()
-        ScheduleCalendarEntryType.Day -> ScheduleCalendarDayEntry(
-            runtime = runtime,
-            index = entry.dayIndex,
-            showFocusedSelection = showFocusedSelection,
-        )
-    }
+// A trailing counter without its date can be mistaken for part of the pinned month.
+// Preserve the scroll distance, but do not expose that fragment as a clickable date.
+internal fun scheduleCounterOnlyVisible(offset: Int, size: Int, monthEnd: Int): Boolean {
+    val visible = offset + size - monthEnd
+    return visible in 1..(size / 2)
 }
 
 @Composable
-private fun ScheduleCalendarEmptySlot() {
-    Box(
-        modifier = Modifier
-            .width(ScheduleDayTileWidth)
-            .height(ScheduleDayTileHeight)
-            .focusProperties { canFocus = false },
-    )
+private fun ScheduleCalendarEmptySlot(width: Dp) {
+    Box(Modifier.width(width).height(ScheduleDayTileHeight))
 }
 
 @Composable
@@ -991,6 +1015,8 @@ private fun ScheduleCalendarDayEntry(
     val group = runtime.dayGroups.getOrNull(index) ?: return
     ScheduleDayTile(
         group = group,
+        today = group.date == runtime.today,
+        modifier = Modifier.width(runtime.dayWidth(index)),
         selected = group.epochDay == runtime.navigationEpochDay,
         focused = showFocusedSelection && group.epochDay == runtime.navigationEpochDay,
         locale = runtime.locale,
@@ -1003,7 +1029,7 @@ private fun ScheduleCalendarEmptyState() {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(96.dp),
+            .height(ScheduleDayTileHeight),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -1016,97 +1042,81 @@ private fun ScheduleCalendarEmptyState() {
 
 // ScheduleCalendarDayTile
 @Composable
-internal fun ScheduleDayTile(
+private fun ScheduleDayTile(
     group: ScheduleDayGroup,
+    today: Boolean,
     selected: Boolean,
     focused: Boolean,
     locale: Locale,
-    modifier: Modifier = Modifier,
+    modifier: Modifier,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(8.dp)
-    val dayContentColor = yummyActionContentColor(selected = selected, focused = focused)
-    val interactionSource = remember { MutableInteractionSource() }
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = modifier.width(ScheduleDayTileWidth),
-    ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(ScheduleDayTileHeight)
-                .focusProperties { canFocus = false }
-                .clearFocusAfterTouch(navigable = false)
-                .clip(shape)
-                .clickable(
-                    interactionSource = interactionSource,
-                    indication = null,
-                    onClick = onClick,
-                ),
-            color = yummyActionSurfaceColor(selected = selected, focused = focused),
-            contentColor = dayContentColor,
-            border = yummyActionBorder(selected = selected, focused = focused),
-            shape = shape,
-        ) {
-            ScheduleDayTileContent(
-                group = group,
-                locale = locale,
-                focusVisible = focused,
-                dayContentColor = dayContentColor,
+    val colors = MaterialTheme.colorScheme
+    val dayColor = yummyActionContentColor(selected = selected, focused = focused)
+    val background = when {
+        focused -> colors.primary
+        selected -> colors.primaryContainer
+        else -> colors.surface
+    }
+    val weekday = remember(group.date, locale) {
+        group.date.dayOfWeek.getDisplayName(TextStyle.SHORT_STANDALONE, locale)
+            .replace(".", "")
+            .replaceFirstChar { it.uppercase(locale) }
+    }
+    val label = if (today) uiText(R.string.ux_today) else weekday
+    val weekend = group.date.dayOfWeek.value >= 6 && !focused && !selected
+    val date = buildAnnotatedString {
+        val labelColor = if (weekend) Color(0xFFFF858D) else dayColor
+        withStyle(SpanStyle(color = labelColor, fontWeight = FontWeight.Medium)) { append(label) }
+        append(" ")
+        append(group.date.dayOfMonth.toString())
+    }
+    Row(
+        modifier = modifier.height(ScheduleDayTileHeight)
+            .focusProperties { canFocus = false }
+            .clearFocusAfterTouch(navigable = false)
+            .clip(ScheduleTileShape)
+            .background(background)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
             )
-        }
+            .padding(horizontal = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+    ) {
+        Text(
+            text = date,
+            modifier = Modifier.weight(1f, fill = false),
+            style = MaterialTheme.typography.titleSmall,
+            autoSize = TextAutoSize.StepBased(7.sp, 15.sp),
+            fontWeight = FontWeight.Bold,
+            lineHeight = 1.2.em,
+            color = dayColor,
+            maxLines = 1,
+        )
+        ScheduleCount(group.items.size)
     }
 }
 
 @Composable
-private fun ScheduleDayTileContent(
-    group: ScheduleDayGroup,
-    locale: Locale,
-    focusVisible: Boolean,
-    dayContentColor: Color,
-) {
-    val dayOfWeek = remember(group.date, locale) {
-        group.date.dayOfWeek.getDisplayName(TextStyle.SHORT_STANDALONE, locale)
-            .replace(".", "")
-            .replaceFirstChar { char -> char.uppercase(locale) }
-    }
-    val today = group.date == LocalDate.now(ZoneId.systemDefault())
-    val isWeekend = remember(group.date) { group.date.dayOfWeek.value >= 6 }
-    Box(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier.align(Alignment.Center),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Text(
-                text = if (today) uiText(R.string.ux_today) else dayOfWeek,
-                maxLines = 1,
-                style = if (today) MaterialTheme.typography.labelSmall else MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Black,
-                color = if (focusVisible) dayContentColor else if (isWeekend) Color(0xFFFF626B) else dayContentColor,
-            )
-            Text(
-                text = group.date.dayOfMonth.toString(),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Black,
-                color = dayContentColor,
-            )
-        }
-        Surface(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 2.dp, end = 2.dp),
-            shape = YummyRadii.pillShape,
-            color = YummyColors.offline,
-            contentColor = MaterialTheme.colorScheme.onSecondary,
-        ) {
-            Text(
-                text = group.items.size.toString(),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Black,
-                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-            )
-        }
+private fun ScheduleCount(count: Int) {
+    Box(
+        modifier = Modifier.width(if (count >= 100) 26.dp else 21.dp).height(21.dp)
+            .background(Color(0xFF173B32), YummyRadii.pillShape)
+            .padding(horizontal = 2.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = count.toString(),
+            style = MaterialTheme.typography.labelMedium,
+            lineHeight = 1.1.em,
+            autoSize = TextAutoSize.StepBased(5.sp, 12.sp),
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            color = Color(0xFF78E0B0),
+        )
     }
 }
 
@@ -1168,7 +1178,6 @@ internal fun rememberScheduleCalendarMonthOverlay(
     runtime.entries,
     runtime.dayGroups,
     runtime.monthSlotWidthPx,
-    runtime.dayTileWidthPx,
 ) {
     derivedStateOf {
         resolveScheduleCalendarMonthOverlay(
@@ -1178,7 +1187,7 @@ internal fun rememberScheduleCalendarMonthOverlay(
                 VisibleScheduleCalendarItem(
                     index = item.index,
                     offsetPx = item.offset,
-                    sizePx = runtime.dayTileWidthPx.roundToInt(),
+                    sizePx = item.size,
                 )
             },
             fallbackDayIndex = runtime.selectedDayIndex(),
@@ -1353,7 +1362,7 @@ internal fun List<ScheduleDayGroup>.isScheduleMonthBoundary(index: Int): Boolean
 }
 
 internal fun ScheduleDayGroup.scheduleMonthTitle(locale: Locale): String {
-    return date.month.getDisplayName(TextStyle.FULL_STANDALONE, locale).uppercase(locale)
+    return date.month.getDisplayName(TextStyle.FULL_STANDALONE, locale).replaceFirstChar { it.uppercase(locale) }
 }
 
 internal fun ScheduleDayGroup.scheduleMonthKey(): String {
@@ -1667,14 +1676,13 @@ private fun ScheduleFocusEffect(
     handledCurrentNonce: Long,
     onHandledCurrentNonceChange: (Long) -> Unit,
 ) {
-    val persistentNonce = params.focusFirstRequest.persistentNonce
-    val transientNonce = params.focusFirstRequest.transientNonce
     val request = scheduleFocusRequest(
-        visibleItemsCount = data.visibleItems.size,
-        persistentNonce = persistentNonce,
-        handledPersistentNonce = handledPersistentNonce,
-        transientNonce = transientNonce,
-        handledTransientNonce = handledTransientNonce,
+        ScheduleFocusRequestState(
+            focusFirstRequest = params.focusFirstRequest,
+            handledPersistentNonce = handledPersistentNonce,
+            handledTransientNonce = handledTransientNonce,
+            visibleItemsCount = data.visibleItems.size,
+        ),
     )
     val shouldFocusCurrent = shouldRequestBrowseCurrentFocus(
         contentFocusEnabled = params.contentFocusEnabled,
@@ -1723,19 +1731,24 @@ private data class ScheduleFocusRequest(
     val shouldFocusFirst: Boolean = handlePersistent || handleTransient
 }
 
+private data class ScheduleFocusRequestState(
+    val focusFirstRequest: FocusFirstRequest,
+    val handledPersistentNonce: Long,
+    val handledTransientNonce: Long,
+    val visibleItemsCount: Int,
+)
+
 private fun scheduleFocusRequest(
-    visibleItemsCount: Int,
-    persistentNonce: Long,
-    handledPersistentNonce: Long,
-    transientNonce: Long,
-    handledTransientNonce: Long,
+    state: ScheduleFocusRequestState,
 ): ScheduleFocusRequest {
-    val hasVisibleItems = visibleItemsCount > 0
+    val hasVisibleItems = state.visibleItemsCount > 0
     return ScheduleFocusRequest(
-        persistentNonce = persistentNonce,
-        transientNonce = transientNonce,
-        handlePersistent = hasVisibleItems && persistentNonce.isUnhandledFocusNonce(handledPersistentNonce),
-        handleTransient = hasVisibleItems && transientNonce.isUnhandledFocusNonce(handledTransientNonce),
+        persistentNonce = state.focusFirstRequest.persistentNonce,
+        transientNonce = state.focusFirstRequest.transientNonce,
+        handlePersistent = hasVisibleItems && state.focusFirstRequest.persistentNonce
+            .isUnhandledFocusNonce(state.handledPersistentNonce),
+        handleTransient = hasVisibleItems && state.focusFirstRequest.transientNonce
+            .isUnhandledFocusNonce(state.handledTransientNonce),
     )
 }
 
@@ -2039,7 +2052,7 @@ internal fun rememberScheduleReadyLayout(
         },
         leadingGridItemCount = if (params.showCalendarInGrid) 1 else 0,
         gridTopContentPadding = if (params.showCalendarInGrid) {
-            params.pinnedTopPadding + ScheduleCalendarTopGap
+            params.pinnedTopPadding
         } else {
             params.pinnedTopPadding + BrowseGridTopContentPadding
         },

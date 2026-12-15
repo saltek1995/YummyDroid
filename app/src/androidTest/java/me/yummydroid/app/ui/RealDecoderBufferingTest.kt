@@ -7,7 +7,6 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.analytics.AnalyticsListener
-import androidx.media3.ui.PlayerView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import me.yummydroid.app.PipPlayerHandle
@@ -34,7 +33,7 @@ import org.junit.runner.RunWith
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 
-/** Real Android decoders, SurfaceView, AudioTrack, clocks and local HTTPS. No provider traffic.
+/** Real Android decoders, TextureView, AudioTrack, clocks and local HTTPS. No provider traffic.
  * Baseline reconstructs the older HTTP timeout/default transport, not the whole v1.4.50 APK.
  * Run on an Android device/emulator; the virtual audio sink does not prove audible TV output.
  */
@@ -127,7 +126,7 @@ class RealDecoderBufferingTest {
             }
             try {
                 compose.setContent {
-                    AndroidView(factory = { context -> PlayerView(context).apply {
+                    AndroidView(factory = { context -> inflateYummyPlayerView(context).apply {
                         this.player = player
                         useController = false
                         keepScreenOn = true

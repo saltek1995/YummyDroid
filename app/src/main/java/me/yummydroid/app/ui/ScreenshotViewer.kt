@@ -252,16 +252,16 @@ private fun BoxScope.ScreenshotPageIndicator(
             .statusBarsPadding()
             .padding(12.dp)
             .background(
-                ShelfPanelColor.copy(alpha = 0.90f),
+                ShelfPanelColor.copy(alpha = 0.76f),
                 RoundedCornerShape(50),
             )
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 10.dp, vertical = 5.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = "${currentPage + 1} / $pageCount",
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelMedium,
             color = Color.White,
         )
     }

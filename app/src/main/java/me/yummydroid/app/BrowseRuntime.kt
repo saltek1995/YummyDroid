@@ -157,52 +157,15 @@ internal class BrowseContentCoordinator(
         ensureContentContext()
         val state = currentState()
         val context = state.contentContext()
-        val request = animePageRequest(
-            items = state.searchResults,
-            paging = state.searchPaging,
-            reset = reset,
-            canLoadMoreOnReset = query.isNotEmpty(),
-        ) ?: return
+        val request = searchPageRequest(state, query, reset) ?: return
 
         if (reset) searchOperations.cancel()
         updateState { it.withSearchPageLoading(reset = reset, request = request) }
         searchOperations.launchLatest(scope) { lease ->
             val filters = currentState().filters
             runSuspendCatching { searchCatalog(query, filters, request.offset, pageSize) }
-                .onSuccess { anime ->
-                    if (!lease.isCurrent || currentState().contentContext() != context) return@onSuccess
-                    val forcedOfflineMode = anime.offlineFallback
-                    val wasOffline = currentState().forcedOfflineMode
-                    val accepted = currentState().acceptsSearchPage(query, filters)
-                    updateState { state ->
-                        reduceSearchPageSuccess(
-                            state = state,
-                            query = query,
-                            requestedFilters = filters,
-                            incoming = anime.value,
-                            reset = reset,
-                            pageSize = pageSize,
-                            forcedOfflineMode = forcedOfflineMode,
-                            cursor = anime.page,
-                        )
-                    }
-                    if (accepted && forcedOfflineMode && !wasOffline) {
-                        onOfflineFiltersUnavailable(true)
-                        loadOfflineEntries()
-                    } else if (accepted && reset && anime.unsupportedOfflineFilters.isNotEmpty()) onOfflineFiltersUnavailable(false)
-                }
-                .onFailure { throwable ->
-                    if (!lease.isCurrent || currentState().contentContext() != context) return@onFailure
-                    updateState { state ->
-                        reduceSearchPageFailure(
-                            state = state,
-                            query = query,
-                            requestedFilters = filters,
-                            reset = reset,
-                            error = throwable.userMessage(),
-                        )
-                    }
-                }
+                .onSuccess { anime -> applySearchSuccess(lease, context, query, filters, reset, anime) }
+                .onFailure { throwable -> applySearchFailure(lease, context, query, filters, reset, throwable) }
         }
     }
 
@@ -228,19 +191,8 @@ internal class BrowseContentCoordinator(
         scheduleOperations.launchLatest(scope) { lease ->
             scheduleLastRemoteCheckAtMs = monotonicClockMs()
             runSuspendCatching(fetchSchedule)
-                .onSuccess { schedule ->
-                    if (lease.isCurrent && currentState().contentContext() == context) updateState { it.copy(schedule = LoadState.Ready(schedule)) }
-                }
-                .onFailure { throwable ->
-                    if (!lease.isCurrent || currentState().contentContext() != context) return@onFailure
-                    updateState { current ->
-                        if (!plan.showLoading && current.schedule is LoadState.Ready) {
-                            current
-                        } else {
-                            current.copy(schedule = LoadState.Error(throwable.userMessage()))
-                        }
-                    }
-                }
+                .onSuccess { schedule -> applyScheduleSuccess(lease, context, schedule) }
+                .onFailure { throwable -> applyScheduleFailure(lease, context, plan, throwable) }
         }
     }
 
@@ -263,17 +215,9 @@ internal class BrowseContentCoordinator(
                 canUseRemote = {
                     lease.isCurrent && currentState().contentContext() == context && currentState().canUseRemoteAccountData()
                 },
-                onCachedSnapshot = { anime ->
-                    if (lease.isCurrent) updateState { it.copy(historyAnime = LoadState.Ready(anime)) }
-                },
-                shouldRetryRemoteFailure = { throwable ->
-                    lease.isCurrent && requestCaptchaRetry(throwable) { loadHistory(force = true) }.also { retrying ->
-                        if (retrying) updateState { it.copy(historyAnime = LoadState.Loading) }
-                    }
-                },
-                onPlaybackHistoryUpdated = {
-                    if (lease.isCurrent && currentState().contentContext() == context) onPlaybackHistoryUpdated()
-                },
+                onCachedSnapshot = { anime -> publishCachedHistorySnapshot(lease, anime) },
+                shouldRetryRemoteFailure = { throwable -> retryHistoryRemoteFailure(lease, throwable) },
+                onPlaybackHistoryUpdated = { publishPlaybackHistoryUpdate(lease, context) },
             ) ?: return@launchLatest
             if (!lease.isCurrent) return@launchLatest
             updateState { state -> state.withHistoryResolution(resolution, historyUnavailableMessage) }
@@ -298,22 +242,11 @@ internal class BrowseContentCoordinator(
     fun ensureLoaded(section: BrowseSection) {
         ensureContentContext()
         if (currentState().forcedOfflineMode) {
-            if (!offlineOperations.isActive && currentState().offlineEntries !is LoadState.Ready) {
-                loadOfflineEntries()
-            }
+            ensureOfflineEntriesLoaded()
             return
         }
         when (section) {
-            BrowseSection.Catalog -> {
-                val query = currentState().searchQuery
-                if (query.isEmpty()) {
-                    if (!catalogCacheInitialized || (currentState().featured == LoadState.Loading && !catalogOperations.isActive)) {
-                        loadCatalog(reset = true)
-                    }
-                } else if (!catalogCacheInitialized || (currentState().searchResults == LoadState.Loading && !searchOperations.isActive)) {
-                    search(query, reset = true)
-                }
-            }
+            BrowseSection.Catalog -> ensureCatalogLoaded()
             BrowseSection.Schedule -> loadSchedule(force = false)
             BrowseSection.History -> loadHistory(force = false)
             BrowseSection.Downloads -> loadOfflineEntries()
@@ -440,6 +373,86 @@ internal class BrowseContentCoordinator(
         if (offlineFailure) {
             if (currentState().forcedOfflineMode) onOfflineFiltersUnavailable(true)
             loadOfflineEntries()
+        }
+    }
+
+    private fun searchPageRequest(state: YummyDroidUiState, query: String, reset: Boolean): AnimePageRequest? {
+        return animePageRequest(
+            items = state.searchResults,
+            paging = state.searchPaging,
+            reset = reset,
+            canLoadMoreOnReset = query.isNotEmpty(),
+        )
+    }
+
+    private fun applySearchSuccess(
+        lease: StateOperationLease,
+        context: ContentContext,
+        query: String,
+        filters: BrowseFilters,
+        reset: Boolean,
+        anime: RepositoryContent<List<Anime>>,
+    ) {
+        if (!lease.isCurrent || currentState().contentContext() != context) return
+        val forcedOfflineMode = anime.offlineFallback
+        val wasOffline = currentState().forcedOfflineMode
+        val accepted = currentState().acceptsSearchPage(query, filters)
+        updateState { state -> reduceSearchPageSuccess(state, query, filters, anime.value, reset, pageSize, forcedOfflineMode, anime.page) }
+        if (!accepted) return
+        if (forcedOfflineMode && !wasOffline) {
+            onOfflineFiltersUnavailable(true)
+            loadOfflineEntries()
+        } else if (reset && anime.unsupportedOfflineFilters.isNotEmpty()) onOfflineFiltersUnavailable(false)
+    }
+
+    private fun applySearchFailure(
+        lease: StateOperationLease,
+        context: ContentContext,
+        query: String,
+        filters: BrowseFilters,
+        reset: Boolean,
+        throwable: Throwable,
+    ) {
+        if (!lease.isCurrent || currentState().contentContext() != context) return
+        updateState { state -> reduceSearchPageFailure(state, query, filters, reset, throwable.userMessage()) }
+    }
+
+    private fun applyScheduleSuccess(lease: StateOperationLease, context: ContentContext, schedule: List<ScheduleAnime>) {
+        if (lease.isCurrent && currentState().contentContext() == context) updateState { it.copy(schedule = LoadState.Ready(schedule)) }
+    }
+
+    private fun applyScheduleFailure(lease: StateOperationLease, context: ContentContext, plan: ScheduleLoadPlan, throwable: Throwable) {
+        if (!lease.isCurrent || currentState().contentContext() != context) return
+        updateState { current ->
+            if (!plan.showLoading && current.schedule is LoadState.Ready) current
+            else current.copy(schedule = LoadState.Error(throwable.userMessage()))
+        }
+    }
+
+    private fun publishCachedHistorySnapshot(lease: StateOperationLease, anime: List<Anime>) {
+        if (lease.isCurrent) updateState { it.copy(historyAnime = LoadState.Ready(anime)) }
+    }
+
+    private fun retryHistoryRemoteFailure(lease: StateOperationLease, throwable: Throwable): Boolean {
+        return lease.isCurrent && requestCaptchaRetry(throwable) { loadHistory(force = true) }.also { retrying ->
+            if (retrying) updateState { it.copy(historyAnime = LoadState.Loading) }
+        }
+    }
+
+    private fun publishPlaybackHistoryUpdate(lease: StateOperationLease, context: ContentContext) {
+        if (lease.isCurrent && currentState().contentContext() == context) onPlaybackHistoryUpdated()
+    }
+
+    private fun ensureOfflineEntriesLoaded() {
+        if (!offlineOperations.isActive && currentState().offlineEntries !is LoadState.Ready) loadOfflineEntries()
+    }
+
+    private fun ensureCatalogLoaded() {
+        val query = currentState().searchQuery
+        if (query.isEmpty()) {
+            if (!catalogCacheInitialized || (currentState().featured == LoadState.Loading && !catalogOperations.isActive)) loadCatalog(reset = true)
+        } else if (!catalogCacheInitialized || (currentState().searchResults == LoadState.Loading && !searchOperations.isActive)) {
+            search(query, reset = true)
         }
     }
 

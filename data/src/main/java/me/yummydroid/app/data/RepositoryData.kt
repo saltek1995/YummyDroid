@@ -74,21 +74,29 @@ internal suspend fun YummyAnimeRepository.repositoryRestoreProfile(): UserProfil
         }
         currentCoroutineContext().ensureActive()
         if (!storage.refreshToken(token, refreshedToken)) return@withContext storage.readProfile()
-        val profile = try {
-            api.getProfile(refreshedToken)
-        } catch (throwable: Throwable) {
-            currentCoroutineContext().ensureActive()
-            throwable.throwIfCancellation()
-            if (storage.readToken() != refreshedToken) return@withContext storage.readProfile()
-            if (throwable.isUnauthorizedApiError()) {
-                if (storage.clearIfToken(refreshedToken)) throw throwable
-                return@withContext storage.readProfile()
-            }
-            return@withContext cachedProfile ?: throw throwable
-        }
-        currentCoroutineContext().ensureActive()
-        if (storage.refreshProfile(refreshedToken, profile)) profile else storage.readProfile()
+        restoreRefreshedProfile(storage, refreshedToken, cachedProfile)
     }
+
+private suspend fun YummyAnimeRepository.restoreRefreshedProfile(
+    storage: AuthStorage,
+    refreshedToken: String,
+    cachedProfile: UserProfile?,
+): UserProfile? {
+    val profile = try {
+        api.getProfile(refreshedToken)
+    } catch (throwable: Throwable) {
+        currentCoroutineContext().ensureActive()
+        throwable.throwIfCancellation()
+        if (storage.readToken() != refreshedToken) return storage.readProfile()
+        if (throwable.isUnauthorizedApiError()) {
+            if (storage.clearIfToken(refreshedToken)) throw throwable
+            return storage.readProfile()
+        }
+        return cachedProfile ?: throw throwable
+    }
+    currentCoroutineContext().ensureActive()
+    return if (storage.refreshProfile(refreshedToken, profile)) profile else storage.readProfile()
+}
 
 internal suspend fun YummyAnimeRepository.repositoryLogin(
     login: String,
@@ -357,7 +365,7 @@ private suspend fun YummyAnimeRepository.loadRepositoryAnimePage(
 ): RepositoryContent<List<Anime>> {
     val disconnected = !isNetworkAvailable()
     if (filters.offlineOnly || disconnected) {
-        return offlineAnimeContent(query.orEmpty(), filters, offset, limit, disconnected)
+        return offlineAnimeContent(query.orEmpty(), filters, AnimePageWindow(offset, limit), disconnected)
     }
 
     val request = contentRequest()
@@ -369,7 +377,7 @@ private suspend fun YummyAnimeRepository.loadRepositoryAnimePage(
         loadFilteredAnimePage(request, query, filters, offset, limit, userMarkIds)
     } catch (throwable: Throwable) {
         throwable.throwIfCancellation()
-        val offline = offlineAnimeContent(query.orEmpty(), filters, offset, limit, true)
+        val offline = offlineAnimeContent(query.orEmpty(), filters, AnimePageWindow(offset, limit), true)
         if (offline.value.isNotEmpty() || !isNetworkAvailable()) {
             offline
         } else {
@@ -455,7 +463,7 @@ private suspend fun YummyAnimeRepository.loadFilteredAnimePage(
         currentCoroutineContext().ensureActive()
         val pageOffset = cursor
         val raw = readCachedAnimePage(request, query, filters, pageOffset, limit, userMarkIds?.includedIds)
-            ?: fetchAnimePage(query, filters, pageOffset, limit, request.token, userMarkIds).also { page ->
+            ?: fetchAnimePage(query, filters, AnimePageWindow(pageOffset, limit), request.token, userMarkIds).also { page ->
                 request.publish {
                     saveCachedAnimePage(request, query, filters, pageOffset, limit, page, userMarkIds?.includedIds)
                 }
@@ -503,18 +511,21 @@ private fun YummyAnimeRepository.readCachedAnimePage(
     }
 }
 
+private class AnimePageWindow(val offset: Int, val limit: Int) {
+    init { require(offset >= 0 && limit > 0) }
+}
+
 private suspend fun YummyAnimeRepository.fetchAnimePage(
     query: String?,
     filters: BrowseFilters,
-    offset: Int,
-    limit: Int,
+    window: AnimePageWindow,
     token: String?,
     userMarkIds: UserMarkFilterIds?,
 ): List<Anime> {
     return if (query == null) {
         api.featuredAnime(
-            limit = limit,
-            offset = offset,
+            limit = window.limit,
+            offset = window.offset,
             filters = filters,
             authToken = token,
             ids = userMarkIds?.includedIds.orEmpty(),
@@ -522,8 +533,8 @@ private suspend fun YummyAnimeRepository.fetchAnimePage(
     } else {
         api.search(
             query = query,
-            limit = limit,
-            offset = offset,
+            limit = window.limit,
+            offset = window.offset,
             filters = filters,
             authToken = token,
             ids = userMarkIds?.includedIds.orEmpty(),
@@ -568,16 +579,14 @@ private fun YummyAnimeRepository.saveCachedAnimePage(
 private fun YummyAnimeRepository.offlineAnimeContent(
     query: String,
     filters: BrowseFilters,
-    offset: Int,
-    limit: Int,
+    window: AnimePageWindow,
     offlineFallback: Boolean,
 ): RepositoryContent<List<Anime>> {
-    require(offset >= 0 && limit > 0)
     val entries = offlineStorage?.readAll().orEmpty()
     val policy = filters.offlineFilterPolicy(entries)
     val all = entries.filteredOfflineAnime(query, policy.effectiveFilters)
-    val page = all.drop(offset).take(limit)
-    val next = (offset.toLong() + page.size).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    val page = all.drop(window.offset).take(window.limit)
+    val next = (window.offset.toLong() + page.size).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
     return RepositoryContent(page, offlineFallback, AnimePageCursor(next, next < all.size), policy.unsupportedFields)
 }
 

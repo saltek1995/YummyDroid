@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
@@ -771,6 +772,7 @@ internal fun <T> SettingsPickerDialog(
     optionTitle: @Composable (T) -> String,
     onSelected: (T) -> Unit,
     onDismiss: () -> Unit,
+    optionIcon: (@Composable (T) -> Unit)? = null,
 ) {
     val listState = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = options.indexOf(selected).coerceAtLeast(0))
     ShelfDialog(
@@ -801,15 +803,19 @@ internal fun <T> SettingsPickerDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm),
                     ) {
-                        RadioButton(
-                            selected = option == selected,
-                            onClick = null,
-                        )
+                        if (optionIcon == null) {
+                            RadioButton(selected = option == selected, onClick = null)
+                        } else {
+                            optionIcon(option)
+                        }
                         Text(
                             text = optionTitle(option),
                             style = MaterialTheme.typography.bodyLarge,
                             modifier = Modifier.weight(1f),
                         )
+                        if (optionIcon != null && option == selected) {
+                            Icon(Icons.Default.Check, null, tint = MaterialTheme.colorScheme.primary)
+                        }
                     }
                 }
             }
@@ -1327,7 +1333,8 @@ private fun SettingsDomainRow(
             )
             if (domain !in SiteDomainResolver.DEFAULT_SITE_DOMAINS) {
                 Text(uiText(R.string.ux_manual_domain), style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(0.65f))
+                    color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(0.65f))
             }
             IconButton(
                 enabled = canRemove,

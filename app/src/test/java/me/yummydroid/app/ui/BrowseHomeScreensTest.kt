@@ -78,102 +78,25 @@ class BrowseHomeScreensTest {
     }
 
     @Test
-    fun tabPositionUsesTransitionThenStableFallbackPriority() {
-        assertEquals(
-            2f,
-            resolveBrowseTabPosition(
-                active = false,
-                useBrowsePager = true,
-                pagerPage = 2,
-                pagerPosition = 1.4f,
-                programmaticTabTargetPosition = 1f,
-                programmaticTabPosition = 0.7f,
-                pagerDriven = true,
-                effectiveSectionVisible = true,
-                programmaticScrollPending = true,
-            ),
-        )
-        assertEquals(
-            0.7f,
-            resolveBrowseTabPosition(
-                active = true,
-                useBrowsePager = true,
-                pagerPage = 2,
-                pagerPosition = 1.4f,
-                programmaticTabTargetPosition = 1f,
-                programmaticTabPosition = 0.7f,
-                pagerDriven = true,
-                effectiveSectionVisible = true,
-                programmaticScrollPending = true,
-            ),
-        )
-        assertEquals(
-            1.4f,
-            resolveBrowseTabPosition(
-                active = true,
-                useBrowsePager = true,
-                pagerPage = 2,
-                pagerPosition = 1.4f,
-                programmaticTabTargetPosition = null,
-                programmaticTabPosition = 0f,
-                pagerDriven = true,
-                effectiveSectionVisible = true,
-                programmaticScrollPending = false,
-            ),
-        )
-        assertEquals(
-            2f,
-            resolveBrowseTabPosition(
-                active = true,
-                useBrowsePager = true,
-                pagerPage = 2,
-                pagerPosition = 1.4f,
-                programmaticTabTargetPosition = null,
-                programmaticTabPosition = 0f,
-                pagerDriven = false,
-                effectiveSectionVisible = true,
-                programmaticScrollPending = false,
-            ),
-        )
-        assertNull(
-            resolveBrowseTabPosition(
-                active = true,
-                useBrowsePager = false,
-                pagerPage = 0,
-                pagerPosition = 0f,
-                programmaticTabTargetPosition = null,
-                programmaticTabPosition = 0f,
-                pagerDriven = false,
-                effectiveSectionVisible = false,
-                programmaticScrollPending = false,
-            ),
-        )
-    }
-
-    @Test
     fun backStateTracksVisualPageAndPagerSettlement() {
         val sections = listOf(BrowseSection.Catalog, BrowseSection.History, BrowseSection.Schedule)
 
         assertEquals(
             HomeBrowseBackState(BrowseSection.Schedule, settledAtStateSection = true),
             resolveHomeBrowseBackState(
-                useBrowsePager = false,
                 effectiveSection = BrowseSection.Schedule,
-                pagerSections = sections,
+                pagerSections = emptyList(),
                 pagerPosition = 0f,
-                pagerScrollInProgress = true,
-                pagerAwayFromTarget = true,
+                settledAtTarget = false,
             ),
         )
         assertEquals(
             HomeBrowseBackState(BrowseSection.Schedule, settledAtStateSection = false),
             resolveHomeBrowseBackState(
-                useBrowsePager = true,
                 effectiveSection = BrowseSection.Catalog,
                 pagerSections = sections,
                 pagerPosition = 1.6f,
-                pagerScrollInProgress = true,
-                pagerAwayFromTarget = true,
+                settledAtTarget = false,
             ),
         )
     }
@@ -220,18 +143,8 @@ class BrowseHomeScreensTest {
     }
 
     @Test
-    fun pagerPresentationInterpolatesTopBarAndRequiresSettledTarget() {
+    fun pagerPresentationRequiresSettledTarget() {
         val sections = listOf(BrowseSection.Catalog, BrowseSection.History)
-        val progress = mapOf(BrowseSection.Catalog to 0.2f, BrowseSection.History to 0.8f)
-
-        assertEquals(
-            0.5f,
-            resolveBrowseTopBarProgress(true, sections, 0.5f, 1f) { progress.getValue(it) },
-        )
-        assertEquals(
-            1f,
-            resolveBrowseTopBarProgress(false, sections, 0.5f, 1f) { progress.getValue(it) },
-        )
         assertTrue(
             isBrowsePagerSettledAtTarget(
                 BrowseSection.History,
@@ -260,7 +173,7 @@ class BrowseHomeScreensTest {
         assertNull(resolveHorizontalBrowseSection(sections, 3, VisualGridDirection.Right))
         assertEquals(
             HomeBrowseBackState(BrowseSection.Schedule, settledAtStateSection = false),
-            resolveHomeBrowseBackState(true, BrowseSection.Downloads, sections, 2.3f, true, true),
+            resolveHomeBrowseBackState(BrowseSection.Downloads, sections, 2.3f, settledAtTarget = false),
         )
     }
 
@@ -322,63 +235,28 @@ class BrowseHomeScreensTest {
     @Test
     fun pageFocusAllowsOnlySettledTargetOrActiveTransitionParticipants() {
         assertTrue(
-            browsePageCanReceiveFocus(
-                active = true,
-                dpadFocusEnabled = true,
-                contentFocusSuppressed = false,
-                page = 1,
-                targetPage = 1,
-                pagerSettledAtTarget = true,
-                programmaticScrollTarget = null,
-                transitionFocusSourcePage = null,
+            BrowseFocusTransition(1, true, null, null).canReceiveFocus(
+                page = 1, enabled = true, contentFocusSuppressed = false,
             ),
         )
         assertTrue(
-            browsePageCanReceiveFocus(
-                active = true,
-                dpadFocusEnabled = true,
-                contentFocusSuppressed = false,
-                page = 2,
-                targetPage = 2,
-                pagerSettledAtTarget = false,
-                programmaticScrollTarget = 2,
-                transitionFocusSourcePage = 1,
+            BrowseFocusTransition(2, false, 2, 1).canReceiveFocus(
+                page = 2, enabled = true, contentFocusSuppressed = false,
             ),
         )
         assertTrue(
-            browsePageCanReceiveFocus(
-                active = true,
-                dpadFocusEnabled = true,
-                contentFocusSuppressed = false,
-                page = 1,
-                targetPage = 2,
-                pagerSettledAtTarget = false,
-                programmaticScrollTarget = 2,
-                transitionFocusSourcePage = 1,
+            BrowseFocusTransition(2, false, 2, 1).canReceiveFocus(
+                page = 1, enabled = true, contentFocusSuppressed = false,
             ),
         )
         assertFalse(
-            browsePageCanReceiveFocus(
-                active = true,
-                dpadFocusEnabled = true,
-                contentFocusSuppressed = true,
-                page = 1,
-                targetPage = 1,
-                pagerSettledAtTarget = true,
-                programmaticScrollTarget = null,
-                transitionFocusSourcePage = null,
+            BrowseFocusTransition(1, true, null, null).canReceiveFocus(
+                page = 1, enabled = true, contentFocusSuppressed = true,
             ),
         )
         assertFalse(
-            browsePageCanReceiveFocus(
-                active = false,
-                dpadFocusEnabled = true,
-                contentFocusSuppressed = false,
-                page = 1,
-                targetPage = 1,
-                pagerSettledAtTarget = true,
-                programmaticScrollTarget = null,
-                transitionFocusSourcePage = null,
+            BrowseFocusTransition(1, true, null, null).canReceiveFocus(
+                page = 1, enabled = false, contentFocusSuppressed = false,
             ),
         )
     }

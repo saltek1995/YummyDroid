@@ -30,7 +30,7 @@ class ScheduleMonthOverlayTest {
             viewportEndPx = 600,
         )
 
-        assertEquals(listOf("AUGUST"), overlay?.chips?.map { chip -> chip.title })
+        assertEquals(listOf("August"), overlay?.chips?.map { chip -> chip.title })
         assertEquals(listOf(0f), overlay?.chips?.map { chip -> chip.offsetPx })
     }
 
@@ -53,7 +53,7 @@ class ScheduleMonthOverlayTest {
             viewportEndPx = 600,
         )
 
-        assertEquals(listOf("AUGUST"), overlay?.chips?.map { chip -> chip.title })
+        assertEquals(listOf("August"), overlay?.chips?.map { chip -> chip.title })
         assertEquals(listOf(0f), overlay?.chips?.map { chip -> chip.offsetPx })
     }
 
@@ -77,7 +77,7 @@ class ScheduleMonthOverlayTest {
             viewportEndPx = 600,
         )
 
-        assertEquals(listOf("AUGUST", "SEPTEMBER"), overlay?.chips?.map { chip -> chip.title })
+        assertEquals(listOf("August", "September"), overlay?.chips?.map { chip -> chip.title })
         assertEquals(listOf(0f, 208f), overlay?.chips?.map { chip -> chip.offsetPx })
     }
 
@@ -100,7 +100,7 @@ class ScheduleMonthOverlayTest {
             viewportEndPx = 600,
         )
 
-        assertEquals(listOf("SEPTEMBER"), overlay?.chips?.map { chip -> chip.title })
+        assertEquals(listOf("September"), overlay?.chips?.map { chip -> chip.title })
         assertEquals(listOf(0f), overlay?.chips?.map { chip -> chip.offsetPx })
     }
 
@@ -120,7 +120,7 @@ class ScheduleMonthOverlayTest {
             viewportEndPx = 600,
         )
 
-        assertEquals(listOf("AUGUST"), overlay?.chips?.map { chip -> chip.title })
+        assertEquals(listOf("August"), overlay?.chips?.map { chip -> chip.title })
         assertEquals(listOf(0f), overlay?.chips?.map { chip -> chip.offsetPx })
     }
 
@@ -147,8 +147,15 @@ class ScheduleMonthOverlayTest {
     }
 
     @Test
+    fun isolatedCountAtPinnedMonthEdgeIsHiddenWithoutRemovingTheNextDate() {
+        assertTrue(scheduleCounterOnlyVisible(offset = 38, size = 84, monthEnd = 90))
+        assertFalse(scheduleCounterOnlyVisible(offset = 90, size = 84, monthEnd = 90))
+        assertFalse(scheduleCounterOnlyVisible(offset = 6, size = 84, monthEnd = 90))
+    }
+
+    @Test
     fun dayLayerLeftEdgeStartsAfterMonthSlot() {
-        assertEquals(104.dp, scheduleCalendarDayLayerBackwardEdgeInset(8.dp))
+        assertEquals(92.dp, scheduleCalendarDayLayerBackwardEdgeInset(8.dp))
     }
 
     @Test

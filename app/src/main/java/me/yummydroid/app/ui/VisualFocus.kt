@@ -471,6 +471,60 @@ internal fun Key.isHorizontalNavigationKey(): Boolean = this == Key.DirectionLef
 
 internal fun shouldEditTextWithArrows(fieldFocused: Boolean, keyboardVisible: Boolean): Boolean = fieldFocused && keyboardVisible
 
+private class WindowFocusRegistration(
+    private val controller: AppNavigationController,
+    private val window: android.view.View,
+    textInput: Boolean,
+    enabled: () -> Boolean,
+) {
+    val requester = FocusRequester()
+    var coordinates: LayoutCoordinates? = null
+    var scrollRegion: NavigationScrollRegion? = null
+    private var registered = false
+    private var scope: Any = window
+    val target = NavigationFocusTarget(
+        enabled = { enabled() && window.hasWindowFocus() },
+        bounds = {
+            coordinates?.takeIf { it.isAttached }?.boundsInWindow(clipBounds = false)?.let {
+                VisualFocusBounds(0, it.left, it.top, it.right, it.bottom)
+            }
+        },
+        requestFocus = { requester.requestFocusSafely() },
+        editingText = { textInput && keyboardVisible() },
+        textInput = textInput,
+        scrollRegion = { scrollRegion },
+    )
+
+    fun register() {
+        registered = true
+        controller.registerFocusTarget(scope, target)
+    }
+
+    fun unregister() {
+        registered = false
+        controller.unregisterFocusTarget(scope, target)
+    }
+
+    fun moveTo(next: Any) {
+        if (scope === next) return
+        if (registered) controller.unregisterFocusTarget(scope, target)
+        scope = next
+        if (registered) controller.registerFocusTarget(next, target)
+    }
+
+    private fun keyboardVisible(): Boolean =
+        androidx.core.view.ViewCompat.getRootWindowInsets(window)
+            ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
+
+    fun handleTextDirection(event: KeyEvent, onHorizontalExit: (() -> Boolean)?): Boolean {
+        if (!target.textInput || !target.focused || event.type != KeyEventType.KeyDown) return false
+        if (!event.key.isHorizontalNavigationKey() || shouldEditTextWithArrows(target.focused, keyboardVisible())) return false
+        if (onHorizontalExit?.invoke() == true) return true
+        controller.moveWindowFocus(scope, requireNotNull(event.key.toVisualGridDirectionOrNull()))
+        return true
+    }
+}
+
 internal fun Modifier.navigationFocusTarget(
     enabled: Boolean = true,
     textInput: Boolean = false,
@@ -479,54 +533,22 @@ internal fun Modifier.navigationFocusTarget(
     val controller = LocalAppNavigationController.current
     val window = LocalView.current
     val active by rememberUpdatedState(enabled && LocalUiControlEffectsEnabled.current)
-    val requester = remember { FocusRequester() }
-    val coordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
-    val scope = remember { arrayOf<Any>(window) }
-    val registered = remember { booleanArrayOf(false) }
-    val scrollRegion = remember { arrayOfNulls<NavigationScrollRegion>(1) }
-    val keyboardVisible = { androidx.core.view.ViewCompat.getRootWindowInsets(window)?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true }
-    val target = remember {
-        NavigationFocusTarget(
-            enabled = { active && window.hasWindowFocus() },
-            bounds = {
-                coordinates[0]?.takeIf { it.isAttached }?.boundsInWindow(clipBounds = false)?.let { rect ->
-                    VisualFocusBounds(0, rect.left, rect.top, rect.right, rect.bottom)
-                }
-            },
-            requestFocus = { requester.requestFocusSafely() },
-            editingText = { textInput && keyboardVisible() },
-            textInput = textInput,
-            scrollRegion = { scrollRegion[0] },
-        )
+    val registration = remember(controller, window, textInput) {
+        WindowFocusRegistration(controller, window, textInput) { active }
     }
-    DisposableEffect(controller, window, target) {
-        registered[0] = true
-        controller.registerFocusTarget(scope[0], target)
-        onDispose {
-            registered[0] = false
-            controller.unregisterFocusTarget(scope[0], target)
-        }
+    DisposableEffect(registration) {
+        registration.register()
+        onDispose { registration.unregister() }
     }
     Modifier
         .modifierLocalConsumer {
-            scrollRegion[0] = LocalNavigationScrollRegion.current
-            val next = LocalNavigationFocusScope.current ?: window
-            if (scope[0] !== next) {
-                if (registered[0]) controller.unregisterFocusTarget(scope[0], target)
-                scope[0] = next
-                if (registered[0]) controller.registerFocusTarget(next, target)
-            }
+            registration.scrollRegion = LocalNavigationScrollRegion.current
+            registration.moveTo(LocalNavigationFocusScope.current ?: window)
         }
-        .onPreviewKeyEvent { event ->
-            if (!textInput || !target.focused || event.type != KeyEventType.KeyDown || !event.key.isHorizontalNavigationKey()) return@onPreviewKeyEvent false
-            if (shouldEditTextWithArrows(target.focused, keyboardVisible())) return@onPreviewKeyEvent false
-            if (onHorizontalExit?.invoke() == true) return@onPreviewKeyEvent true
-            controller.moveWindowFocus(scope[0], requireNotNull(event.key.toVisualGridDirectionOrNull()))
-            true
-        }
-        .focusRequester(requester)
-        .onGloballyPositioned { coordinates[0] = it }
-        .onFocusChanged { target.focused = it.isFocused }
+        .onPreviewKeyEvent { registration.handleTextDirection(it, onHorizontalExit) }
+        .focusRequester(registration.requester)
+        .onGloballyPositioned { registration.coordinates = it }
+        .onFocusChanged { registration.target.focused = it.isFocused }
 }
 
 internal fun Modifier.navigationKeyPolicy(
@@ -1560,36 +1582,16 @@ internal fun visualGridMoveTarget(
 }
 
 // VisualGridPaging
-internal fun visualGridHorizontalPageTarget(
-    sourceLocalIndex: Int,
-    sourceTotal: Int,
-    targetTotal: Int,
-    columns: Int,
-    direction: VisualGridDirection,
-): Int? {
-    if (sourceLocalIndex !in 0 until sourceTotal || targetTotal <= 0 || columns <= 0) return null
-    val sourceColumn = sourceLocalIndex % columns
-    val targetColumn = direction.horizontalPageTargetColumn(
-        sourceColumn = sourceColumn,
-        sourceLocalIndex = sourceLocalIndex,
-        sourceTotal = sourceTotal,
-        columns = columns,
-    ) ?: return null
-    val sourceRow = sourceLocalIndex / columns
-    return (sourceRow * columns + targetColumn).coerceAtMost(targetTotal - 1)
-}
-
-private fun VisualGridDirection.horizontalPageTargetColumn(
-    sourceColumn: Int,
-    sourceLocalIndex: Int,
-    sourceTotal: Int,
-    columns: Int,
-): Int? {
-    return when {
-        this == VisualGridDirection.Left && sourceColumn == 0 -> columns - 1
-        this == VisualGridDirection.Right &&
-            (sourceColumn == columns - 1 || sourceLocalIndex == sourceTotal - 1) -> 0
-        else -> null
+internal class VisualGridPage(val itemCount: Int, val columns: Int) {
+    fun horizontalTarget(sourceIndex: Int, targetCount: Int, direction: VisualGridDirection): Int? {
+        if (sourceIndex !in 0 until itemCount || targetCount <= 0 || columns <= 0) return null
+        val column = sourceIndex % columns
+        val targetColumn = when (direction) {
+            VisualGridDirection.Left -> if (column == 0) columns - 1 else return null
+            VisualGridDirection.Right -> if (column == columns - 1 || sourceIndex == itemCount - 1) 0 else return null
+            else -> return null
+        }
+        return (sourceIndex - column + targetColumn).coerceAtMost(targetCount - 1)
     }
 }
 

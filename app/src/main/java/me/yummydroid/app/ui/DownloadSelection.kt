@@ -644,6 +644,8 @@ internal fun OfflineDownloadFileRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
             if (size.isNotBlank()) {
                 Text(

@@ -823,7 +823,8 @@ internal fun PlayerScreenContent(
             )
         }
 
-        if (state.interactive && !state.isInPictureInPicture && dialogPosition != null) {
+        if (!state.interactive || state.isInPictureInPicture) return@Box
+        if (dialogPosition != null) {
             PlayerResumeChoiceDialog(
                 video = state.episodeResumeChoice?.video ?: state.video,
                 positionMs = dialogPosition,
@@ -831,8 +832,7 @@ internal fun PlayerScreenContent(
                 onResume = { actions.onChooseResumePosition(dialogPosition) },
                 onDismiss = actions.onBack,
             )
-        }
-        if (state.interactive && dialogPosition == null && !state.isInPictureInPicture) {
+        } else {
             state.nextTitleSuggestion?.let { suggestion ->
                 PlayerNextTitleDialog(
                     suggestion,

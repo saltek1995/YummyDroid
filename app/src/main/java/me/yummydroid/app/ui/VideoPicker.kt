@@ -145,11 +145,9 @@ internal class EpisodeGridNavigator(
     ): Boolean {
         val targetPage = layout.normalizedPage + if (direction == VisualGridDirection.Right) 1 else -1
         if (targetPage !in 0 until layout.pageCount) return false
-        val targetLocalIndex = visualGridHorizontalPageTarget(
-            sourceLocalIndex = localIndex,
-            sourceTotal = visibleItemCount,
-            targetTotal = layout.itemCount(targetPage, total = totalItemCount),
-            columns = layout.columns,
+        val targetLocalIndex = VisualGridPage(visibleItemCount, layout.columns).horizontalTarget(
+            sourceIndex = localIndex,
+            targetCount = layout.itemCount(targetPage, total = totalItemCount),
             direction = direction,
         )
         return onChangePage(targetPage, targetLocalIndex)
@@ -243,20 +241,23 @@ private fun EpisodeGridIdleAlignmentEffect(
             !pagerState.isScrollInProgress && abs(pagerState.currentPageOffsetFraction) > .001f
         }.collect { needsAlignment ->
             if (!needsAlignment) return@collect
-            // A new gesture or request cancels this effect. Repair only after scrolling stops.
-            do {
-                withFrameNanos { }
-                snapshotFlow { !pagerState.isScrollInProgress }.first { it }
-                if (abs(pagerState.currentPageOffsetFraction) <= .001f) break
-                try {
-                    pagerState.animateScrollToPage(pagerState.currentPage)
-                } catch (_: CancellationException) {
-                    currentCoroutineContext().ensureActive()
-                }
-                // Do not depend on a second identical snapshotFlow emission after cancellation.
-            } while (abs(pagerState.currentPageOffsetFraction) > .001f)
+            pagerState.alignIdlePage()
         }
     }
+}
+
+private suspend fun PagerState.alignIdlePage() {
+    // A new gesture or request cancels this effect. Retry after an interrupted animation.
+    do {
+        withFrameNanos { }
+        snapshotFlow { !isScrollInProgress }.first { it }
+        if (abs(currentPageOffsetFraction) <= .001f) return
+        try {
+            animateScrollToPage(currentPage)
+        } catch (_: CancellationException) {
+            currentCoroutineContext().ensureActive()
+        }
+    } while (abs(currentPageOffsetFraction) > .001f)
 }
 
 internal fun Modifier.episodePagerPointerInput(onPointerDown: (Boolean) -> Unit): Modifier =
@@ -490,6 +491,41 @@ internal fun VideoPickerModern(
 }
 
 // VideoPickerGrid
+private class EpisodePagingState(
+    initialLayout: EpisodeGridLayout,
+    private val itemCount: Int,
+    private val moveAnchor: (Int) -> Unit,
+) {
+    private val layout = initialLayout
+    private var targetPage = initialLayout.normalizedPage
+    var request by mutableStateOf<EpisodePageRequest?>(EpisodePageRequest(targetPage))
+    var pendingSlot by mutableStateOf<Int?>(null)
+
+    fun changePage(page: Int, requestedSlot: Int?): Boolean {
+        if (page !in 0 until layout.pageCount || page == targetPage) return false
+        val count = layout.itemCount(page, itemCount)
+        pendingSlot = requestedSlot?.takeIf { episodeFocusSlotAvailable(it, page, layout.pageCount, count) }
+        moveAnchor(page * layout.pageSize + (pendingSlot?.takeIf { it in 0 until count } ?: 0))
+        targetPage = page
+        request = EpisodePageRequest(page)
+        return true
+    }
+
+    fun jumpTo(index: Int) {
+        val slot = index % layout.pageSize
+        if (!changePage(index / layout.pageSize, slot)) {
+            moveAnchor(index)
+            pendingSlot = slot
+        }
+    }
+
+    fun settle(page: Int) {
+        targetPage = page
+        pendingSlot = null
+        moveAnchor(page * layout.pageSize)
+    }
+}
+
 @Composable
 internal fun EpisodeGrid(
     allVideos: List<VideoVariant>,
@@ -505,11 +541,9 @@ internal fun EpisodeGrid(
     focusBlockKey: Any?,
     onSelectGroup: ((String) -> Unit)? = null,
 ) {
-    var episodePage by remember(stateResetKey, displayVideos.size) { mutableIntStateOf(0) }
-    var pageRequest by remember(stateResetKey, displayVideos.size) {
-        mutableStateOf<EpisodePageRequest?>(EpisodePageRequest(0))
-    }
-    var pendingFocusSlot by remember(stateResetKey, displayVideos.size) { mutableStateOf<Int?>(null) }
+    // A page number has a different meaning when the device unfolds. Keep an
+    // episode index across column changes and only reset it for a different list.
+    var anchor by remember(stateResetKey, displayVideos.size) { mutableIntStateOf(0) }
     var pointerDown by remember { mutableStateOf(false) }
     val onPointerDown = remember { { down: Boolean -> pointerDown = down } }
     val jumpFocus = remember { FocusRequester() }
@@ -524,12 +558,10 @@ internal fun EpisodeGrid(
             .fillMaxWidth()
             .padding(horizontal = EpisodeGridHorizontalPadding),
     ) {
-        val layout = episodeGridLayout(
-            width = maxWidth,
-            itemCount = displayVideos.size,
-            requestedPage = episodePage,
-            fontScale = episodeTextScale(),
-        )
+        val layout = episodeLayoutAtAnchor(maxWidth, displayVideos.size, anchor, episodeTextScale())
+        val paging = remember(stateResetKey, displayVideos.size, layout.pageSize) {
+            EpisodePagingState(layout, displayVideos.size) { anchor = it }
+        }
         val visibleItemCount = layout.pageEnd - layout.pageStart
         val localFocusRequesters = remember(layout.normalizedPage, visibleItemCount) {
             List(visibleItemCount) { FocusRequester() }
@@ -539,34 +571,9 @@ internal fun EpisodeGrid(
             pageCount = { layout.pageCount },
         )
 
-        fun focusRequesterAt(focusSlot: Int): FocusRequester? {
-            if (focusSlot !in 0 until EpisodeGridFocusCapacity) return null
-            focusGridState?.requester(focusIndexOffset + focusSlot)?.let { return it }
-            return when (focusSlot) {
-                in 0 until visibleItemCount -> {
-                    localFocusRequesters.getOrNull(focusSlot)
-                }
-                EpisodePreviousPageFocusSlot -> previousPageFocusRequester
-                EpisodeNextPageFocusSlot -> nextPageFocusRequester
-                else -> null
-            }
-        }
-
-        fun changePage(targetPage: Int, targetFocusSlot: Int? = null): Boolean {
-            if (targetPage !in 0 until layout.pageCount || targetPage == layout.normalizedPage) return false
-            val targetCount = layout.itemCount(targetPage, displayVideos.size)
-            pendingFocusSlot = targetFocusSlot?.takeIf { focusSlot ->
-                episodeFocusSlotAvailable(
-                    focusSlot = focusSlot,
-                    targetPage = targetPage,
-                    pageCount = layout.pageCount,
-                    targetItemCount = targetCount,
-                )
-            }
-            episodePage = targetPage
-            pageRequest = EpisodePageRequest(targetPage)
-            return true
-        }
+        fun focusRequesterAt(slot: Int) = episodeSlotRequester(
+            slot, focusGridState, focusIndexOffset, localFocusRequesters, previousPageFocusRequester, nextPageFocusRequester,
+        )
 
         val navigator = EpisodeGridNavigator(
             layout = layout,
@@ -575,25 +582,20 @@ internal fun EpisodeGrid(
             focusGridState = focusGridState,
             focusIndexOffset = focusIndexOffset,
             requestFocusAt = { focusSlot -> focusRequesterAt(focusSlot)?.requestFocusSafely() == true },
-            onChangePage = ::changePage,
+            onChangePage = paging::changePage,
         )
         EpisodeGridEffects(
-            requestedPage = episodePage,
-            pageRequest = pageRequest,
+            requestedPage = layout.normalizedPage,
+            pageRequest = paging.request,
             layout = layout,
             pagerState = pagerState,
-            pendingFocusSlot = pendingFocusSlot,
+            pendingFocusSlot = paging.pendingSlot,
             visibleItemCount = visibleItemCount,
             navigator = navigator,
-            onRequestedPageChange = { page -> episodePage = page },
-            onPageRequestHandled = { handled ->
-                if (pageRequest === handled) pageRequest = null
-            },
-            onPagerSettled = { page ->
-                pendingFocusSlot = null
-                episodePage = page
-            },
-            onPendingFocusHandled = { pendingFocusSlot = null },
+            onRequestedPageChange = paging::settle,
+            onPageRequestHandled = { if (paging.request === it) paging.request = null },
+            onPagerSettled = paging::settle,
+            onPendingFocusHandled = { paging.pendingSlot = null },
             pointerDown = pointerDown,
         )
         val canChoose = onSelectGroup != null && remember(allVideos) { allVideos.distinctBy(VideoVariant::downloadPlanVoiceKey).size > 1 }
@@ -602,8 +604,7 @@ internal fun EpisodeGrid(
             onSelect = { index ->
                 jumpOpen = false
                 highlighted = index
-                val slot = index % layout.pageSize
-                if (!changePage(index / layout.pageSize, slot)) pendingFocusSlot = slot
+                paging.jumpTo(index)
             },
         )
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -628,14 +629,9 @@ internal fun EpisodeGrid(
                     focusBlockKey = focusBlockKey,
                     requesterAt = ::focusRequesterAt,
                     onDirection = { slot, key ->
-                        if (canChoose && slot < layout.columns && key == Key.DirectionUp) voiceFocus.requestFocusSafely()
-                        else navigator.handleDirection(slot, key)
+                        navigator.routeEpisodeDirection(slot, key, if (canChoose) voiceFocus else null, layout.columns)
                     },
-                    onPagerControlDirection = { slot, key ->
-                        if ((slot == EpisodePreviousPageFocusSlot && key == Key.DirectionRight) ||
-                            (slot == EpisodeNextPageFocusSlot && key == Key.DirectionLeft)) jumpFocus.requestFocusSafely()
-                        else navigator.handlePagerControlDirection(slot, key)
-                    },
+                    onPagerControlDirection = { slot, key -> navigator.routeControlDirection(slot, key, jumpFocus) },
                     jumpFocus = jumpFocus,
                     onJump = { jumpOpen = true },
                     highlight = highlighted?.takeIf { it in layout.pageStart until layout.pageEnd }?.minus(layout.pageStart),
@@ -646,12 +642,38 @@ internal fun EpisodeGrid(
                     onPlayVideo = onPlayVideo,
                     onPlayVideoWithResumeChoice = onPlayVideoWithResumeChoice,
                 ),
-                onPageSelected = { page, focusSlot -> changePage(page, focusSlot) },
+                onPageSelected = { page, focusSlot -> paging.changePage(page, focusSlot) },
                 onPointerDown = onPointerDown,
             )
         }
     }
 }
+
+private fun episodeSlotRequester(
+    slot: Int,
+    focusGridState: VisualFocusGridState?,
+    offset: Int,
+    items: List<FocusRequester>,
+    previous: FocusRequester,
+    next: FocusRequester,
+): FocusRequester? {
+    if (slot !in 0 until EpisodeGridFocusCapacity) return null
+    focusGridState?.requester(offset + slot)?.let { return it }
+    return when (slot) {
+        EpisodePreviousPageFocusSlot -> previous
+        EpisodeNextPageFocusSlot -> next
+        else -> items.getOrNull(slot)
+    }
+}
+
+private fun EpisodeGridNavigator.routeEpisodeDirection(slot: Int, key: Key, voice: FocusRequester?, columns: Int): Boolean =
+    if (voice != null && slot < columns && key == Key.DirectionUp) voice.requestFocusSafely()
+    else handleDirection(slot, key)
+
+private fun EpisodeGridNavigator.routeControlDirection(slot: Int, key: Key, jump: FocusRequester): Boolean =
+    if ((slot == EpisodePreviousPageFocusSlot && key == Key.DirectionRight) ||
+        (slot == EpisodeNextPageFocusSlot && key == Key.DirectionLeft)
+    ) jump.requestFocusSafely() else handlePagerControlDirection(slot, key)
 
 // VideoPickerGridContent
 internal data class EpisodeGridFocusBinding(
@@ -1051,6 +1073,12 @@ internal fun episodeTextScale(): Float =
 
 internal fun episodeCardHeight(compact: Boolean, fontScale: Float): Dp =
     (if (compact) EpisodeCardCompactHeight else EpisodeCardDefaultHeight) + 38.dp * (fontScale - 1f)
+
+internal fun episodeLayoutAtAnchor(width: Dp, itemCount: Int, anchor: Int, fontScale: Float): EpisodeGridLayout {
+    val columns = episodeGridColumns(width, EpisodeCardMinWidth * fontScale)
+    val pageSize = visualGridPageSize(columns, EpisodeGridCollapsedRows)
+    return episodeGridLayout(width, itemCount, anchor / pageSize, fontScale)
+}
 
 internal fun episodeGridLayout(
     width: Dp,

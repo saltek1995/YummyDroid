@@ -448,36 +448,39 @@ internal fun createPlayerInputController(
     onPausePlayback: (() -> Unit)? = null,
 ): PlayerInputController = PlayerInputController(
     controlsVisible = {
-        !isInPictureInPicture && playerView()?.hasVisiblePlayerControls() == true
+        playerViewHasVisibleControls(playerView, isInPictureInPicture)
     },
     hideControls = {
-        val view = playerView()
-        if (view == null || isInPictureInPicture) {
-            false
-        } else {
-            if (!view.dismissPlayerPopupMenu()) {
-                view.hidePlayerControls()
-            }
-            true
-        }
+        hidePlayerViewControls(playerView, isInPictureInPicture)
     },
     handle = { event ->
-        val view = playerView()
-        if (
-            view == null ||
-            isInPictureInPicture ||
-            (!view.hasFocus() && !canInitializeFocus())
-        ) {
-            false
-        } else {
-            view.handleRemoteInputAction(
-                event = event,
-                onRequestPlay = onRequestPlay,
-                onPausePlayback = onPausePlayback,
-            )
-        }
+        handlePlayerViewInput(playerView, event, isInPictureInPicture, canInitializeFocus, onRequestPlay, onPausePlayback)
     },
 )
+
+private fun playerViewHasVisibleControls(playerView: () -> PlayerView?, isInPictureInPicture: Boolean): Boolean {
+    return !isInPictureInPicture && playerView()?.hasVisiblePlayerControls() == true
+}
+
+private fun hidePlayerViewControls(playerView: () -> PlayerView?, isInPictureInPicture: Boolean): Boolean {
+    val view = playerView()
+    if (view == null || isInPictureInPicture) return false
+    if (!view.dismissPlayerPopupMenu()) view.hidePlayerControls()
+    return true
+}
+
+private fun handlePlayerViewInput(
+    playerView: () -> PlayerView?,
+    event: InputActionEvent,
+    isInPictureInPicture: Boolean,
+    canInitializeFocus: () -> Boolean,
+    onRequestPlay: (() -> Unit)?,
+    onPausePlayback: (() -> Unit)?,
+): Boolean {
+    val view = playerView()
+    if (view == null || isInPictureInPicture || (!view.hasFocus() && !canInitializeFocus())) return false
+    return view.handleRemoteInputAction(event, onRequestPlay, onPausePlayback)
+}
 
 // PlayerInputControls
 @Suppress("UNCHECKED_CAST")
@@ -550,14 +553,23 @@ private fun moveInsideSkipPrompt(
 ): Boolean {
     val stacked = (skipButton?.parent as? LinearLayout)?.orientation == LinearLayout.VERTICAL
     return when {
-        action == InputAction.Right || (stacked && action == InputAction.Down) -> {
-            if (skipButton?.hasFocus() == true) watchButton?.requestFocus() == true else false
-        }
-        action == InputAction.Left || (stacked && action == InputAction.Up) -> {
-            if (watchButton?.hasFocus() == true) skipButton?.requestFocus() == true else false
-        }
+        movesToWatchSkipButton(action, stacked) -> moveSkipPromptFocus(skipButton, watchButton)
+        movesToSkipSkipButton(action, stacked) -> moveSkipPromptFocus(watchButton, skipButton)
         else -> false
     }
+}
+
+private fun movesToWatchSkipButton(action: InputAction, stacked: Boolean): Boolean {
+    return action == InputAction.Right || (stacked && action == InputAction.Down)
+}
+
+private fun movesToSkipSkipButton(action: InputAction, stacked: Boolean): Boolean {
+    return action == InputAction.Left || (stacked && action == InputAction.Up)
+}
+
+private fun moveSkipPromptFocus(source: View?, target: View?): Boolean {
+    if (source?.hasFocus() != true) return false
+    return target?.requestFocus() == true
 }
 
 private fun PlayerView.restoreStandardControlsFromSkipMode(
@@ -620,15 +632,24 @@ private fun PlayerView.handleDirectionalPlayerInput(event: InputActionEvent): Bo
     val direction = event.action.toVisualGridDirectionOrNull()
     if (direction == null && event.action != InputAction.Confirm) return null
     if (preparePlayerControlsForNavigation()) return true
-    if (event.action == InputAction.Confirm) {
-        if (!event.isRepeated) findFocus()?.performClick()
-        return true
-    }
-    if (direction == VisualGridDirection.Left || direction == VisualGridDirection.Right) {
-        if (seekTimelineIfFocused(forward = direction == VisualGridDirection.Right, repeatedInput = event.isRepeated)) return true
-    }
+    if (event.action == InputAction.Confirm) return confirmFocusedPlayerControl(event.isRepeated)
+    return handlePlayerFocusDirection(requireNotNull(direction), event.isRepeated)
+}
+
+private fun PlayerView.confirmFocusedPlayerControl(repeated: Boolean): Boolean {
+    if (!repeated) findFocus()?.performClick()
+    return true
+}
+
+private fun PlayerView.handlePlayerFocusDirection(direction: PlayerFocusDirection, repeated: Boolean): Boolean {
+    if (seekFocusedTimeline(direction, repeated)) return true
     val focused = findFocus() ?: return true
-    return requestDynamicPlayerFocus(focused, requireNotNull(direction))
+    return requestDynamicPlayerFocus(focused, direction)
+}
+
+private fun PlayerView.seekFocusedTimeline(direction: PlayerFocusDirection, repeated: Boolean): Boolean {
+    if (direction != VisualGridDirection.Left && direction != VisualGridDirection.Right) return false
+    return seekTimelineIfFocused(forward = direction == VisualGridDirection.Right, repeatedInput = repeated)
 }
 
 private fun PlayerView.handlePlaybackPlayerInput(

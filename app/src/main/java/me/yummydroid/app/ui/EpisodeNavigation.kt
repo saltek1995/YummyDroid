@@ -1,6 +1,7 @@
 package me.yummydroid.app.ui
 
 import android.content.res.Configuration
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -32,6 +33,7 @@ import me.yummydroid.app.data.downloadPlanVoiceKey
 import me.yummydroid.app.data.matchingVoiceTitle
 import me.yummydroid.app.ui.components.dpadClickable
 import me.yummydroid.app.ui.theme.YummyRadii
+import me.yummydroid.app.ui.theme.yummyActionSurfaceColor
 
 internal fun episodeJumpIndex(videos: List<VideoVariant>, input: String): Int? {
     val number = input.trim().replace(',', '.')
@@ -85,7 +87,7 @@ internal fun EpisodeJumpDialog(
                     state = grid,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp),
+                    modifier = Modifier.navigationScrollRegion(grid).fillMaxWidth().heightIn(max = 300.dp),
                 ) {
                     items(layout.pageCount) { page ->
                         val start = page * layout.pageSize
@@ -125,8 +127,9 @@ internal fun EpisodeVoiceSelector(
     val label = active.first().matchingVoiceTitle + " · " + active.first().downloadVoiceSubtitle(active)
     if (voices.size > 1) {
         val description = uiText(R.string.ux_voice, label)
-        Row(modifier.dpadClickable(YummyRadii.smallShape) { open = true }
-            .heightIn(min = 48.dp).padding(horizontal = 10.dp),
+        Row(modifier.background(yummyActionSurfaceColor(), YummyRadii.smallShape)
+            .dpadClickable(YummyRadii.smallShape) { open = true }
+            .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(Icons.Default.RecordVoiceOver, description, tint = MaterialTheme.colorScheme.primary)
             Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)

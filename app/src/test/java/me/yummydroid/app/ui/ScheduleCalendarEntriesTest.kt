@@ -29,8 +29,8 @@ class ScheduleCalendarEntriesTest {
             entries.map { entry -> entry.type },
         )
         assertEquals(listOf(0, 0, 1, 1, 2), entries.map { entry -> entry.dayIndex })
-        assertEquals("JULY", entries[0].title)
-        assertEquals("AUGUST", entries[2].title)
+        assertEquals("July", entries[0].title)
+        assertEquals("August", entries[2].title)
     }
 
     @Test
@@ -48,7 +48,7 @@ class ScheduleCalendarEntriesTest {
 
         val septemberMonthIndex = entries.indexOfFirst { entry ->
             entry.type == ScheduleCalendarEntryType.Month &&
-                entry.title == "SEPTEMBER"
+                entry.title == "September"
         }
         assertEquals(5, septemberMonthIndex)
         assertEquals(4, entries[septemberMonthIndex].dayIndex)

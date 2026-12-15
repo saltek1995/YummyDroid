@@ -1087,30 +1087,38 @@ private data class OfflineAnimeFilterCandidate(val entry: OfflineAnimeEntry) {
     val rating get() = details.rating ?: anime.rating
     private val episodeCount get() = details.episodeCount.takeIf { it > 0 } ?: anime.episodeCount.takeIf { it > 0 }
     fun matches(query: String, filters: BrowseFilters): Boolean {
-        if (query.isNotBlank()) {
-            val haystack = listOf(anime.title, anime.description, details.title, details.description,
-                details.otherTitles.joinToString(" "), details.genreTags.joinToString(" ") { it.title }, details.genres.joinToString(" "))
-                .joinToString(" ").normalizedOfflineSearch()
-            if (!haystack.contains(query)) return false
-        }
-        if (!year.matchesOfflineRange(filters.fromYear, filters.toYear)) return false
-        if (!rating.matchesOfflineRange(filters.minRating, filters.maxRating)) return false
-        if (!episodeCount.matchesOfflineRange(filters.episodeFrom, filters.episodeTo)) return false
-        val status = details.status.ifBlank { anime.status }.offlineStatusKey()
-        if (filters.statuses.isNotEmpty() && filters.statuses.none { it.offlineStatusKey() == status }) return false
-        val type = details.type.ifBlank { anime.type }.offlineTypeKey()
-        if (filters.types.isNotEmpty() && filters.types.none { it.offlineTypeKey() == type }) return false
-        val age = details.minAge.offlineAgeRatingKey()
-        if (filters.ageRatings.isNotEmpty() && filters.ageRatings.none { it.offlineAgeRatingKey() == age }) return false
+        return matchesQuery(query) && matchesRanges(filters) && matchesCategories(filters) && matchesPeopleAndGenres(filters)
+    }
+
+    private fun matchesQuery(query: String): Boolean {
+        if (query.isBlank()) return true
+        val haystack = listOf(anime.title, anime.description, details.title, details.description,
+            details.otherTitles.joinToString(" "), details.genreTags.joinToString(" ") { it.title }, details.genres.joinToString(" "))
+            .joinToString(" ").normalizedOfflineSearch()
+        return haystack.contains(query)
+    }
+
+    private fun matchesRanges(filters: BrowseFilters): Boolean =
+        year.matchesOfflineRange(filters.fromYear, filters.toYear) &&
+            rating.matchesOfflineRange(filters.minRating, filters.maxRating) &&
+            episodeCount.matchesOfflineRange(filters.episodeFrom, filters.episodeTo)
+
+    private fun matchesCategories(filters: BrowseFilters): Boolean =
+        details.status.ifBlank { anime.status }.offlineStatusKey().matchesOfflineSelection(filters.statuses) { it.offlineStatusKey() } &&
+            details.type.ifBlank { anime.type }.offlineTypeKey().matchesOfflineSelection(filters.types) { it.offlineTypeKey() } &&
+            details.minAge.offlineAgeRatingKey().matchesOfflineSelection(filters.ageRatings) { it.offlineAgeRatingKey() }
+
+    private fun matchesPeopleAndGenres(filters: BrowseFilters): Boolean {
         val genres = details.genreTags.map { it.value }.offlineIdentities()
         val selectedGenres = filters.genres.offlineIdentities()
-        if (filters.genres.isNotEmpty() && (selectedGenres.isEmpty() || !genres.containsAll(selectedGenres))) return false
-        if (genres.intersect(filters.excludedGenres.offlineIdentities()).isNotEmpty()) return false
-        if (!details.studios.map { it.value }.offlineIdentities().matchesOfflineSelection(filters.studios)) return false
-        if (!details.creators.map { it.value }.offlineIdentities().matchesOfflineSelection(filters.creators)) return false
-        return true
+        return (filters.genres.isEmpty() || selectedGenres.isNotEmpty() && genres.containsAll(selectedGenres)) &&
+            genres.intersect(filters.excludedGenres.offlineIdentities()).isEmpty() &&
+            details.studios.map { it.value }.offlineIdentities().matchesOfflineSelection(filters.studios) &&
+            details.creators.map { it.value }.offlineIdentities().matchesOfflineSelection(filters.creators)
     }
 }
+private inline fun <T> String?.matchesOfflineSelection(selected: Set<T>, key: (T) -> String?): Boolean =
+    selected.isEmpty() || selected.any { key(it) == this }
 private fun <T : Comparable<T>> T?.matchesOfflineRange(minimum: T?, maximum: T?): Boolean =
     (minimum == null || this != null && this >= minimum) && (maximum == null || this != null && this <= maximum)
 private fun Iterable<String>.offlineIdentities() = map { it.offlineFilterIdentity() }.filterTo(mutableSetOf()) { it.isNotBlank() }

@@ -12,6 +12,8 @@ import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -71,6 +73,9 @@ internal fun DetailsContentRuntime(
     CompositionLocalProvider(LocalBringIntoViewSpec provides DetailsBringIntoViewSpec) {
         Column(
             modifier = Modifier
+                .fillMaxSize()
+                .wrapContentWidth()
+                .widthIn(max = 1280.dp)
                 .fillMaxSize()
                 .onFocusChanged { focusState ->
                     layerFocusState.hasFocus = focusState.isFocused || focusState.hasFocus

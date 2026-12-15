@@ -252,32 +252,8 @@ internal fun BrowsePosterPrefetch(
         if (!active) return@LaunchedEffect
         val loader = context.imageLoader
         val failedUrls = mutableSetOf<String>()
-        var cachedLayoutInfo: LazyGridLayoutInfo? = null
-        var cachedPosterCount = -1
-        var cachedRange = IntRange.EMPTY
-        fun currentRange(): IntRange {
-            val info = gridState.layoutInfo
-            val posterCount = currentPosterUrls.size
-            if (info === cachedLayoutInfo && posterCount == cachedPosterCount) return cachedRange
-            var lastVisibleIndex = -1
-            var rowHeightPx = 0
-            val posterIndices = 0 until posterCount
-            for (item in info.visibleItemsInfo) {
-                if (item.index - leadingItemCount in posterIndices) {
-                    lastVisibleIndex = item.index - leadingItemCount
-                    rowHeightPx = maxOf(rowHeightPx, item.size.height)
-                }
-            }
-            cachedRange = browsePosterPrefetchRange(
-                lastVisibleIndex = lastVisibleIndex,
-                columnsCount = columnsCount,
-                viewportHeightPx = info.viewportSize.height,
-                rowHeightPx = rowHeightPx + info.mainAxisItemSpacing,
-            )
-            cachedLayoutInfo = info
-            cachedPosterCount = posterCount
-            return cachedRange
-        }
+        val prefetch = PosterPrefetchWindow(columnsCount, leadingItemCount)
+        fun currentRange() = prefetch.range(gridState.layoutInfo, currentPosterUrls.size)
         snapshotFlow { currentRange() to currentPosterUrls }.collect { (range, urls) ->
             if (!range.isEmpty() && range.last >= urls.size) currentOnNeedMoreItems()
             // One worker warms the same decoded cache as visible cards. A scroll does not
@@ -286,18 +262,46 @@ internal fun BrowsePosterPrefetch(
                 if (index !in currentRange()) break
                 val url = currentPosterUrls.getOrNull(index)?.takeIf(String::isNotBlank) ?: continue
                 if (url in failedUrls) continue
-                val cacheKey = MemoryCache.Key("$PosterCardMemoryCacheKeyPrefix$url")
-                if (loader.memoryCache?.get(cacheKey) == null) {
-                    val request = posterImageRequest(context, url, decodeToBounds = true, networkPolicy).newBuilder()
-                        .setParameter(IMAGE_RETRY_ENABLED_PARAMETER, false, memoryCacheKey = null)
-                        .build()
-                    if (loader.execute(request) is ErrorResult) {
-                        failedUrls += url
-                    }
-                }
+                if (!loader.prefetchPoster(context, url, networkPolicy)) failedUrls += url
             }
         }
     }
+}
+
+private class PosterPrefetchWindow(private val columnsCount: Int, private val leadingItemCount: Int) {
+    private var cachedLayoutInfo: LazyGridLayoutInfo? = null
+    private var cachedPosterCount = -1
+    private var cachedRange = IntRange.EMPTY
+
+    fun range(info: LazyGridLayoutInfo, posterCount: Int): IntRange {
+        if (info === cachedLayoutInfo && posterCount == cachedPosterCount) return cachedRange
+        var lastVisibleIndex = -1
+        var rowHeightPx = 0
+        val posterIndices = 0 until posterCount
+        for (item in info.visibleItemsInfo) {
+            if (item.index - leadingItemCount in posterIndices) {
+                lastVisibleIndex = item.index - leadingItemCount
+                rowHeightPx = maxOf(rowHeightPx, item.size.height)
+            }
+        }
+        cachedRange = browsePosterPrefetchRange(
+            lastVisibleIndex = lastVisibleIndex,
+            columnsCount = columnsCount,
+            viewportHeightPx = info.viewportSize.height,
+            rowHeightPx = rowHeightPx + info.mainAxisItemSpacing,
+        )
+        cachedLayoutInfo = info
+        cachedPosterCount = posterCount
+        return cachedRange
+    }
+}
+
+private suspend fun coil.ImageLoader.prefetchPoster(context: android.content.Context, url: String, networkPolicy: CachePolicy): Boolean {
+    if (memoryCache?.get(MemoryCache.Key("$PosterCardMemoryCacheKeyPrefix$url")) != null) return true
+    val request = posterImageRequest(context, url, decodeToBounds = true, networkPolicy).newBuilder()
+        .setParameter(IMAGE_RETRY_ENABLED_PARAMETER, false, memoryCacheKey = null)
+        .build()
+    return execute(request) !is ErrorResult
 }
 
 internal fun browsePosterPrefetchRange(

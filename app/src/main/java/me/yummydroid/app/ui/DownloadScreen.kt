@@ -1,6 +1,7 @@
 package me.yummydroid.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -41,6 +42,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -126,29 +128,33 @@ internal fun DownloadTaskCard(
 
 @Composable
 private fun DownloadTaskHeader(task: DownloadTaskUi) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text(
-            text = task.title,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            text = task.state.localizedTitle(),
-            style = MaterialTheme.typography.labelLarge,
-            color = if (task.state == DownloadTaskState.Failed) {
-                MaterialTheme.colorScheme.error
-            } else {
-                MaterialTheme.colorScheme.primary
-            },
-            fontWeight = FontWeight.Bold,
-        )
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val status = task.state.localizedTitle()
+        if (maxWidth < 360.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                DownloadTaskTitle(task.title)
+                DownloadTaskStatus(status, task.state)
+            }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                DownloadTaskTitle(task.title, Modifier.weight(1f))
+                DownloadTaskStatus(status, task.state)
+            }
+        }
     }
+}
+
+@Composable
+private fun DownloadTaskTitle(title: String, modifier: Modifier = Modifier) {
+    Text(title, modifier, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
+        maxLines = 2, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+private fun DownloadTaskStatus(status: String, state: DownloadTaskState) {
+    val colors = MaterialTheme.colorScheme
+    Text(status, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+        color = if (state == DownloadTaskState.Failed) colors.error else colors.primary)
 }
 
 @Composable
@@ -734,38 +740,7 @@ internal fun DownloadsSection(
         }
     }
     if (model.isEmpty) {
-        val emptyRequester = remember { FocusRequester() }
-        UiControlEffect(focusCurrentRequestNonce, enabled = contentFocusEnabled && focusCurrentRequestNonce > 0L) {
-            repeat(8) {
-                withFrameNanos { }
-                if (emptyRequester.requestFocusSafely()) return@UiControlEffect
-            }
-        }
-        val offline = state.forcedOfflineMode
-        val goToCatalog = LocalGoToCatalog.current
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-        ) {
-            val heading = if (offline) uiText(if (state.networkUnavailable) R.string.ux_offline_title else R.string.ux_site_unavailable)
-                else uiText(UiStringKey.NoDownloadedEpisodesYet)
-            Text(heading, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
-            if (offline) Text(uiText(R.string.ux_offline_body),
-                textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            DialogActionButton(
-                text = uiText(when {
-                    !offline -> R.string.ux_open_catalog
-                    state.checkingConnection -> R.string.ux_checking
-                    else -> R.string.ux_retry_network
-                }),
-                onClick = if (!offline) goToCatalog else { { if (!state.checkingConnection) onRetry() } },
-                modifier = Modifier.focusRequester(emptyRequester).navigationKeyPolicy { event ->
-                    event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp && onRequestSectionTabsFocus()
-                },
-                primary = true,
-            )
-        }
+        EmptyDownloads(state, contentFocusEnabled, focusCurrentRequestNonce, onRequestSectionTabsFocus, onRetry)
         return
     }
 
@@ -778,12 +753,7 @@ internal fun DownloadsSection(
     RegisterDownloadBackToTop(listState, model, focusBinding, onRegisterBackToTopHandler)
     Column(Modifier.fillMaxSize()) {
         if (state.forcedOfflineMode) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(uiText(if (state.networkUnavailable) R.string.ux_offline_title else R.string.ux_site_unavailable),
-                    Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                DialogActionButton(uiText(if (state.checkingConnection) R.string.ux_checking else R.string.ux_retry_network),
-                    onClick = { if (!state.checkingConnection) onRetry() }, compact = true)
-            }
+            OfflineDownloadsBanner(state, onRetry)
         }
         DownloadsList(
             model = model,
@@ -839,6 +809,73 @@ private fun RegisterDownloadBackToTop(
         onDispose {
             uiControls.cancel(owner, UiControlOperation.NavigationLatest)
             register?.invoke(null)
+        }
+    }
+}
+
+@Composable
+private fun EmptyDownloads(
+    state: YummyDroidUiState,
+    contentFocusEnabled: Boolean,
+    focusCurrentRequestNonce: Long,
+    onRequestSectionTabsFocus: () -> Boolean,
+    onRetry: () -> Unit,
+) {
+    val emptyRequester = remember { FocusRequester() }
+    UiControlEffect(focusCurrentRequestNonce, enabled = contentFocusEnabled && focusCurrentRequestNonce > 0L) {
+        repeat(8) {
+            withFrameNanos { }
+            if (emptyRequester.requestFocusSafely()) return@UiControlEffect
+        }
+    }
+    val offline = state.forcedOfflineMode
+    val goToCatalog = LocalGoToCatalog.current
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+    ) {
+        val heading = if (offline) uiText(if (state.networkUnavailable) R.string.ux_offline_title else R.string.ux_site_unavailable)
+            else uiText(UiStringKey.NoDownloadedEpisodesYet)
+        Text(heading, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+        if (offline) Text(uiText(R.string.ux_offline_body),
+            textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        DialogActionButton(
+            text = uiText(when {
+                !offline -> R.string.ux_open_catalog
+                state.checkingConnection -> R.string.ux_checking
+                else -> R.string.ux_retry_network
+            }),
+            onClick = if (!offline) goToCatalog else { { if (!state.checkingConnection) onRetry() } },
+            modifier = Modifier.focusRequester(emptyRequester).navigationKeyPolicy { event ->
+                event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp && onRequestSectionTabsFocus()
+            },
+            primary = true,
+        )
+    }
+}
+
+@Composable
+private fun OfflineDownloadsBanner(state: YummyDroidUiState, onRetry: () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        val title = uiText(if (state.networkUnavailable) R.string.ux_offline_title else R.string.ux_site_unavailable)
+        val retry: @Composable () -> Unit = {
+            DialogActionButton(
+                uiText(if (state.checkingConnection) R.string.ux_checking else R.string.ux_retry_network),
+                onClick = { if (!state.checkingConnection) onRetry() },
+                compact = true,
+            )
+        }
+        if (maxWidth < 360.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(title, style = MaterialTheme.typography.bodyMedium)
+                retry()
+            }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                retry()
+            }
         }
     }
 }

@@ -8,11 +8,13 @@ class ScheduleCalendarEdgeScrollTest {
     @Test
     fun readableTargetDoesNotScroll() {
         val anchor = scheduleCalendarTargetScrollAnchor(
-            visibleItems = visibleItems(3, 8),
-            viewportStartPx = 0,
-            viewportEndPx = 600,
-            targetIndex = 5,
-            direction = 1,
+            ScheduleCalendarTargetScrollRequest(
+                visibleItems = visibleItems(3, 8),
+                viewportStartPx = 0,
+                viewportEndPx = 600,
+                targetIndex = 5,
+                direction = 1,
+            ),
         )
 
         assertNull(anchor)
@@ -21,11 +23,13 @@ class ScheduleCalendarEdgeScrollTest {
     @Test
     fun targetBeforeVisibleWindowAnchorsToStart() {
         val anchor = scheduleCalendarTargetScrollAnchor(
-            visibleItems = visibleItems(3, 8),
-            viewportStartPx = 0,
-            viewportEndPx = 600,
-            targetIndex = 2,
-            direction = -1,
+            ScheduleCalendarTargetScrollRequest(
+                visibleItems = visibleItems(3, 8),
+                viewportStartPx = 0,
+                viewportEndPx = 600,
+                targetIndex = 2,
+                direction = -1,
+            ),
         )
 
         assertEquals(ScheduleCalendarScrollAnchor.Start, anchor)
@@ -34,11 +38,13 @@ class ScheduleCalendarEdgeScrollTest {
     @Test
     fun targetAfterVisibleWindowAnchorsToEnd() {
         val anchor = scheduleCalendarTargetScrollAnchor(
-            visibleItems = visibleItems(3, 8),
-            viewportStartPx = 0,
-            viewportEndPx = 600,
-            targetIndex = 9,
-            direction = 1,
+            ScheduleCalendarTargetScrollRequest(
+                visibleItems = visibleItems(3, 8),
+                viewportStartPx = 0,
+                viewportEndPx = 600,
+                targetIndex = 9,
+                direction = 1,
+            ),
         )
 
         assertEquals(ScheduleCalendarScrollAnchor.End, anchor)
@@ -47,14 +53,16 @@ class ScheduleCalendarEdgeScrollTest {
     @Test
     fun clippedLeftTargetAnchorsToStart() {
         val anchor = scheduleCalendarTargetScrollAnchor(
-            visibleItems = listOf(
-                VisibleScheduleCalendarItem(index = 3, offsetPx = -20, sizePx = 96),
-                VisibleScheduleCalendarItem(index = 4, offsetPx = 86, sizePx = 96),
+            ScheduleCalendarTargetScrollRequest(
+                visibleItems = listOf(
+                    VisibleScheduleCalendarItem(index = 3, offsetPx = -20, sizePx = 96),
+                    VisibleScheduleCalendarItem(index = 4, offsetPx = 86, sizePx = 96),
+                ),
+                viewportStartPx = 0,
+                viewportEndPx = 600,
+                targetIndex = 3,
+                direction = -1,
             ),
-            viewportStartPx = 0,
-            viewportEndPx = 600,
-            targetIndex = 3,
-            direction = -1,
         )
 
         assertEquals(ScheduleCalendarScrollAnchor.Start, anchor)
@@ -63,13 +71,15 @@ class ScheduleCalendarEdgeScrollTest {
     @Test
     fun clippedRightTargetAnchorsToEnd() {
         val anchor = scheduleCalendarTargetScrollAnchor(
-            visibleItems = visibleItems(3, 8).map { item ->
-                if (item.index == 8) item.copy(offsetPx = 530) else item
-            },
-            viewportStartPx = 0,
-            viewportEndPx = 600,
-            targetIndex = 8,
-            direction = 1,
+            ScheduleCalendarTargetScrollRequest(
+                visibleItems = visibleItems(3, 8).map { item ->
+                    if (item.index == 8) item.copy(offsetPx = 530) else item
+                },
+                viewportStartPx = 0,
+                viewportEndPx = 600,
+                targetIndex = 8,
+                direction = 1,
+            ),
         )
 
         assertEquals(ScheduleCalendarScrollAnchor.End, anchor)

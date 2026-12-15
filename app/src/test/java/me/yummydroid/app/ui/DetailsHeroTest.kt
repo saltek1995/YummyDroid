@@ -16,9 +16,9 @@ class DetailsHeroTest {
 
         assertTrue(geometry.expanded)
         assertFalse(geometry.compact)
-        assertEquals(24.dp, geometry.horizontalPadding)
-        assertEquals(22.dp, geometry.verticalPadding)
-        assertEquals(264.dp, geometry.posterWidth)
+        assertEquals(16.dp, geometry.horizontalPadding)
+        assertEquals(16.dp, geometry.verticalPadding)
+        assertEquals(216.dp, geometry.posterWidth)
         assertEquals(geometry.posterWidth, geometry.markMaxWidth)
     }
 
@@ -26,16 +26,16 @@ class DetailsHeroTest {
     fun shallowWideLayoutUsesCompactVerticalSpacing() {
         val geometry = resolveDetailsHeroLayoutGeometry(
             maxWidth = 1200.dp,
-            windowHeight = 500.dp,
+            windowHeight = 400.dp,
         )
 
         assertTrue(geometry.expanded)
         assertTrue(geometry.compact)
-        assertEquals(14.dp, geometry.verticalPadding)
+        assertEquals(12.dp, geometry.verticalPadding)
     }
 
     @Test
-    fun phoneLayoutStacksContentAtFullPosterWidth() {
+    fun phoneLayoutKeepsThumbnailBesideHeadingAndFullWidthMarks() {
         val geometry = resolveDetailsHeroLayoutGeometry(
             maxWidth = 480.dp,
             windowHeight = 900.dp,
@@ -43,10 +43,10 @@ class DetailsHeroTest {
 
         assertFalse(geometry.expanded)
         assertTrue(geometry.compact)
-        assertEquals(18.dp, geometry.horizontalPadding)
-        assertEquals(14.dp, geometry.verticalPadding)
-        assertEquals(480.dp, geometry.posterWidth)
-        assertEquals(480.dp, geometry.markMaxWidth)
+        assertEquals(16.dp, geometry.horizontalPadding)
+        assertEquals(16.dp, geometry.verticalPadding)
+        assertEquals(480.dp * 0.26f, geometry.posterWidth)
+        assertEquals(448.dp, geometry.markMaxWidth)
     }
 
     @Test
@@ -60,7 +60,7 @@ class DetailsHeroTest {
 
         assertFalse(geometry.expanded)
         assertTrue(geometry.compact)
-        assertEquals(840.dp, geometry.posterWidth)
+        assertEquals(132.dp, geometry.posterWidth)
     }
 
     @Test

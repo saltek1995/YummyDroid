@@ -43,9 +43,9 @@ internal fun YummyDroidUiState.contentContext() = ContentContext(
 
 internal fun YummyDroidUiState.withContentContextTransition(previous: YummyDroidUiState): YummyDroidUiState {
     if (contentContext() == previous.contentContext()) return this
-    val accountState = if (auth.profile?.id != previous.auth.profile?.id ||
+    val accountChanged = auth.profile?.id != previous.auth.profile?.id ||
         contentSessionRevision != previous.contentSessionRevision
-    ) copy(
+    val accountState = if (accountChanged) copy(
         cardAnimeMarks = emptyMap(), cardAnimeMarksReady = false, cardAnimeRatings = emptyMap(),
         shelfResume = null,
         historyAnime = historyAnime.withoutCardUserRatings(), historyBrowseResult = null,
@@ -59,21 +59,23 @@ internal fun YummyDroidUiState.withContentContextTransition(previous: YummyDroid
         selectedVideoGroup = null,
         commentSubmission = null,
     )
-    return if (settings.contentLanguage != previous.settings.contentLanguage ||
-        auth.profile?.id != previous.auth.profile?.id || contentSessionRevision != previous.contentSessionRevision
-    ) invalidated.copy(
+    val languageChanged = settings.contentLanguage != previous.settings.contentLanguage
+    return if (languageChanged || accountChanged) invalidated.copy(
         featured = LoadState.Loading, featuredPaging = PagingUiState(),
         searchResults = LoadState.Loading, searchPaging = PagingUiState(),
         schedule = LoadState.Loading,
-        filterCatalog = if (settings.contentLanguage != previous.settings.contentLanguage) LoadState.Loading else filterCatalog,
-    ) else invalidated.copy(
+        filterCatalog = if (languageChanged) LoadState.Loading else filterCatalog,
+    ) else invalidated.invalidateOfflineBrowse(previous)
+}
+
+private fun YummyDroidUiState.invalidateOfflineBrowse(previous: YummyDroidUiState) =
+    copy(
         featured = if (featured !== previous.featured) featured else LoadState.Loading,
         featuredPaging = if (featured !== previous.featured) featuredPaging else PagingUiState(),
         searchResults = if (searchResults !== previous.searchResults) searchResults else LoadState.Loading,
         searchPaging = if (searchResults !== previous.searchResults) searchPaging else PagingUiState(),
         schedule = LoadState.Loading,
     )
-}
 
 data class NavigationEntry(
     val route: AppRoute,

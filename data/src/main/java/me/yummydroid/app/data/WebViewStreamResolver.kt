@@ -14,6 +14,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.core.net.toUri
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -101,8 +102,7 @@ private class WebViewCaptureSession(
     private val knownPlaybackUrls = ConcurrentHashMap.newKeySet<String>()
     private val capturedEmbeddedSubtitleTracks = linkedSetOf<ResolvedEmbeddedSubtitleTrack>()
     private val isAllohaIframe = sourceUrl.isAllohaIframeUrl()
-    private val isVkIframe = android.net.Uri.parse(sourceUrl).path.equals("/iframeVK.html", ignoreCase = true)
-    private val supportsDocumentStartScript = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+    private val isVkIframe = sourceUrl.toUri().path.equals("/iframeVK.html", ignoreCase = true)
 
     private val termination = WebViewSessionTermination(continuation.context)
     private val subtitleCacheGeneration = SubtitleCacheAccess.generation()
@@ -110,9 +110,7 @@ private class WebViewCaptureSession(
     private var capturedHasEmbeddedSubtitles = false
     private var discoveryVersion = 0
     private val discoveryWindow = WebViewDiscoveryWindow()
-    private var playerStateScriptHandler: ScriptHandler? = null
-    private var preferredQualityScriptHandler: ScriptHandler? = null
-    private var sessionCaptureScriptHandler: ScriptHandler? = null
+    private val documentScripts = mutableListOf<ScriptHandler>()
     private var handoffPending = false
     private var handoffCaptured = false
     private val captureNonce = java.util.UUID.randomUUID().toString()
@@ -127,18 +125,6 @@ private class WebViewCaptureSession(
             }
         }
         if (!continuation.isActive || termination.isTerminated) return
-
-        if (isAllohaIframe && !supportsDocumentStartScript) {
-            finish(
-                Result.failure(
-                    IOException(
-                        "WebView document-start script is not supported; " +
-                            "runtime player discovery cannot run. Iframe: $sourceUrl",
-                    ),
-                ),
-            )
-            return
-        }
 
         runCatching {
             installJavascriptBridge()
@@ -271,24 +257,21 @@ private class WebViewCaptureSession(
     }
 
     private fun installDocumentStartScript() {
-        if (!isAllohaIframe || !supportsDocumentStartScript) return
-        sessionCaptureScriptHandler = WebViewCompat.addDocumentStartJavaScript(
-            webView, "window.__yummyCaptureNonce = ${JsonPrimitive(captureNonce)};" +
-                "window.__yummyExpectedProviderPage = ${JsonPrimitive(sourceUrl)};" +
-                "window.__yummyExpectedParentOrigin = ${JsonPrimitive(siteBaseUrl.urlOrigin().orEmpty())};\n" + ALLOHA_SESSION_CAPTURE_SCRIPT,
-            setOf(runtimeDocumentStartOriginRule(sourceUrl)),
-        )
-        playerStateScriptHandler = WebViewCompat.addDocumentStartJavaScript(
-            webView,
-            STREAM_PLAYER_DISCOVERY_BRIDGE_SCRIPT,
-            setOf(runtimeDocumentStartOriginRule(sourceUrl)),
-        )
-        preferredQuality.height?.let { height ->
-            preferredQualityScriptHandler = WebViewCompat.addDocumentStartJavaScript(
-                webView,
-                allohaPreferredQualityScript(height),
-                setOf(runtimeDocumentStartOriginRule(sourceUrl)),
+        if (!isAllohaIframe) return
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            val origins = setOf(runtimeDocumentStartOriginRule(sourceUrl))
+            documentScripts += WebViewCompat.addDocumentStartJavaScript(
+                webView, "window.__yummyCaptureNonce = ${JsonPrimitive(captureNonce)};" +
+                    "window.__yummyExpectedProviderPage = ${JsonPrimitive(sourceUrl)};" +
+                    "window.__yummyExpectedParentOrigin = ${JsonPrimitive(siteBaseUrl.urlOrigin().orEmpty())};\n" + ALLOHA_SESSION_CAPTURE_SCRIPT,
+                origins,
             )
+            documentScripts += WebViewCompat.addDocumentStartJavaScript(webView, STREAM_PLAYER_DISCOVERY_BRIDGE_SCRIPT, origins)
+            preferredQuality.height?.let { height ->
+                documentScripts += WebViewCompat.addDocumentStartJavaScript(webView, allohaPreferredQualityScript(height), origins)
+            }
+        } else {
+            throw IOException("WebView document-start script is not supported for runtime player discovery.")
         }
     }
 
@@ -747,12 +730,10 @@ private class WebViewCaptureSession(
     }
 
     private fun cleanup() {
-        runCatching { sessionCaptureScriptHandler?.remove() }
-        sessionCaptureScriptHandler = null
-        runCatching { playerStateScriptHandler?.remove() }
-        playerStateScriptHandler = null
-        runCatching { preferredQualityScriptHandler?.remove() }
-        preferredQualityScriptHandler = null
+        if (documentScripts.isNotEmpty() && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            documentScripts.forEach { script -> runCatching { script.remove() } }
+        }
+        documentScripts.clear()
         if (!rendererGone) {
             runCatching { webView.stopLoading() }
             runCatching { webView.removeJavascriptInterface(STREAM_WEBVIEW_DISCOVERY_BRIDGE_NAME) }

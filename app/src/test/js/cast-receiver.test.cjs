@@ -12,6 +12,8 @@ function receiverHarness() {
     const seeks = [];
     const elements = new Map();
     let timerId = 0;
+    let intervals = 0;
+    let timelineWrites = 0;
     let now = 1_000;
     const document = { activeElement: null };
     function element(id, tagName = 'BUTTON') {
@@ -21,7 +23,7 @@ function receiverHarness() {
             id, tagName, hidden: ['selection-menu', 'skip-controls'].includes(id), disabled: false,
             textContent: '', dataset: {}, children: [], attributes: {},
             buffered: { length: 0 },
-            style: { setProperty() {} },
+            style: { setProperty() { if (id === 'timeline') timelineWrites++; } },
             classList: {
                 toggle(key, enabled) { enabled ? classes.add(key) : classes.delete(key); },
                 contains(key) { return classes.has(key); },
@@ -71,7 +73,7 @@ function receiverHarness() {
         Date: class extends Date { static now() { return now; } },
         setTimeout: (callback) => { const id = ++timerId; timers.set(id, callback); return id; },
         clearTimeout: (id) => timers.delete(id),
-        setInterval() {}, requestAnimationFrame: (callback) => callback(),
+        setInterval() { intervals++; }, requestAnimationFrame: (callback) => callback(),
         addEventListener: register('window'),
         cast: { framework: {
             CastReceiverContext: { getInstance: () => context },
@@ -92,6 +94,7 @@ function receiverHarness() {
     vm.runInContext(readFileSync(resolve(directory, 'receiver.js'), 'utf8'), runtime);
     return {
         playerData, document, sent, seeks, elements,
+        work: () => ({ intervals, timelineWrites, timers: timers.size }),
         run: (source) => vm.runInContext(source, runtime),
         emit: (kind, event, payload = {}) => events.get(`${kind}:${event}`)?.(payload),
         advance: (milliseconds) => { now += milliseconds; },
@@ -195,14 +198,14 @@ test('D-pad follows center, timeline and selection rows with stable boundaries',
     receiver.run("moveFocus('ArrowRight')");
     assert.equal(focus(), 'next');
     receiver.run("moveFocus('ArrowRight')");
-    assert.equal(focus(), 'next');
-    receiver.run("moveFocus('ArrowDown')");
+    assert.equal(focus(), 'select-source');
+    receiver.run("moveFocus('ArrowRight')");
+    assert.equal(focus(), 'select-source');
+    receiver.run("moveFocus('ArrowUp')");
     assert.equal(focus(), 'timeline');
     receiver.run("moveFocus('ArrowRight')");
-    assert.deepEqual(receiver.seeks, [20]);
+    assert.deepEqual(receiver.seeks, [25]);
     receiver.run("moveFocus('ArrowDown')");
-    assert.equal(focus(), 'select-source');
-    receiver.run("moveFocus('ArrowUp'); moveFocus('ArrowUp')");
     assert.equal(focus(), 'play-pause');
 });
 
@@ -215,7 +218,11 @@ test('skip row joins navigation and cancellation stops automatic skipping', () =
     assert.equal(receiver.document.activeElement.id, 'skip-segment');
     receiver.run("moveFocus('ArrowRight')");
     assert.equal(receiver.document.activeElement.id, 'watch-segment');
+    receiver.run("moveFocus('ArrowDown')");
+    assert.equal(receiver.document.activeElement.id, 'timeline');
     receiver.run("moveFocus('ArrowUp')");
+    assert.equal(receiver.document.activeElement.id, 'skip-segment');
+    receiver.run("moveFocus('ArrowDown'); moveFocus('ArrowDown')");
     assert.equal(receiver.document.activeElement.id, 'play-pause');
     receiver.run('skipController.cancelAutoCountdown()');
     receiver.advance(9_000);
@@ -284,5 +291,123 @@ test('holding media toggle executes once while direction repeats still navigate'
     receiver.elements.get('timeline').focus();
     receiver.emit('window', 'keydown', remoteKey('ArrowRight'));
     receiver.emit('window', 'keydown', remoteKey('ArrowRight', true));
-    assert.deepEqual(receiver.seeks, [20, 20]);
+    assert.deepEqual(receiver.seeks, [25, 40]);
+    receiver.run('updateInterface()');
+    assert.equal(receiver.elements.get('timeline').value, '400');
+    assert.equal(receiver.elements.get('seek-preview').textContent, '0:40');
+    assert.equal(receiver.elements.get('seek-preview').style.left, '40%');
+});
+
+test('standard media commands never activate the focused episode or menu', () => {
+    const receiver = readyReceiver();
+    receiver.emit('window', 'keydown', remoteKey('ArrowRight'));
+    assert.equal(receiver.document.activeElement.id, 'next');
+    const before = receiver.sent.length;
+    for (const command of ['PLAY', 'PAUSE', 'SEEK', 'STOP']) {
+        const request = { relativeTime: -15 };
+        const result = receiver.emit('interceptor', command, request);
+        assert.ok(result === undefined || result === request);
+    }
+    assert.equal(receiver.sent.length, before);
+    assert.equal(receiver.document.activeElement.id, 'next');
+});
+
+test('speed selection uses sender options and respects live episode availability', () => {
+    const receiver = readyReceiver();
+    const speed = { selectedKey: 'Normal', options: [{ key: 'Normal', label: '1x' }, { key: 'X15', label: '1.5x' }] };
+    const update = () => receiver.emit('message', 'urn:x-cast:me.yummydroid.control', {
+        senderId: 'sender', data: { ...selectionMessage, speed, hasNextEpisode: false },
+    });
+    update();
+    assert.equal(receiver.elements.get('next').hidden, true);
+    receiver.elements.get('speed').click();
+    receiver.elements.get('selection-options').children[1].click();
+    assert.equal(receiver.sent.at(-1)[2].selectionType, 'speed');
+    assert.equal(receiver.sent.at(-1)[2].key, 'X15');
+    speed.selectedKey = 'X15';
+    update();
+    assert.equal(receiver.elements.get('speed').textContent, '1.5×');
+    assert.equal(receiver.run('pendingSelection'), null);
+});
+
+test('a skip remains available on revisit and resets across a delayed media load', () => {
+    const receiver = readyReceiver();
+    receiver.playerData.media.customData.yummydroid.video = {
+        episode: '1', skipSegments: [{ kind: 'opening', startMs: 0, endMs: 60_000 }],
+    };
+    receiver.run('updateInterface()');
+    assert.equal(receiver.run('skipController.visible'), true);
+    receiver.playerData.currentTime = 80;
+    receiver.run('updateInterface()');
+    receiver.playerData.currentTime = 10;
+    receiver.run('updateInterface()');
+    assert.equal(receiver.run('skipController.visible'), true);
+    receiver.run('seekBy(15)');
+    receiver.playerData.media = null;
+    receiver.emit('player', 'REQUEST_LOAD', { senderId: 'sender' });
+    receiver.advance(8_000);
+    receiver.run('skipController.poll()');
+    assert.equal(receiver.run('playbackPayload()'), null);
+    assert.equal(receiver.run('skipController.visible'), false);
+    assert.equal(receiver.elements.get('seek-preview').hidden, true);
+    assert.deepEqual(receiver.seeks, [25]);
+});
+
+test('hidden controls do no periodic polling or timeline work during ordinary playback', () => {
+    const receiver = readyReceiver();
+    receiver.run('hideControls()');
+    const before = receiver.work();
+    assert.equal(before.intervals, 0);
+    assert.equal(before.timers, 0);
+    for (let i = 0; i < 1000; i++) {
+        receiver.playerData.currentTime = i / 20;
+        receiver.emit('data', 'ANY_CHANGE');
+    }
+    assert.deepEqual(receiver.work(), before);
+    receiver.run('requestControls()');
+    assert.equal(receiver.elements.get('timeline').value, '500');
+});
+
+test('hidden playback still detects segments and only schedules a countdown while needed', () => {
+    const receiver = readyReceiver();
+    receiver.playerData.media.customData.yummydroid.video = {
+        episode: '1', skipSegments: [{ kind: 'opening', startMs: 20_000, endMs: 60_000 }],
+    };
+    receiver.run('hideControls()');
+    receiver.playerData.currentTime = 25;
+    receiver.emit('data', 'ANY_CHANGE');
+    assert.equal(receiver.run('skipController.visible'), true);
+    assert.equal(receiver.run('skipController.countdownTimer !== null'), true);
+    receiver.run('skipController.watchActivePrompt()');
+    assert.equal(receiver.work().timers, 0);
+    receiver.advance(10_000);
+    receiver.emit('data', 'ANY_CHANGE');
+    assert.deepEqual(receiver.seeks, []);
+});
+
+test('autoplay and skip policy changes override the loaded item without reloading it', () => {
+    const receiver = readyReceiver();
+    const payload = receiver.playerData.media.customData.yummydroid;
+    payload.autoplayNextEpisode = true;
+    payload.video = { skipSegments: [{ kind: 'opening', startMs: 0, endMs: 60_000 }] };
+    receiver.emit('message', 'urn:x-cast:me.yummydroid.control', {
+        senderId: 'sender',
+        data: { ...selectionMessage, autoplayNextEpisode: false, skipOpeningsAndEndings: false },
+    });
+    assert.equal(receiver.run('skipController.visible'), false);
+    receiver.emit('player', 'MEDIA_FINISHED', { endedReason: 'END_OF_STREAM' });
+    assert.equal(receiver.sent.some(([, , message]) => message.type === 'episode-navigation'), false);
+});
+
+test('late sender updates neither hijack timeline focus nor reopen dismissed controls', () => {
+    const receiver = readyReceiver();
+    const update = () => receiver.emit('message', 'urn:x-cast:me.yummydroid.control', {
+        senderId: 'sender', data: selectionMessage,
+    });
+    receiver.elements.get('timeline').focus();
+    update();
+    assert.equal(receiver.document.activeElement.id, 'timeline');
+    receiver.run('hideControls()');
+    update();
+    assert.equal(receiver.run('controlsAreVisible()'), false);
 });

@@ -1,11 +1,33 @@
 package me.yummydroid.app.data
 
+import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 
 class HlsPlaylistTest {
+    @Test
+    fun invalidOrAmbiguousRangesCannotBecomeWholeFileDownloads() {
+        for (invalid in listOf("0@0", "2@-1", "2@9223372036854775807", "2@", "2", "abc")) {
+            assertFailsWith<IOException>(invalid) {
+                "#EXT-X-BYTERANGE:$invalid\nfile.mp4".toHlsSingleFilePlan("https://example.test/", 0)
+            }
+        }
+        assertFailsWith<IOException> {
+            "#EXT-X-BYTERANGE:2@0\na.mp4\n#EXT-X-BYTERANGE:2\nb.mp4".toHlsSingleFilePlan("https://example.test/", 0)
+        }
+    }
+
+    @Test
+    fun rangeChangesInvalidateTheCheckpointEvenWithIdenticalUrls() {
+        val plan = "#EXT-X-BYTERANGE:2@0\na.mp4".toHlsSingleFilePlan("https://example.test/", 0)
+        assertNotEquals(plan.signature(), plan.copy(initRange = 0L..1L).signature())
+        assertNotEquals(plan.signature(), plan.copy(segments = listOf(plan.segments.single().copy(byteRange = 1L..2L))).signature())
+    }
+
     @Test
     fun selectsPreferredVariantWithoutExceedingWhenPossible() {
         val playlist = """

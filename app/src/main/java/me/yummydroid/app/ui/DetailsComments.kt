@@ -22,13 +22,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.input.InputMode
-import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -37,6 +34,7 @@ import kotlinx.coroutines.flow.collectLatest
 import me.yummydroid.app.AnimeCommentSubmission
 import me.yummydroid.app.CommentSubmissionStatus
 import me.yummydroid.app.PagingUiState
+import me.yummydroid.app.R
 import me.yummydroid.app.data.AnimeComment
 import me.yummydroid.app.formatCommentTimestamp
 import me.yummydroid.app.ui.components.focusRing
@@ -184,6 +182,20 @@ internal fun DetailsCommentComposer(
     sendFocusIndex: Int,
     focusBlockKey: Any?,
 ) {
+    var editing by remember { mutableStateOf(false) }
+    val field = remember { FocusRequester() }
+    if (!editing) {
+        DialogActionButton(
+            text = uiText(R.string.ux_write_comment),
+            modifier = Modifier.visualFocusGridItemIfPresent(
+                state = focusGridState, index = inputFocusIndex,
+                blockKey = focusBlockKey, blockEntryIndex = inputFocusIndex,
+            ),
+            onClick = { editing = true },
+        )
+        return
+    }
+    LaunchedEffect(field) { field.requestFocusSafely() }
     val canSubmit = !sending && draft.isNotBlank()
     OutlinedTextField(
         value = draft,
@@ -191,7 +203,7 @@ internal fun DetailsCommentComposer(
         label = { Text(uiText(UiStringKey.Comment)) },
         minLines = 2,
         maxLines = 5,
-        modifier = Modifier.navigationFocusTarget(textInput = true)
+        modifier = Modifier.focusRequester(field).navigationFocusTarget(textInput = true)
             .fillMaxWidth()
             .visualFocusGridItemIfPresent(
                 state = focusGridState,
@@ -382,12 +394,6 @@ internal fun DetailsCommentsSection(
         commentsStart = focusIndexOffset + if (isAuthorized) 3 else 1,
         retry = focusIndexOffset + (if (isAuthorized) 3 else 1) + comments.size,
     )
-    DetailsCommentsFocusEffect(
-        expanded = expanded,
-        isAuthorized = isAuthorized,
-        focusGridState = focusGridState,
-        commentInputFocusIndex = focusIndices.input,
-    )
     DetailsCommentsPagingEffect(
         expanded = expanded,
         commentsCount = comments.size,
@@ -417,30 +423,6 @@ internal fun DetailsCommentsSection(
             onLoadMoreAnimeComments = onLoadMoreAnimeComments,
         ),
     )
-}
-
-@Composable
-private fun DetailsCommentsFocusEffect(
-    expanded: Boolean,
-    isAuthorized: Boolean,
-    focusGridState: VisualFocusGridState?,
-    commentInputFocusIndex: Int,
-) {
-    val inputMode = LocalInputModeManager.current
-    val currentGrid by rememberUpdatedState(focusGridState)
-    val currentInputIndex by rememberUpdatedState(commentInputFocusIndex)
-    UiControlEffect(
-        expanded,
-        isAuthorized,
-        enabled = expanded && isAuthorized,
-    ) {
-        // Expanding with a remote enters the composer; paging must not request focus again.
-        if (inputMode.inputMode == InputMode.Touch) return@UiControlEffect
-        withFrameNanos { }
-        if (inputMode.inputMode != InputMode.Touch) {
-            currentGrid?.requester(currentInputIndex)?.requestFocusSafely()
-        }
-    }
 }
 
 @Composable

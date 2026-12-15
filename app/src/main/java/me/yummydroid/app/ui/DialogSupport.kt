@@ -23,7 +23,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.History
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -55,19 +57,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import me.yummydroid.app.InputAction
 import me.yummydroid.app.LoadState
 import me.yummydroid.app.UpdateDownloadService
 import me.yummydroid.app.YummyDroidUiState
 import me.yummydroid.app.data.AppUpdateInfo
 import me.yummydroid.app.ui.components.clearFocusAfterTouch
 import me.yummydroid.app.ui.theme.YummyColors
-import me.yummydroid.app.ui.theme.YummyRadii
 import me.yummydroid.app.ui.theme.YummySizes
 import me.yummydroid.app.ui.theme.YummySpacing
-import me.yummydroid.app.ui.theme.yummyActionBorder
-import me.yummydroid.app.ui.theme.yummyActionContentColor
-import me.yummydroid.app.ui.theme.yummyActionSurfaceColor
 
 internal enum class AppModalInputOwner {
     ProfileDialog,
@@ -178,6 +175,7 @@ private fun AppSettingsDialog(
     if (!runtime.settingsDialogOpen) return
     val actions = runtime.actions
     SettingsDialog(
+        siteBaseUrl = state.siteBaseUrl,
         settings = state.settings,
         offlineEntries = state.offlineEntries,
         appContentCacheSizeBytes = state.appContentCacheSizeBytes,
@@ -199,8 +197,10 @@ private fun AppLocalWatchHistoryMergeDialog(
     runtime: YummyDroidAppDialogRuntime,
 ) {
     if (state.localWatchHistoryMergePrompt == null) return
-    AlertDialog(
-        modifier = Modifier.yummyDialogMotion(),
+    ShelfDialog(
+        icon = Icons.Default.History,
+        maxPanelWidth = 460.dp,
+        scrollBody = true,
         onDismissRequest = runtime.actions.onDismissLocalWatchHistoryMerge,
         title = { Text(uiText(UiStringKey.LocalWatchHistoryMergeTitle)) },
         text = {
@@ -262,7 +262,7 @@ internal fun DialogActionButton(
 ) {
     DialogActionSurface(
         modifier = modifier
-            .dialogActionSize(compact = compact, primary = primary)
+            .dialogActionSize(compact)
             .defaultMinSize(minWidth = 0.dp, minHeight = YummySizes.dialogButtonHeight),
         primary = primary,
         enabled = enabled,
@@ -313,7 +313,7 @@ private fun DialogActionSurface(
     onClick: () -> Unit,
     content: @Composable (DialogActionAvailability, Boolean) -> Unit,
 ) {
-    val shape = YummyRadii.smallShape
+    val shape = RoundedCornerShape(12.dp)
     val availability = resolveDialogActionAvailability(enabled = enabled, loading = loading)
     val interaction = rememberDialogActionInteraction(
         focusable = availability.focusable,
@@ -321,27 +321,24 @@ private fun DialogActionSurface(
         shape = shape,
         onClick = onClick,
     )
+    val colors = MaterialTheme.colorScheme
+    val focused = interaction.focusVisible
     Surface(
         modifier = modifier.then(interaction.modifier),
-        color = yummyActionSurfaceColor(
-            enabled = enabled,
-            selected = primary,
-            focused = interaction.focusVisible,
-        ),
-        contentColor = yummyActionContentColor(
-            enabled = enabled,
-            selected = primary,
-            focused = interaction.focusVisible,
-        ),
-        border = yummyActionBorder(
-            enabled = enabled,
-            selected = primary,
-            focused = interaction.focusVisible,
-        ),
-        shadowElevation = if (interaction.focusVisible) 0.dp else 2.dp,
         shape = shape,
+        color = when {
+            focused -> colors.onSurface
+            primary && enabled -> colors.primary
+            else -> colors.secondaryContainer
+        },
+        contentColor = when {
+            focused || primary && enabled -> colors.onPrimary
+            enabled -> colors.onSurface
+            else -> colors.onSurface.copy(alpha = 0.45f)
+        },
+        border = if (focused) BorderStroke(3.dp, colors.primary) else null,
     ) {
-        content(availability, interaction.focusVisible)
+        content(availability, focused)
     }
 }
 
@@ -363,15 +360,8 @@ internal fun resolveDialogActionAvailability(
     actionable = enabled && !loading,
 )
 
-private fun Modifier.dialogActionSize(compact: Boolean, primary: Boolean): Modifier {
-    if (compact) return this
-    val minWidth = if (primary) {
-        YummySizes.primaryDialogButtonMinWidth
-    } else {
-        YummySizes.dialogButtonMinWidth
-    }
-    return widthIn(min = minWidth)
-}
+private fun Modifier.dialogActionSize(compact: Boolean): Modifier =
+    defaultMinSize(minHeight = 48.dp, minWidth = if (compact) 48.dp else 92.dp)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -474,10 +464,9 @@ private fun DialogActionLabel(text: String, compact: Boolean) {
             MaterialTheme.typography.titleSmall
         },
         fontWeight = FontWeight.SemiBold,
-        maxLines = 1,
-        softWrap = false,
-        overflow = if (compact) TextOverflow.Ellipsis else TextOverflow.Clip,
-        textAlign = if (compact) TextAlign.Center else TextAlign.Unspecified,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        textAlign = TextAlign.Center,
     )
 }
 

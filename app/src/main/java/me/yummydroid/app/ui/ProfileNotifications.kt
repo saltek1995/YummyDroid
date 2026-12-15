@@ -17,36 +17,46 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Subscriptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogProperties
+import java.util.Locale
 import me.yummydroid.app.LoadState
+import me.yummydroid.app.R
 import me.yummydroid.app.data.Anime
 import me.yummydroid.app.data.SiteNotification
 import me.yummydroid.app.data.VideoSubscription
@@ -65,7 +75,6 @@ import me.yummydroid.app.ui.theme.yummyActionSurfaceColor
 import me.yummydroid.app.ui.theme.yummySurfaceBorder
 import me.yummydroid.app.ui.theme.yummySurfaceColor
 import me.yummydroid.app.ui.theme.yummySurfaceContentColor
-import java.util.Locale
 
 // ProfileNotificationDialogs
 @Composable
@@ -78,8 +87,9 @@ internal fun ProfileNotificationsDialog(
     onRefresh: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        modifier = Modifier.yummyDialogMotion(),
+    ShelfDialog(
+        icon = Icons.Default.Notifications,
+        maxPanelWidth = 600.dp,
         onDismissRequest = onDismiss,
         title = { Text(uiText(UiStringKey.Notifications)) },
         text = {
@@ -94,6 +104,7 @@ internal fun ProfileNotificationsDialog(
             ProfileNotificationsDialogActions(
                 hasError = notificationsState is LoadState.Error,
                 canMarkAllRead = notificationsState.readyDataOrNull()?.any { !it.viewed } == true,
+                empty = notificationsState.readyDataOrNull()?.isEmpty() == true,
                 onRefresh = onRefresh,
                 onMarkAllRead = onMarkAllRead,
                 onDismiss = onDismiss,
@@ -106,12 +117,22 @@ internal fun ProfileNotificationsDialog(
 private fun ProfileNotificationsDialogActions(
     hasError: Boolean,
     canMarkAllRead: Boolean,
+    empty: Boolean,
     onRefresh: () -> Unit,
     onMarkAllRead: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     DialogActionRow {
-        DialogActionButton(
+        val button = Modifier.weight(1f)
+        if (canMarkAllRead) {
+            DialogActionIconButton(
+                icon = Icons.Default.Refresh,
+                label = uiText(UiStringKey.Refresh),
+                primary = hasError,
+                onClick = onRefresh,
+            )
+        } else DialogActionButton(
+            modifier = button,
             text = uiText(UiStringKey.Refresh),
             primary = hasError,
             onClick = onRefresh,
@@ -119,6 +140,7 @@ private fun ProfileNotificationsDialogActions(
         )
         if (canMarkAllRead) {
             DialogActionButton(
+                modifier = Modifier.weight(1.25f),
                 text = uiText(UiStringKey.MarkAllRead),
                 onClick = onMarkAllRead,
                 compact = true,
@@ -126,6 +148,7 @@ private fun ProfileNotificationsDialogActions(
         }
         DialogActionButton(
             text = uiText(UiStringKey.Close),
+            modifier = button.navigationEntryFocus(empty),
             primary = !hasError,
             onClick = onDismiss,
             compact = true,
@@ -142,12 +165,17 @@ internal fun ProfileNotificationRow(
     onDelete: () -> Unit,
 ) {
     val shape = RoundedCornerShape(8.dp)
+    var removing by remember(notification.id) { mutableStateOf(false) }
+    if (removing) ConfirmActionDialog(
+        uiText(R.string.ux_delete_notice), notification.title.ifBlank { notification.text },
+        uiText(UiStringKey.Delete), { removing = false }, onDelete,
+    )
     val unread = !notification.viewed
     val unreadAccent = MaterialTheme.colorScheme.secondary
     Surface(
         modifier = Modifier
             .dpadClickable(shape, onOpen)
-            .then(notificationUnreadBorder(unread, unreadAccent, shape)),
+            .notificationUnreadBorder(unread, unreadAccent, shape),
         color = yummySurfaceColor(YummySurfaceRole.Row),
         contentColor = yummySurfaceContentColor(YummySurfaceRole.Row),
         shape = shape,
@@ -166,18 +194,18 @@ internal fun ProfileNotificationRow(
             ) {
                 ProfileNotificationHeader(notification, unread, unreadAccent)
                 ProfileNotificationBody(notification, unread)
-                ProfileNotificationActions(unread, onMarkRead, onDelete)
+                ProfileNotificationActions(unread, onMarkRead) { removing = true }
             }
         }
     }
 }
 
-private fun notificationUnreadBorder(
+private fun Modifier.notificationUnreadBorder(
     unread: Boolean,
     accent: Color,
     shape: RoundedCornerShape,
 ): Modifier {
-    return if (unread) Modifier.border(1.dp, accent.copy(alpha = 0.28f), shape) else Modifier
+    return if (unread) border(1.dp, accent.copy(alpha = 0.28f), shape) else this
 }
 
 @Composable
@@ -297,7 +325,7 @@ private fun ProfileNotificationActionChip(
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 11.dp),
         )
     }
 }
@@ -332,6 +360,33 @@ internal fun ProfileNotificationsDialogContent(
     }
 }
 
+// Keep the next row under the remote after a confirmed deletion. Wait for the
+// collection to change so a failed operation leaves the original target alone.
+@Composable
+private fun <T> rememberRemovalFocus(items: List<T>): Pair<(T) -> Modifier, (T) -> Unit> {
+    val input = LocalInputModeManager.current
+    val target = remember { FocusRequester() }
+    var removed by remember { mutableStateOf<Pair<T, Int>?>(null) }
+    val pending = removed
+    val restore = pending != null && pending.first !in items
+    UiControlEffect(restore, enabled = restore) {
+        if (input.inputMode != InputMode.Touch && items.isNotEmpty()) {
+            repeat(6) {
+                withFrameNanos { }
+                if (target.requestFocusSafely()) {
+                    removed = null
+                    return@UiControlEffect
+                }
+            }
+        }
+        removed = null
+    }
+    val next = if (restore) items.getOrNull(pending.second.coerceAtMost(items.lastIndex)) else null
+    return { item: T -> if (item == next) Modifier.focusRequester(target) else Modifier } to { item: T ->
+        removed = item to items.indexOf(item)
+    }
+}
+
 @Composable
 private fun ProfileNotificationsReadyContent(
     notifications: List<SiteNotification>,
@@ -348,6 +403,7 @@ private fun ProfileNotificationsReadyContent(
         }
         return
     }
+    val (target, deleting) = rememberRemovalFocus(notifications)
     val navigationScrollState = androidx.compose.foundation.lazy.rememberLazyListState()
     LazyColumn(
         state = navigationScrollState,
@@ -360,12 +416,14 @@ private fun ProfileNotificationsReadyContent(
             notifications,
             key = { notification -> "profile-notification:${notification.id}" },
         ) { notification ->
-            ProfileNotificationRow(
-                notification = notification,
-                onOpen = { onOpenNotification(notification) },
-                onMarkRead = { onMarkRead(notification) },
-                onDelete = { onDelete(notification) },
-            )
+            Box(target(notification)) {
+                ProfileNotificationRow(
+                    notification = notification,
+                    onOpen = { onOpenNotification(notification) },
+                    onMarkRead = { onMarkRead(notification) },
+                    onDelete = { deleting(notification); onDelete(notification) },
+                )
+            }
         }
     }
 }
@@ -393,11 +451,9 @@ internal fun ProfileSubscriptionsDialog(
     onRefresh: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val hasSubscriptionItems = subscriptionsState.readyDataOrNull()?.isNotEmpty() == true
-    AlertDialog(
-        modifier = Modifier
-            .profileSubscriptionsDialogSize(hasSubscriptionItems)
-            .yummyDialogMotion(),
+    ShelfDialog(
+        icon = Icons.Default.Subscriptions,
+        maxPanelWidth = 760.dp,
         onDismissRequest = onDismiss,
         title = { Text(uiText(UiStringKey.Subscriptions)) },
         text = {
@@ -413,18 +469,12 @@ internal fun ProfileSubscriptionsDialog(
                 DialogActionButton(
                     text = uiText(UiStringKey.Close),
                     primary = subscriptionsState !is LoadState.Error,
+                    modifier = Modifier.navigationEntryFocus(subscriptionsState.readyDataOrNull()?.isEmpty() == true),
                     onClick = onDismiss,
                 )
             }
         },
-        properties = DialogProperties(usePlatformDefaultWidth = false),
     )
-}
-
-private fun Modifier.profileSubscriptionsDialogSize(hasSubscriptionItems: Boolean): Modifier {
-    val widthFraction = if (hasSubscriptionItems) 0.94f else 0.86f
-    val sized = fillMaxWidth(widthFraction)
-    return if (hasSubscriptionItems) sized.fillMaxHeight(0.9f) else sized
 }
 
 @Composable
@@ -485,25 +535,26 @@ private fun ProfileSubscriptionsReadyContent(
         }
         return
     }
+    val (target, deleting) = rememberRemovalFocus(subscriptions)
     val navigationScrollState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     LazyVerticalGrid(
         state = navigationScrollState,
-        columns = GridCells.Adaptive(minSize = 140.dp),
+        columns = GridCells.Adaptive(minSize = 116.dp),
         modifier = Modifier.navigationScrollRegion(navigationScrollState).fillMaxSize(),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         itemsIndexed(
             subscriptions,
-            key = { index, subscription ->
-                "profile-subscription:${subscription.profileDisplayKey}:$index"
-            },
+            key = { _, subscription -> "profile-subscription:${subscription.profileDisplayKey}" },
         ) { _, subscription ->
-            ProfileSubscriptionCard(
-                subscription = subscription,
-                onOpenAnime = { onOpenAnime(subscription.animeId) },
-                onUnsubscribe = { onUnsubscribe(subscription) },
-            )
+            Box(target(subscription)) {
+                ProfileSubscriptionCard(
+                    subscription = subscription,
+                    onOpenAnime = { onOpenAnime(subscription.animeId) },
+                    onUnsubscribe = { deleting(subscription); onUnsubscribe(subscription) },
+                )
+            }
         }
     }
 }
@@ -521,6 +572,12 @@ private fun ProfileSubscriptionCard(
     onOpenAnime: () -> Unit,
     onUnsubscribe: () -> Unit,
 ) {
+    var removing by remember(subscription) { mutableStateOf(false) }
+    if (removing) ConfirmActionDialog(
+        uiText(R.string.ux_unsubscribe),
+        uiText(R.string.ux_unsubscribe_body, subscription.title, subscription.profileSubscriptionMetaText()),
+        uiText(R.string.ux_unsubscribe), { removing = false }, onUnsubscribe,
+    )
     AnimeCard(
         anime = subscription.profileAnimeCardData(uiText(UiStringKey.Anime)),
         metaText = subscription.profileSubscriptionMetaText(),
@@ -532,12 +589,12 @@ private fun ProfileSubscriptionCard(
                 shape = CircleShape,
             ) {
                 IconButton(
-                    onClick = onUnsubscribe,
-                    modifier = Modifier.size(36.dp).navigationFocusTarget(),
+                    onClick = { removing = true },
+                    modifier = Modifier.size(48.dp).navigationFocusTarget(),
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = uiText(UiStringKey.Disable),
+                        imageVector = Icons.Default.NotificationsOff,
+                        contentDescription = uiText(R.string.ux_unsubscribe),
                     )
                 }
             }

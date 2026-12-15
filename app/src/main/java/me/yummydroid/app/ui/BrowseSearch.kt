@@ -1,7 +1,6 @@
 package me.yummydroid.app.ui
 
 import android.app.Activity
-import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.res.Configuration
 import android.speech.RecognizerIntent
@@ -14,22 +13,27 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,19 +41,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.isImeVisible
-import androidx.compose.runtime.SideEffect
-import me.yummydroid.app.inputActionForKeyCode
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,6 +58,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -72,8 +74,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import me.yummydroid.app.InputAction
+import me.yummydroid.app.R
 import me.yummydroid.app.data.ContentLanguage
+import me.yummydroid.app.inputActionForKeyCode
 import me.yummydroid.app.ui.components.dpadClickable
+import me.yummydroid.app.data.isValidCatalogQuery
 import me.yummydroid.app.ui.components.focusRing
 import me.yummydroid.app.ui.theme.YummyRadii
 import me.yummydroid.app.ui.theme.YummySpacing
@@ -82,9 +87,12 @@ import me.yummydroid.app.ui.theme.yummySurfaceBorder
 import me.yummydroid.app.ui.theme.yummySurfaceColor
 
 // BrowseSearchDialogActions
+// null removes an entry. Undo restores its position in the original list.
+internal val LocalEditSearchHistory = staticCompositionLocalOf<(String, Boolean, Int?) -> Unit> { { _, _, _ -> } }
+
 internal class SearchDialogActions(
     private val query: () -> String,
-    private val isTelevision: Boolean,
+    val isTelevision: Boolean,
     private val inputFocusRequester: FocusRequester,
     private val historyFocusRequesters: List<FocusRequester>,
     private val showKeyboard: () -> Unit,
@@ -101,14 +109,13 @@ internal class SearchDialogActions(
         return true
     }
 
+    // History filters live via onQueryChange. Closing is not an explicit submission.
     fun dismissSearch() {
-        if (!catalogSearch) submitCurrentQuery()
         hideKeyboard()
         onDismiss()
     }
 
     fun exitDownFromSearch(): Boolean {
-        if (!catalogSearch) submitCurrentQuery()
         hideKeyboard()
         onExitDown()
         return true
@@ -131,7 +138,12 @@ internal class SearchDialogActions(
     }
 
     fun submitAndHideKeyboard() {
-        if (submitCurrentQuery()) hideKeyboard()
+        if (submitCurrentQuery()) finishSearch()
+    }
+
+    fun finishSearch() {
+        hideKeyboard()
+        if (isTelevision) onExitDown() else onDismiss()
     }
 
     fun clearQuery() {
@@ -150,6 +162,7 @@ internal class SearchDialogFocusState {
     val micFocusRequester = FocusRequester()
     val clearFocusRequester = FocusRequester()
 
+    var auxiliaryFocused by mutableStateOf(false)
     var inputFocused by mutableStateOf(false)
         private set
     var micFocused by mutableStateOf(false)
@@ -256,7 +269,10 @@ private fun RowScope.SearchDialogQueryField(
     OutlinedTextField(
         value = query,
         onValueChange = onQueryChange,
-        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+        shape = RoundedCornerShape(14.dp),
+        leadingIcon = if (query.isNotEmpty()) null else {
+            { Icon(Icons.Default.Search, contentDescription = null) }
+        },
         trailingIcon = if (query.isNotEmpty()) {
             {
                 IconButton(
@@ -276,7 +292,7 @@ private fun RowScope.SearchDialogQueryField(
         } else null,
         placeholder = { Text(uiText(UiStringKey.FindAnime)) },
         singleLine = true,
-        supportingText = if (actions.catalogSearch && query.length == 1) {
+        supportingText = if (actions.catalogSearch && !isValidCatalogQuery(query)) {
             { Text(uiText(UiStringKey.SearchMinimumLength)) }
         } else null,
         keyboardOptions = KeyboardOptions(
@@ -318,7 +334,7 @@ internal fun SearchDialogInteractionContent(
         onExitDown = { actions.exitDownFromSearch() },
         onHideKeyboard = actions::hideKeyboard,
         onFocusMic = { focusState.micFocusRequester.requestFocusSafely() },
-        onHistorySelected = onHistorySelected,
+        onHistorySelected = { onHistorySelected(it); actions.finishSearch() },
         onLaunchVoiceSearch = onLaunchVoiceSearch,
         onSubmitCurrentQuery = actions::submitAndHideKeyboard,
         onFocusClear = { focusState.clearFocusRequester.requestFocusSafely() },
@@ -326,7 +342,7 @@ internal fun SearchDialogInteractionContent(
     )
     SearchDialogPanel(
         inputPolicy = { event ->
-            if (event.type != KeyEventType.KeyDown) false else {
+            if (focusState.auxiliaryFocused || event.type != KeyEventType.KeyDown) false else {
                 val command = resolveSearchRemoteInputCommand(
                     action = inputActionForKeyCode(event.nativeKeyEvent.keyCode),
                     focusedHistoryIndex = focusState.focusedHistoryIndex,
@@ -350,7 +366,7 @@ internal fun SearchDialogInteractionContent(
         onQueryChange = onQueryChange,
         onHistorySelected = { historyQuery ->
             onHistorySelected(historyQuery)
-            actions.focusInput()
+            actions.finishSearch()
         },
         onLaunchVoiceSearch = onLaunchVoiceSearch,
     )
@@ -399,21 +415,21 @@ internal fun SearchDialogPanel(
                 .statusBarsPadding()
                 .padding(
                     horizontal = if (isTelevision) 40.dp else 16.dp,
-                    vertical = 0.dp,
+                    vertical = 12.dp,
                 )
                 .padding(bottom = 10.dp),
             contentAlignment = Alignment.TopCenter,
         ) {
             Surface(
                 modifier = Modifier
+                    .widthIn(max = 680.dp)
                     .fillMaxWidth()
-                    .widthIn(max = 720.dp)
                     .yummyDialogMotion()
                     .navigationKeyPolicy(inputPolicy),
-                color = MaterialTheme.colorScheme.surface,
+                color = ShelfPanelColor,
                 contentColor = MaterialTheme.colorScheme.onSurface,
-                shape = YummyRadii.mediumShape,
-                border = yummySurfaceBorder(YummySurfaceRole.Row),
+                shape = ShelfPanelShape,
+                border = ShelfPanelBorder,
                 shadowElevation = 10.dp,
             ) {
                 SearchDialogPanelContent(
@@ -437,6 +453,7 @@ private fun SearchDialogBackdrop(onDismiss: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.60f))
             .pointerInput(Unit) { detectTapGestures { currentOnDismiss() } },
     )
 }
@@ -455,8 +472,7 @@ internal fun SearchDialogPanelContent(
 ) {
     val firstHistoryFocusRequester = historyFocusRequesters.firstOrNull() ?: FocusRequester.Default
     Column(
-        modifier = Modifier
-            .padding(YummySpacing.sm),
+        modifier = Modifier.verticalScroll(rememberScrollState()).padding(YummySpacing.sm),
         verticalArrangement = Arrangement.spacedBy(YummySpacing.xs),
     ) {
         SearchDialogInputRow(
@@ -467,12 +483,36 @@ internal fun SearchDialogPanelContent(
             onQueryChange = onQueryChange,
             onLaunchVoiceSearch = onLaunchVoiceSearch,
         )
+        val editHistory = LocalEditSearchHistory.current
+        var removed by remember { mutableStateOf<IndexedValue<String>?>(null) }
+        val undoFocus = remember { FocusRequester() }
+        LaunchedEffect(removed) {
+            if (actions.isTelevision && removed != null) undoFocus.requestFocusSafely()
+        }
+        removed?.let { (index, queryToRestore) ->
+            DialogActionButton(
+                text = uiText(R.string.ux_undo) + " · " + queryToRestore,
+                onClick = {
+                    editHistory(queryToRestore, actions.catalogSearch, index)
+                    removed = null
+                    actions.focusInput()
+                },
+                modifier = Modifier.focusRequester(undoFocus)
+                    .onFocusChanged { focusState.auxiliaryFocused = it.isFocused },
+                compact = true,
+            )
+        }
         if (visibleHistory.isNotEmpty()) {
             SearchHistoryDropdown(
                 history = visibleHistory,
                 focusRequesters = historyFocusRequesters,
                 inputFocusRequester = focusState.inputFocusRequester,
                 onSelect = onHistorySelected,
+                onRemove = {
+                    removed = IndexedValue(visibleHistory.indexOf(it), it)
+                    editHistory(it, actions.catalogSearch, null)
+                },
+                onAuxiliaryFocus = { focusState.auxiliaryFocused = it },
                 onFocusedIndexChange = focusState::setHistoryFocused,
                 onFocusInput = actions::focusInput,
                 onExitDown = actions::exitDownFromSearch,
@@ -537,6 +577,7 @@ internal fun SearchDialog(
             draftQuery = recognizedText
             submittedSearchQuery(recognizedText, catalogSearch)?.let { submitted ->
                 onSubmitQuery(submitted)
+                actions.finishSearch()
             }
         },
     )
@@ -577,6 +618,8 @@ internal fun SearchHistoryDropdown(
     onFocusedIndexChange: (Int, Boolean) -> Unit,
     onFocusInput: () -> Boolean,
     onExitDown: () -> Boolean,
+    onRemove: (String) -> Unit = {},
+    onAuxiliaryFocus: (Boolean) -> Unit = {},
 ) {
     Column(
         modifier = Modifier
@@ -596,6 +639,8 @@ internal fun SearchHistoryDropdown(
                 onFocusedIndexChange = onFocusedIndexChange,
                 onFocusInput = onFocusInput,
                 onExitDown = onExitDown,
+                onRemove = onRemove,
+                onAuxiliaryFocus = onAuxiliaryFocus,
             )
         }
     }
@@ -621,38 +666,40 @@ private fun SearchHistoryRow(
     onFocusedIndexChange: (Int, Boolean) -> Unit,
     onFocusInput: () -> Boolean,
     onExitDown: () -> Boolean,
+    onRemove: (String) -> Unit = {},
+    onAuxiliaryFocus: (Boolean) -> Unit = {},
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 44.dp)
-            .searchHistoryFocus(
-                index = index,
-                focusRequesters = focusRequesters,
-                inputFocusRequester = inputFocusRequester,
-                onFocusedIndexChange = onFocusedIndexChange,
-                onFocusInput = onFocusInput,
-                onExitDown = onExitDown,
-            )
-            .dpadClickable(YummyRadii.smallShape) { onSelect(query) }
-            .padding(horizontal = 14.dp, vertical = 9.dp),
-        horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            Icons.Default.Search,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            text = query,
-            modifier = Modifier.weight(1f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
+    val removeRequester = remember(query) { FocusRequester() }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                .focusProperties { right = removeRequester }
+                .navigationKeyPolicy { event ->
+                    event.type == KeyEventType.KeyDown && event.key == Key.DirectionRight &&
+                        removeRequester.requestFocusSafely()
+                }
+                .searchHistoryFocus(index, focusRequesters, inputFocusRequester, onFocusedIndexChange, onFocusInput, onExitDown)
+                .dpadClickable(YummyRadii.smallShape) { onSelect(query) }
+                .padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Default.Search, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(query, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+        }
+        IconButton(
+            onClick = { onRemove(query) },
+            modifier = Modifier.focusRequester(removeRequester)
+                .focusProperties { left = focusRequesters[index] }
+                .navigationKeyPolicy { event ->
+                    event.type == KeyEventType.KeyDown && event.key == Key.DirectionLeft &&
+                        focusRequesters[index].requestFocusSafely()
+                }
+                .onFocusChanged { onAuxiliaryFocus(it.isFocused) }
+                .focusRing(YummyRadii.smallShape),
+        ) {
+            Icon(Icons.Default.Clear, uiText(R.string.ux_remove_query, query), Modifier.size(18.dp))
+        }
     }
 }
 
@@ -680,7 +727,7 @@ internal fun visibleSearchHistory(searchHistory: List<String>): List<String> = s
 internal fun submittedSearchQuery(query: String, catalogSearch: Boolean = true): String? {
     if (!catalogSearch) return query.trim().takeIf { it.isNotBlank() }
     // The catalog submits its raw draft; an empty value removes only q.
-    return query.takeIf { it.isEmpty() || it.length >= 2 }
+    return query.takeIf(::isValidCatalogQuery)
 }
 
 // BrowseSearchRemoteInputPolicy
@@ -739,7 +786,6 @@ private class SearchRemoteInputExecutor(
 
     private fun selectHistory(command: SearchRemoteInputCommand.SelectHistory) {
         onHistorySelected(visibleHistory[command.index])
-        onFocusInput()
     }
 }
 
@@ -868,16 +914,19 @@ internal fun rememberSearchVoiceAction(
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, language.voiceRecognizerTag())
             putExtra(RecognizerIntent.EXTRA_PROMPT, prompt)
         }
-        runCatching {
-            onBeforeLaunch()
-            launcher.launch(intent)
-        }.onFailure { throwable ->
-            if (throwable is ActivityNotFoundException) {
-                Toast.makeText(context, unavailableMessage, Toast.LENGTH_SHORT).show()
-            } else {
-                throw throwable
-            }
+        onBeforeLaunch()
+        if (!tryLaunchVoiceSearch { launcher.launch(intent) }) {
+            Toast.makeText(context, unavailableMessage, Toast.LENGTH_SHORT).show()
         }
-        Unit
     }
+}
+
+// A recognizer can be missing, disabled by device policy, or fail during activity launch.
+internal inline fun tryLaunchVoiceSearch(launch: () -> Unit): Boolean = try {
+    launch()
+    true
+} catch (cancelled: kotlinx.coroutines.CancellationException) {
+    throw cancelled
+} catch (_: RuntimeException) {
+    false
 }

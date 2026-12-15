@@ -64,6 +64,7 @@ internal data class PlaybackLoadDiagnosticSnapshot(
 internal class PlaybackLoadDiagnostics(private val networkProgress: PlaybackNetworkProgress) : AnalyticsListener {
     @Volatile private var state = PlaybackLoadDiagnosticSnapshot()
     @Volatile private var attempts = PlaybackAttemptDiagnostics()
+    val audioUnderruns: Long get() = state.audioUnderruns
 
     @Synchronized fun recordTrigger(value: PlaybackTrigger) { attempts = attempts.triggered(value) }
     @Synchronized fun recordLoad(value: PlaybackLoadRequest) { attempts = attempts.loaded(value) }
@@ -116,6 +117,10 @@ internal fun ExoPlayer.attachPlaybackLoadDiagnostics(networkProgress: PlaybackNe
         playbackLoadDiagnostics[this] = diagnostics
         addAnalyticsListener(diagnostics)
     }
+}
+
+internal fun Player.loadDiagnostics(): PlaybackLoadDiagnostics? = synchronized(playbackLoadDiagnostics) {
+    playbackLoadDiagnostics[this]
 }
 
 internal fun Player.playbackLoadDiagnosticsText(): String = synchronized(playbackLoadDiagnostics) {

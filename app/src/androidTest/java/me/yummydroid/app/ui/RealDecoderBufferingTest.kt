@@ -1,7 +1,7 @@
 package me.yummydroid.app.ui
 
 import android.os.SystemClock
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -48,6 +48,8 @@ class RealDecoderBufferingTest {
     @Test fun maximumBufferResumesAfterLongIdleWithRealDecoders() =
         exercise(false, PlayerBufferPreset.Maximum, 540)
 
+    @Test fun tripleSpeedResumesWithRealDecoders() = exercise(false, speed = 3f)
+
     private fun <T> onMain(block: () -> T): T {
         var result: Result<T>? = null
         InstrumentationRegistry.getInstrumentation().runOnMainSync { result = runCatching(block) }
@@ -58,6 +60,7 @@ class RealDecoderBufferingTest {
         earlierTransport: Boolean,
         preset: PlayerBufferPreset = PlayerBufferPreset.Standard,
         durationSeconds: Int = 180,
+        speed: Float = 1f,
     ) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val media = instrumentation.context.assets.open("media/realtime-buffer/av-${durationSeconds}s.mp4").use { it.readBytes() }
@@ -156,6 +159,7 @@ class RealDecoderBufferingTest {
                 onMain {
                     assertTrue(failures.toString(), failures.isEmpty())
                     initialBuffer = player.totalBufferedDuration
+                    player.setPlaybackSpeed(speed)
                     started = true
                     player.play()
                 }
@@ -164,6 +168,11 @@ class RealDecoderBufferingTest {
                     assertTrue(failures.toString(), failures.isEmpty())
                     assertEquals(Player.STATE_ENDED, player.playbackState)
                     assertEquals(1, transitions.get())
+                    if (speed > 1f) {
+                        assertTrue("Decoder stalled at $speed", SystemClock.elapsedRealtime() - startAt < 100_000L)
+                        assertEquals(speed, player.playbackParameters.speed, 0.01f)
+                        assertEquals("Unexpected rebuffer at $speed", 0, rebufferings.get())
+                    }
                     assertTrue("Loading never resumed", loadingStarts.get() >= 2)
                     if (preset == PlayerBufferPreset.Maximum) {
                         assertTrue("Need repeated refill cycles", loadingStarts.get() >= 3)

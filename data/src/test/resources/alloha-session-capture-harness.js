@@ -7,7 +7,15 @@ window.URL = class extends HarnessURL {
 window.captureHarness = { reports: [], sockets: [], timers: [], sends: 0, fetches: 0 };
 window.__yummyExpectedParentOrigin = location.origin;
 navigator.sendBeacon = () => { captureHarness.beacons = (captureHarness.beacons || 0) + 1; return true; };
-window.YummyResolverBridge = { captureSession: raw => captureHarness.reports.push(JSON.parse(raw)) };
+const fetchMetadataCaptured = new Promise(resolve => {
+    window.YummyResolverBridge = {
+        captureSession(raw) {
+            const report = JSON.parse(raw);
+            captureHarness.reports.push(report);
+            if (report.expiresAt === 9876543210123) resolve();
+        },
+    };
+});
 window.setInterval = fn => captureHarness.timers.push(fn);
 window.clearInterval = () => {};
 window.WebSocket = class FakeSocket {
@@ -119,7 +127,8 @@ window.runCaptureHarness = async () => {
     const promise = fetch(new URL('/bnsi/movies/123', location.href).href);
     check(promise === captureHarness.fetchPromise, 'fetch promise identity');
     const fetchResponse = await promise;
-    await new Promise(resolve => setTimeout(resolve, 20));
+    // Reading the cloned Response finishes independently of the original fetch promise.
+    await Promise.race([fetchMetadataCaptured, new Promise(resolve => setTimeout(resolve, 1500))]);
     check(captureHarness.reports.some(value => value.expiresAt === 9876543210123), 'server expiry capture');
     check(captureHarness.reports.some(value => value.pnr === 'fetch-route' && value.pnk === 'fetch-key'), 'fetch advertised session capture');
     check(!fetchResponse.bodyUsed, 'capture must only consume a cloned fetch body');

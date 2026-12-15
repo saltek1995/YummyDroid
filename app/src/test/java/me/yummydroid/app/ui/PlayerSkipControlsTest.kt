@@ -50,6 +50,7 @@ class PlayerSkipControlsTest {
         val segment = VideoSkipSegment(VideoSkipKind.Opening, 0L, 90_000L)
 
         assertTrue(shouldBindSkipPromptControls(true, listOf(segment)))
+        assertFalse(shouldBindSkipPromptControls(true, listOf(segment), isRemotePlayback = true))
         assertFalse(shouldBindSkipPromptControls(false, listOf(segment)))
         assertFalse(shouldBindSkipPromptControls(true, emptyList()))
         assertTrue(segment.hasUsefulSkipAt(0L))

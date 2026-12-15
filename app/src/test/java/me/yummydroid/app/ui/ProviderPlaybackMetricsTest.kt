@@ -53,12 +53,12 @@ class ProviderPlaybackMetricsTest {
         val metrics = ProviderPlaybackMetrics({ session }, {})
         metrics.selectSession()
         val oldEvent = event(metrics.beginMediaItem(MediaItem.fromUri("https://media.test/old.m3u8")))
-        metrics.onLoadStarted(oldEvent, load(1), media())
+        metrics.onLoadStarted(oldEvent, load(1), media(), retryCount = 0)
         session = Session()
         metrics.selectSession()
         val currentEvent = event(metrics.beginMediaItem(MediaItem.fromUri("https://media.test/new.m3u8")))
         // Both period IDs within this queued EventTime still refer to the old period.
-        metrics.onLoadStarted(oldEvent, load(2), media())
+        metrics.onLoadStarted(oldEvent, load(2), media(), retryCount = 0)
         metrics.onLoadCompleted(oldEvent, load(1, 100), media())
         metrics.onLoadCompleted(oldEvent, load(2, 200), media())
         metrics.onRenderedFirstFrame(oldEvent, Any(), 10)
@@ -66,7 +66,7 @@ class ProviderPlaybackMetricsTest {
         assertEquals(0L, metrics.completedMediaBytes)
         assertEquals(0L, metrics.droppedFrames)
         assertFalse(metrics.firstFrame)
-        metrics.onLoadStarted(currentEvent, load(3), media())
+        metrics.onLoadStarted(currentEvent, load(3), media(), retryCount = 0)
         metrics.onLoadCompleted(currentEvent, load(3, 300), media())
         assertEquals(300L, metrics.completedMediaBytes)
     }
@@ -76,7 +76,7 @@ class ProviderPlaybackMetricsTest {
         val metrics = ProviderPlaybackMetrics({ session }, {})
         metrics.selectSession()
         val first = event(metrics.beginMediaItem(MediaItem.fromUri("https://media.test/720.m3u8")))
-        metrics.onLoadStarted(first, load(1), media())
+        metrics.onLoadStarted(first, load(1), media(), retryCount = 0)
         metrics.onLoadCompleted(first, load(1, 1000), media())
         metrics.onRenderedFirstFrame(first, Any(), 10)
         assertTrue(metrics.firstFrame)
@@ -84,7 +84,7 @@ class ProviderPlaybackMetricsTest {
         assertFalse(metrics.firstFrame)
         metrics.onRenderedFirstFrame(first, Any(), 11)
         assertFalse(metrics.firstFrame)
-        metrics.onLoadStarted(next, load(2), media(C.TRACK_TYPE_TEXT))
+        metrics.onLoadStarted(next, load(2), media(C.TRACK_TYPE_TEXT), retryCount = 0)
         metrics.onLoadCompleted(next, load(2, 2000), media(C.TRACK_TYPE_TEXT))
         assertEquals(1000L, metrics.completedMediaBytes)
         metrics.onRenderedFirstFrame(next, Any(), 12)
@@ -100,7 +100,10 @@ class ProviderPlaybackMetricsTest {
         MediaLoadData(C.DATA_TYPE_MEDIA, type, null, C.SELECTION_REASON_UNKNOWN, null, 0, 6000)
     private fun load(id: Long, bytes: Long = 0): LoadEventInfo {
         val uri = Uri.parse("https://media.test/segment.m4s")
-        return LoadEventInfo(id, DataSpec(uri), uri, emptyMap(), 0, 20, bytes)
+        return LoadEventInfo.Builder(id, DataSpec(uri), 0)
+            .setLoadDurationMs(20)
+            .setBytesLoaded(bytes)
+            .build()
     }
     private class Session : PlaybackRuntimeSession {
         override fun requestHeaders(url: String) = emptyMap<String, String>()

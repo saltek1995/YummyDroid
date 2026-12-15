@@ -83,7 +83,10 @@ class PlayerCastTest {
             hasNext = false,
             onPrevious = {},
             onNext = {},
-            selectionState = castSelectionState(),
+            selectionState = castSelectionState().copy(
+                speed = CastSelectionGroup("Speed", listOf(CastSelectionOption("X15", "1.5x"))),
+            ),
+            onSelectSpeed = { calls += "speed:$it" },
             onSelectVoice = { calls += "voice:$it" },
             onSelectSource = { calls += "source:$it" },
             onSelectQuality = { calls += "quality:$it" },
@@ -94,7 +97,9 @@ class PlayerCastTest {
         assertTrue(dispatchCastSelectionCommand(CastSelectionCommand(CastSelectionType.Quality, "height:720"), binding))
         assertFalse(dispatchCastSelectionCommand(CastSelectionCommand(CastSelectionType.Quality, "height:360"), binding))
         assertTrue(dispatchCastSelectionCommand(CastSelectionCommand(CastSelectionType.Voice, "voice-1"), binding))
-        assertEquals(listOf("voice:voice-2", "source:source-2", "quality:height:720"), calls)
+        assertTrue(dispatchCastSelectionCommand(CastSelectionCommand(CastSelectionType.Speed, "X15"), binding))
+        assertFalse(dispatchCastSelectionCommand(CastSelectionCommand(CastSelectionType.Speed, "X9"), binding))
+        assertEquals(listOf("voice:voice-2", "source:source-2", "quality:height:720", "speed:X15"), calls)
     }
 
     @Test
@@ -111,7 +116,11 @@ class PlayerCastTest {
                 """{"type":"playback-selection","selectionType":"quality","key":"height:1080"}""",
             ),
         )
-        assertNull(parseCastSelectionCommand("""{"type":"playback-selection","selectionType":"speed","key":"1"}"""))
+        assertEquals(
+            CastSelectionCommand(CastSelectionType.Speed, "X15"),
+            parseCastSelectionCommand("""{"type":"playback-selection","selectionType":"speed","key":"X15"}"""),
+        )
+        assertNull(parseCastSelectionCommand("""{"type":"playback-selection","selectionType":"unknown","key":"1"}"""))
         assertNull(parseCastSelectionCommand("""{"type":"playback-selection","selectionType":"source"}"""))
         assertNull(parseCastSelectionCommand("""{"type":"other","selectionType":"source","key":"source-2"}"""))
     }
@@ -190,6 +199,8 @@ class PlayerCastTest {
         assertNull(parseLocalCastByteRange("bytes=0-10,20-30", 1_000L))
         assertNull(parseLocalCastByteRange("items=0-10", 1_000L))
         assertNull(parseLocalCastByteRange("bytes=1000-", 1_000L))
+        assertNull(parseLocalCastByteRange("bytes=1-invalid", 1_000L))
+        assertNull(parseLocalCastByteRange("bytes=1-9999999999999999999999", 1_000L))
     }
 
     private fun castSelectionState(): CastSelectionState {

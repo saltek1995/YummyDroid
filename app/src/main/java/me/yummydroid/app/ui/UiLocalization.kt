@@ -83,16 +83,6 @@ internal fun localizedEpisodesWord(count: Int): String {
 }
 
 @Composable
-internal fun localizedVotesWord(count: Long): String {
-    return localizedPluralWord(
-        count = count,
-        one = UiStringKey.VoteOne,
-        few = UiStringKey.VoteFew,
-        many = UiStringKey.VoteMany,
-    )
-}
-
-@Composable
 internal fun localizedViews(value: Long): String {
     val context = LocalContext.current
     val language = LocalUiLanguage.current
@@ -271,7 +261,6 @@ internal enum class UiStringKey(
     AdvancedMode(R.string.ui_advanced_mode),
     Age(R.string.ui_age),
     All(R.string.ui_all),
-    AllDownloadedVariants(R.string.ui_all_downloaded_variants),
     AllEpisodes(R.string.ui_all_episodes),
     AllEf8ff2(R.string.ui_all_ef8ff2),
     AllAvailableEpisodesAreAlreadyDownloaded(R.string.ui_all_available_episodes_are_already_downloaded),
@@ -352,7 +341,6 @@ internal enum class UiStringKey(
     DownloadQueue(R.string.ui_download_queue),
     DownloadRetryMessage(R.string.ui_download_retry_message),
     DownloadSpeedLimit(R.string.ui_download_speed_limit),
-    DownloadSpeedLimitWarning(R.string.ui_download_speed_limit_warning),
     DownloadSpeedMegabytesPerSecond(R.string.ui_download_speed_megabytes_per_second),
     DownloadStartFailed(R.string.ui_download_start_failed),
     DownloadStopped(R.string.ui_download_stopped),
@@ -537,9 +525,6 @@ internal enum class UiStringKey(
     VoiceHasNoEpisodes(R.string.ui_voice_has_no_episodes),
     VoiceSearch(R.string.ui_voice_search),
     VoiceSearchIsNotAvailableOnThisDevice(R.string.ui_voice_search_is_not_available_on_this_device),
-    VoteFew(R.string.ui_vote_few),
-    VoteMany(R.string.ui_vote_many),
-    VoteOne(R.string.ui_vote_one),
     Watch(R.string.ui_watch),
     Watch5af041(R.string.ui_watch_5af041),
     Watched(R.string.ui_watched),

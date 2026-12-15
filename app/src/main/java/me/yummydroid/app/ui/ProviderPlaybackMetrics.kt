@@ -98,7 +98,7 @@ internal class ProviderPlaybackMetrics(
             .mediaItem.localConfiguration?.tag === mediaGeneration
     }
 
-    override fun onLoadStarted(eventTime: EventTime, loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData) {
+    override fun onLoadStarted(eventTime: EventTime, loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData, retryCount: Int) {
         if (accepts(eventTime) && mediaLoadData.trackType != C.TRACK_TYPE_TEXT &&
             (mediaLoadData.dataType == C.DATA_TYPE_MEDIA || mediaLoadData.dataType == C.DATA_TYPE_MEDIA_INITIALIZATION)) {
             mediaLoads.started(loadEventInfo.loadTaskId, session())

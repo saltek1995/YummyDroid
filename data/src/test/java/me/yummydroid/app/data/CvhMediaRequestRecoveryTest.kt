@@ -40,8 +40,8 @@ class CvhMediaRequestRecoveryTest {
                 .readTimeout(1, TimeUnit.SECONDS)
                 .build()
             val client = CvhMediaRequestRecovery("primary.test", "fallback.test").createClient(baseClient)
-            client.newCall(request(server)).execute().use { assertEquals("media", it.body!!.string()) }
-            client.newCall(request(server, "/next")).execute().use { assertEquals("next", it.body!!.string()) }
+            client.newCall(request(server)).execute().use { assertEquals("media", it.body.string()) }
+            client.newCall(request(server, "/next")).execute().use { assertEquals("next", it.body.string()) }
             assertEquals(listOf("primary.test"), lookedUpHosts)
             assertEquals(2, server.requestCount)
             repeat(2) { assertEquals("primary.test:${server.port}", server.takeRequest().getHeader("Host")) }
@@ -59,7 +59,7 @@ class CvhMediaRequestRecoveryTest {
                 val request = request(server, "/video/a%2Fb.m4s?token=x%2By&track=video").newBuilder()
                     .header("Range", "bytes=123-456").header("Referer", "https://player.test/")
                     .header("X-Playback", "preserved").build()
-                client.newCall(request).execute().use { assertEquals("first", it.body!!.string()) }
+                client.newCall(request).execute().use { assertEquals("first", it.body.string()) }
                 client.newCall(request(server, "/audio/segment.m4s?track=audio")).execute().close()
                 val primary = server.takeRequest()
                 val fallback = server.takeRequest()
@@ -97,7 +97,7 @@ class CvhMediaRequestRecoveryTest {
             server.enqueue(MockResponse().setBody("next request"))
             val client = client(CvhMediaRequestRecovery("primary.test", "fallback.test"))
             client.newCall(request(server)).execute().use { assertEquals(502, it.code) }
-            client.newCall(request(server, "/next")).execute().use { assertEquals("next request", it.body!!.string()) }
+            client.newCall(request(server, "/next")).execute().use { assertEquals("next request", it.body.string()) }
             server.takeRequest()
             assertEquals("fallback.test:${server.port}", server.takeRequest().getHeader("Host"))
             assertEquals("primary.test:${server.port}", server.takeRequest().getHeader("Host"))
@@ -115,7 +115,7 @@ class CvhMediaRequestRecoveryTest {
             val received = Buffer()
             client.newCall(request(server)).execute().use { response ->
                 assertFailsWith<IOException> {
-                    while (response.body!!.source().read(received, 3L) != -1L) Unit
+                    while (response.body.source().read(received, 3L) != -1L) { /* Read until EOF or disconnect. */ }
                 }
             }
             assertEquals(6L, received.size)
@@ -139,10 +139,10 @@ class CvhMediaRequestRecoveryTest {
             server.enqueue(MockResponse().setResponseCode(206).setBody("remaining"))
             val client = client(CvhMediaRequestRecovery("primary.test", "fallback.test"))
             client.newCall(request(server)).execute().use { response ->
-                assertFailsWith<IOException> { response.body!!.bytes() }
+                assertFailsWith<IOException> { response.body.bytes() }
             }
             val resumed = request(server).newBuilder().header("Range", "bytes=6-").build()
-            client.newCall(resumed).execute().use { assertEquals("remaining", it.body!!.string()) }
+            client.newCall(resumed).execute().use { assertEquals("remaining", it.body.string()) }
             val requests = (1..3).map { server.takeRequest() }
             assertEquals(listOf("primary.test", "primary.test", "fallback.test"),
                 requests.map { it.getHeader("Host")!!.substringBefore(':') })
@@ -214,7 +214,7 @@ class CvhMediaRequestRecoveryTest {
             server.enqueue(MockResponse().setBody(encoded).setHeader("Content-Encoding", "gzip"))
             client(CvhMediaRequestRecovery("primary.test", "fallback.test"))
                 .newCall(request(server)).execute().use {
-                    assertEquals("decoded media bytes", it.body!!.string())
+                    assertEquals("decoded media bytes", it.body.string())
                 }
             assertEquals(1, server.requestCount)
         }
@@ -277,10 +277,10 @@ class CvhMediaRequestRecoveryTest {
             server.enqueue(MockResponse().setResponseCode(503).setBody("backup now unavailable"))
             server.enqueue(MockResponse().setBody("primary recovered"))
             val client = client(CvhMediaRequestRecovery("primary.test", "fallback.test"))
-            client.newCall(request(server)).execute().use { assertEquals("working backup", it.body!!.string()) }
+            client.newCall(request(server)).execute().use { assertEquals("working backup", it.body.string()) }
             client.newCall(request(server, "/next")).execute().use { assertEquals(503, it.code) }
             assertEquals(3, server.requestCount, "No immediate host cycle inside a failed backup request")
-            client.newCall(request(server, "/next")).execute().use { assertEquals("primary recovered", it.body!!.string()) }
+            client.newCall(request(server, "/next")).execute().use { assertEquals("primary recovered", it.body.string()) }
             assertEquals(listOf("primary.test", "fallback.test", "fallback.test", "primary.test"),
                 (1..4).map { server.takeRequest().getHeader("Host")!!.substringBefore(':') })
         }
@@ -307,7 +307,7 @@ class CvhMediaRequestRecoveryTest {
                 server.enqueue(MockResponse().setResponseCode(403).setBody(body))
                 server.enqueue(MockResponse().setBody("recovered"))
                 val client = client(CvhMediaRequestRecovery("primary.test", "fallback.test"))
-                client.newCall(request(server)).execute().use { assertEquals("recovered", it.body!!.string()) }
+                client.newCall(request(server)).execute().use { assertEquals("recovered", it.body.string()) }
                 assertEquals(2, server.requestCount)
             }
         }

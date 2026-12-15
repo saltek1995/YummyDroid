@@ -68,6 +68,7 @@ internal class YummyDroidRuntime(
     private val initialSettings = settingsStorage.read()
     private val authStorage = AuthStorage(application)
     private val siteDomainResolver = SiteDomainResolver(candidates = initialSettings.siteDomains)
+    val lastVerifiedSite get() = siteDomainResolver.lastVerifiedSite
     private val repository = YummyAnimeRepository(
         context = application,
         siteDomainResolver = siteDomainResolver,
@@ -102,11 +103,13 @@ internal class YummyDroidRuntime(
     )
     private val playbackProgressOperations = KeyedLatestStateOperationCoordinator<Long>()
     private val playbackHistoryOperations = LatestStateOperationCoordinator()
+    private val initiallyOffline = !repository.isNetworkAvailable()
     private val _uiState = MutableStateFlow(
         YummyDroidUiState(
             settings = initialSettings,
             filters = initialSettings.savedBrowseFilters,
-            forcedOfflineMode = !repository.isNetworkAvailable(),
+            forcedOfflineMode = initiallyOffline,
+            homeSection = if (initiallyOffline) BrowseSection.Downloads else BrowseSection.Catalog,
         ),
     )
     val uiState: StateFlow<YummyDroidUiState> = _uiState
@@ -247,7 +250,7 @@ internal class YummyDroidRuntime(
         fetchCatalog = { filters, offset, limit -> repository.getFeatured(filters, offset, limit) },
         searchCatalog = { query, filters, offset, limit -> repository.search(query, filters, offset, limit) },
         fetchSchedule = repository::getSchedule,
-        fetchOfflineEntries = repository::offlineAnime,
+        fetchOfflineEntries = repository::offlineInventory,
         isOfflineConnectivityFailure = { throwable -> throwable.isOfflineConnectivityFailure() },
         watchHistoryCoordinator = watchHistoryCoordinator,
         historyOperations = playbackHistoryOperations,
@@ -458,6 +461,9 @@ internal class YummyDroidRuntime(
     )
 
     init {
+        scope.launch {
+            observeShelfResume(_uiState, playbackProgressStorage, historyAnimeCacheStorage)
+        }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             observeAnimeCardRatings(_uiState, animeRatingCoordinator.cardRatings, updateUiState)
         }
@@ -488,23 +494,22 @@ internal class YummyDroidRuntime(
         }
         DownloadCenter.initialize(application)
         repository.updateContentLanguage(initialSettings.contentLanguage)
+        // The storage revision flow supplies both the initial inventory and later changes.
+        offlineContentRuntime.observeDownloadQueue()
         browseActionRuntime.restoreSearchHistory()
         restoreProfile()
-        browseContentCoordinator.loadCatalog()
+        if (!initiallyOffline) browseContentCoordinator.loadCatalog()
         appContentRefreshRuntime.loadFilterCatalog()
         browseContentCoordinator.loadSchedule()
-        browseContentCoordinator.loadOfflineEntries()
-        refreshAppContentCacheSize()
-        offlineContentRuntime.observeDownloadQueue()
         appSettingsRuntime.refreshSiteBaseUrl()
         appContentRefreshRuntime.startOfflineRecoveryMonitor()
-        if (initialSettings.autoCheckUpdates) {
+        if (!BuildConfig.UI_PREVIEW && initialSettings.autoCheckUpdates) {
             checkForUpdates()
         }
     }
 
     private fun enterOfflineMode() {
-        updateUiState { it.copy(forcedOfflineMode = true).withOfflineDetailsState() }
+        updateUiState { it.copy(forcedOfflineMode = true, networkUnavailable = !repository.isNetworkAvailable()).withOfflineDetailsState() }
         detailsExtrasOperations.cancel()
         commentsOperations.cancel()
         animeMarkCoordinator.cancelLoad()
@@ -537,7 +542,12 @@ internal class YummyDroidRuntime(
         } },
     )
 
-    fun refresh() = userContentRefreshCoordinator.refresh()
+    fun refresh() {
+        if (currentUiState().forcedOfflineMode) {
+            appContentRefreshRuntime.retryConnection()
+            refreshOfflineDownloads()
+        } else userContentRefreshCoordinator.refresh()
+    }
 
     fun refreshOfflineDownloads() {
         browseContentCoordinator.loadOfflineEntries()
@@ -546,6 +556,9 @@ internal class YummyDroidRuntime(
     fun updateSearchQuery(query: String) {
         browseActionRuntime.updateSearchQuery(query)
     }
+
+    fun editSearchHistory(query: String, catalog: Boolean, restoreAt: Int?) =
+        browseActionRuntime.editSearchHistory(query, catalog, restoreAt)
 
     fun submitSearchQuery(query: String) {
         browseActionRuntime.submitSearchQuery(query)
@@ -593,6 +606,18 @@ internal class YummyDroidRuntime(
 
     fun filterByCreator(animeId: Long, creator: FilterOption) {
         animeDetailsStateRuntime.filterByCreator(animeId, creator)
+    }
+
+    fun resumeFromShelf(animeId: Long) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            resumeShelfEpisode(
+                state = uiState,
+                animeId = animeId,
+                open = { openAnime(it) },
+                play = playbackActionRuntime::playVideoAt,
+                unavailable = { playerNoticeRuntime.showTransientNotice(uiString(R.string.preview_resume_unavailable)) },
+            )
+        }
     }
 
     fun openAnime(animeId: Long, pushCurrent: Boolean = true, reload: Boolean = false) {
@@ -839,6 +864,8 @@ internal class YummyDroidRuntime(
     fun resetAnimeWatchProgress(animeId: Long) {
         playbackActionRuntime.resetAnimeWatchProgress(animeId)
     }
+
+    fun retryMetadata() = playbackSessionCoordinator.retryMetadata()
 
     fun retryVideo() {
         playbackActionRuntime.retryVideo()
@@ -1111,6 +1138,12 @@ internal class AppContentRefreshRuntime(
         }
     }
 
+    private val manualCheck = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    fun retryConnection() {
+        manualCheck.tryEmit(Unit)
+    }
+
     fun startOfflineRecoveryMonitor() {
         offlineRecoveryJob?.cancel()
         offlineRecoveryJob = scope.launch {
@@ -1120,33 +1153,39 @@ internal class AppContentRefreshRuntime(
                     emit(Unit)
                 }
             }
-            combine(appForeground, merge(networkChanges, retryTicks).onStart { emit(Unit) }) { foreground, _ ->
+            combine(appForeground, merge(networkChanges, retryTicks, manualCheck).onStart { emit(Unit) }) { foreground, _ ->
                 foreground
             }.collectLatest { foreground ->
                 if (!foreground || !appForeground.value) return@collectLatest
-                if (!repository.isNetworkAvailable()) {
-                    awaitOfflineConfirmation()
-                    if (!appForeground.value) return@collectLatest
+                val checking = currentState().forcedOfflineMode
+                if (checking) updateState { it.copy(checkingConnection = true) }
+                try {
                     if (!repository.isNetworkAvailable()) {
-                        if (!currentState().forcedOfflineMode) onOffline()
-                        return@collectLatest
+                        awaitOfflineConfirmation()
+                        if (!appForeground.value) return@collectLatest
+                        if (!repository.isNetworkAvailable()) {
+                            if (!currentState().forcedOfflineMode) onOffline()
+                            return@collectLatest
+                        }
                     }
+                    if (!currentState().forcedOfflineMode) return@collectLatest
+                    val reachableBaseUrl = try {
+                        checkReachableSiteBaseUrl()
+                    } catch (throwable: Throwable) {
+                        if (throwable is CancellationException) throw throwable
+                        null
+                    } ?: return@collectLatest
+                    if (!appForeground.value || !repository.isNetworkAvailable()) return@collectLatest
+                    updateState {
+                        it.copy(
+                            forcedOfflineMode = false,
+                            siteBaseUrl = reachableBaseUrl,
+                        )
+                    }
+                    reloadCurrentRoute(currentState().route)
+                } finally {
+                    if (checking) updateState { it.copy(checkingConnection = false, networkUnavailable = !repository.isNetworkAvailable()) }
                 }
-                if (!currentState().forcedOfflineMode) return@collectLatest
-                val reachableBaseUrl = try {
-                    checkReachableSiteBaseUrl()
-                } catch (throwable: Throwable) {
-                    if (throwable is CancellationException) throw throwable
-                    null
-                } ?: return@collectLatest
-                if (!appForeground.value || !repository.isNetworkAvailable()) return@collectLatest
-                updateState {
-                    it.copy(
-                        forcedOfflineMode = false,
-                        siteBaseUrl = reachableBaseUrl,
-                    )
-                }
-                reloadCurrentRoute(currentState().route)
             }
         }
     }

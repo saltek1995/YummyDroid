@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Environment
+import androidx.core.content.edit
 import java.io.File
 import java.io.IOException
 import java.net.URI
@@ -41,7 +42,7 @@ class DownloadSourceCooldowns internal constructor(
         val key = video.cooldownKey()
         val now = nowMs()
         val until = prefs.getLong(key, 0L).takeIf { it > now } ?: (now + COOLDOWN_MS).also {
-            prefs.edit().putLong(key, it).apply()
+            prefs.edit { putLong(key, it) }
         }
         DownloadSourceCoolingDown(until)
     }
@@ -235,8 +236,12 @@ class OfflineAnimeStorage internal constructor(private val rootDir: File) {
 
     fun readAll(): List<OfflineAnimeEntry> = synchronized(OfflineStorageAccess) {
         return readIndex().values
-            .map(::restoreExistingDownloads)
-            .filter { it.downloadedVideos.isNotEmpty() }
+            .mapNotNull { entry ->
+                // Validate registered files here and leave recursive cleanup to per-title access.
+                val files = downloadRegistry.completedFilesBySlot(entry.anime.id, cleanup = false)
+                if (files.isEmpty()) return@mapNotNull null
+                entry.withExistingOfflineFiles(files).takeIf { it.videos.any(VideoVariant::isOfflineAvailable) }
+            }
             .sortedBy { it.anime.title.lowercase() }
     }
 
@@ -265,7 +270,7 @@ class OfflineAnimeStorage internal constructor(private val rootDir: File) {
         if (filesBySlot.isEmpty()) return@synchronized null
         return readIndex()[animeId]
             ?.withExistingOfflineFiles(filesBySlot)
-            ?.takeIf { it.downloadedVideos.isNotEmpty() }
+            ?.takeIf { it.videos.any(VideoVariant::isOfflineAvailable) }
     }
 
     fun saveAnime(details: AnimeDetails, videos: List<VideoVariant>) = synchronized(OfflineStorageAccess) {
@@ -342,7 +347,7 @@ class OfflineAnimeStorage internal constructor(private val rootDir: File) {
         return video.offlineTargetFile(rootDir, extension, qualityTitle)
     }
 
-    fun deleteVideo(animeId: Long, videoId: Long, playbackUrl: String? = null) = synchronized(OfflineStorageAccess) {
+    fun deleteVideo(animeId: Long, videoId: Long, playbackUrl: String? = null): Unit = synchronized(OfflineStorageAccess) {
         downloadRegistry.remove(animeId, videoId, playbackUrl)
         val index = readIndex().toMutableMap()
         val entry = index[animeId]
@@ -475,10 +480,8 @@ internal fun File.deleteOfflineDownloadPackage() {
     delete()
 }
 
-internal fun File.isCompletedOfflineDownloadFile(): Boolean {
-    return exists() &&
-        length() >= MIN_COMPLETED_VIDEO_BYTES &&
-        !extension.equals("m3u8", ignoreCase = true)
+internal fun File.isCompletedOfflineDownloadFile(sizeBytes: Long = length()): Boolean {
+    return sizeBytes >= MIN_COMPLETED_VIDEO_BYTES && !extension.equals("m3u8", ignoreCase = true)
 }
 
 internal fun File.downloadPackageSizeBytes(): Long {
@@ -669,9 +672,13 @@ internal object OfflineStorageAccess {
 }
 
 internal class OfflineDownloadRegistry(private val rootDir: File) {
-    fun completedFilesBySlot(animeId: Long): Map<String, List<OfflineVideoFile>> = synchronized(OfflineStorageAccess) {
-        return completedRecords(animeId)
-            .groupBy { it.slotKey }
+    fun completedFilesBySlot(
+        animeId: Long,
+        cleanup: Boolean = true,
+    ): Map<String, List<OfflineVideoFile>> = synchronized(OfflineStorageAccess) {
+        val completed = completedRecords(animeId)
+        if (cleanup) cleanupFiles(animeId, completed)
+        return completed.groupBy { it.slotKey }
             .mapValues { (_, records) -> records.map { it.toOfflineFile() } }
     }
 
@@ -699,7 +706,7 @@ internal class OfflineDownloadRegistry(private val rootDir: File) {
             .forEach { it.playbackUrl.toOfflineLocalFile()?.deleteOfflineDownloadPackage() }
     }
 
-    fun remove(animeId: Long, videoId: Long, playbackUrl: String?) = synchronized(OfflineStorageAccess) {
+    fun remove(animeId: Long, videoId: Long, playbackUrl: String?): Unit = synchronized(OfflineStorageAccess) {
         val index = readIndex(animeId)
         if (index.records.isEmpty()) return
         val removed = mutableListOf<OfflineDownloadRecord>()
@@ -726,17 +733,16 @@ internal class OfflineDownloadRegistry(private val rootDir: File) {
         if (changed || records.size != index.records.size) {
             writeIndex(animeId, index.copy(records = records))
         }
-        cleanupFiles(animeId, records)
         return records
     }
 
     private fun OfflineDownloadRecord.validated(): OfflineDownloadRecord? {
-        val file = playbackUrl.toOfflineLocalFile()
-        if (status != OFFLINE_DOWNLOAD_STATUS_COMPLETED || file?.isCompletedOfflineDownloadFile() != true) {
-            file?.deleteOfflineDownloadPackage()
+        val file = playbackUrl.toOfflineLocalFile() ?: return null
+        val actualBytes = file.downloadPackageSizeBytes()
+        if (status != OFFLINE_DOWNLOAD_STATUS_COMPLETED || !file.isCompletedOfflineDownloadFile(actualBytes)) {
+            file.deleteOfflineDownloadPackage()
             return null
         }
-        val actualBytes = file.downloadPackageSizeBytes()
         return if (bytes == actualBytes) this else copy(bytes = actualBytes)
     }
 
@@ -807,7 +813,7 @@ internal class OfflineDownloadRegistry(private val rootDir: File) {
 // RepositoryOfflineData
 internal fun OfflineAnimeEntry.withoutAccountPersonalization(): OfflineAnimeEntry = copy(
     anime = anime.copy(userRating = null), details = details.copy(userRating = null),
-    videos = videos.map { it.copy(subscribed = false) },
+    videos = videos.map { if (it.subscribed) it.copy(subscribed = false) else it },
 )
 
 internal suspend fun YummyAnimeRepository.repositoryOfflineAnime(): List<OfflineAnimeEntry> =

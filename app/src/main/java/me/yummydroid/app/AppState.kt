@@ -47,6 +47,7 @@ internal fun YummyDroidUiState.withContentContextTransition(previous: YummyDroid
         contentSessionRevision != previous.contentSessionRevision
     ) copy(
         cardAnimeMarks = emptyMap(), cardAnimeMarksReady = false, cardAnimeRatings = emptyMap(),
+        shelfResume = null,
         historyAnime = historyAnime.withoutCardUserRatings(), historyBrowseResult = null,
     ) else this
     val invalidated = if (detailsContentContext == contentContext()) accountState else accountState.copy(
@@ -303,7 +304,6 @@ internal fun Context.withAppUiConfiguration(
     // Override only app preferences. Rotation and window dimensions must keep following Android.
     val overrideConfiguration = Configuration().apply {
         densityDpi = normalized?.densityDpi ?: configuration.densityDpi
-        fontScale = AppFontScale
         setLocales(LocaleList(desiredLocale))
     }
     return createConfigurationContext(overrideConfiguration)
@@ -538,6 +538,7 @@ data class YummyDroidUiState(
     val selectedVideoGroup: String? = null,
     val playerStream: LoadState<ResolvedVideoStream> = LoadState.Loading,
     val playbackMetadataLoading: Boolean = false,
+    val playbackMetadataFailed: Boolean = false,
     val playerNotice: PlayerNotice? = null,
     val nextTitleSuggestion: NextTitleSuggestion? = null,
     val auth: AuthUiState = AuthUiState(),
@@ -550,6 +551,10 @@ data class YummyDroidUiState(
     val playbackProgress: PlaybackProgress? = null,
     val playbackHistory: List<PlaybackProgress> = emptyList(),
     val playbackHistoryLoading: Boolean = false,
+    val shelfResume: PlaybackProgress? = null,
+    val historyProgress: Map<Long, PlaybackProgress> = emptyMap(),
+    val checkingConnection: Boolean = false,
+    val networkUnavailable: Boolean = forcedOfflineMode,
     val updateState: LoadState<AppUpdateInfo?> = LoadState.Ready(null),
 ) {
     val canNavigateBack: Boolean

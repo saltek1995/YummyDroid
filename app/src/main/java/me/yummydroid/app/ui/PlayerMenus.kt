@@ -20,12 +20,12 @@ import android.widget.ListView
 import android.widget.TextView
 import androidx.annotation.OptIn
 import androidx.core.graphics.drawable.toDrawable
+import androidx.core.view.isVisible
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import java.util.WeakHashMap
 import kotlin.math.ceil
-import kotlin.math.roundToInt
 import me.yummydroid.app.InputAction
 import me.yummydroid.app.R
 import me.yummydroid.app.data.OfflineVideoFile
@@ -64,9 +64,7 @@ internal fun View.rememberPlayerControlFocus(onRememberPlayerControlFocus: (Int)
 }
 
 // PlayerPopupMenuView
-private val PLAYER_POPUP_PANEL_COLOR: Int = 0xF2111B2F.toInt()
-private val PLAYER_POPUP_SELECTED_COLOR: Int = 0x33FFB454
-private val PLAYER_POPUP_STROKE_COLOR: Int = 0x263A4D67
+private val PLAYER_POPUP_SELECTED_COLOR: Int = 0x33FFBD78
 private const val PLAYER_POPUP_LABEL_TEXT_SIZE_SP = 15f
 private const val PLAYER_POPUP_LAYOUT_CACHE_SIZE = 16
 private const val PLAYER_POPUP_LABEL_WIDTH_CACHE_SIZE = 256
@@ -332,7 +330,8 @@ internal class PopupMenu(
     ): PlayerPopupPlacement {
         val anchorLocation = IntArray(2)
         val playerLocation = IntArray(2)
-        anchor.getLocationOnScreen(anchorLocation)
+        val source = anchor.popupSource()
+        source.getLocationOnScreen(anchorLocation)
         playerView.getLocationOnScreen(playerLocation)
         val playerWidth = playerView.width.takeIf { it > 0 } ?: layout.screenWidth
         val playerHeight = playerView.height.takeIf { it > 0 } ?: layout.screenHeight
@@ -343,8 +342,8 @@ internal class PopupMenu(
             playerHeight = playerHeight,
             anchorLeft = anchorLeft,
             anchorTop = anchorTop,
-            anchorWidth = anchor.width,
-            anchorHeight = anchor.height,
+            anchorWidth = source.width,
+            anchorHeight = source.height,
             popupWidth = layout.width,
             popupHeight = layout.height,
             margin = layout.margin,
@@ -447,7 +446,7 @@ private interface PlayerPopupSelectionController {
 private class PlayerPopupOverlay(
     val playerView: PlayerView,
     private val anchor: View,
-    private val host: FrameLayout,
+    private val host: PlayerPopupHost,
     private val listView: ListView,
     val layout: PlayerPopupLayout,
     private val selectionController: PlayerPopupSelectionController,
@@ -461,7 +460,6 @@ private class PlayerPopupOverlay(
         if (updatePlacement()) stopWaitingForPlacement() else waitForPlacement()
     }
     private val clickListener = View.OnClickListener { dismiss() }
-    private val touchListener = View.OnTouchListener { _, event -> handleTouch(event) }
     private val placementPreDrawListener = android.view.ViewTreeObserver.OnPreDrawListener {
         if (updatePlacement()) stopWaitingForPlacement()
         true
@@ -491,7 +489,7 @@ private class PlayerPopupOverlay(
         playerView.removeTaggedRunnable(R.id.yummy_player_controls_auto_hide_runnable)
         controlFocusSnapshot = playerView.suspendPlayerControlFocus()
         host.setOnClickListener(clickListener)
-        host.setOnTouchListener(touchListener)
+        host.popup = listView
         host.isClickable = true
         host.isFocusable = true
         host.isFocusableInTouchMode = true
@@ -508,7 +506,7 @@ private class PlayerPopupOverlay(
     }
 
     private fun updatePlacement(): Boolean {
-        if (!anchor.hasPopupAnchorSize() || !playerView.hasPopupAnchorSize()) return false
+        if (!anchor.popupSource().hasPopupAnchorSize() || !playerView.hasPopupAnchorSize()) return false
         val placement = placementProvider()
         val params = listView.layoutParams as FrameLayout.LayoutParams
         if (params.leftMargin != placement.x || params.topMargin != placement.y) {
@@ -542,25 +540,6 @@ private class PlayerPopupOverlay(
         return handleKeyAction(playerPopupInputAction(action))
     }
 
-    fun handleTouch(event: MotionEvent): Boolean {
-        return when (playerPopupTouchAction(
-            actionMasked = event.actionMasked,
-            x = event.x,
-            y = event.y,
-            popupLeft = listView.left,
-            popupTop = listView.top,
-            popupRight = listView.right,
-            popupBottom = listView.bottom,
-        )) {
-            PlayerPopupTouchAction.PassToPopup -> false
-            PlayerPopupTouchAction.ConsumeOutside -> true
-            PlayerPopupTouchAction.Dismiss -> {
-                dismiss()
-                true
-            }
-        }
-    }
-
     private fun handleKeyAction(action: PlayerPopupKeyAction): Boolean {
         return when (action) {
             PlayerPopupKeyAction.Click -> selectionController.clickSelection()
@@ -585,7 +564,7 @@ private class PlayerPopupOverlay(
         if (!shown) return
         shown = false
         host.setOnClickListener(null)
-        host.setOnTouchListener(null)
+        host.popup = null
         host.clearFocus()
         host.isClickable = false
         host.isFocusable = false
@@ -595,7 +574,7 @@ private class PlayerPopupOverlay(
         controlFocusSnapshot = null
         if (restoreControls) {
             playerView.showPlayerControls()
-            if (anchor.isAttachedToWindow && !anchor.isInTouchMode) anchor.playerFocusableTarget()?.requestFocus()
+            if (anchor.isAttachedToWindow && !anchor.isInTouchMode) anchor.popupSource().playerFocusableTarget()?.requestFocus()
         }
     }
 
@@ -625,6 +604,13 @@ internal fun playerPopupSelectionRequiresScroll(
     return selectedIndex !in firstVisiblePosition..lastVisiblePosition
 }
 
+// An action reached through More has no button bounds of its own.
+internal fun View.popupSource(): View {
+    if (width > 0 || parent !is PlayerBottomControlsLayout) return this
+    return (parent as PlayerBottomControlsLayout).findViewById<View>(R.id.yummy_player_more)
+        ?.takeIf { it.isVisible } ?: this
+}
+
 private fun View.hasPopupAnchorSize(): Boolean = width > 0 && height > 0
 
 private fun PlayerView.activePlayerPopup(): PlayerPopupOverlay? = tagValue(R.id.yummy_player_active_popup)
@@ -651,11 +637,32 @@ internal fun PlayerView.hasPlayerPopupMenu(): Boolean {
     return activePlayerPopup() != null
 }
 
-internal fun PlayerView.ensurePlayerPopupHost(): FrameLayout {
-    tagValue<FrameLayout>(R.id.yummy_player_popup_host)?.let { host ->
+internal class PlayerPopupHost(context: Context) : FrameLayout(context) {
+    var popup: ListView? = null
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val list = popup ?: return false
+        return when (playerPopupTouchAction(
+            event.actionMasked, event.x, event.y, list.left, list.top, list.right, list.bottom,
+        )) {
+            PlayerPopupTouchAction.PassToPopup -> false
+            PlayerPopupTouchAction.ConsumeOutside -> true
+            PlayerPopupTouchAction.Dismiss -> {
+                if (event.actionMasked == MotionEvent.ACTION_UP) performClick()
+                else (parent as? PlayerView)?.dismissPlayerPopupMenu()
+                true
+            }
+        }
+    }
+
+    override fun performClick(): Boolean = super.performClick()
+}
+
+internal fun PlayerView.ensurePlayerPopupHost(): PlayerPopupHost {
+    tagValue<PlayerPopupHost>(R.id.yummy_player_popup_host)?.let { host ->
         return host
     }
-    return FrameLayout(context).apply {
+    return PlayerPopupHost(context).apply {
         visibility = View.VISIBLE
         isClickable = false
         isFocusable = false
@@ -997,8 +1004,7 @@ private fun Context.playerMenuPanelBackground(): GradientDrawable {
     return GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
         cornerRadius = playerMenuDp(18).toFloat()
-        setColor(PLAYER_POPUP_PANEL_COLOR)
-        setStroke(playerMenuDp(1), PLAYER_POPUP_STROKE_COLOR)
+        setColor(getColor(R.color.shelf_panel))
     }
 }
 
@@ -1238,8 +1244,10 @@ internal fun prepareSubtitlePopup(
     selectedSubtitleKey: String,
     texts: PlayerControlTexts,
     onRememberPlayerControlFocus: (Int) -> Unit = {},
+    retry: (() -> Unit)? = null,
     onSelectedSubtitleKeyChange: (String) -> Unit,
 ): PopupMenu {
+    val retryTitle = retry?.let { anchor.context.getString(R.string.ux_retry_subtitles) }
     val effectiveSelectedSubtitleKey = anchor.tagValue<String>(R.id.yummy_player_subtitles)
         ?: selectedSubtitleKey
     val popup = anchor.cachedPlayerPopupMenu(
@@ -1247,7 +1255,7 @@ internal fun prepareSubtitlePopup(
             kind = PlayerPopupMenuKind.Subtitle,
             entries = listOf("$SUBTITLE_OFF_KEY\u0000${texts.subtitlesOff}") + options.map { option ->
                 "${option.subtitleOptionIdentity()}\u0000${option.label}"
-            },
+            } + listOfNotNull(retryTitle),
         ),
     ) {
         PopupMenu(anchor.context, anchor).apply {
@@ -1262,6 +1270,7 @@ internal fun prepareSubtitlePopup(
                 title = { _, option -> option.label },
                 selected = { option -> option.matchesSelectedSubtitleKey(effectiveSelectedSubtitleKey) },
             )
+            if (retryTitle != null) menu.add(0, options.size + 1, options.size + 1, retryTitle)
             menu.setGroupCheckable(SUBTITLE_MENU_GROUP_ID, true, true)
         }
     }
@@ -1274,6 +1283,10 @@ internal fun prepareSubtitlePopup(
     }
     popup.setOnMenuItemClickListener { item ->
         anchor.rememberPlayerControlFocus(onRememberPlayerControlFocus)
+        if (retry != null && item.itemId == options.size + 1) {
+            retry()
+            return@setOnMenuItemClickListener true
+        }
         if (item.itemId == 0) {
             player.disableSubtitles()
             anchor.setTag(R.id.yummy_player_subtitles, SUBTITLE_OFF_KEY)

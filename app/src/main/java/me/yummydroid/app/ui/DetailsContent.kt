@@ -14,8 +14,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
@@ -28,9 +28,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -40,15 +43,20 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import me.yummydroid.app.AnimeDetailsExtras
+import kotlinx.coroutines.launch
 import me.yummydroid.app.AnimeCommentSubmission
+import me.yummydroid.app.AnimeDetailsExtras
 import me.yummydroid.app.AuthUiState
 import me.yummydroid.app.DownloadPlan
 import me.yummydroid.app.InputAction
@@ -97,7 +105,7 @@ internal fun DetailsDescriptionSection(description: String) {
         color = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
     )
 }
 
@@ -301,8 +309,23 @@ internal fun DetailsContentSections(
     presentation: DetailsContentPresentation,
     focusGridState: VisualFocusGridState,
 ) {
-    DetailsOverviewSections(model, actions, presentation, focusGridState)
-    DetailsVideoSection(model, actions, presentation, focusGridState)
+    val episodes = remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+    val inputMode = LocalInputModeManager.current
+    val jump: (() -> Unit)? = if (presentation.playableVideos.isEmpty() || (presentation.apiEpisodeCount <= 1 && presentation.playableVideos.size <= 1)) null else {
+        {
+            scope.launch {
+                model.screenUiState.scrollState.animateScrollTo(episodes.intValue)
+                if (inputMode.inputMode != InputMode.Touch) {
+                    focusGridState.requester(presentation.focusLayout.offset(DetailsFocusBlock.Episodes))?.requestFocusSafely()
+                }
+            }
+        }
+    }
+    DetailsOverviewSections(model, actions, presentation, focusGridState, jump)
+    Box(Modifier.fillMaxWidth().onGloballyPositioned { episodes.intValue = it.positionInParent().y.toInt() }) {
+        DetailsVideoSection(model, actions, presentation, focusGridState)
+    }
     if (!model.forcedOfflineMode) {
         DetailsOnlineSections(model, actions, presentation, focusGridState)
     }
@@ -314,11 +337,12 @@ private fun DetailsOverviewSections(
     actions: DetailsContentActions,
     presentation: DetailsContentPresentation,
     focusGridState: VisualFocusGridState,
+    jump: (() -> Unit)?,
 ) {
     val details = model.details
     DetailsHeroModern(
         model = model.toDetailsHeroModel(presentation),
-        actions = actions.toDetailsHeroActions(details.id),
+        actions = actions.toDetailsHeroActions(details.id).copy(onJumpEpisodes = jump),
         focusGridState = focusGridState,
         modifier = Modifier.fillMaxWidth(),
     )
@@ -650,7 +674,7 @@ internal fun DetailsRelatedAnimeSection(
             active = false,
             onClick = { onExpandedChange(!expanded) },
             centerTitle = true,
-            modifier = relatedAnimeHeaderFocusModifier(
+            modifier = Modifier.relatedAnimeHeaderFocusModifier(
                 focusGridState,
                 focusIndexOffset,
                 focusBlockKey,
@@ -668,13 +692,13 @@ internal fun DetailsRelatedAnimeSection(
     }
 }
 
-private fun relatedAnimeHeaderFocusModifier(
+private fun Modifier.relatedAnimeHeaderFocusModifier(
     focusGridState: VisualFocusGridState?,
     focusIndexOffset: Int,
     focusBlockKey: Any?,
 ): Modifier {
-    if (focusGridState == null) return Modifier
-    return Modifier.visualFocusGridItem(
+    if (focusGridState == null) return this
+    return visualFocusGridItem(
         state = focusGridState,
         index = focusIndexOffset,
         horizontal = true,
@@ -710,7 +734,7 @@ private fun RelatedAnimeOrderList(
                     index = index + 1,
                     relatedAnime = related,
                     onClick = { onOpenAnime(related.id, itemFocusKey) },
-                    modifier = relatedAnimeItemFocusModifier(
+                    modifier = Modifier.relatedAnimeItemFocusModifier(
                         focusGridState = focusGridState,
                         focusIndex = focusIndexOffset + index + 1,
                         focusBlockKey = focusBlockKey,
@@ -722,14 +746,14 @@ private fun RelatedAnimeOrderList(
     }
 }
 
-private fun relatedAnimeItemFocusModifier(
+private fun Modifier.relatedAnimeItemFocusModifier(
     focusGridState: VisualFocusGridState?,
     focusIndex: Int,
     focusBlockKey: Any?,
     itemFocusKey: Any?,
 ): Modifier {
-    if (focusGridState == null) return Modifier
-    return Modifier.visualFocusGridItem(
+    if (focusGridState == null) return this
+    return visualFocusGridItem(
         state = focusGridState,
         index = focusIndex,
         horizontal = false,
@@ -806,7 +830,7 @@ private fun RelatedAnimeOrderRowContent(
                 title = relatedAnime.title,
                 meta = meta,
                 titleColor = titleColor,
-                titleModifier = Modifier.weight(1.3f),
+                modifier = Modifier.weight(1.3f),
                 metaModifier = Modifier.weight(1f),
             )
         }
@@ -843,10 +867,10 @@ private fun RelatedAnimeWideText(
     title: String,
     meta: String,
     titleColor: Color,
-    titleModifier: Modifier,
+    modifier: Modifier,
     metaModifier: Modifier,
 ) {
-    RelatedAnimeTitle(title, titleColor, titleModifier)
+    RelatedAnimeTitle(title, titleColor, modifier)
     RelatedAnimeMeta(meta, metaModifier)
 }
 
@@ -923,7 +947,7 @@ internal fun DetailsAnimeRowSection(
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp),
+                .padding(horizontal = 16.dp),
         )
         HorizontalScrollEdgeFrame(
             state = rowState,
@@ -972,13 +996,11 @@ internal fun RegisterVirtualFocusRowEntry(
             state.unregisterVirtualBlockEntry(blockKey, focusIndexOffset, registrationId)
         }
     }
-    LaunchedEffect(
-        state,
-        blockKey,
-        focusIndexOffset,
-        rowState.layoutInfo.visibleItemsInfo.firstOrNull()?.index,
-    ) {
-        if (rowState.layoutInfo.visibleItemsInfo.any { item -> item.index == 0 }) {
+    val firstItemVisible by remember(rowState) {
+        derivedStateOf { rowState.layoutInfo.visibleItemsInfo.firstOrNull()?.index == 0 }
+    }
+    LaunchedEffect(state, blockKey, focusIndexOffset, rowState, firstItemVisible) {
+        if (firstItemVisible) {
             withFrameNanos { }
             state.completePendingMaterializedFocus()
         }
@@ -1031,16 +1053,14 @@ private fun DetailsAnimeRowItem(
         onClick = { onOpenAnime(anime.id, itemFocusKey) },
         modifier = Modifier
             .width(172.dp)
-            .then(
-                detailsAnimeRowItemFocusModifier(
-                    index = index,
-                    entryFocusRequester = entryFocusRequester,
-                    focusGridState = focusGridState,
-                    focusIndexOffset = focusIndexOffset,
-                    focusBlockKey = focusBlockKey,
-                    itemFocusKey = itemFocusKey,
-                    itemCount = itemCount,
-                ),
+            .detailsAnimeRowItemFocusModifier(
+                index = index,
+                entryFocusRequester = entryFocusRequester,
+                focusGridState = focusGridState,
+                focusIndexOffset = focusIndexOffset,
+                focusBlockKey = focusBlockKey,
+                itemFocusKey = itemFocusKey,
+                itemCount = itemCount,
             )
             .horizontalEdgeFocusHints(index, itemCount)
             .navigationKeyPolicy { event ->
@@ -1056,7 +1076,7 @@ private fun DetailsAnimeRowItem(
     )
 }
 
-private fun detailsAnimeRowItemFocusModifier(
+private fun Modifier.detailsAnimeRowItemFocusModifier(
     index: Int,
     entryFocusRequester: FocusRequester?,
     focusGridState: VisualFocusGridState?,
@@ -1065,7 +1085,7 @@ private fun detailsAnimeRowItemFocusModifier(
     itemFocusKey: Any?,
     itemCount: Int,
 ): Modifier = when {
-    focusGridState != null -> Modifier.visualFocusGridItem(
+    focusGridState != null -> visualFocusGridItem(
         state = focusGridState,
         index = focusIndexOffset + index,
         horizontal = true,
@@ -1075,8 +1095,8 @@ private fun detailsAnimeRowItemFocusModifier(
         blockedDirections = detailsHorizontalEdgeBlockedDirections(index, itemCount),
         focusKey = itemFocusKey,
     )
-    index == 0 && entryFocusRequester != null -> Modifier.focusRequester(entryFocusRequester)
-    else -> Modifier
+    index == 0 && entryFocusRequester != null -> focusRequester(entryFocusRequester)
+    else -> this
 }
 
 internal fun detailsAnimeRowFocusKey(blockKey: Any?, animeId: Long): Any? {
@@ -1121,7 +1141,7 @@ internal fun DetailsSubscriptionsSection(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         DetailsSubscriptionsHeader(

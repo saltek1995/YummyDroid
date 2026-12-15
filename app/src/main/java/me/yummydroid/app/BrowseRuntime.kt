@@ -15,6 +15,7 @@ import me.yummydroid.app.data.BrowseFilters
 import me.yummydroid.app.data.OfflineAnimeEntry
 import me.yummydroid.app.data.ScheduleAnime
 import me.yummydroid.app.data.SearchHistoryStorage
+import me.yummydroid.app.data.isValidCatalogQuery
 
 // AnimePagingState
 data class PagingUiState(
@@ -117,8 +118,7 @@ internal class BrowseContentCoordinator(
     private fun ensureContentContext() {
         val context = currentState().contentContext()
         if (cacheContext == context) return
-        clearCaches()
-        cacheContext = context
+        clearBrowseCaches()
         updateState { it.copy(
             featured = LoadState.Loading, featuredPaging = PagingUiState(),
             searchResults = LoadState.Loading, searchPaging = PagingUiState(),
@@ -294,8 +294,10 @@ internal class BrowseContentCoordinator(
 
     fun ensureLoaded(section: BrowseSection) {
         ensureContentContext()
-        if (currentState().forcedOfflineMode && section != BrowseSection.Downloads) {
-            loadOfflineEntries()
+        if (currentState().forcedOfflineMode) {
+            if (!offlineOperations.isActive && currentState().offlineEntries !is LoadState.Ready) {
+                loadOfflineEntries()
+            }
             return
         }
         when (section) {
@@ -343,12 +345,17 @@ internal class BrowseContentCoordinator(
     }
 
     fun clearCaches() {
+        offlineOperations.cancel()
+        clearBrowseCaches()
+    }
+
+    // The local inventory is account-independent and can finish during profile restoration.
+    private fun clearBrowseCaches() {
         cacheContext = currentState().contentContext()
         catalogOperations.cancel()
         searchOperations.cancel()
         scheduleOperations.cancel()
         historyOperations.cancel()
-        offlineOperations.cancel()
         catalogPageCache.clear()
         catalogCacheInitialized = false
         scheduleCacheInitialized = false
@@ -486,7 +493,7 @@ internal class BrowseActionRuntime(
             showNotice(offlineUnavailableMessage())
             return
         }
-        if (query.length == 1) return
+        if (!isValidCatalogQuery(query)) return
         updateState { current ->
             current.copy(
                 route = AppRoute.Home,
@@ -570,6 +577,23 @@ internal class BrowseActionRuntime(
         browseContentCoordinator.loadCatalog(reset = true)
     }
 
+    fun editSearchHistory(query: String, catalog: Boolean, restoreAt: Int?) {
+        if (!catalog) {
+            updateState { state ->
+                val entries = state.historySearchHistory.filterNot { it.equals(query, ignoreCase = true) }.toMutableList()
+                if (restoreAt != null) entries.add(restoreAt.coerceIn(0, entries.size), query)
+                state.copy(historySearchHistory = entries.take(8))
+            }
+            return
+        }
+        searchHistoryOperations.launch(scope) {
+            val history = withContext(Dispatchers.IO) {
+                if (restoreAt != null) searchHistoryStorage.add(query, restoreAt) else searchHistoryStorage.remove(query)
+            }
+            updateState { it.copy(searchHistory = history) }
+        }
+    }
+
     private fun recordSearchHistory(query: String) {
         if (currentState().homeSection == BrowseSection.History && currentState().route == AppRoute.Home) {
             val normalized = query.trim()
@@ -647,7 +671,7 @@ private fun YummyDroidUiState.withHistoryResolution(
                 resolution.cause.userMessage().ifBlank(unavailableMessage),
             ),
         )
-        is WatchHistoryResolution.Ready -> copy(historyAnime = LoadState.Ready(resolution.anime))
+        is WatchHistoryResolution.Ready -> copy(historyAnime = LoadState.Ready(resolution.anime), historyProgress = resolution.progress)
     }
 }
 

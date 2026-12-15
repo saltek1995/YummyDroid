@@ -71,7 +71,7 @@ class PlaybackSessionCoordinatorTest {
             harness.coordinator.play(request(original, lockPlaybackSource = true))
             assertTrue(originalMetadataJob?.isActive == true)
             harness.coordinator.play(request(slowSource, lockPlaybackSource = true))
-            assertTrue(originalMetadataJob?.isCancelled == true)
+            assertTrue(originalMetadataJob.isCancelled)
             harness.coordinator.play(request(slowVoice, lockPlaybackSource = true))
             assertTrue(resolveJobs[slowSource]?.isCancelled == true)
             harness.coordinator.play(request(latest, startPositionMs = 56_000L, lockPlaybackSource = true))
@@ -169,6 +169,43 @@ class PlaybackSessionCoordinatorTest {
             release.complete(Unit)
             yield()
             assertEquals(accepted, harness.state)
+        } finally {
+            release.complete(Unit)
+            harness.close()
+        }
+    }
+
+    @Test
+    fun metadataRetryPreservesPlaybackAndRejectsDuplicateRequests() = runBlocking {
+        val selected = video(1, 10, "CVH")
+        val release = CompletableDeferred<Unit>()
+        var calls = 0
+        val harness = harness(
+            initialState = YummyDroidUiState(videos = LoadState.Ready(listOf(selected))),
+            onMetadataFailure = { assertEquals("metadata", it.message) },
+            resolvePlaybackMetadata = { playback, _, _ ->
+                if (++calls == 1) error("metadata")
+                release.await()
+                playback.copy(stream = playback.stream.copy(maxVideoHeight = 1080))
+            },
+        )
+        try {
+            harness.coordinator.play(request(selected))
+            val route = harness.state.route
+            val stream = requireNotNull(harness.state.playerStream.readyDataOrNull())
+            assertTrue(harness.state.playbackMetadataFailed)
+            harness.coordinator.retryMetadata()
+            harness.coordinator.retryMetadata()
+            assertTrue(harness.state.playbackMetadataLoading)
+            assertFalse(harness.state.playbackMetadataFailed)
+            assertEquals(2, calls)
+            release.complete(Unit)
+            yield()
+            assertEquals(route, harness.state.route)
+            assertEquals(stream.copy(maxVideoHeight = 1080), harness.state.playerStream.readyDataOrNull())
+            assertFalse(harness.state.playbackMetadataLoading)
+            harness.coordinator.retryMetadata()
+            assertEquals(2, calls)
         } finally {
             release.complete(Unit)
             harness.close()
@@ -1102,6 +1139,7 @@ class PlaybackSessionCoordinatorTest {
 
     private fun harness(
         initialState: YummyDroidUiState,
+        onMetadataFailure: (Throwable) -> Unit = { throw AssertionError("Unexpected metadata failure", it) },
         resolveLocalStream: suspend (VideoVariant) -> ResolvedVideoStream = { stream(it.localPlaybackUrl) },
         resolveBestPlayback: suspend (
             List<VideoVariant>,
@@ -1141,9 +1179,9 @@ class PlaybackSessionCoordinatorTest {
             cachedSiteBaseUrl = cachedSiteBaseUrl,
             offlineUnavailableMessage = offlineUnavailableMessage,
             sourceResolveTimeoutMessage = sourceResolveTimeoutMessage,
-            onFallbackNotice = { _, _ -> Unit },
+            onFallbackNotice = { _, _ -> },
             onVoiceFallbackNotice = onVoiceFallbackNotice,
-            onMetadataFailure = { throw AssertionError("Unexpected metadata failure", it) },
+            onMetadataFailure = onMetadataFailure,
             sourceResolveTimeoutMs = sourceResolveTimeoutMs,
             recoveryDelay = recoveryDelay,
             recoveryClockMs = recoveryClockMs,

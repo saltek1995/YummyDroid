@@ -14,7 +14,7 @@ import org.robolectric.annotation.Config
 class MainActivityInputRouterTest {
     @Test
     fun lostPhysicalKeyUpCannotBlockTheNextSystemBack() {
-        for (key in listOf(KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE, KeyEvent.KEYCODE_NAVIGATE_OUT,
+        for (key in listOf(KeyEvent.KEYCODE_ESCAPE, KeyEvent.KEYCODE_NAVIGATE_OUT,
             KeyEvent.KEYCODE_BUTTON_B)) {
             val events = mutableListOf<InputActionEvent>()
             val router = MainActivityInputRouter().apply { setHandler { events += it; true } }
@@ -31,8 +31,10 @@ class MainActivityInputRouterTest {
         val events = mutableListOf<InputActionEvent>()
         val router = MainActivityInputRouter().apply { setHandler { events += it; true } }
         repeat(2) {
-            assertTrue(router.interceptKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)) == true)
-            assertTrue(router.interceptKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK)) == true)
+            assertTrue(router.interceptKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)) == null)
+            router.handleBackPressed()
+            assertTrue(router.interceptKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK)) == null)
+            assertEquals(it + 1, events.size)
         }
         assertEquals(2, events.size)
     }

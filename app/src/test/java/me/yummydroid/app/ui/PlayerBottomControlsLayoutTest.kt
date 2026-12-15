@@ -38,28 +38,28 @@ class PlayerBottomControlsLayoutTest {
 
     @Test
     @Config(qualifiers = "w360dp-h640dp-port-mdpi")
-    fun commonActionsAndEpisodeListAreVisibleWithoutScrolling() = verifyActions(
+    fun compactActionsUseASingleMoreButton() = verifyActions(
         windows = listOf(360 to 640),
         visible = actionIds.filterNot { it in setOf(R.id.yummy_player_subtitles, R.id.yummy_player_subscription) },
     )
 
     @Test
     @Config(qualifiers = "w360dp-h640dp-port-mdpi")
-    fun allActionsWrapInsidePortraitViewports() = verifyActions(
-        windows = listOf(240 to 640, 320 to 640, 360 to 640),
+    fun portraitKeepsASingleRowAtEveryHeight() = verifyActions(
+        windows = listOf(240 to 640, 280 to 280, 320 to 640, 360 to 640, 411 to 914, 479 to 800),
         visible = actionIds,
     )
 
     @Test
     @Config(qualifiers = "w640dp-h360dp-land-mdpi")
-    fun allActionsFitInWideLandscapeWithoutScrolling() = verifyActions(
-        windows = listOf(640 to 360),
+    fun landscapeUsesMoreOnlyWhenNecessary() = verifyActions(
+        windows = listOf(640 to 360, 1280 to 720),
         visible = actionIds,
     )
 
     @Test
     @Config(qualifiers = "w492dp-h246dp-land-260dpi")
-    fun fractionalDensityKeepsWrappedActionsReachableAfterRepeatedResizes() = verifyActions(
+    fun fractionalDensityKeepsActionsReachableAfterRepeatedResizes() = verifyActions(
         windows = listOf(492 to 246, 240 to 640, 360 to 640, 492 to 246),
         visible = actionIds,
     )
@@ -77,26 +77,45 @@ class PlayerBottomControlsLayoutTest {
             activity.setContentView(root)
             player.setControllerAnimationEnabled(false)
             player.showController()
-            actionIds.forEach { id -> player.findViewById<View>(id).visibility = if (id in visible) View.VISIBLE else View.GONE }
+            actionIds.forEach { id ->
+                player.findViewById<View>(id).apply {
+                    visibility = if (id in visible) View.VISIBLE else View.GONE
+                    isEnabled = true
+                }
+            }
             player.findViewById<TextView>(Media3R.id.exo_position).text = "123:45"
             player.findViewById<TextView>(Media3R.id.exo_duration).text = "678:90"
 
             for ((width, height) in windows) {
+                shadowOf(Looper.getMainLooper()).idle()
                 root.measure(View.MeasureSpec.makeMeasureSpec(px(width), View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(px(height), View.MeasureSpec.EXACTLY))
                 root.layout(0, 0, root.measuredWidth, root.measuredHeight)
-                shadowOf(Looper.getMainLooper()).idle()
+                assertEquals(px(width), player.width)
+                assertEquals(px(height), player.height)
 
                 val footer = player.bounds(player.findViewById(Media3R.id.exo_bottom_bar))
                 assertEquals(player.height, footer.bottom)
-                assertTrue(footer.height() >= px(88), "Footer must grow for wrapped rows at ${width}x$height")
-                val actions = visible.map { player.findViewById<View>(it) }
+                assertTrue(kotlin.math.abs(footer.height() - player.resources.getDimensionPixelSize(R.dimen.yummy_player_bottom_bar_height)) <= 2, "Fixed-height footer at ${width}x$height")
+                val candidates = visible.map { player.findViewById<View>(it) }
+                val more = player.findViewById<View>(R.id.yummy_player_more)
+                val inline = candidates.filter { it.width > 0 }
+                assertEquals(inline.size < candidates.size, more.visibility == View.VISIBLE)
+                if (width >= 1280) assertEquals(candidates.size, inline.size)
+                if (width < 480) assertTrue(inline.isEmpty() && more.isShown)
+                val actions = if (more.visibility == View.VISIBLE) inline + more else inline
+                val transport = player.bounds(player.findViewById(R.id.yummy_player_episode_controls))
+                assertTrue(actions.isNotEmpty())
+                assertTrue(kotlin.math.abs(player.bounds(player.findViewById(Media3R.id.exo_play_pause)).centerX() - player.width / 2) <= 1)
+                assertTrue(footer.contains(transport))
                 actions.forEach { action ->
                     assertEquals(px(48), action.width)
                     assertEquals(px(48), action.height)
                     val bounds = player.bounds(action)
                     assertTrue(bounds.left >= 0 && bounds.right <= player.width && bounds.top >= 0 && bounds.bottom <= player.height,
                         "Action must already be fully visible at ${width}x$height: $bounds")
+                    assertTrue(!Rect.intersects(transport, bounds))
+                    assertTrue(kotlin.math.abs(transport.centerY() - bounds.centerY()) <= 1)
                 }
                 actions.forEachIndexed { index, action ->
                     actions.drop(index + 1).forEach { other ->
@@ -107,20 +126,15 @@ class PlayerBottomControlsLayoutTest {
                 rows.forEach { unsortedRow ->
                     val row = unsortedRow.sortedBy { player.bounds(it).left }
                     row.zipWithNext().forEach { (left, right) ->
-                        assertEquals(px(4), player.bounds(right).left - player.bounds(left).right)
+                        assertTrue(player.bounds(right).left - player.bounds(left).right in 0..px(4))
                     }
                     val rowBounds = row.map { player.bounds(it) }.reduce { left, right ->
                         Rect(minOf(left.left, right.left), minOf(left.top, right.top),
                             maxOf(left.right, right.right), maxOf(left.bottom, right.bottom))
                     }
-                    assertTrue(kotlin.math.abs(rowBounds.centerX() - player.width / 2) <= 1,
-                        "Every action row must be centered at ${width}x$height")
+                    assertEquals(player.width - minOf(px(12), (player.width - transport.width()) / 2 - px(48)), rowBounds.right)
                 }
-                val actionGrid = player.findViewById<View>(R.id.yummy_player_bottom_content)
-                val availableWidth = actionGrid.width - actionGrid.paddingLeft - actionGrid.paddingRight
-                val columns = (availableWidth + px(4)) / (px(48) + px(4))
-                val expectedRows = (actions.size + columns - 1) / columns
-                assertEquals(expectedRows, rows.size, "Action grid row count at ${width}x$height")
+                assertEquals(1, rows.size)
                 val position = player.findViewById<TextView>(Media3R.id.exo_position)
                 val duration = player.findViewById<TextView>(Media3R.id.exo_duration)
                 val progress = player.findViewById<View>(Media3R.id.exo_progress)

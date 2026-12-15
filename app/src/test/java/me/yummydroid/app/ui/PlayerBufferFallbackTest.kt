@@ -11,6 +11,14 @@ import me.yummydroid.app.data.PlayerBufferPreset
 
 class PlayerBufferFallbackTest {
     @Test
+    fun castBufferingDoesNotTreatIdlePhoneNetworkAsAStall() {
+        val timeout = playbackNetworkStallTimeoutMs(6_000L, isLoading = false, remote = true)
+        val tracker = PlaybackStallTracker(0L, 0L, 0L)
+        assertFalse(tracker.isStalled(24_000L, 0L, 0L, true, timeout))
+        assertTrue(tracker.isStalled(60_000L, 0L, 0L, true, timeout))
+    }
+
+    @Test
     fun remoteRebufferingUsesFullBufferProfileTimeout() {
         assertEquals(
             PlayerBufferPreset.Standard.prepareFallbackThresholdMs,

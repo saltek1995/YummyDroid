@@ -1,5 +1,6 @@
 package me.yummydroid.app.ui
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -13,13 +14,19 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -41,21 +48,25 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
+import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlin.math.abs
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import me.yummydroid.app.R
 import me.yummydroid.app.data.PlaybackProgress
 import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.data.downloadPlanVoiceKey
 import me.yummydroid.app.data.matchingEpisodeKey
 import me.yummydroid.app.data.siteDefaultVoiceKey
+import me.yummydroid.app.ui.theme.YummyRadii
 
 // VideoPickerGridFocus
 internal class EpisodeGridNavigator(
@@ -288,7 +299,8 @@ private fun EpisodeGridPageAlignmentEffect(
         val target = request.page.coerceIn(0, layout.pageCount - 1)
         try {
             if (pagerState.currentPage != target || pagerState.currentPageOffsetFraction != 0f) {
-                pagerState.animateScrollToPage(target)
+                if (abs(pagerState.currentPage - target) > 1) pagerState.scrollToPage(target)
+                else pagerState.animateScrollToPage(target)
             }
         } finally {
             onPageRequestHandled(request)
@@ -305,12 +317,15 @@ private fun EpisodeGridFocusRestoreEffect(
     navigator: EpisodeGridNavigator,
     onPendingFocusHandled: () -> Unit,
 ) {
+    val pageAligned by remember(pagerState) {
+        derivedStateOf { abs(pagerState.currentPageOffsetFraction) <= .001f }
+    }
     val canRestoreFocus = shouldRestoreEpisodeGridFocus(
         pendingFocusSlot = pendingFocusSlot,
         targetPage = layout.normalizedPage,
         settledPage = pagerState.settledPage,
         scrollInProgress = pagerState.isScrollInProgress,
-    ) && abs(pagerState.currentPageOffsetFraction) <= .001f
+    ) && pageAligned
     UiControlEffect(
         layout.normalizedPage,
         pendingFocusSlot,
@@ -459,6 +474,7 @@ internal fun VideoPickerModern(
             episodeViewsByKey = presentation.episodeViewsByKey,
             playbackHistory = playbackHistory,
             stateResetKey = presentation.selectedVoiceKey,
+            onSelectGroup = onSelectGroup,
             forcedOfflineMode = forcedOfflineMode,
             onPlayVideo = onPlayVideo,
             onPlayVideoWithResumeChoice = onPlayVideoWithResumeChoice,
@@ -483,6 +499,7 @@ internal fun EpisodeGrid(
     focusGridState: VisualFocusGridState?,
     focusIndexOffset: Int,
     focusBlockKey: Any?,
+    onSelectGroup: ((String) -> Unit)? = null,
 ) {
     var episodePage by remember(stateResetKey, displayVideos.size) { mutableIntStateOf(0) }
     var pageRequest by remember(stateResetKey, displayVideos.size) {
@@ -491,6 +508,10 @@ internal fun EpisodeGrid(
     var pendingFocusSlot by remember(stateResetKey, displayVideos.size) { mutableStateOf<Int?>(null) }
     var pointerDown by remember { mutableStateOf(false) }
     val onPointerDown = remember { { down: Boolean -> pointerDown = down } }
+    val jumpFocus = remember { FocusRequester() }
+    val voiceFocus = remember { FocusRequester() }
+    var jumpOpen by remember { mutableStateOf(false) }
+    var highlighted by remember(stateResetKey, displayVideos) { mutableStateOf<Int?>(null) }
     val previousPageFocusRequester = remember { FocusRequester() }
     val nextPageFocusRequester = remember { FocusRequester() }
 
@@ -503,6 +524,7 @@ internal fun EpisodeGrid(
             width = maxWidth,
             itemCount = displayVideos.size,
             requestedPage = episodePage,
+            fontScale = episodeTextScale(),
         )
         val visibleItemCount = layout.pageEnd - layout.pageStart
         val localFocusRequesters = remember(layout.normalizedPage, visibleItemCount) {
@@ -570,29 +592,60 @@ internal fun EpisodeGrid(
             onPendingFocusHandled = { pendingFocusSlot = null },
             pointerDown = pointerDown,
         )
-        EpisodeGridPager(
-            allVideos = allVideos,
-            displayVideos = displayVideos,
-            playbackHistory = playbackHistory,
-            episodeViewsByKey = episodeViewsByKey,
-            pagerState = pagerState,
-            layout = layout,
-            focusBinding = EpisodeGridFocusBinding(
-                focusGridState = focusGridState,
-                focusIndexOffset = focusIndexOffset,
-                focusBlockKey = focusBlockKey,
-                requesterAt = ::focusRequesterAt,
-                onDirection = navigator::handleDirection,
-                onPagerControlDirection = navigator::handlePagerControlDirection,
-            ),
-            playbackBinding = EpisodePlaybackBinding(
-                forcedOfflineMode = forcedOfflineMode,
-                onPlayVideo = onPlayVideo,
-                onPlayVideoWithResumeChoice = onPlayVideoWithResumeChoice,
-            ),
-            onPageSelected = { page, focusSlot -> changePage(page, focusSlot) },
-            onPointerDown = onPointerDown,
+        val canChoose = onSelectGroup != null && remember(allVideos) { allVideos.distinctBy(VideoVariant::downloadPlanVoiceKey).size > 1 }
+        if (jumpOpen) EpisodeJumpDialog(
+            videos = displayVideos, layout = layout, onClose = { jumpOpen = false },
+            onSelect = { index ->
+                jumpOpen = false
+                highlighted = index
+                val slot = index % layout.pageSize
+                if (!changePage(index / layout.pageSize, slot)) pendingFocusSlot = slot
+            },
         )
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (onSelectGroup != null) {
+                EpisodeVoiceSelector(
+                    allVideos, stateResetKey,
+                    Modifier.fillMaxWidth().focusRequester(voiceFocus)
+                        .focusProperties { down = focusRequesterAt(0) ?: FocusRequester.Default },
+                    onSelectGroup,
+                )
+            }
+            EpisodeGridPager(
+                allVideos = allVideos,
+                displayVideos = displayVideos,
+                playbackHistory = playbackHistory,
+                episodeViewsByKey = episodeViewsByKey,
+                pagerState = pagerState,
+                layout = layout,
+                focusBinding = EpisodeGridFocusBinding(
+                    focusGridState = focusGridState,
+                    focusIndexOffset = focusIndexOffset,
+                    focusBlockKey = focusBlockKey,
+                    requesterAt = ::focusRequesterAt,
+                    onDirection = { slot, key ->
+                        if (canChoose && slot < layout.columns && key == Key.DirectionUp) voiceFocus.requestFocusSafely()
+                        else navigator.handleDirection(slot, key)
+                    },
+                    onPagerControlDirection = { slot, key ->
+                        if ((slot == EpisodePreviousPageFocusSlot && key == Key.DirectionRight) ||
+                            (slot == EpisodeNextPageFocusSlot && key == Key.DirectionLeft)) jumpFocus.requestFocusSafely()
+                        else navigator.handlePagerControlDirection(slot, key)
+                    },
+                    jumpFocus = jumpFocus,
+                    onJump = { jumpOpen = true },
+                    highlight = highlighted?.takeIf { it in layout.pageStart until layout.pageEnd }?.minus(layout.pageStart),
+                ),
+                playbackBinding = EpisodePlaybackBinding(
+                    selectedVoice = stateResetKey,
+                    forcedOfflineMode = forcedOfflineMode,
+                    onPlayVideo = onPlayVideo,
+                    onPlayVideoWithResumeChoice = onPlayVideoWithResumeChoice,
+                ),
+                onPageSelected = { page, focusSlot -> changePage(page, focusSlot) },
+                onPointerDown = onPointerDown,
+            )
+        }
     }
 }
 
@@ -604,12 +657,16 @@ internal data class EpisodeGridFocusBinding(
     val requesterAt: (Int) -> FocusRequester?,
     val onDirection: (localIndex: Int, key: Key) -> Boolean,
     val onPagerControlDirection: (focusSlot: Int, key: Key) -> Boolean,
+    val jumpFocus: FocusRequester = FocusRequester(),
+    val onJump: () -> Unit = {},
+    val highlight: Int? = null,
 )
 
 internal data class EpisodePlaybackBinding(
     val forcedOfflineMode: Boolean,
     val onPlayVideo: (VideoVariant) -> Unit,
     val onPlayVideoWithResumeChoice: (VideoVariant, Long) -> Unit,
+    val selectedVoice: String? = null,
 ) {
     fun play(video: VideoVariant, watchProgress: PlaybackProgress?, enabled: Boolean) {
         if (!enabled) return
@@ -758,7 +815,7 @@ private fun EpisodeGridCard(
     val watchProgress = remember(playbackHistory, video) {
         playbackHistory.progressFor(video)
     }
-    val focusModifier = episodeCardFocusModifier(
+    val focusModifier = Modifier.episodeCardFocusModifier(
         video = video,
         localIndex = localIndex,
         canUseActivePageFocus = canUseActivePageFocus,
@@ -772,7 +829,11 @@ private fun EpisodeGridCard(
         enabled = enabled,
         onClick = { playbackBinding.play(video, watchProgress, enabled) },
         compact = compact,
-        modifier = modifier.then(focusModifier),
+        fallbackVoice = playbackBinding.selectedVoice?.let { it != video.downloadPlanVoiceKey } == true,
+        modifier = modifier.then(focusModifier).then(
+            if (activePage && localIndex == focusBinding.highlight) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, YummyRadii.smallShape)
+            else Modifier
+        ),
     )
 }
 
@@ -781,7 +842,7 @@ internal fun indexDownloadedEpisodeVariants(videos: List<VideoVariant>): Map<Str
         .mapValues { (_, variants) -> variants.filter(VideoVariant::isOfflineAvailable) }
 
 @Composable
-private fun episodeCardFocusModifier(
+private fun Modifier.episodeCardFocusModifier(
     video: VideoVariant,
     localIndex: Int,
     canUseActivePageFocus: Boolean,
@@ -789,12 +850,12 @@ private fun episodeCardFocusModifier(
 ): Modifier {
     val focusRequester = focusBinding.requesterAt(localIndex)
         ?.takeIf { canUseActivePageFocus }
-        ?: return Modifier
+        ?: return this
     var episodeCardFocused by remember(video.id, video.groupKey, video.episode) {
         mutableStateOf(false)
     }
     val focusModifier = if (focusBinding.focusGridState != null) {
-        Modifier.visualFocusGridItem(
+        this.visualFocusGridItem(
             state = focusBinding.focusGridState,
             index = focusBinding.focusIndexOffset + localIndex,
             horizontal = false,
@@ -803,7 +864,7 @@ private fun episodeCardFocusModifier(
             blockEntryIndex = focusBinding.focusIndexOffset + localIndex,
         )
     } else {
-        Modifier.focusRequester(focusRequester)
+        this.focusRequester(focusRequester)
     }
     return focusModifier
         .navigationKeyPolicy { event ->
@@ -840,15 +901,21 @@ private fun EpisodePagerControls(
             focusBinding = focusBinding,
             onPageSelected = onPageSelected,
         )
-        Text(
-            text = "$start-$end ${uiText(UiStringKey.Of)} $total",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        val jumpLabel = uiText(R.string.ux_jump_episode)
+        TextButton(
+            onClick = focusBinding.onJump,
+            modifier = Modifier.weight(1f).focusRequester(focusBinding.jumpFocus)
+                .semantics { contentDescription = jumpLabel }
+                .focusProperties {
+                    up = focusBinding.requesterAt(end - start) ?: FocusRequester.Default
+                    if (page > 0) left = focusBinding.requesterAt(EpisodePreviousPageFocusSlot) ?: FocusRequester.Default
+                    if (page < pageCount - 1) right = focusBinding.requesterAt(EpisodeNextPageFocusSlot) ?: FocusRequester.Default
+                },
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(2.dp),
+        ) {
+            Text("$start-$end ${uiText(UiStringKey.Of)} $total", style = MaterialTheme.typography.labelLarge,
+                textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
         EpisodePagerControlButton(
             visible = page < pageCount - 1,
             text = uiText(UiStringKey.Next6ff11d),
@@ -872,11 +939,12 @@ private fun RowScope.EpisodePagerControlButton(
     onPageSelected: (page: Int, focusSlot: Int?) -> Unit,
 ) {
     if (!visible) {
-        Spacer(modifier = Modifier.weight(1f))
+        Spacer(modifier = Modifier.width(48.dp))
         return
     }
-    DialogActionButton(
-        text = text,
+    DialogActionIconButton(
+        icon = if (focusSlot == EpisodePreviousPageFocusSlot) Icons.Default.ChevronLeft else Icons.Default.ChevronRight,
+        label = text,
         onClick = {
             onPageSelected(
                 targetPage,
@@ -888,7 +956,6 @@ private fun RowScope.EpisodePagerControlButton(
             )
         },
         modifier = Modifier
-            .weight(1f)
             .episodePagerControlFocus(focusBinding, focusSlot),
     )
 }
@@ -944,7 +1011,7 @@ internal fun episodeFocusSlotAvailable(
 }
 
 // VideoPickerGridLayout
-internal val EpisodeGridHorizontalPadding = 24.dp
+internal val EpisodeGridHorizontalPadding = 16.dp
 internal val EpisodeGridGap = 8.dp
 internal val EpisodeCardDefaultHeight = 58.dp
 internal val EpisodeCardCompactHeight = 56.dp
@@ -972,16 +1039,24 @@ internal data class EpisodeGridLayout(
         return (total - start).coerceIn(0, pageSize)
     }
 }
+@Composable
+internal fun episodeTextScale(): Float =
+    androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)
+
+internal fun episodeCardHeight(compact: Boolean, fontScale: Float): Dp =
+    (if (compact) EpisodeCardCompactHeight else EpisodeCardDefaultHeight) + 38.dp * (fontScale - 1f)
+
 internal fun episodeGridLayout(
     width: Dp,
     itemCount: Int,
     requestedPage: Int,
+    fontScale: Float = 1f,
 ): EpisodeGridLayout {
-    val columns = episodeGridColumns(width)
+    val columns = episodeGridColumns(width, EpisodeCardMinWidth * fontScale)
     val estimatedCardWidth = (width - EpisodeGridGap * (columns - 1).coerceAtLeast(0).toFloat()) /
         columns.toFloat()
     val compactCards = estimatedCardWidth < 190.dp
-    val cardHeight = if (compactCards) EpisodeCardCompactHeight else EpisodeCardDefaultHeight
+    val cardHeight = episodeCardHeight(compactCards, fontScale)
     val pageSize = visualGridPageSize(columns, EpisodeGridCollapsedRows)
     val pageCount = visualGridPageCount(itemCount, pageSize)
     val normalizedPage = requestedPage.coerceIn(0, pageCount - 1)
@@ -1005,8 +1080,8 @@ internal fun episodeGridLayout(
     )
 }
 
-internal fun episodeGridColumns(width: Dp): Int {
-    val columns = ((width.value + EpisodeGridGap.value) / (EpisodeCardMinWidth.value + EpisodeGridGap.value))
+internal fun episodeGridColumns(width: Dp, minWidth: Dp = EpisodeCardMinWidth): Int {
+    val columns = ((width.value + EpisodeGridGap.value) / (minWidth.value + EpisodeGridGap.value))
         .toInt()
     return columns.coerceIn(1, EpisodeGridMaxColumns)
 }

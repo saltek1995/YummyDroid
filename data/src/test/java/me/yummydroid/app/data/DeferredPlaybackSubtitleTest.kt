@@ -34,6 +34,19 @@ class DeferredPlaybackSubtitleTest {
     }
 
     @Test
+    fun onlyExplicitRetryReopensFailedTrack() = runBlocking {
+        var calls = 0
+        val subtitle = DeferredPlaybackSubtitle { if (++calls == 1) null else "file:/recovered.vtt" }
+        assertNull(subtitle.resolve())
+        assertTrue(subtitle.failed.value)
+        assertNull(subtitle.resolve())
+        assertEquals("file:/recovered.vtt", subtitle.resolve(retryFailed = true))
+        assertEquals(false, subtitle.failed.value)
+        assertEquals("file:/recovered.vtt", subtitle.resolve(retryFailed = true))
+        assertEquals(2, calls)
+    }
+
+    @Test
     fun cancelledLoadCanBeRetried() = runBlocking {
         val started = CompletableDeferred<Unit>()
         var calls = 0

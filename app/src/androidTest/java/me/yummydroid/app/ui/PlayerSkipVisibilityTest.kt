@@ -10,7 +10,7 @@ import androidx.media3.ui.PlayerView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import me.yummydroid.app.R
-import me.yummydroid.app.YummyCastPlaybackPayload
+import me.yummydroid.app.createYummyCastPlaybackPayload
 import me.yummydroid.app.data.AppSettings
 import me.yummydroid.app.data.ResolvedVideoStream
 import me.yummydroid.app.data.VideoVariant
@@ -32,9 +32,7 @@ class PlayerSkipVisibilityTest {
             skipSegments = listOf(VideoSkipSegment(VideoSkipKind.Opening, 0L, 90_000L)),
         )
         val cast = PlayerCastSession.create(
-            view.context, player, YummyCastPlaybackPayload(
-                animeTitle = "Test", video = video, episodeVideos = listOf(video), preferredQualityName = "Auto",
-            ),
+            view.context, player, createYummyCastPlaybackPayload("Test", video),
         )
         try {
             val binding = controllerBinding(player, cast, video)

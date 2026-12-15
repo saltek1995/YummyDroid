@@ -18,7 +18,9 @@ class BrowseSearchLogicTest {
     fun catalogSubmissionPreservesRawTextRejectsOneCharacterAndAllowsClearing() {
         assertEquals("  anime title  ", submittedSearchQuery("  anime title  "))
         assertEquals("", submittedSearchQuery(""))
-        assertEquals("  ", submittedSearchQuery("  "))
+        assertNull(submittedSearchQuery("  "))
+        assertNull(submittedSearchQuery("K "))
+        assertNull(submittedSearchQuery(" K "))
         assertNull(submittedSearchQuery("a"))
         assertNull(submittedSearchQuery(" "))
     }
@@ -83,6 +85,28 @@ class BrowseSearchLogicTest {
         assertEquals(listOf(" Naruto ", ""), submitted)
     }
 
+    @Test
+    fun closingLiveHistoryDoesNotReinsertTheDeletedQuery() {
+        val submitted = mutableListOf<String>()
+        val actions = actions("removed", submitted, catalogSearch = false)
+        actions.dismissSearch()
+        actions.exitDownFromSearch()
+        assertEquals(emptyList(), submitted)
+        actions.submitAndHideKeyboard()
+        assertEquals(listOf("removed"), submitted)
+    }
+
+    @Test
+    fun unavailableOrRestrictedVoiceInputLeavesManualSearchAvailable() {
+        assertFalse(tryLaunchVoiceSearch { throw android.content.ActivityNotFoundException() })
+        assertFalse(tryLaunchVoiceSearch { throw SecurityException() })
+        assertFalse(tryLaunchVoiceSearch { throw IllegalStateException() })
+        kotlin.test.assertTrue(tryLaunchVoiceSearch {})
+        kotlin.test.assertFailsWith<kotlinx.coroutines.CancellationException> {
+            tryLaunchVoiceSearch { throw kotlinx.coroutines.CancellationException() }
+        }
+    }
+
     private fun actions(
         draft: String,
         submitted: MutableList<String>,
@@ -90,7 +114,9 @@ class BrowseSearchLogicTest {
         onHideKeyboard: () -> Unit = {},
         currentQuery: () -> String = { draft },
         onClearQuery: () -> Unit = {},
+        catalogSearch: Boolean = true,
     ) = SearchDialogActions(
+        catalogSearch = catalogSearch,
         query = currentQuery,
         isTelevision = false,
         inputFocusRequester = FocusRequester(),

@@ -9,6 +9,27 @@ import org.junit.Test
 
 class MainActivityTest {
     @Test
+    fun castDoesNotPauseWhenThePhoneGoesToSleep() {
+        val handle = object : PipPlayerHandle {
+            override val isPlaying = true
+            override var isRemotePlayback = true
+            override fun play() = Unit
+            override fun pause() = Unit
+        }
+        PlayerPipController.registerPlayer(handle)
+        try {
+            fun shouldPause() = MainActivityPipPolicy.shouldPausePlaybackOnActivityStop(
+                isPlayerRoute = true, isInPictureInPictureMode = false, hasPlayer = PlayerPipController.hasLocalPlayer,
+            )
+            assertFalse(shouldPause())
+            handle.isRemotePlayback = false
+            assertTrue(shouldPause())
+        } finally {
+            PlayerPipController.unregisterPlayer(handle)
+        }
+    }
+
+    @Test
     fun `motion axes preserve horizontal priority and dead zones`() {
         assertEquals(
             InputAction.Left,

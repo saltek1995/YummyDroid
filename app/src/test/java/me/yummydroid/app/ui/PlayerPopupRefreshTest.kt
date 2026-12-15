@@ -3,6 +3,7 @@ package me.yummydroid.app.ui
 import android.app.Activity
 import android.os.Looper
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import androidx.media3.ui.PlayerView
 import me.yummydroid.app.InputAction
@@ -28,6 +29,65 @@ import kotlin.test.assertTrue
 @Config(sdk = [28], manifest = Config.NONE)
 @LooperMode(LooperMode.Mode.PAUSED)
 class PlayerPopupRefreshTest {
+    @Test
+    fun hardwarePauseAndPlayLeaveOpenMenuIntact() = withPlayer { player ->
+        val popup = PopupMenu(player.context, player.findViewById<View>(R.id.yummy_player_source))
+        popup.menu.add(0, 1, 0, "CVH")
+        popup.show()
+        val calls = mutableListOf<String>()
+        for (action in listOf(InputAction.Pause, InputAction.Play)) {
+            assertTrue(player.handleRemoteInputAction(
+                InputActionEvent(action),
+                onRequestPlay = { calls += "play" },
+                onPausePlayback = { calls += "pause" },
+            ))
+            assertTrue(player.hasPlayerPopupMenu())
+        }
+        assertEquals(listOf("pause", "play"), calls)
+    }
+
+    @Test
+    fun jumpUsesActualEpisodeNumbersAcrossMissingAndSpecialEpisodes() {
+        val videos = listOf("1", "3", "12.5", "220").map { cvhSourceVideo().copy(episode = it) }
+        assertEquals(3, episodeJumpIndex(videos, "220"))
+        assertEquals(2, episodeJumpIndex(videos, "12,5"))
+        assertEquals(null, episodeJumpIndex(videos, "2"))
+        assertEquals(null, episodeJumpIndex(videos, ""))
+    }
+
+    @Test
+    fun outsideTapAndAccessibilityClickDismissWithoutSelecting() = withPlayer { player ->
+        val anchor = player.findViewById<View>(R.id.yummy_player_source)
+        val popup = PopupMenu(player.context, anchor)
+        popup.menu.add(0, 1, 0, "CVH")
+        var selections = 0
+        popup.setOnMenuItemClickListener {
+            selections++
+            true
+        }
+        val host = player.ensurePlayerPopupHost()
+        fun outside(action: Int) {
+            val event = MotionEvent.obtain(0L, 10L, action, -1f, -1f, 0)
+            try {
+                assertTrue(host.dispatchTouchEvent(event))
+            } finally {
+                event.recycle()
+            }
+        }
+
+        for (end in listOf(MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL)) {
+            popup.show()
+            outside(MotionEvent.ACTION_DOWN)
+            assertTrue(player.hasPlayerPopupMenu())
+            outside(end)
+            assertEquals(false, player.hasPlayerPopupMenu())
+        }
+        popup.show()
+        assertTrue(host.performClick())
+        assertEquals(false, player.hasPlayerPopupMenu())
+        assertEquals(0, selections)
+    }
+
     @Test
     fun episodeButtonPicksDirectlyAndHidesWhenSourceHasOneEpisode() = withPlayer { player ->
         val current = cvhSourceVideo()

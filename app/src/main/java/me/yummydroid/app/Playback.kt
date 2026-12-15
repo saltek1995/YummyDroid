@@ -326,8 +326,8 @@ internal class PlaybackSessionCoordinator(
     fun cancelMetadataLoad() {
         metadataOperations.cancel()
         updateState { state ->
-            if (state.playbackMetadataLoading) {
-                state.copy(playbackMetadataLoading = false)
+            if (state.playbackMetadataLoading || state.playbackMetadataFailed) {
+                state.copy(playbackMetadataLoading = false, playbackMetadataFailed = false)
             } else {
                 state
             }
@@ -492,6 +492,18 @@ internal class PlaybackSessionCoordinator(
         return stateAnimeVideos.ifEmpty { stateVideos.ifEmpty { listOf(video) } }
     }
 
+    fun retryMetadata() {
+        val state = currentState()
+        val route = state.route as? AppRoute.Player ?: return
+        val stream = state.playerStream.readyDataOrNull() ?: return
+        if (state.forcedOfflineMode || route.video.isOfflineAvailable || state.playbackMetadataLoading ||
+            (!state.playbackMetadataFailed && !stream.subtitleValidationFailed)) return
+        startMetadataLoad(
+            ResolvedPlayback(route.video, stream.copy(runtimeMetadataResolved = false, subtitleValidationFailed = false)),
+            route.animeTitle, route.preferredQuality, candidatePool(route.video),
+        )
+    }
+
     private fun startMetadataLoad(
         playback: ResolvedPlayback,
         title: String,
@@ -521,7 +533,12 @@ internal class PlaybackSessionCoordinator(
                 }
             } catch (throwable: Throwable) {
                 if (throwable is CancellationException) throw throwable
-                if (lease.isCurrent) onMetadataFailure(throwable)
+                if (lease.isCurrent) {
+                    updateState { state ->
+                        if (state.matches(target)) state.copy(playbackMetadataFailed = true) else state
+                    }
+                    onMetadataFailure(throwable)
+                }
             } finally {
                 if (lease.isCurrent) {
                     setMetadataLoading(target, loading = false)
@@ -569,6 +586,7 @@ private fun YummyDroidUiState.withStartedPlayback(request: PlaybackSessionReques
         playerStream = LoadState.Loading,
         nextTitleSuggestion = null,
         playbackMetadataLoading = false,
+        playbackMetadataFailed = false,
     )
 }
 
@@ -576,6 +594,7 @@ private fun YummyDroidUiState.withOfflinePlaybackUnavailable(message: String): Y
     return copy(
         playerStream = LoadState.Error(message),
         playbackMetadataLoading = false,
+        playbackMetadataFailed = false,
         offlineDownload = OfflineDownloadUiState(
             isRunning = false,
             message = message,
@@ -595,18 +614,6 @@ private fun YummyDroidUiState.withPlaybackRouteVideo(
     }
 }
 
-private fun YummyDroidUiState.withPlaybackVideos(
-    animeId: Long,
-    loadedVideos: List<VideoVariant>,
-): YummyDroidUiState {
-    val playerRoute = route as? AppRoute.Player ?: return this
-    return if (playerRoute.video.animeId == animeId) {
-        copy(videos = LoadState.Ready(loadedVideos))
-    } else {
-        this
-    }
-}
-
 private fun YummyDroidUiState.withResolvedPlayback(
     target: PlaybackRouteTarget,
     playback: ResolvedPlayback,
@@ -621,6 +628,7 @@ private fun YummyDroidUiState.withResolvedPlayback(
             selectedVideoGroup = playback.video.groupKey,
             playerStream = LoadState.Ready(playback.stream),
             playbackMetadataLoading = false,
+            playbackMetadataFailed = false,
         ),
         accepted = true,
     )
@@ -635,6 +643,7 @@ private fun YummyDroidUiState.withPlaybackFailure(
         copy(
             playerStream = LoadState.Error(message),
             playbackMetadataLoading = false,
+            playbackMetadataFailed = false,
         )
     } else {
         this
@@ -652,7 +661,7 @@ private fun YummyDroidUiState.withPlaybackMetadataLoading(
     loading: Boolean,
 ): YummyDroidUiState {
     if (!matches(target)) return this
-    return if (playbackMetadataLoading == loading) this else copy(playbackMetadataLoading = loading)
+    return copy(playbackMetadataLoading = loading, playbackMetadataFailed = !loading && playbackMetadataFailed)
 }
 
 private fun YummyDroidUiState.withPlaybackMetadata(
@@ -672,6 +681,7 @@ private fun YummyDroidUiState.withPlaybackMetadata(
         hasEmbeddedSubtitles = metadata.hasEmbeddedSubtitles,
         sourceSubtitleSourceKeys = metadata.sourceSubtitleSourceKeys,
         runtimeMetadataResolved = metadata.runtimeMetadataResolved,
+        subtitleValidationFailed = metadata.subtitleValidationFailed,
     )
     if (mergedStream == activeStream) {
         return copy(playbackMetadataLoading = false)
@@ -680,6 +690,7 @@ private fun YummyDroidUiState.withPlaybackMetadata(
         siteBaseUrl = cachedSiteBaseUrl(),
         playerStream = LoadState.Ready(mergedStream),
         playbackMetadataLoading = false,
+        playbackMetadataFailed = false,
     )
 }
 
@@ -1216,10 +1227,6 @@ internal fun VideoVariant.hasFollowingEpisodeIn(allVideos: List<VideoVariant>): 
     return currentIndex < episodeVideos.lastIndex
 }
 
-internal fun PlaybackProgress.isNewerThan(other: PlaybackProgress?): Boolean {
-    return updatedAtMs > (other?.updatedAtMs ?: Long.MIN_VALUE)
-}
-
 internal data class PlaybackFallbackDecision(
     val excludedSourceKeys: Set<String>,
     val targetVideo: VideoVariant,
@@ -1237,10 +1244,6 @@ private data class PlaybackFallbackCandidatePool(
     fun otherVoiceCandidates(currentVideo: VideoVariant): List<VideoVariant> {
         return candidates.filterNot { candidate -> candidate.hasSameVoiceAs(currentVideo) }
     }
-}
-
-internal fun ResolvedVideoStream.isLocalPlaybackStream(): Boolean {
-    return url.startsWith("file:", ignoreCase = true) || url.startsWith("content:", ignoreCase = true)
 }
 
 internal val VideoVariant.sourceProviderKey: String

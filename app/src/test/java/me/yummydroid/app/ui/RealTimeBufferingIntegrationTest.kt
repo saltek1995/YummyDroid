@@ -44,7 +44,7 @@ import org.robolectric.shadows.ShadowSystemClock
 /**
  * Actual wall time: real sockets, call deadlines, MP4 extraction and A/V queues.
  * Clock.DEFAULT reads Robolectric's Android clock, paced 1:1 from System.nanoTime below because
- * PAUSED mode otherwise freezes it. No FakeClock or accelerated playback. FakeRenderer consumes
+ * PAUSED mode otherwise freezes it. Only the dedicated 3x test changes the player speed. FakeRenderer consumes
  * encoded samples: hardware decoding/output, provider authentication and TV performance are absent.
  * Baseline reconstructs the v1.4.50 transport/policy settings, not that entire app revision.
  */
@@ -56,9 +56,12 @@ class RealTimeBufferingIntegrationTest {
     @Test fun currentUnlimitedCallDeadlineRefillsRealTimeAv() = exercise(current = true)
     @Test fun currentMaximumBufferResumesAcrossLongIdle() = exercise(current = true, maximum = true)
 
+    @Test fun tripleSpeedRecoversTruncatedStreamWithoutRebuffer() =
+        exercise(current = true, maximum = true, speed = 3f)
+
     private data class Request(val host: String, val offset: Long, val wallMs: Long)
 
-    private fun exercise(current: Boolean, maximum: Boolean = false) {
+    private fun exercise(current: Boolean, maximum: Boolean = false, speed: Float = 1f) {
         val started = System.nanoTime()
         fun wallMs() = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
         val durationSeconds = if (maximum) 540L else 180L
@@ -145,11 +148,18 @@ class RealTimeBufferingIntegrationTest {
                 assertTrue(fullBuffer < if (maximum) 378_000L else 130_000L, "Body must fail after the initial fill: $fullBuffer")
                 val videoResets = video.positionResetCount
                 val audioResets = audio.positionResetCount
+                player.setPlaybackSpeed(speed)
                 val playAt = wallMs()
                 playing = true
                 player.play()
                 waitFor { player.playbackState == Player.STATE_ENDED }
-                assertTrue(wallMs() - playAt >= (durationSeconds - 5L) * 1_000L, "Playback was accelerated")
+                val elapsed = wallMs() - playAt
+                val expectedMs = (durationSeconds * 1_000L / speed).toLong()
+                assertTrue(elapsed >= expectedMs - 5_000L, "Playback finished too early: $elapsed ms at $speed")
+                if (speed > 1f) {
+                    assertEquals(speed, player.playbackParameters.speed)
+                    assertTrue(elapsed <= expectedMs + 12_000L, "Playback fell behind: $elapsed ms at $speed")
+                }
                 assertEquals(1, transitions)
                 assertEquals(videoResets, video.positionResetCount)
                 assertEquals(audioResets, audio.positionResetCount)

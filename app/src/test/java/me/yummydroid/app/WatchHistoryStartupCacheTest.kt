@@ -6,6 +6,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import me.yummydroid.app.data.HistoryAnimeCacheStorage
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -25,6 +29,32 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class WatchHistoryStartupCacheTest {
+    @Test
+    fun guestShelfRestoresUnfinishedPlaybackAfterRestartAndFollowsReset() = runBlocking {
+        val unfinished = watchHistoryProgress(1, 10, updatedAtMs = 10)
+        val completed = watchHistoryProgress(2, 20, positionMs = 2_000, updatedAtMs = 20)
+        storage().replaceAll(listOf(unfinished, completed))
+        val app = RuntimeEnvironment.getApplication()
+        val restarted = PlaybackProgressStorage(app)
+        val guest = MutableStateFlow(YummyDroidUiState())
+        val observer = launch { observeShelfResume(guest, restarted, HistoryAnimeCacheStorage(app)) }
+        try {
+            withTimeout(5_000) {
+                guest.first { it.shelfResume == unfinished }
+                val next = watchHistoryProgress(3, 30, updatedAtMs = 30)
+                restarted.save(next)
+                guest.first { it.shelfResume == next }
+                restarted.clearAnime(3)
+                guest.first { it.shelfResume == unfinished }
+                restarted.clear()
+                guest.first { it.shelfResume == null }
+                assertTrue(guest.value.playbackHistory.isEmpty())
+            }
+        } finally {
+            observer.cancelAndJoin()
+        }
+    }
+
     @Test
     fun startupPublishesPersistedHistoryBeforeSiteResponseAndReplacesItAfterwards() = runBlocking {
         val stored = storage()

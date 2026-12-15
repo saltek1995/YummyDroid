@@ -1,6 +1,8 @@
 package me.yummydroid.app
 
 import android.app.Application
+import android.app.ActivityManager
+import android.content.Context
 import coil.ImageLoader
 import coil.Coil
 import coil.ImageLoaderFactory
@@ -17,6 +19,20 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.yummydroid.app.data.OfflineAnimeStorage
 import me.yummydroid.app.data.totalSizeBytes
+
+// Keep headroom for decoded frames and UI allocations on small TV and phone heaps.
+internal data class MediaMemoryBudget(val imageFraction: Double, val videoTargetBytes: Int?)
+
+internal fun mediaMemoryBudget(lowRam: Boolean, heapMb: Int): MediaMemoryBudget {
+    if (!lowRam && heapMb > 128) return MediaMemoryBudget(0.32, null)
+    val videoMb = (heapMb / 4).coerceIn(8, 48)
+    return MediaMemoryBudget(0.15, videoMb * 1024 * 1024)
+}
+
+internal fun Context.mediaMemoryBudget(): MediaMemoryBudget {
+    val manager = getSystemService(ActivityManager::class.java)
+    return mediaMemoryBudget(manager?.isLowRamDevice == true, manager?.memoryClass ?: 128)
+}
 
 // YummyDroidApplicationRuntime
 class YummyDroidApplication : Application(), ImageLoaderFactory {
@@ -35,7 +51,7 @@ class YummyDroidApplication : Application(), ImageLoaderFactory {
             .components { add(ImageRetryInterceptor()) }
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(0.32)
+                    .maxSizePercent(this@YummyDroidApplication.mediaMemoryBudget().imageFraction)
                     .build()
             }
             .diskCache {
@@ -112,7 +128,7 @@ internal class LatestStateOperationCoordinator(
 
     @get:Synchronized
     val isActive: Boolean
-        get() = job?.isActive == true
+        get() = job?.let { !it.isCancelled && !it.isCompleted } == true
 
     @Synchronized
     fun launchLatest(
@@ -121,7 +137,7 @@ internal class LatestStateOperationCoordinator(
     ): Job {
         val operationGeneration = ++generation
         val lease = StateOperationLease { synchronized(this) { generation == operationGeneration } }
-        job?.cancel()
+        val previous = job
         val launched = scope.launch(start = CoroutineStart.LAZY) {
             if (executionMutex != null) executionMutex.withLock {
                 if (lease.isCurrent) block(lease)
@@ -135,6 +151,9 @@ internal class LatestStateOperationCoordinator(
                 if (job === launched) job = null
             }
         }
+        // Cancellation can synchronously run completion callbacks on the main thread.
+        // Publish the replacement first so the previous job cannot clear its slot.
+        previous?.cancel()
         launched.start()
         return launched
     }
@@ -142,8 +161,9 @@ internal class LatestStateOperationCoordinator(
     @Synchronized
     fun cancel() {
         generation += 1L
-        job?.cancel()
+        val previous = job
         job = null
+        previous?.cancel()
     }
 }
 
@@ -182,9 +202,10 @@ internal class SerialStateOperationCoordinator {
     @Synchronized
     fun cancel() {
         generation += 1L
-        jobs.toList().forEach(Job::cancel)
+        val pending = jobs.toList()
         jobs.clear()
         tail = null
+        pending.forEach(Job::cancel)
     }
 }
 
@@ -201,7 +222,7 @@ internal class KeyedLatestStateOperationCoordinator<K> {
         val job = coordinator.launchLatest(scope, block)
         job.invokeOnCompletion {
             synchronized(this) {
-                if (!coordinator.isActive && coordinators[key] === coordinator) {
+                if (coordinators[key] === coordinator && !coordinator.isActive) {
                     coordinators.remove(key)
                 }
             }
@@ -215,7 +236,8 @@ internal class KeyedLatestStateOperationCoordinator<K> {
 
     @Synchronized
     fun cancelAll() {
-        coordinators.values.forEach(LatestStateOperationCoordinator::cancel)
+        val pending = coordinators.values.toList()
         coordinators.clear()
+        pending.forEach(LatestStateOperationCoordinator::cancel)
     }
 }

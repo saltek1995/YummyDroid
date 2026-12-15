@@ -61,7 +61,7 @@ class WebViewStreamResolverTest {
             val serverJob = launch(Dispatchers.IO) {
                 server.accept().use { socket ->
                     val input = socket.getInputStream().bufferedReader()
-                    while (!input.readLine().isNullOrEmpty()) Unit
+                    while (!input.readLine().isNullOrEmpty()) { /* Drain request headers. */ }
                     ready.complete(Unit)
                     release.await()
                 }

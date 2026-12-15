@@ -10,7 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.Player
 import androidx.media3.common.C
@@ -42,7 +42,7 @@ import kotlin.math.abs
  * The resolver callbacks below are a fixture seam; this does not cover PlaybackActionRuntime.
  */
 @RunWith(AndroidJUnit4::class)
-@OptIn(UnstableApi::class)
+@androidx.annotation.OptIn(UnstableApi::class)
 class PausedPlaybackSelectionTest {
     @get:Rule val compose = createComposeRule()
 
@@ -117,8 +117,8 @@ class PausedPlaybackSelectionTest {
             assertTrue("fixture must hold the source resolution before replacing the binding", fixture.resolving.value)
 
             releaseResolution(current, fixture, fixture.allohaVoiceOne, requireNotNull(fixture.sourcePositionMs))
-            compose.waitUntil(20_000) { onMain { loadRequests(session?.player) == 2L } }
-            compose.waitUntil(20_000) { onMain { session?.player?.isPlaying == true } }
+            compose.waitUntil(20_000) { onMain { loadRequests(session.player) == 2L } }
+            compose.waitUntil(20_000) { onMain { session.player.isPlaying } }
             assertNearThirtySeconds(onMain { requireNotNull(session).player.currentPosition })
             assertTrue("source reload failed: ${fixture.failures}", fixture.failures.isEmpty())
 
@@ -130,8 +130,8 @@ class PausedPlaybackSelectionTest {
             assertTrue("fixture must hold the voice resolution before replacing the binding", fixture.resolving.value)
 
             releaseResolution(current, fixture, fixture.allohaVoiceTwo, requireNotNull(fixture.voicePositionMs))
-            compose.waitUntil(20_000) { onMain { loadRequests(session?.player) == 3L } }
-            compose.waitUntil(20_000) { onMain { session?.player?.isPlaying == true } }
+            compose.waitUntil(20_000) { onMain { loadRequests(session.player) == 3L } }
+            compose.waitUntil(20_000) { onMain { session.player.isPlaying } }
             assertNearThirtySeconds(onMain { requireNotNull(session).player.currentPosition })
             assertTrue("voice reload failed: ${fixture.failures}", fixture.failures.isEmpty())
         } finally {
@@ -309,7 +309,7 @@ class PausedPlaybackSelectionTest {
         ).also { latestBinding = it }
 
         private fun video(id: Long, player: String, dubbing: String) = VideoVariant(
-            id = id.toLong(), animeId = 1L, player = player, dubbing = dubbing, episode = "1",
+            id = id, animeId = 1L, player = player, dubbing = dubbing, episode = "1",
             url = fileUrl, index = 0, durationSeconds = 180, views = 0L,
         )
     }

@@ -1,0 +1,11 @@
+<resources>
+    <string name="preview_schedule">Schedule</string>
+    <string name="preview_catalog">Catalog</string>
+    <string name="preview_history">History</string>
+    <string name="preview_continue">Continue</string>
+    <string name="preview_clear_data">Clear local data</string>
+    <string name="preview_delete_data">Delete data</string>
+    <string name="preview_episode">Episode %1$s</string>
+    <string name="preview_resume_hint">Resume playback</string>
+    <string name="preview_resume_unavailable">The saved episode is unavailable. Choose an episode on the title page.</string>
+</resources>

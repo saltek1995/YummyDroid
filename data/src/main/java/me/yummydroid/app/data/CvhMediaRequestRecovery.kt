@@ -73,7 +73,7 @@ private class CvhRecoveryInterceptor(
             response.close()
             return requestFailover(chain, fallback)
         }
-        val body = response.body ?: return response
+        val body = response.body
         return response.newBuilder().body(object : ResponseBody() {
             private val monitoredSource: BufferedSource by lazy {
                 object : ForwardingSource(body.source()) {

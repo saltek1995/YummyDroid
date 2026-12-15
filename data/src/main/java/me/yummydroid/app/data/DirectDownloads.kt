@@ -5,7 +5,6 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.security.MessageDigest
 import kotlinx.coroutines.delay
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -25,19 +24,26 @@ internal fun validateDirectDownloadRange(code: Int, contentRange: String?, exist
         return true
     }
     if (code != 206) return false
-    val range = DirectDownloadContentRangePattern.matchEntire(contentRange.orEmpty())
-        ?: throw IOException("Missing or invalid download Content-Range")
-    val start = range.groupValues[1].toLongOrNull()
-    val end = range.groupValues[2].toLongOrNull()
-    val total = range.groupValues[3].toLongOrNull()
-    if (total == null && range.groupValues[3] != "*") throw IOException("Invalid download Content-Range size")
-    if (start != existingBytes || end == null || end < existingBytes || (total != null && end >= total)) {
+    if (parseDownloadContentRange(contentRange).first != existingBytes) {
         throw IOException("Download response starts at an unexpected offset")
     }
     return false
 }
 
-private val DirectDownloadContentRangePattern = Regex("""bytes (\d+)-(\d+)/(\d+|\*)""", RegexOption.IGNORE_CASE)
+internal fun parseDownloadContentRange(contentRange: String?): LongRange {
+    val range = DownloadContentRangePattern.matchEntire(contentRange.orEmpty())
+        ?: throw IOException("Missing or invalid download Content-Range")
+    val start = range.groupValues[1].toLongOrNull()
+    val end = range.groupValues[2].toLongOrNull()
+    val total = range.groupValues[3].toLongOrNull()
+    if (total == null && range.groupValues[3] != "*") throw IOException("Invalid download Content-Range size")
+    if (start == null || end == null || end < start || (total != null && end >= total)) {
+        throw IOException("Invalid download Content-Range bounds")
+    }
+    return start..end
+}
+
+private val DownloadContentRangePattern = Regex("""bytes (\d+)-(\d+)/(\d+|\*)""", RegexOption.IGNORE_CASE)
 
 internal fun directDownloadBodyPlan(
     existingBytes: Long,
@@ -215,7 +221,7 @@ internal suspend fun OkHttpClient.downloadDirectVideoAttempt(
         val alreadyComplete = try {
             if (existingBytes > 0L && (response.code == 206 || response.code == 416)) {
                 if (response.header("ETag").strongDirectDownloadEtag() != saved?.get(1) ||
-                    response.request.url.toString().directDownloadHash() != saved?.get(2)
+                    response.request.url.toString().sha256Hex() != saved?.get(2)
                 ) throw IOException("Download resource changed while resuming")
             }
             validateDirectDownloadRange(response.code, response.header("Content-Range"), existingBytes)
@@ -231,7 +237,7 @@ internal suspend fun OkHttpClient.downloadDirectVideoAttempt(
             session.discardDirectDownloadPartial()
             response.header("ETag").strongDirectDownloadEtag()?.let { etag ->
                 session.directDownloadIdentityFile().writeText(
-                    "$identity\n$etag\n${response.request.url.toString().directDownloadHash()}",
+                    "$identity\n$etag\n${response.request.url.toString().sha256Hex()}",
                 )
             }
         }
@@ -336,9 +342,6 @@ private fun String?.strongDirectDownloadEtag(): String? = this?.takeIf {
         it.substring(1, it.lastIndex).all { char -> char == '\u0021' || char in '\u0023'..'\u007e' || char in '\u0080'..'\u00ff' }
 }
 
-private fun String.directDownloadHash(): String = MessageDigest.getInstance("SHA-256")
-    .digest(toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
-
 private fun ResolvedVideoStream.directDownloadIdentity(): String {
     val request = directDownloadRequest(0L)
     return buildString {
@@ -348,7 +351,7 @@ private fun ResolvedVideoStream.directDownloadIdentity(): String {
             request.headers.values(name).forEach { append(it.length).append(':').append(it) }
             append('\n')
         }
-    }.directDownloadHash()
+    }.sha256Hex()
 }
 
 private suspend fun nextDirectDownloadAttempt(
@@ -384,7 +387,7 @@ internal suspend fun Response.writeDirectDownloadBody(
     bandwidthLimiter: DownloadBandwidthLimiter,
 ) {
     if (!isSuccessful) throw IOException("Download HTTP $code")
-    val responseBody = body ?: throw IOException("Empty download body")
+    val responseBody = body
     val plan = directDownloadBodyPlan(
         existingBytes = existingBytes,
         responseCode = code,

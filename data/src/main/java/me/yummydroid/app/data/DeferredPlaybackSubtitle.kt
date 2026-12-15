@@ -8,12 +8,14 @@ import kotlinx.coroutines.sync.withLock
 /** A playback-owned, single-flight subtitle load. Construction performs no work. */
 class DeferredPlaybackSubtitle(private val loader: suspend () -> String?) {
     private val mutex = Mutex()
+    private val failure = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val failed: kotlinx.coroutines.flow.StateFlow<Boolean> get() = failure
     private var completed = false
     private var result: String? = null
 
-    suspend fun resolve(): String? = mutex.withLock {
+    suspend fun resolve(retryFailed: Boolean = false): String? = mutex.withLock {
         currentCoroutineContext().ensureActive()
-        if (!completed) {
+        if (!completed || (retryFailed && failure.value)) {
             val loaded = try {
                 loader()
             } catch (failure: Exception) {
@@ -22,6 +24,7 @@ class DeferredPlaybackSubtitle(private val loader: suspend () -> String?) {
             }
             currentCoroutineContext().ensureActive()
             result = loaded
+            failure.value = loaded == null
             completed = true
         }
         result

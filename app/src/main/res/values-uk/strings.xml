@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="ui_download_system_interrupted">Android зупинив фонове завантаження. Черга продовжиться після відкриття застосунку.</string>
     <string name="ui_update_system_interrupted">Android зупинив фонове завантаження оновлення. Відкрийте застосунок і повторіть завантаження.</string>
     <string name="ui_download_source_cooldown">Джерело тимчасово обмежило завантаження. Повтор через %1$d хв.</string>
@@ -19,23 +19,27 @@
     <string name="player_quality">Якість</string>
     <string name="player_subtitles">Субтитри</string>
     <string name="player_subscription">Підписка</string>
+    <string name="player_seek_seconds">%1$d с</string>
+    <string name="player_more">Ще</string>
     <string name="player_speed">Швидкість</string>
     <string name="player_pip">PiP</string>
     <string name="player_cast">Трансляція</string>
     <string name="player_cast_stop">Зупинити трансляцію</string>
     <string name="player_cast_episode_format">Серія %1$s</string>
+    <string name="cast_local_permission_denied">Щоб транслювати завантажене відео, дозвольте застосунку доступ до локальної мережі.</string>
     <string name="player_cast_connection_failed">Не вдалося підключитися до пристрою</string>
-    <string name="mr_chooser_title">Трансляція на пристрій</string>
-    <string name="mr_chooser_looking_for_devices">Пошук пристроїв...</string>
-    <string name="mr_chooser_searching">Пошук пристроїв</string>
-    <string name="mr_chooser_zero_routes_found_title">Пристрої не знайдено</string>
-    <string name="mr_chooser_wifi_learn_more"><a href="https://support.google.com/chromecast/?p=trouble-finding-devices">Докладніше</a></string>
-    <string name="mr_chooser_wifi_warning_description_phone">Переконайтеся, що пристрій підключено до тієї самої мережі Wi-Fi, що й телефон.</string>
-    <string name="mr_chooser_wifi_warning_description_tablet">Переконайтеся, що пристрій підключено до тієї самої мережі Wi-Fi, що й планшет.</string>
-    <string name="mr_chooser_wifi_warning_description_tv">Переконайтеся, що пристрій підключено до тієї самої мережі Wi-Fi, що й телевізор.</string>
-    <string name="mr_chooser_wifi_warning_description_watch">Переконайтеся, що пристрій підключено до тієї самої мережі Wi-Fi, що й годинник.</string>
-    <string name="mr_chooser_wifi_warning_description_car">Переконайтеся, що пристрій підключено до тієї самої мережі Wi-Fi, що й автомобіль.</string>
-    <string name="mr_chooser_wifi_warning_description_unknown">Переконайтеся, що обидва пристрої підключено до однієї мережі Wi-Fi.</string>
+    <string name="mr_chooser_title" tools:override="true">@string/cast_title</string>
+    <string name="mr_chooser_wifi_warning_description_phone" tools:override="true">@string/cast_wifi_warning_description_phone</string>
+    <string name="cast_title">Трансляція на пристрій</string>
+    <string name="cast_looking_for_devices">Пошук пристроїв…</string>
+    <string name="mr_chooser_zero_routes_found_title" tools:override="true">Пристрої не знайдено</string>
+    <string name="cast_wifi_learn_more"><a href="https://support.google.com/chromecast/?p=trouble-finding-devices">Докладніше</a></string>
+    <string name="cast_wifi_warning_description_phone">Переконайтеся, що пристрій підключено до тієї самої мережі Wi-Fi, що й телефон.</string>
+    <string name="mr_chooser_wifi_warning_description_tablet" tools:override="true">Переконайтеся, що пристрій підключено до тієї самої мережі Wi-Fi, що й планшет.</string>
+    <string name="mr_chooser_wifi_warning_description_tv" tools:override="true">Переконайтеся, що пристрій підключено до тієї самої мережі Wi-Fi, що й телевізор.</string>
+    <string name="mr_chooser_wifi_warning_description_watch" tools:override="true">Переконайтеся, що пристрій підключено до тієї самої мережі Wi-Fi, що й годинник.</string>
+    <string name="mr_chooser_wifi_warning_description_car" tools:override="true">Переконайтеся, що пристрій підключено до тієї самої мережі Wi-Fi, що й автомобіль.</string>
+    <string name="mr_chooser_wifi_warning_description_unknown" tools:override="true">Переконайтеся, що обидва пристрої підключено до однієї мережі Wi-Fi.</string>
     <string name="player_zero_time">00:00</string>
     <string name="player_skip_countdown">%1$s %2$d</string>
     <string name="ui_about">Про застосунок</string>
@@ -49,7 +53,6 @@
     <string name="ui_age_rating">Віковий рейтинг</string>
     <string name="ui_all">Усі</string>
     <string name="ui_all_available_episodes_are_already_downloaded">Усі доступні серії вже завантажено</string>
-    <string name="ui_all_downloaded_variants">Усі завантажені варіанти</string>
     <string name="ui_all_ef8ff2">усі</string>
     <string name="ui_all_episodes">Усі серії</string>
     <string name="ui_all_selected_episodes_are_already_downloaded">Усі вибрані серії вже завантажено</string>
@@ -128,11 +131,10 @@
     <string name="ui_download_queue">Черга завантажень</string>
     <string name="ui_download_retry_message">Спроба %1$d з %2$d: %3$s</string>
     <string name="ui_download_speed_limit">Обмеження швидкості</string>
-    <string name="ui_download_speed_limit_warning">На швидкості 10 МБ/с і вище завантаження може зриватися через обмеження плеєрів</string>
     <string name="ui_download_speed_megabytes_per_second">МБ/с</string>
     <string name="ui_download_start_failed">Не вдалося почати завантаження</string>
     <string name="ui_download_stopped">Завантаження зупинено</string>
-    <string name="ui_download_threads">Потоки завантаження</string>
+    <string name="ui_download_threads">Одночасні завантаження</string>
     <string name="ui_downloaded">Завантажено</string>
     <string name="ui_downloaded_bc4f6a">Завантажено</string>
     <string name="ui_downloaded_episodes">Завантажені серії</string>
@@ -268,7 +270,7 @@
     <string name="ui_single_voice">Одноголосий</string>
     <string name="ui_site_domains">Домени сайту</string>
     <string name="ui_skip">Пропустити</string>
-    <string name="ui_skip_op_ed">Пропускати OP/ED</string>
+    <string name="ui_skip_op_ed">Пропускати заставки й титри</string>
     <string name="ui_software">Програмний</string>
     <string name="ui_some_sources_did_not_respond">Частина джерел не відповіла</string>
     <string name="ui_sort_a_z">За назвою</string>
@@ -314,7 +316,6 @@
     <string name="ui_unit_kilobyte">КБ</string>
     <string name="ui_unit_megabyte">МБ</string>
     <string name="ui_update_channel_name">Оновлення YummyDroid</string>
-    <string name="ui_update_download_empty_file">Порожній файл оновлення</string>
     <string name="ui_update_download_failed">Не вдалося завантажити оновлення</string>
     <string name="ui_update_download_progress">%1$d%% • %2$s з %3$s</string>
     <string name="ui_update_download_title">Завантаження оновлення</string>
@@ -327,9 +328,6 @@
     <string name="ui_voice">Озвучення</string>
     <string name="ui_voice_search">Голосовий пошук</string>
     <string name="ui_voice_search_is_not_available_on_this_device">Голосовий пошук недоступний на цьому пристрої</string>
-    <string name="ui_vote_few">голоси</string>
-    <string name="ui_vote_many">голосів</string>
-    <string name="ui_vote_one">голос</string>
     <string name="ui_waiting_to_resume">Очікує відновлення</string>
     <string name="ui_watch">Дивитися</string>
     <string name="ui_watch_5af041">Дивитися</string>

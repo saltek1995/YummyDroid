@@ -95,7 +95,8 @@ class YummyAnimeRepositoryTest {
             assertEquals(2, requests)
         } finally {
             cache.clear()
-            directory.deleteRecursively()
+            cache.awaitPersistence()
+            assertFalse(directory.exists())
         }
     }
 
@@ -151,7 +152,7 @@ class YummyAnimeRepositoryTest {
                 .code(if (requests == 1) 403 else 200).message("test").body("payload".toResponseBody()).build()
         }.build()
         suspend fun download(video: VideoVariant) = repository.withDownloadSource(video) {
-            client.withCancellableResponse(Request.Builder().url("https://example.test/media").build()) { it.body!!.string() }
+            client.withCancellableResponse(Request.Builder().url("https://example.test/media").build()) { it.body.string() }
         }
         val rejected = assertFailsWith<DownloadSourceCoolingDown> { download(first) }
         assertEquals(301_000L, rejected.retryAtMs)
@@ -196,7 +197,7 @@ class YummyAnimeRepositoryTest {
                 .code(200).message("OK").body("complete".toResponseBody()).build()
         }.build()
         val body = client.withCancellableResponse(Request.Builder().url("https://example.test/").build()) {
-            it.body!!.string()
+            it.body.string()
         }
         assertEquals("complete", body)
         assertFalse(call.isCanceled())
@@ -244,7 +245,8 @@ class YummyAnimeRepositoryTest {
                     BrowseFilters(), 0, REPOSITORY_PAGE_SIZE))
             } finally {
                 cache.clear()
-                directory.deleteRecursively()
+                cache.awaitPersistence()
+                assertFalse(directory.exists(), change)
             }
         }
     }
@@ -266,7 +268,8 @@ class YummyAnimeRepositoryTest {
             assertEquals(emptyList(), cache.readSchedule(ContentLanguage.Ukrainian))
         } finally {
             cache.clear()
-            directory.deleteRecursively()
+            cache.awaitPersistence()
+            assertFalse(directory.exists())
         }
     }
 
@@ -281,7 +284,7 @@ class YummyAnimeRepositoryTest {
                 val serverJob = launch(Dispatchers.IO) {
                     server.accept().use { socket ->
                         val input = socket.getInputStream().bufferedReader()
-                        while (!input.readLine().isNullOrEmpty()) Unit
+                        while (!input.readLine().isNullOrEmpty()) { /* Drain request headers. */ }
                         if (sendHeaders) {
                             socket.getOutputStream().apply {
                                 write("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\na".toByteArray())
@@ -297,7 +300,7 @@ class YummyAnimeRepositoryTest {
                     client.withCancellableResponse(Request.Builder().url("http://127.0.0.1:${server.localPort}/").build()) {
                         reading.complete(Unit)
                         try {
-                            it.body!!.string()
+                            it.body.string()
                         } finally {
                             readerExited.set(true)
                         }

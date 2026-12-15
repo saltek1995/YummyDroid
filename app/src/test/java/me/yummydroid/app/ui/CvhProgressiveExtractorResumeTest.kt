@@ -18,7 +18,7 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
-@OptIn(UnstableApi::class)
+@androidx.annotation.OptIn(UnstableApi::class)
 class CvhProgressiveExtractorResumeTest {
     private val uri = "https://cvh.test/episode.mp4?token=signed"
     private val bytes = byteArrayOf(0, 0, 0, 3, 0x65, 0x21, 0x43)

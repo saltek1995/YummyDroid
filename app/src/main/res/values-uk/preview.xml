@@ -1,0 +1,11 @@
+<resources>
+    <string name="preview_schedule">Графік</string>
+    <string name="preview_catalog">Каталог</string>
+    <string name="preview_history">Історія</string>
+    <string name="preview_continue">Продовжити</string>
+    <string name="preview_clear_data">Видалити локальні дані</string>
+    <string name="preview_delete_data">Видалити дані</string>
+    <string name="preview_episode">Серія %1$s</string>
+    <string name="preview_resume_hint">Продовжити відтворення</string>
+    <string name="preview_resume_unavailable">Збережена серія недоступна. Виберіть серію в картці.</string>
+</resources>

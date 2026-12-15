@@ -1,9 +1,8 @@
 package me.yummydroid.app.ui
 
-import android.app.Application
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import me.yummydroid.app.NextTitleSuggestion
@@ -17,7 +16,7 @@ import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = Application::class)
+@Config(sdk = [35], application = ComposeTestApplication::class)
 class PlayerNextTitleDialogTest {
     @get:Rule val compose = createComposeRule()
     @Test fun nextTitleRequiresAnExplicitChoiceAndCanBeDeclined() {

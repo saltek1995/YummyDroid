@@ -42,7 +42,6 @@ import com.google.android.gms.common.GoogleApiAvailability
 import fi.iki.elonen.NanoHTTPD
 import java.io.File
 import java.io.FileInputStream
-import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.Inet4Address
@@ -54,7 +53,6 @@ import kotlinx.serialization.json.Json
 import me.yummydroid.app.AppLog
 import me.yummydroid.app.R
 import me.yummydroid.app.YummyCastPlaybackPayload
-import me.yummydroid.app.withDirectPlayback
 import me.yummydroid.app.withYummyCastPayload
 
 internal fun isCastSenderSupported(uiModeType: Int, playServicesStatus: Int): Boolean {
@@ -94,7 +92,9 @@ internal class PlayerCastSession private constructor(
         }
     }
 
-    init {
+    fun startObserving() {
+        // The previous composition must release its namespace before this player registers.
+        connectionObserver?.start()
         playbackPlayer.addListener(playerListener)
         connectionObserver?.setEpisodeCommandHandler { command ->
             mainHandler.post {
@@ -126,19 +126,20 @@ internal class PlayerCastSession private constructor(
         }
     }
 
-    fun bind(button: MediaRouteButton, binding: PlayerCastControllerBinding) {
+    fun bind(button: MediaRouteButton, binding: PlayerCastControllerBinding?) {
         controllerBinding = binding
-        connectionObserver?.updateSelectionState(binding.selectionState)
+        if (binding != null) controller?.updateBinding(binding)
+        connectionObserver?.updateSelectionState(binding?.selectionState)
         button.visibility = if (available) View.VISIBLE else View.GONE
         if (!available) return
-        button.contentDescription = button.context.getString(R.string.player_cast)
-        button.setBackgroundResource(R.drawable.player_center_control_background)
         if (button.getTag(R.id.yummy_player_cast) != true) {
+            button.contentDescription = button.context.getString(R.string.player_cast)
+            button.setBackgroundResource(R.drawable.player_center_control_background)
             MediaRouteButtonFactory.setUpMediaRouteButton(button.context, button)
             button.setTag(R.id.yummy_player_cast, true)
         }
         (button as? YummyCastRouteButton)?.onConnectedClick = {
-            if (!remotePlayback.value) {
+            if (!remotePlayback.value || binding == null) {
                 false
             } else {
                 controller?.dismiss()
@@ -148,7 +149,7 @@ internal class PlayerCastSession private constructor(
                     deviceName = connectionObserver?.currentDeviceName().orEmpty(),
                     binding = binding,
                     onStopCasting = ::stopCasting,
-                    onDismissed = { controller = null },
+                    onDismissed = { dismissed -> if (controller === dismissed) controller = null },
                 ).also(PlayerCastController::show)
                 true
             }
@@ -183,6 +184,7 @@ internal class PlayerCastSession private constructor(
         controller = null
         connectionObserver?.setConnectionStateHandler(null)
         connectionObserver?.release()
+        if (mediaItemConverter != null) LocalCastMediaServer.endSession()
         playbackPlayer.removeListener(playerListener)
         releasePlayerSession(localPlayer, playbackPlayer)
     }
@@ -236,7 +238,7 @@ internal class PlayerCastSession private constructor(
             }
             return try {
                 val mediaItemConverter = LocalCastMediaItemConverter(
-                    server = LocalCastMediaServer.get(appContext),
+                    context = appContext,
                     payload = payload,
                 )
                 val remotePlayer = RemoteCastPlayer.Builder(appContext)
@@ -385,6 +387,11 @@ internal data class CastSelectionState(
     val voice: CastSelectionGroup,
     val source: CastSelectionGroup,
     val quality: CastSelectionGroup,
+    val speed: CastSelectionGroup = CastSelectionGroup("", emptyList()),
+    val skipOpeningsAndEndings: Boolean = true,
+    val autoplayNextEpisode: Boolean = true,
+    val hasPreviousEpisode: Boolean = false,
+    val hasNextEpisode: Boolean = false,
 )
 
 internal fun encodeCastSelectionState(state: CastSelectionState): String {
@@ -400,6 +407,7 @@ internal enum class CastSelectionType {
     Voice,
     Source,
     Quality,
+    Speed,
 }
 
 internal data class CastSelectionCommand(
@@ -413,26 +421,31 @@ private fun parseCastControlMessage(message: String): CastControlMessage? {
     }.getOrNull()
 }
 
-internal fun parseCastEpisodeCommand(message: String): CastEpisodeCommand? {
-    val payload = parseCastControlMessage(message) ?: return null
-    if (payload.type != CAST_EPISODE_COMMAND_TYPE) return null
-    return when (payload.direction) {
+internal fun parseCastEpisodeCommand(message: String): CastEpisodeCommand? =
+    parseCastControlMessage(message)?.episodeCommand()
+
+private fun CastControlMessage.episodeCommand(): CastEpisodeCommand? {
+    if (type != CAST_EPISODE_COMMAND_TYPE) return null
+    return when (direction) {
         "previous" -> CastEpisodeCommand.Previous
         "next" -> CastEpisodeCommand.Next
         else -> null
     }
 }
 
-internal fun parseCastSelectionCommand(message: String): CastSelectionCommand? {
-    val payload = parseCastControlMessage(message) ?: return null
-    if (payload.type != CAST_SELECTION_COMMAND_TYPE || payload.key.isBlank()) return null
-    val type = when (payload.selectionType) {
+internal fun parseCastSelectionCommand(message: String): CastSelectionCommand? =
+    parseCastControlMessage(message)?.selectionCommand()
+
+private fun CastControlMessage.selectionCommand(): CastSelectionCommand? {
+    if (type != CAST_SELECTION_COMMAND_TYPE || key.isBlank()) return null
+    val selection = when (selectionType) {
         "voice" -> CastSelectionType.Voice
         "source" -> CastSelectionType.Source
         "quality" -> CastSelectionType.Quality
+        "speed" -> CastSelectionType.Speed
         else -> return null
     }
-    return CastSelectionCommand(type, payload.key)
+    return CastSelectionCommand(selection, key)
 }
 
 internal fun dispatchCastEpisodeCommand(
@@ -449,21 +462,25 @@ internal fun dispatchCastEpisodeCommand(
     }
 }
 
+internal fun CastSelectionState.group(type: CastSelectionType): CastSelectionGroup = when (type) {
+    CastSelectionType.Voice -> voice
+    CastSelectionType.Source -> source
+    CastSelectionType.Quality -> quality
+    CastSelectionType.Speed -> speed
+}
+
 internal fun dispatchCastSelectionCommand(
     command: CastSelectionCommand,
     binding: PlayerCastControllerBinding,
 ): Boolean {
-    val group = when (command.type) {
-        CastSelectionType.Voice -> binding.selectionState.voice
-        CastSelectionType.Source -> binding.selectionState.source
-        CastSelectionType.Quality -> binding.selectionState.quality
-    }
+    val group = binding.selectionState.group(command.type)
     if (group.options.none { option -> option.key == command.key }) return false
     if (group.selectedKey == command.key) return true
     when (command.type) {
         CastSelectionType.Voice -> binding.onSelectVoice(command.key)
         CastSelectionType.Source -> binding.onSelectSource(command.key)
         CastSelectionType.Quality -> binding.onSelectQuality(command.key)
+        CastSelectionType.Speed -> binding.onSelectSpeed(command.key)
     }
     return true
 }
@@ -478,33 +495,48 @@ private class CastConnectionObserver private constructor(
     private var receiverStoppingHandler: (() -> Unit)? = null
     private var connectionStateHandler: ((Boolean) -> Unit)? = null
     private var connected = sessionManager.currentCastSession?.isConnected == true
+    private var latestSelectionState: CastSelectionState? = null
     private var latestSelectionStateMessage: String? = null
     private val messageCallback = Cast.MessageReceivedCallback { _, namespace, message ->
         if (namespace != CAST_CONTROL_NAMESPACE) return@MessageReceivedCallback
         val payload = parseCastControlMessage(message) ?: return@MessageReceivedCallback
         when (payload.type) {
-            CAST_EPISODE_COMMAND_TYPE -> parseCastEpisodeCommand(message)
+            CAST_EPISODE_COMMAND_TYPE -> payload.episodeCommand()
                 ?.let { command -> episodeCommandHandler?.invoke(command) }
-            CAST_SELECTION_COMMAND_TYPE -> parseCastSelectionCommand(message)
+            CAST_SELECTION_COMMAND_TYPE -> payload.selectionCommand()
                 ?.let { command -> selectionCommandHandler?.invoke(command) }
             CAST_SELECTION_STATE_REQUEST_TYPE -> sendSelectionState()
             CAST_RECEIVER_STOPPING_TYPE -> receiverStoppingHandler?.invoke()
         }
     }
 
-    init {
-        sessionManager.addSessionManagerListener(this, CastSession::class.java)
-        sessionManager.currentCastSession?.let(::registerMessageCallback)
+    private var observing = false
+
+    fun start() {
+        if (observing) return
+        try {
+            sessionManager.addSessionManagerListener(this, CastSession::class.java)
+            observing = true
+            val session = sessionManager.currentCastSession
+            connected = session?.isConnected == true
+            session?.let(::registerMessageCallback)
+        } catch (error: RuntimeException) {
+            AppLog.w(CAST_LOG_TAG, "Cast observer registration failed", error)
+        }
     }
 
     fun release() {
-        sessionManager.currentCastSession?.let(::removeMessageCallback)
+        if (observing) {
+            observing = false
+            sessionManager.removeSessionManagerListener(this, CastSession::class.java)
+            sessionManager.currentCastSession?.let(::removeMessageCallback)
+        }
         episodeCommandHandler = null
         selectionCommandHandler = null
         receiverStoppingHandler = null
         connectionStateHandler = null
+        latestSelectionState = null
         latestSelectionStateMessage = null
-        sessionManager.removeSessionManagerListener(this, CastSession::class.java)
     }
 
     fun setEpisodeCommandHandler(handler: (CastEpisodeCommand) -> Unit) {
@@ -526,10 +558,10 @@ private class CastConnectionObserver private constructor(
 
     fun isConnected(): Boolean = connected
 
-    fun updateSelectionState(state: CastSelectionState) {
-        val message = encodeCastSelectionState(state)
-        if (message == latestSelectionStateMessage) return
-        latestSelectionStateMessage = message
+    fun updateSelectionState(state: CastSelectionState?) {
+        if (state == latestSelectionState) return
+        latestSelectionState = state
+        latestSelectionStateMessage = null
         sendSelectionState()
     }
 
@@ -558,6 +590,7 @@ private class CastConnectionObserver private constructor(
     override fun onSessionStartFailed(session: CastSession, error: Int) {
         connectionPending.value = false
         updateConnected(false)
+        LocalCastMediaServer.endSession()
         reportFailure("start", error)
     }
 
@@ -575,6 +608,7 @@ private class CastConnectionObserver private constructor(
     override fun onSessionResumeFailed(session: CastSession, error: Int) {
         connectionPending.value = false
         updateConnected(false)
+        LocalCastMediaServer.endSession()
         reportFailure("resume", error)
     }
 
@@ -588,6 +622,7 @@ private class CastConnectionObserver private constructor(
         connectionPending.value = false
         updateConnected(false)
         removeMessageCallback(session)
+        LocalCastMediaServer.endSession()
     }
 
     override fun onSessionSuspended(session: CastSession, reason: Int) {
@@ -623,8 +658,11 @@ private class CastConnectionObserver private constructor(
     }
 
     private fun sendSelectionState(session: CastSession? = sessionManager.currentCastSession) {
-        val message = latestSelectionStateMessage ?: return
         if (session == null || !session.isConnected) return
+        val state = latestSelectionState ?: return
+        val message = latestSelectionStateMessage ?: encodeCastSelectionState(state).also {
+            latestSelectionStateMessage = it
+        }
         try {
             session.sendMessage(CAST_CONTROL_NAMESPACE, message)
         } catch (error: RuntimeException) {
@@ -683,11 +721,11 @@ private fun Player.isRemotePlayback(): Boolean {
 
 @OptIn(UnstableApi::class)
 private class LocalCastMediaItemConverter(
-    private val server: LocalCastMediaServer,
+    private val context: Context,
     payload: YummyCastPlaybackPayload,
 ) : MediaItemConverter {
     private val delegate = DefaultMediaItemConverter()
-    private val originalItems = ConcurrentHashMap<String, MediaItem>()
+    private val originalItems = android.util.LruCache<String, MediaItem>(16)
     @Volatile
     private var payload = payload
 
@@ -698,16 +736,16 @@ private class LocalCastMediaItemConverter(
     override fun toMediaQueueItem(mediaItem: MediaItem): MediaQueueItem {
         val uri = mediaItem.localConfiguration?.uri
         if (uri == null || !uri.isLocalMediaUri()) {
-            uri?.toString()?.let { playbackUrl -> originalItems[playbackUrl] = mediaItem }
+            uri?.toString()?.let { playbackUrl -> originalItems.put(playbackUrl, mediaItem) }
             return delegate.toMediaQueueItem(mediaItem).withYummyCastPayload(payload)
         }
         val mimeType = mediaItem.localConfiguration?.mimeType
-        val castUrl = server.castUrl(uri, mimeType)
+        val host = context.localCastHostAddress()
+            ?: throw IllegalStateException("No local network address available for Chromecast")
+        val castUrl = LocalCastMediaServer.castUrl(context, host, uri, mimeType)
         val castItem = mediaItem.buildUpon().setUri(castUrl).build()
-        originalItems[castUrl] = mediaItem
-        return delegate.toMediaQueueItem(castItem).withYummyCastPayload(
-            payload.withDirectPlayback(castUrl, mimeType),
-        )
+        originalItems.put(castUrl, mediaItem)
+        return delegate.toMediaQueueItem(castItem).withYummyCastPayload(payload)
     }
 
     override fun toMediaItem(mediaQueueItem: MediaQueueItem): MediaItem {
@@ -777,28 +815,24 @@ internal fun parseLocalCastByteRange(header: String, contentLength: Long): Local
         return LocalCastByteRange(start, contentLength - 1L)
     }
     val start = startText.toLongOrNull()?.takeIf { it in 0 until contentLength } ?: return null
-    val end = endText.toLongOrNull()?.coerceAtMost(contentLength - 1L) ?: (contentLength - 1L)
+    val end = if (endText.isEmpty()) contentLength - 1L else {
+        endText.toLongOrNull()?.coerceAtMost(contentLength - 1L) ?: return null
+    }
     if (end < start) return null
     return LocalCastByteRange(start, end)
 }
 
-private class LocalCastMediaServer(
-    private val context: Context,
-) : NanoHTTPD(0) {
+internal class LocalCastMediaServer private constructor() : NanoHTTPD(0) {
     private val sources = ConcurrentHashMap<String, LocalCastMediaSource>()
-    private val urlsByUri = ConcurrentHashMap<String, String>()
+    private val pathsByUri = mutableMapOf<Uri, String>()
 
-    @Synchronized
-    fun castUrl(uri: Uri, requestedMimeType: String?): String {
-        urlsByUri[uri.toString()]?.let { return it }
-        val host = context.localCastHostAddress()
-            ?: throw IllegalStateException("No local network address available for Chromecast")
+    private fun register(context: Context, host: String, uri: Uri, requestedMimeType: String?): String {
+        pathsByUri[uri]?.takeIf { isAlive }?.let { return "http://$host:$listeningPort$it" }
         val source = LocalCastMediaSource.create(context, uri, requestedMimeType)
         if (!isAlive) start(SOCKET_READ_TIMEOUT, true)
-        val token = UUID.randomUUID().toString().replace("-", "")
-        val path = "/media/$token"
+        val path = pathsByUri.getOrPut(uri) { "/media/" + UUID.randomUUID().toString().replace("-", "") }
         sources[path] = source
-        return "http://$host:$listeningPort$path".also { urlsByUri[uri.toString()] = it }
+        return "http://$host:$listeningPort$path"
     }
 
     override fun serve(session: IHTTPSession): Response {
@@ -834,13 +868,21 @@ private class LocalCastMediaServer(
     }
 
     companion object {
-        @Volatile
         private var instance: LocalCastMediaServer? = null
 
-        fun get(context: Context): LocalCastMediaServer {
-            return instance ?: synchronized(this) {
-                instance ?: LocalCastMediaServer(context.applicationContext).also { instance = it }
-            }
+        @Synchronized
+        fun castUrl(context: Context, host: String, uri: Uri, mimeType: String?): String {
+            val server = instance ?: LocalCastMediaServer().also { instance = it }
+            return server.register(context.applicationContext, host, uri, mimeType)
+        }
+
+        @Synchronized
+        fun endSession() {
+            val server = instance ?: return
+            instance = null
+            server.sources.clear()
+            // NanoHTTPD.stop joins its listener thread. A new session gets a separate server.
+            kotlin.concurrent.thread(name = "cast-media-stop", isDaemon = true) { server.stop() }
         }
     }
 }
@@ -867,7 +909,14 @@ private class LocalCastMediaSource private constructor(
             val length = file.length().takeIf { it > 0L }
                 ?: throw IllegalArgumentException("Local Cast file is empty")
             return LocalCastMediaSource(length, resolvedMimeType(uri, requestedMimeType)) { position ->
-                FileInputStream(file).apply { channel.position(position) }
+                FileInputStream(file).also { input ->
+                    try {
+                        input.channel.position(position)
+                    } catch (failure: Exception) {
+                        input.close()
+                        throw failure
+                    }
+                }
             }
         }
 
@@ -886,22 +935,12 @@ private class LocalCastMediaSource private constructor(
             return LocalCastMediaSource(length, resolvedMimeType(uri, mimeType)) { position ->
                 val descriptor = resolver.openAssetFileDescriptor(uri, "r")
                     ?: throw IOException("Local Cast content is unavailable")
-                val stream = descriptor.createInputStream()
                 try {
-                    stream.skipFully(position)
-                } catch (error: IOException) {
-                    stream.close()
+                    // The auto-closing stream owns the descriptor once creation succeeds.
+                    descriptor.createInputStream().also { it.skipFully(position) }
+                } catch (failure: Exception) {
                     descriptor.close()
-                    throw error
-                }
-                object : FilterInputStream(stream) {
-                    override fun close() {
-                        try {
-                            super.close()
-                        } finally {
-                            descriptor.close()
-                        }
-                    }
+                    throw failure
                 }
             }
         }

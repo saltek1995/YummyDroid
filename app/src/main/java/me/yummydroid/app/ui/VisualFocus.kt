@@ -471,7 +471,11 @@ internal fun Key.isHorizontalNavigationKey(): Boolean = this == Key.DirectionLef
 
 internal fun shouldEditTextWithArrows(fieldFocused: Boolean, keyboardVisible: Boolean): Boolean = fieldFocused && keyboardVisible
 
-internal fun Modifier.navigationFocusTarget(enabled: Boolean = true, textInput: Boolean = false): Modifier = composed {
+internal fun Modifier.navigationFocusTarget(
+    enabled: Boolean = true,
+    textInput: Boolean = false,
+    onHorizontalExit: (() -> Boolean)? = null,
+): Modifier = composed {
     val controller = LocalAppNavigationController.current
     val window = LocalView.current
     val active by rememberUpdatedState(enabled && LocalUiControlEffectsEnabled.current)
@@ -516,6 +520,7 @@ internal fun Modifier.navigationFocusTarget(enabled: Boolean = true, textInput: 
         .onPreviewKeyEvent { event ->
             if (!textInput || !target.focused || event.type != KeyEventType.KeyDown || !event.key.isHorizontalNavigationKey()) return@onPreviewKeyEvent false
             if (shouldEditTextWithArrows(target.focused, keyboardVisible())) return@onPreviewKeyEvent false
+            if (onHorizontalExit?.invoke() == true) return@onPreviewKeyEvent true
             controller.moveWindowFocus(scope[0], requireNotNull(event.key.toVisualGridDirectionOrNull()))
             true
         }

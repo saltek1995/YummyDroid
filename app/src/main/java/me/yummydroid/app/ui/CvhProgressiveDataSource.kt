@@ -37,7 +37,7 @@ internal class CvhProgressiveDataSource(
             // Do not consume potentially stale response bytes after a full-buffer pause.
             // Media3 closes this response and resumes the same URL at the extractor's
             // committed position, preserving queued audio/video and the MediaItem.
-            throw HttpDataSource.HttpDataSourceException(
+            throw HttpDataSource.HttpDataSourceException.createForIOException(
                 SocketTimeoutException("CVH progressive response idle during buffer pause"),
                 spec,
                 HttpDataSource.HttpDataSourceException.TYPE_READ,

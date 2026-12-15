@@ -19,6 +19,7 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -106,6 +107,24 @@ class MainActivity : MainActivityRuntime()
 
 // MainActivityRuntime
 abstract class MainActivityRuntime : FragmentActivity() {
+    private var pendingLocalCast: (() -> Unit)? = null
+    private val localCastPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val resume = pendingLocalCast ?: return@registerForActivityResult
+        pendingLocalCast = null
+        if (granted) {
+            resume()
+        } else {
+            android.widget.Toast.makeText(this, R.string.cast_local_permission_denied, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    @androidx.annotation.RequiresApi(37)
+    internal fun requestLocalCastPermission(onGranted: () -> Unit) {
+        if (pendingLocalCast != null || isFinishing || isDestroyed) return
+        pendingLocalCast = onGranted
+        localCastPermission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+    }
+
     private val inputRouter = MainActivityInputRouter()
     private val windowController by lazy(LazyThreadSafetyMode.NONE) {
         MainActivityWindowController(this)
@@ -199,7 +218,7 @@ abstract class MainActivityRuntime : FragmentActivity() {
             MainActivityPipPolicy.shouldPausePlaybackOnActivityStop(
                 isPlayerRoute = isPlayerRoute,
                 isInPictureInPictureMode = isInPictureInPictureMode || isPlayerPictureInPicture,
-                hasPlayer = PlayerPipController.hasPlayer,
+                hasPlayer = PlayerPipController.hasLocalPlayer,
             )
         ) {
             PlayerPipController.pauseActivePlayer()
@@ -567,6 +586,7 @@ private fun createMainActivityAppActions(
 ): YummyDroidAppActions {
     return YummyDroidAppActions(
         onQueryChange = viewModel::updateSearchQuery,
+        onEditSearchHistory = viewModel::editSearchHistory,
         onSearchSubmitted = viewModel::submitSearchQuery,
         onSearchHistorySelected = viewModel::selectSearchHistoryQuery,
         onRefresh = viewModel::refresh,
@@ -577,6 +597,7 @@ private fun createMainActivityAppActions(
         onResetFilters = viewModel::resetFilters,
         onSettingsChange = onSettingsChange,
         onOpenAnime = viewModel::openAnime,
+        onResumeFromShelf = viewModel::resumeFromShelf,
         onOpenAnimeTarget = viewModel::openAnime,
         onFilterByGenre = viewModel::filterByGenre,
         onFilterByYear = viewModel::filterByYear,
@@ -590,6 +611,8 @@ private fun createMainActivityAppActions(
         onSelectPlaybackSource = viewModel::selectPlaybackSource,
         onChoosePlayerResumePosition = viewModel::choosePlayerResumePosition,
         onRetryVideo = viewModel::retryVideo,
+        onRetryMetadata = viewModel::retryMetadata,
+        lastVerifiedSite = viewModel.lastVerifiedSite,
         onPlaybackFailed = viewModel::fallbackPlaybackSource,
         onPlaybackStarted = viewModel::confirmPlaybackSource,
         onPlaybackEnded = viewModel::handlePlaybackEnded,
@@ -656,6 +679,9 @@ internal class MainActivityInputRouter(
     }
 
     fun interceptKeyEvent(event: KeyEvent): Boolean? {
+        // Android can forward BACK down and also invoke OnBackPressedDispatcher on up.
+        // Leave native Back to that dispatcher. Escape and gamepad aliases still use the router.
+        if (event.keyCode == KeyEvent.KEYCODE_BACK) return null
         val action = inputActionForKeyCode(event.keyCode)
         if (event.action == KeyEvent.ACTION_UP && consumedKeyDowns.remove(event.keyCode)) return true
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount > 0 && action?.allowsInputRepeat == false) {

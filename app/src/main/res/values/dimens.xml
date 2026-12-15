@@ -1,7 +1,8 @@
-<resources>
-    <dimen name="yummy_player_top_bar_height">56dp</dimen>
-    <dimen name="yummy_player_bottom_bar_height">88dp</dimen>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <dimen name="yummy_player_top_bar_height">64dp</dimen>
+    <dimen name="yummy_player_bottom_bar_height">108dp</dimen>
     <dimen name="yummy_player_progress_height">28dp</dimen>
     <!-- The custom timeline is a row, rather than the stock overlay above the buttons. -->
-    <dimen name="exo_styled_progress_margin_bottom">0dp</dimen>
+    <dimen name="exo_styled_progress_margin_bottom" tools:override="true">0dp</dimen>
+    <dimen name="yummy_player_drag_thumb">16dp</dimen>
 </resources>

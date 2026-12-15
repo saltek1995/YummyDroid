@@ -833,13 +833,18 @@ internal fun PlayerView.bindPlayerSubtitleControl(binding: PlayerControllerBindi
                 texts = binding.texts,
                 onRememberPlayerControlFocus = binding.onRememberPlayerControlFocus,
                 onSelectedSubtitleKeyChange = binding.onSelectedSubtitleKeyChange,
+                retry = binding.retrySubtitles,
             )
         } else {
             clearCachedPlayerPopupMenu()
             null
         }
-        val label = if (binding.subtitlesLoading && binding.subtitleOptions.isEmpty()) {
-            "${binding.texts.subtitles}..."
+        val hadFocus = isFocused
+        val retry = binding.retrySubtitles
+        val label = if (retry != null && binding.subtitleOptions.isEmpty()) {
+            context.getString(R.string.ux_retry_subtitles)
+        } else if (binding.subtitlesLoading && binding.subtitleOptions.isEmpty()) {
+            context.getString(R.string.ux_subtitles_loading)
         } else {
             binding.texts.subtitles
         }
@@ -848,9 +853,14 @@ internal fun PlayerView.bindPlayerSubtitleControl(binding: PlayerControllerBindi
             label = label,
             active = binding.selectedSubtitleKey != SUBTITLE_OFF_KEY && binding.subtitleOptions.isNotEmpty(),
         )
-        visibility = if (binding.subtitleOptions.isNotEmpty()) View.VISIBLE else View.GONE
-        setPlayerControlEnabled(binding.subtitleOptions.isNotEmpty())
-        setOnClickListener { popup?.show() }
+        val visible = popup != null || binding.subtitlesLoading || retry != null
+        visibility = if (visible) View.VISIBLE else View.GONE
+        if (visible && popup == null) setImageResource(android.R.drawable.ic_popup_sync)
+        setPlayerControlEnabled(visible)
+        setOnClickListener { if (popup != null) popup.show() else retry?.invoke() }
+        isClickable = popup != null || retry != null
+        requestLayout()
+        if (hadFocus && !visible) this@bindPlayerSubtitleControl.requestDefaultPlayerControlFocus()
     }
 }
 
@@ -905,10 +915,19 @@ internal fun List<QualityOption>.preferredOption(preferredQuality: PreferredQual
     )
 }
 
+internal fun preferAndroidAvc(firstDecoder: String?) = firstDecoder == "c2.goldfish.h264.decoder"
+
 @OptIn(UnstableApi::class)
 internal fun PlayerDecoderMode.mediaCodecSelector(): MediaCodecSelector {
     return when (this) {
-        PlayerDecoderMode.Auto -> MediaCodecSelector.DEFAULT
+        PlayerDecoderMode.Auto -> MediaCodecSelector { mimeType, secure, tunneling ->
+            val decoders = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, secure, tunneling)
+            // The Goldfish emulator decoder repeatedly stalls audio and video during fast playback.
+            // Retain it as a fallback and leave physical devices and protected content alone.
+            if (!secure && !tunneling && preferAndroidAvc(decoders.firstOrNull()?.name)) {
+                decoders.sortedByDescending { it.name == "c2.android.avc.decoder" }
+            } else decoders
+        }
         PlayerDecoderMode.Hardware -> MediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
             val defaults = MediaCodecSelector.DEFAULT.getDecoderInfos(
                 mimeType,
@@ -929,10 +948,11 @@ internal fun PlayerDecoderMode.mediaCodecSelector(): MediaCodecSelector {
 }
 
 @OptIn(UnstableApi::class)
-internal fun PlayerBufferPreset.toLoadControl(): DefaultLoadControl {
+internal fun PlayerBufferPreset.toLoadControl(videoTargetBytes: Int? = null): DefaultLoadControl {
     return DefaultLoadControl.Builder()
         .setBufferDurationsMs(minBufferMs, maxBufferMs, playbackBufferMs, rebufferMs)
-        .setPrioritizeTimeOverSizeThresholds(true)
+        .apply { if (videoTargetBytes != null) setTargetBufferBytes(videoTargetBytes) }
+        .setPrioritizeTimeOverSizeThresholds(videoTargetBytes == null)
         .build()
 }
 

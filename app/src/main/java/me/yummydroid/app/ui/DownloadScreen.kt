@@ -1,6 +1,5 @@
 package me.yummydroid.app.ui
 
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,7 +14,9 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Pause
@@ -49,6 +50,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -56,10 +58,11 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
-import me.yummydroid.app.DownloadTaskState
 import me.yummydroid.app.BrowseSection
+import me.yummydroid.app.DownloadTaskState
 import me.yummydroid.app.DownloadTaskUi
 import me.yummydroid.app.LoadState
+import me.yummydroid.app.R
 import me.yummydroid.app.YummyDroidUiState
 import me.yummydroid.app.data.OfflineAnimeEntry
 import me.yummydroid.app.readyListOrEmpty
@@ -280,10 +283,11 @@ internal fun OfflineAnimeRow(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val episodeCount = remember(entry) { entry.downloadedVideos.size }
+                val totalBytes = remember(entry) { entry.totalBytes }
                 Text(
-                    text = "${entry.downloadedVideos.size} " +
-                        "${localizedEpisodesWord(entry.downloadedVideos.size)} \u2022 " +
-                        localizedByteSize(entry.totalBytes),
+                    text = "$episodeCount ${localizedEpisodesWord(episodeCount)} \u2022 " +
+                        localizedByteSize(totalBytes),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -683,11 +687,14 @@ internal fun DownloadTaskUi.downloadTransferStatus(): DownloadTransferStatus? {
     )
 }
 
+internal val LocalGoToCatalog = androidx.compose.runtime.staticCompositionLocalOf<() -> Unit> { {} }
+
 // DownloadScreensRuntime
 @Composable
 internal fun DownloadsSection(
     state: YummyDroidUiState,
     focusCurrentRequestNonce: Long,
+    contentFocusEnabled: Boolean = true,
     contentBottomPadding: Dp = 0.dp,
     onClearHistory: () -> Unit,
     onCancelDownload: (Long) -> Unit,
@@ -715,6 +722,9 @@ internal fun DownloadsSection(
             is LoadState.Error -> {
                 ErrorPane(
                     message = entries.message,
+                    focusRequestNonce = focusCurrentRequestNonce,
+                    focusEnabled = contentFocusEnabled,
+                    onExitUp = onRequestSectionTabsFocus,
                     onRetry = onRetry,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -725,21 +735,37 @@ internal fun DownloadsSection(
     }
     if (model.isEmpty) {
         val emptyRequester = remember { FocusRequester() }
-        UiControlEffect(focusCurrentRequestNonce, enabled = focusCurrentRequestNonce > 0L) {
+        UiControlEffect(focusCurrentRequestNonce, enabled = contentFocusEnabled && focusCurrentRequestNonce > 0L) {
             repeat(8) {
                 withFrameNanos { }
                 if (emptyRequester.requestFocusSafely()) return@UiControlEffect
             }
         }
-        EmptyPane(
-            message = uiText(UiStringKey.NoDownloadedEpisodesYet),
-            modifier = Modifier.fillMaxSize().focusRequester(emptyRequester)
-                .navigationKeyPolicy { event ->
-                    event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp &&
-                        onRequestSectionTabsFocus()
-                }
-                .focusable(),
-        )
+        val offline = state.forcedOfflineMode
+        val goToCatalog = LocalGoToCatalog.current
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        ) {
+            val heading = if (offline) uiText(if (state.networkUnavailable) R.string.ux_offline_title else R.string.ux_site_unavailable)
+                else uiText(UiStringKey.NoDownloadedEpisodesYet)
+            Text(heading, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+            if (offline) Text(uiText(R.string.ux_offline_body),
+                textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            DialogActionButton(
+                text = uiText(when {
+                    !offline -> R.string.ux_open_catalog
+                    state.checkingConnection -> R.string.ux_checking
+                    else -> R.string.ux_retry_network
+                }),
+                onClick = if (!offline) goToCatalog else { { if (!state.checkingConnection) onRetry() } },
+                modifier = Modifier.focusRequester(emptyRequester).navigationKeyPolicy { event ->
+                    event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp && onRequestSectionTabsFocus()
+                },
+                primary = true,
+            )
+        }
         return
     }
 
@@ -750,20 +776,30 @@ internal fun DownloadsSection(
         focusCurrentRequestNonce = focusCurrentRequestNonce,
     )
     RegisterDownloadBackToTop(listState, model, focusBinding, onRegisterBackToTopHandler)
-    DownloadsList(
-        model = model,
-        offlineEntries = offlineEntries,
-        listState = listState,
-        focusBinding = focusBinding,
-        contentBottomPadding = contentBottomPadding,
-        offlineEntriesError = (state.offlineEntries as? LoadState.Error)?.message,
-        onRetry = onRetry,
-        onClearHistory = onClearHistory,
-        onCancelDownload = onCancelDownload,
-        onPauseDownload = onPauseDownload,
-        onResumeDownload = onResumeDownload,
-        onOpenAnime = onOpenAnime,
-    )
+    Column(Modifier.fillMaxSize()) {
+        if (state.forcedOfflineMode) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(uiText(if (state.networkUnavailable) R.string.ux_offline_title else R.string.ux_site_unavailable),
+                    Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                DialogActionButton(uiText(if (state.checkingConnection) R.string.ux_checking else R.string.ux_retry_network),
+                    onClick = { if (!state.checkingConnection) onRetry() }, compact = true)
+            }
+        }
+        DownloadsList(
+            model = model,
+            offlineEntries = offlineEntries,
+            listState = listState,
+            focusBinding = focusBinding,
+            contentBottomPadding = contentBottomPadding,
+            offlineEntriesError = (state.offlineEntries as? LoadState.Error)?.message,
+            onRetry = onRetry,
+            onClearHistory = onClearHistory,
+            onCancelDownload = onCancelDownload,
+            onPauseDownload = onPauseDownload,
+            onResumeDownload = onResumeDownload,
+            onOpenAnime = onOpenAnime,
+        )
+    }
 }
 
 @Composable

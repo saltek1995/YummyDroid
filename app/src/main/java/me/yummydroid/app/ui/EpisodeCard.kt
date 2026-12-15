@@ -1,5 +1,8 @@
 package me.yummydroid.app.ui
 
+import me.yummydroid.app.R
+import me.yummydroid.app.data.matchingVoiceTitle
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,11 +60,12 @@ internal fun EpisodeCard(
     onClick: () -> Unit,
     enabled: Boolean = true,
     compact: Boolean = false,
+    fallbackVoice: Boolean = false,
 ) {
     val contentAlpha = if (enabled) 1f else 0.46f
     val progressFraction = watchProgress?.watchProgressFraction() ?: 0f
     val shape = YummyRadii.smallShape
-    val cardHeight = if (compact) EpisodeCardCompactHeight else EpisodeCardDefaultHeight
+    val cardHeight = episodeCardHeight(compact, episodeTextScale())
     Surface(
         shape = shape,
         color = yummyActionSurfaceColor(enabled = enabled),
@@ -79,6 +83,7 @@ internal fun EpisodeCard(
                 episodeViews = episodeViews,
                 isDownloaded = downloadedVariants.isNotEmpty(),
                 contentAlpha = contentAlpha,
+                fallbackVoice = fallbackVoice,
             )
         }
     }
@@ -102,6 +107,7 @@ private fun EpisodeCardContent(
     episodeViews: Long,
     isDownloaded: Boolean,
     contentAlpha: Float,
+    fallbackVoice: Boolean,
 ) {
     Row(
         modifier = Modifier
@@ -135,12 +141,12 @@ private fun EpisodeCardContent(
                 }
             }
             Text(
-                text = listOfNotNull(
+                text = if (fallbackVoice) uiText(R.string.ux_fallback_voice, video.matchingVoiceTitle) else listOfNotNull(
                     formatDuration(video.durationSeconds),
                     localizedViews(episodeViews),
                 ).joinToString(" \u2022 "),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (fallbackVoice) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

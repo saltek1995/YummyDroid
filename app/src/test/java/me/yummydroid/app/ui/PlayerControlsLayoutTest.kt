@@ -9,6 +9,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.widget.TextView
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.R as Media3R
 import kotlin.math.roundToInt
@@ -36,7 +37,7 @@ import org.robolectric.annotation.GraphicsMode
 class PlayerControlsLayoutTest {
     private val windows = listOf(
         360 to 800, 800 to 360, 320 to 320, 800 to 800, 240 to 640, 640 to 240,
-        492 to 246, 1280 to 360, 360 to 1280, 1280 to 960, 960 to 1280,
+        411 to 914, 960 to 540, 492 to 246, 1280 to 360, 360 to 1280, 1280 to 960, 960 to 1280,
     )
 
     @Test
@@ -56,15 +57,16 @@ class PlayerControlsLayoutTest {
             val play = player.findViewById<View>(Media3R.id.exo_play_pause)
             val previous = player.findViewById<View>(R.id.yummy_episode_previous)
             val next = player.findViewById<View>(R.id.yummy_episode_next)
-            assertEquals(px(52), play.width)
-            assertEquals(px(52), play.height)
+            assertEquals(px(48), play.width)
+            assertEquals(px(48), play.height)
             for (button in listOf(previous, next, player.findViewById(R.id.yummy_player_back))) {
                 assertEquals(px(48), button.width)
                 assertEquals(px(48), button.height)
             }
             val playBounds = player.bounds(play)
-            assertTrue(abs(px(72) - (playBounds.centerX() - player.bounds(previous).centerX())) <= 1)
-            assertTrue(abs(px(72) - (player.bounds(next).centerX() - playBounds.centerX())) <= 1)
+            val distance = px(48) + ((player.width - 5 * px(48)) / 2).coerceIn(0, px(4))
+            assertTrue(abs(distance - (playBounds.centerX() - player.bounds(previous).centerX())) <= 1)
+            assertTrue(abs(distance - (player.bounds(next).centerX() - playBounds.centerX())) <= 1)
             assertTrue(abs(player.width / 2 - playBounds.centerX()) <= 1)
             val header = player.bounds(player.findViewById(R.id.yummy_player_top_bar))
             val footer = player.bounds(player.findViewById(Media3R.id.exo_bottom_bar))
@@ -83,7 +85,8 @@ class PlayerControlsLayoutTest {
             for (button in listOf(previous, play, next)) {
                 val bounds = player.bounds(button)
                 assertTrue(bounds.left >= 0 && bounds.right <= player.width)
-                assertTrue(bounds.top >= header.bottom && bounds.bottom <= footer.top)
+                assertTrue(footer.contains(bounds))
+                assertTrue(bounds.top >= player.bounds(player.findViewById(R.id.yummy_player_timeline_row)).bottom)
             }
         }
     }
@@ -97,7 +100,7 @@ class PlayerControlsLayoutTest {
 
     @Test
     fun skipClearsHeaderWithAllActionsOnAShortWindow() = withPlayer { player, resize, _ ->
-        playerControlRows.last().forEach { player.findViewById<View>(it)?.visibility = View.VISIBLE }
+        playerActionIds.forEach { player.findViewById<View>(it)?.visibility = View.VISIBLE }
         player.findViewById<TextView>(Media3R.id.exo_position).text = "123:45"
         player.findViewById<TextView>(Media3R.id.exo_duration).text = "678:90"
         player.findViewById<TextView>(R.id.yummy_skip_skip).text = "Пропустить (5)"
@@ -141,6 +144,86 @@ class PlayerControlsLayoutTest {
                     "Skip overlaps $id at ${width}x$height: $skipBounds")
             }
         }
+    }
+
+    @Test
+    fun playPauseStaysCenteredWithAnyCombinationOfEpisodeButtons() = withPlayer { player, resize, _ ->
+        val play = player.findViewById<View>(Media3R.id.exo_play_pause)
+        val previous = player.findViewById<View>(R.id.yummy_episode_previous)
+        val next = player.findViewById<View>(R.id.yummy_episode_next)
+        for ((width, height) in windows) {
+            for ((before, after) in listOf(
+                View.GONE to View.VISIBLE, View.VISIBLE to View.VISIBLE,
+                View.VISIBLE to View.GONE, View.GONE to View.GONE,
+            )) {
+                previous.visibility = before
+                next.visibility = after
+                resize(width, height)
+                val bounds = player.bounds(play)
+                assertTrue(abs(player.width - bounds.left - bounds.right) <= 1,
+                    "Play/Pause at ${width}x$height, previous=$before next=$after: $bounds")
+                if (before == View.VISIBLE) assertTrue(player.bounds(previous).right <= bounds.left)
+                if (after == View.VISIBLE) assertTrue(player.bounds(next).left >= bounds.right)
+            }
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun footerNavigationConnectsTransportToSettingsAndTimeline() = withPlayer { player, resize, _ ->
+        playerActionIds.forEach { player.findViewById<View>(it).visibility = View.VISIBLE }
+        val next = player.findViewById<View>(R.id.yummy_episode_next)
+        val episodes = player.findViewById<View>(R.id.yummy_player_episodes)
+        val timeline = player.findViewById<View>(Media3R.id.exo_progress)
+        resize(960, 540)
+        val bounds = listOf(next, episodes, timeline).map { checkNotNull(it.playerVisibleFocusBounds()) }
+        assertEquals(episodes.id, playerFocusDirectionalTarget(bounds, next.id, PlayerFocusDirection.Right))
+        assertEquals(next.id, playerFocusDirectionalTarget(bounds, episodes.id, PlayerFocusDirection.Left))
+        assertEquals(timeline.id, playerFocusDirectionalTarget(bounds, next.id, PlayerFocusDirection.Up))
+    }
+
+    @Test
+    fun overflowShowsSubtitleProgressWithoutActivatingAnotherControl() = withPlayer { player, resize, _ ->
+        var selected = false
+        playerActionIds.forEach { id ->
+            val action = player.findViewById<View>(id)
+            action.visibility = if (id == R.id.yummy_player_subtitles || id == R.id.yummy_player_speed) View.VISIBLE else View.GONE
+            action.isEnabled = true
+            action.contentDescription = if (id == R.id.yummy_player_subtitles) "Loading subtitles" else "Speed"
+            action.setOnClickListener { selected = true }
+            action.isClickable = id != R.id.yummy_player_subtitles
+        }
+        resize(320, 240)
+        assertTrue(player.findViewById<View>(R.id.yummy_player_more).performClick())
+        assertTrue(player.hasPlayerPopupMenu())
+        assertTrue(player.handlePlayerPopupInput(InputAction.Confirm))
+        assertFalse(selected)
+    }
+
+    @Test
+    fun moreOpensTheOriginalSelectorWithAVisibleAnchor() = withPlayer { player, resize, _ ->
+        val more = player.findViewById<View>(R.id.yummy_player_more)
+        var selected = false
+        playerActionIds.forEach { id ->
+            val action = player.findViewById<View>(id)
+            action.visibility = View.VISIBLE
+            action.isEnabled = true
+            action.setOnClickListener {
+                assertEquals(more, it.popupSource())
+                val popup = PopupMenu(it.context, it)
+                popup.menu.add(0, 0, 0, "Test")
+                popup.setOnMenuItemClickListener { selected = true; true }
+                popup.show()
+            }
+        }
+        resize(320, 240)
+        assertTrue(more.isShown && more.performClick())
+        assertTrue(player.hasPlayerPopupMenu())
+        assertTrue(player.handlePlayerPopupInput(InputAction.Confirm))
+        assertTrue(player.hasPlayerPopupMenu())
+        assertTrue(player.handlePlayerPopupInput(InputAction.Confirm))
+        assertTrue(selected)
+        assertFalse(player.hasPlayerPopupMenu())
     }
 
     @Test
@@ -202,6 +285,30 @@ class PlayerControlsLayoutTest {
             assertEquals(View.VISIBLE, player.findViewById<View>(R.id.yummy_skip_skip).visibility)
             assertTrue(player.findViewById<View>(R.id.yummy_skip_skip).isClickable)
             assertEquals(prompt.key, player.tagValue<ActiveSkipPrompt>(R.id.yummy_player_active_skip_segment)?.key)
+        }
+    }
+
+    @Test
+    fun reschedulingAutoHideInvalidatesThePreviousTimer() = withPlayer { player, _, _ ->
+        val playback = ExoPlayer.Builder(player.context).build()
+        try {
+            player.player = playback
+            val tag = R.id.yummy_player_controls_auto_hide_runnable
+            player.showPlayerControls()
+            assertTrue(player.tagValue<Runnable>(tag) == null)
+            playback.play()
+            player.showPlayerControls()
+            val oldTimer = checkNotNull(player.tagValue<Runnable>(tag))
+            player.showPlayerControls()
+            val newTimer = checkNotNull(player.tagValue<Runnable>(tag))
+            oldTimer.run()
+            assertTrue(player.hasVisiblePlayerControls())
+            assertTrue(player.tagValue<Runnable>(tag) === newTimer)
+            newTimer.run()
+            assertFalse(player.hasVisiblePlayerControls())
+        } finally {
+            player.player = null
+            playback.release()
         }
     }
 

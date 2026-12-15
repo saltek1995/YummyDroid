@@ -15,6 +15,8 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -170,6 +172,12 @@ private fun ScreenshotViewerSurface(
                 },
         ) {
             ScreenshotPager(screenshots, pagerState)
+            DialogActionIconButton(
+                icon = Icons.Default.Close,
+                label = uiText(UiStringKey.Close),
+                modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(12.dp),
+                onClick = { currentOnCommand(ScreenshotViewerCommand.Close) },
+            )
             ScreenshotPageIndicator(
                 currentPage = pagerState.currentPage,
                 pageCount = screenshots.size,
@@ -243,7 +251,10 @@ private fun BoxScope.ScreenshotPageIndicator(
             .align(Alignment.TopEnd)
             .statusBarsPadding()
             .padding(12.dp)
-            .background(Color.Black.copy(alpha = 0.56f), RoundedCornerShape(50))
+            .background(
+                ShelfPanelColor.copy(alpha = 0.90f),
+                RoundedCornerShape(50),
+            )
             .padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,

@@ -69,7 +69,7 @@ internal class PlaybackLoadErrorHandlingPolicy(
         // Media3 counts all I/O failures, including the EOF that caused an MP4 resume.
         // Only a known non-403 observation can discount that prefix. Missing history
         // remains conservative; repeated policy evaluation must not spend another retry.
-        val taskId = info.loadEventInfo?.loadTaskId ?: return info.errorCount
+        val taskId = info.loadEventInfo.loadTaskId
         val previous = forbiddenRuns[taskId]?.takeIf {
             info.errorCount > it.lastErrorCount ||
                 (info.errorCount == it.lastErrorCount && forbidden == it.forbidden)

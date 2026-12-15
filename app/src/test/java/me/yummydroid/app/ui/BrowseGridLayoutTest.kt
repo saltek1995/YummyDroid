@@ -49,9 +49,11 @@ class BrowseGridLayoutTest {
     }
 
     @Test
-    fun horizontalPaddingSwitchesAtWideLayoutBoundary() {
-        assertEquals(16.dp, browseGridHorizontalContentPadding(719.dp))
-        assertEquals(24.dp, browseGridHorizontalContentPadding(720.dp))
+    fun catalogUsesTheActualShelfInsetsAndLimitsUltrawideContent() {
+        fun padding(width: Int) = calculateAdaptiveGrid(width.dp, me.yummydroid.app.data.PosterCardSize.Standard, 1f).padding
+        assertEquals(12.dp, padding(320))
+        assertEquals(16.dp, padding(720))
+        assertEquals(240.dp, padding(1920))
     }
 
     @Test

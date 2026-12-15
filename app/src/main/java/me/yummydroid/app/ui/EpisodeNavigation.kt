@@ -1,0 +1,145 @@
+package me.yummydroid.app.ui
+
+import android.content.res.Configuration
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import me.yummydroid.app.R
+import me.yummydroid.app.data.VideoVariant
+import me.yummydroid.app.data.downloadPlanVoiceKey
+import me.yummydroid.app.data.matchingVoiceTitle
+import me.yummydroid.app.ui.components.dpadClickable
+import me.yummydroid.app.ui.theme.YummyRadii
+
+internal fun episodeJumpIndex(videos: List<VideoVariant>, input: String): Int? {
+    val number = input.trim().replace(',', '.')
+    if (number.isEmpty()) return null
+    return videos.indexOfFirst { it.shortEpisodeNumberLabel().equals(number, ignoreCase = true) }.takeIf { it >= 0 }
+}
+
+@Composable
+internal fun EpisodeJumpDialog(
+    videos: List<VideoVariant>,
+    layout: EpisodeGridLayout,
+    onSelect: (Int) -> Unit,
+    onClose: () -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    var invalid by remember { mutableStateOf(false) }
+    val television = LocalConfiguration.current.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION
+    var focusRange by remember { mutableStateOf(television) }
+    val grid = rememberLazyGridState(initialFirstVisibleItemIndex = layout.normalizedPage)
+    val choose = {
+        val target = episodeJumpIndex(videos, query)
+        if (target == null) invalid = true else onSelect(target)
+    }
+    ShelfDialog(
+        title = { Text(uiText(R.string.ux_jump_episode)) },
+        icon = Icons.AutoMirrored.Filled.PlaylistPlay,
+        maxPanelWidth = 540.dp,
+        onDismissRequest = onClose,
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it; invalid = false },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                        .onFocusChanged { if (it.hasFocus) focusRange = false }
+                        .onPreviewKeyEvent { event ->
+                            if (event.key != Key.Enter && event.key != Key.NumPadEnter) false else {
+                                if (event.type == KeyEventType.KeyDown) choose()
+                                true
+                            }
+                        }.navigationFocusTarget(textInput = true),
+                    label = { Text(uiText(R.string.ux_episode_number)) },
+                    isError = invalid,
+                    supportingText = if (invalid) { { Text(uiText(R.string.ux_episode_missing)) } } else null,
+                    keyboardActions = KeyboardActions(onGo = { choose() }),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Go),
+                )
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(104.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)),
+                    state = grid,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp),
+                ) {
+                    items(layout.pageCount) { page ->
+                        val start = page * layout.pageSize
+                        val end = minOf(start + layout.pageSize, videos.size) - 1
+                        val first = videos[start].shortEpisodeNumberLabel()
+                        val last = videos[end].shortEpisodeNumberLabel()
+                        DialogActionButton(
+                            text = if (start == end) first else "$first–$last",
+                            primary = page == layout.normalizedPage,
+                            modifier = Modifier.navigationEntryFocus(focusRange && page == layout.normalizedPage, page),
+                            compact = true,
+                            onClick = { onSelect(start) },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            DialogActionRow {
+                DialogActionButton(uiText(UiStringKey.Cancel), onClick = onClose)
+                DialogActionButton(uiText(R.string.ux_jump_episode), onClick = choose, primary = true, enabled = query.isNotBlank())
+            }
+        },
+    )
+}
+
+@Composable
+internal fun EpisodeVoiceSelector(
+    videos: List<VideoVariant>,
+    selectedVoice: String,
+    modifier: Modifier,
+    onSelectGroup: (String) -> Unit,
+) {
+    val voices = remember(videos) { videos.groupBy(VideoVariant::downloadPlanVoiceKey) }
+    val active = voices[selectedVoice] ?: voices.values.first()
+    var open by remember { mutableStateOf(false) }
+    val label = active.first().matchingVoiceTitle + " · " + active.first().downloadVoiceSubtitle(active)
+    if (voices.size > 1) {
+        val description = uiText(R.string.ux_voice, label)
+        Row(modifier.dpadClickable(YummyRadii.smallShape) { open = true }
+            .heightIn(min = 48.dp).padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Icon(Icons.Default.RecordVoiceOver, description, tint = MaterialTheme.colorScheme.primary)
+            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Icon(Icons.Default.ExpandMore, null)
+        }
+        if (open) SettingsPickerDialog(
+            title = uiText(UiStringKey.ChooseVoice), options = voices.keys.toList(), selected = selectedVoice,
+            optionTitle = { key ->
+                val variants = voices.getValue(key)
+                variants.first().matchingVoiceTitle + " · " + variants.first().downloadVoiceSubtitle(variants)
+            },
+            onSelected = { key -> if (key != selectedVoice) onSelectGroup(voices.getValue(key).first().groupKey) },
+            onDismiss = { open = false },
+        )
+    } else Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}

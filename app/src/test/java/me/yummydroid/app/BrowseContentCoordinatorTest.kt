@@ -17,6 +17,57 @@ import kotlin.test.assertNull
 
 class BrowseContentCoordinatorTest {
     @Test
+    fun offlineStartupReusesInventoryAcrossProfileRestorationAndSectionChanges() = runBlocking {
+        val state = StateHolder(YummyDroidUiState(forcedOfflineMode = true, homeSection = BrowseSection.Downloads))
+        val pending = CompletableDeferred<List<OfflineAnimeEntry>>()
+        var calls = 0
+        val coordinator = coordinator(
+            this, state,
+            fetchCatalog = { _, _, _ -> error("Offline startup must not fetch the catalog") },
+            fetchOfflineEntries = {
+                calls++
+                pending.await()
+            },
+        )
+        coordinator.loadOfflineEntries()
+        yield()
+        val previous = state.value
+        val profile = me.yummydroid.app.data.UserProfile(7L, "profile", "")
+        state.value = previous.copy(auth = AuthUiState(profile = profile)).withContentContextTransition(previous)
+        coordinator.ensureLoaded(BrowseSection.Downloads)
+        coordinator.ensureLoaded(BrowseSection.Catalog)
+        yield()
+        pending.complete(emptyList())
+        yield()
+        assertIs<LoadState.Ready<*>>(state.value.offlineEntries)
+        coordinator.ensureLoaded(BrowseSection.Downloads)
+        yield()
+        assertEquals(1, calls)
+
+        coordinator.reload()
+        yield()
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun storageChangeDuringStartupReplacesPendingInventory() = runBlocking {
+        val state = StateHolder(YummyDroidUiState(forcedOfflineMode = true))
+        val pending = CompletableDeferred<List<OfflineAnimeEntry>>()
+        var calls = 0
+        val coordinator = coordinator(this, state, fetchOfflineEntries = {
+            if (++calls == 1) pending.await() else emptyList()
+        })
+        coordinator.loadOfflineEntries()
+        yield()
+        coordinator.loadOfflineEntries()
+        yield()
+        pending.complete(emptyList())
+        yield()
+        assertIs<LoadState.Ready<*>>(state.value.offlineEntries)
+        assertEquals(2, calls)
+    }
+
+    @Test
     fun markChangesPreserveUnfilteredPagesAndPendingRequests() = runBlocking {
         val pending = CompletableDeferred<List<Anime>>()
         val state = StateHolder(YummyDroidUiState(

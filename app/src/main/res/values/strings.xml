@@ -1,4 +1,6 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="player_quality_auto_label" translatable="false">AUTO</string>
+    <string name="player_more_label" translatable="false">•••</string>
     <string name="ui_download_system_interrupted">Android остановил фоновую загрузку. Очередь продолжится при открытии приложения.</string>
     <string name="ui_update_system_interrupted">Android остановил фоновую загрузку обновления. Откройте приложение и повторите загрузку.</string>
     <string name="ui_download_source_cooldown">Источник временно ограничил скачивание. Повтор через %1$d мин.</string>
@@ -19,23 +21,28 @@
     <string name="player_quality">Качество</string>
     <string name="player_subtitles">Субтитры</string>
     <string name="player_subscription">Подписка</string>
+    <string name="player_seek_seconds">%1$d с</string>
+    <string name="player_more">Ещё</string>
     <string name="player_speed">Скорость</string>
     <string name="player_pip">PiP</string>
     <string name="player_cast">Трансляция</string>
     <string name="player_cast_stop">Остановить трансляцию</string>
     <string name="player_cast_episode_format">Серия %1$s</string>
+    <string name="cast_local_permission_denied">Чтобы транслировать скачанное видео, разрешите приложению доступ к локальной сети.</string>
     <string name="player_cast_connection_failed">Не удалось подключиться к устройству</string>
-    <string name="mr_chooser_title">Трансляция на устройство</string>
-    <string name="mr_chooser_looking_for_devices">Поиск устройств...</string>
-    <string name="mr_chooser_searching">Поиск устройств</string>
-    <string name="mr_chooser_zero_routes_found_title">Устройства не найдены</string>
-    <string name="mr_chooser_wifi_learn_more"><a href="https://support.google.com/chromecast/?p=trouble-finding-devices">Подробнее</a></string>
-    <string name="mr_chooser_wifi_warning_description_phone">Убедитесь, что устройство подключено к той же сети Wi-Fi, что и телефон.</string>
-    <string name="mr_chooser_wifi_warning_description_tablet">Убедитесь, что устройство подключено к той же сети Wi-Fi, что и планшет.</string>
-    <string name="mr_chooser_wifi_warning_description_tv">Убедитесь, что устройство подключено к той же сети Wi-Fi, что и телевизор.</string>
-    <string name="mr_chooser_wifi_warning_description_watch">Убедитесь, что устройство подключено к той же сети Wi-Fi, что и часы.</string>
-    <string name="mr_chooser_wifi_warning_description_car">Убедитесь, что устройство подключено к той же сети Wi-Fi, что и автомобиль.</string>
-    <string name="mr_chooser_wifi_warning_description_unknown">Убедитесь, что оба устройства подключены к одной сети Wi-Fi.</string>
+    <!-- MediaRouter also reads these by name when changing the chooser state. -->
+    <string name="mr_chooser_title" tools:override="true">@string/cast_title</string>
+    <string name="mr_chooser_wifi_warning_description_phone" tools:override="true">@string/cast_wifi_warning_description_phone</string>
+    <string name="cast_title">Трансляция на устройство</string>
+    <string name="cast_looking_for_devices">Поиск устройств…</string>
+    <string name="mr_chooser_zero_routes_found_title" tools:override="true">Устройства не найдены</string>
+    <string name="cast_wifi_learn_more"><a href="https://support.google.com/chromecast/?p=trouble-finding-devices">Подробнее</a></string>
+    <string name="cast_wifi_warning_description_phone">Убедитесь, что устройство подключено к той же сети Wi-Fi, что и телефон.</string>
+    <string name="mr_chooser_wifi_warning_description_tablet" tools:override="true">Убедитесь, что устройство подключено к той же сети Wi-Fi, что и планшет.</string>
+    <string name="mr_chooser_wifi_warning_description_tv" tools:override="true">Убедитесь, что устройство подключено к той же сети Wi-Fi, что и телевизор.</string>
+    <string name="mr_chooser_wifi_warning_description_watch" tools:override="true">Убедитесь, что устройство подключено к той же сети Wi-Fi, что и часы.</string>
+    <string name="mr_chooser_wifi_warning_description_car" tools:override="true">Убедитесь, что устройство подключено к той же сети Wi-Fi, что и автомобиль.</string>
+    <string name="mr_chooser_wifi_warning_description_unknown" tools:override="true">Убедитесь, что оба устройства подключены к одной сети Wi-Fi.</string>
     <string name="player_zero_time">00:00</string>
     <string name="player_skip_countdown">%1$s %2$d</string>
     <string name="ui_about">О программе</string>
@@ -49,7 +56,6 @@
     <string name="ui_age_rating">Возрастной рейтинг</string>
     <string name="ui_all">Все</string>
     <string name="ui_all_available_episodes_are_already_downloaded">Все доступные серии уже скачаны</string>
-    <string name="ui_all_downloaded_variants">Все скачанные варианты</string>
     <string name="ui_all_ef8ff2">все</string>
     <string name="ui_all_episodes">Все серии</string>
     <string name="ui_all_selected_episodes_are_already_downloaded">Все выбранные серии уже скачаны</string>
@@ -59,7 +65,7 @@
     <string name="ui_anime_card_not_found">Карточка не найдена</string>
     <string name="ui_anime_release_order">Порядок выхода аниме</string>
     <string name="ui_announcements">Анонсы</string>
-    <string name="ui_app_and_content_language">Язык контента</string>
+    <string name="ui_app_and_content_language">Язык приложения и контента</string>
     <string name="ui_app_notifications">Уведомления приложения</string>
     <string name="ui_apply">Применить</string>
     <string name="ui_auto">Авто</string>
@@ -128,11 +134,10 @@
     <string name="ui_download_queue">Очередь загрузок</string>
     <string name="ui_download_retry_message">Попытка %1$d из %2$d: %3$s</string>
     <string name="ui_download_speed_limit">Ограничение скорости</string>
-    <string name="ui_download_speed_limit_warning">На скорости 10 МБ/с и выше загрузка может срываться из-за ограничений плееров</string>
     <string name="ui_download_speed_megabytes_per_second">МБ/с</string>
     <string name="ui_download_start_failed">Не удалось начать загрузку</string>
     <string name="ui_download_stopped">Загрузка остановлена</string>
-    <string name="ui_download_threads">Потоки загрузки</string>
+    <string name="ui_download_threads">Одновременные загрузки</string>
     <string name="ui_downloaded">Скачано</string>
     <string name="ui_downloaded_bc4f6a">Скачано</string>
     <string name="ui_downloaded_episodes">Скачанные серии</string>
@@ -268,7 +273,7 @@
     <string name="ui_single_voice">Одноголосый</string>
     <string name="ui_site_domains">Домены сайта</string>
     <string name="ui_skip">Пропустить</string>
-    <string name="ui_skip_op_ed">Пропускать OP/ED</string>
+    <string name="ui_skip_op_ed">Пропускать заставки и титры</string>
     <string name="ui_software">Программный</string>
     <string name="ui_some_sources_did_not_respond">Часть источников не ответила</string>
     <string name="ui_sort_a_z">По названию</string>
@@ -314,7 +319,6 @@
     <string name="ui_unit_kilobyte">КБ</string>
     <string name="ui_unit_megabyte">МБ</string>
     <string name="ui_update_channel_name">Обновления YummyDroid</string>
-    <string name="ui_update_download_empty_file">Пустой файл обновления</string>
     <string name="ui_update_download_failed">Не удалось скачать обновление</string>
     <string name="ui_update_download_progress">%1$d%% • %2$s из %3$s</string>
     <string name="ui_update_download_title">Скачивание обновления</string>
@@ -327,9 +331,6 @@
     <string name="ui_voice">Озвучка</string>
     <string name="ui_voice_search">Голосовой поиск</string>
     <string name="ui_voice_search_is_not_available_on_this_device">Голосовой поиск недоступен на этом устройстве</string>
-    <string name="ui_vote_few">голоса</string>
-    <string name="ui_vote_many">голосов</string>
-    <string name="ui_vote_one">голос</string>
     <string name="ui_waiting_to_resume">Ожидает возобновления</string>
     <string name="ui_watch">Смотреть</string>
     <string name="ui_watch_5af041">Смотреть</string>

@@ -1,6 +1,7 @@
 package me.yummydroid.app.data
 
 import java.io.ByteArrayOutputStream
+import java.io.EOFException
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -12,6 +13,7 @@ import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 
 // DownloadEpisodeRanges
@@ -355,8 +357,8 @@ internal suspend fun YummyAnimeRepository.resolveHlsDownloadPlan(
     stream: ResolvedVideoStream,
     preferredQuality: PreferredQuality,
 ): ResolvedHlsDownloadPlan {
-    val initialPlaylist = downloadText(stream.url, stream.headers)
-    val variants = initialPlaylist.hlsVariants(stream.url)
+    val initialPlaylist = downloadPlaylist(stream.url, stream)
+    val variants = initialPlaylist.text.hlsVariants(initialPlaylist.url)
     val selectedVariant = if (preferredQuality.height != null && variants.isNotEmpty()) {
         variants.selectExactQuality(preferredQuality)
             ?: throw IOException("HLS source does not contain ${preferredQuality.title} quality")
@@ -365,9 +367,8 @@ internal suspend fun YummyAnimeRepository.resolveHlsDownloadPlan(
     }
     if (variants.isEmpty()) stream.requireExactDownloadQuality(preferredQuality)
 
-    val mediaUrl = selectedVariant?.url ?: stream.url
-    val mediaPlaylist = if (mediaUrl == stream.url) initialPlaylist else downloadText(mediaUrl, stream.headers)
-    val plan = mediaPlaylist.toHlsSingleFilePlan(mediaUrl, selectedVariant?.bandwidth ?: 0)
+    val mediaPlaylist = selectedVariant?.let { downloadPlaylist(it.url, stream) } ?: initialPlaylist
+    val plan = mediaPlaylist.text.toHlsSingleFilePlan(mediaPlaylist.url, selectedVariant?.bandwidth ?: 0)
     if (plan.segments.isEmpty()) {
         throw IOException("HLS playlist does not contain segments to download")
     }
@@ -429,7 +430,7 @@ internal class HlsDownloadSession(
             checkpoint.initWritten && checkpoint.committedBytes > 0L
         if (valid) {
             // A crash may leave a complete or partial segment beyond the published checkpoint.
-            RandomAccessFile(temp, "rw").use { it.setLength(checkpoint!!.committedBytes) }
+            RandomAccessFile(temp, "rw").use { it.setLength(checkpoint.committedBytes) }
         } else {
             if (temp.exists()) RandomAccessFile(temp, "rw").use { it.setLength(0L) }
             stateFile.delete()
@@ -485,7 +486,7 @@ internal suspend fun YummyAnimeRepository.writeHlsDownload(
     val keyCache = mutableMapOf<String, ByteArray>()
     FileOutputStream(session.temp, true).use { output ->
         session.pendingInitUrl()?.let { initUrl ->
-            val bytes = downloadUrlBytes(initUrl, stream.headers, bandwidthLimiter)
+            val bytes = downloadUrlBytes(initUrl, stream, bandwidthLimiter, session.plan.initRange)
             output.write(bytes)
             output.flush()
             output.fd.sync()
@@ -512,13 +513,13 @@ private suspend fun YummyAnimeRepository.downloadHlsSegmentPayload(
     keyCache: MutableMap<String, ByteArray>,
     bandwidthLimiter: DownloadBandwidthLimiter,
 ): ByteArray {
-    val bytes = downloadUrlBytes(segment.url, stream.headers, bandwidthLimiter)
+    val bytes = downloadUrlBytes(segment.url, stream, bandwidthLimiter, segment.byteRange)
     val encryption = segment.encryption ?: return bytes
     return decryptHlsSegment(
         bytes = bytes,
         encryption = encryption,
         sequenceNumber = plan.mediaSequence + index,
-        headers = stream.headers,
+        stream = stream,
         keyCache = keyCache,
         bandwidthLimiter = bandwidthLimiter,
     )
@@ -531,11 +532,13 @@ internal data class HlsSingleFilePlan(
     val outputExtension: String,
     val variantBandwidth: Int,
     val segments: List<HlsMediaSegment>,
+    val initRange: LongRange? = null,
 ) {
     fun signature(): String {
         return buildString {
             append(mediaSequence)
             append('|').append(initUrl.orEmpty())
+            initRange?.let { append('@').append(it) }
             append('|').append(outputExtension)
             append('|').append(variantBandwidth)
             segments.forEach { segment ->
@@ -544,15 +547,20 @@ internal data class HlsSingleFilePlan(
                 append('@').append(segment.encryption?.method.orEmpty())
                 append('@').append(segment.encryption?.keyUrl.orEmpty())
                 append('@').append(segment.encryption?.iv?.joinToString(",").orEmpty())
+                segment.byteRange?.let { append('@').append(it) }
             }
-        }
+        }.checkpointSignature()
     }
 }
+
+// Hash once per plan, keeping signed URLs out of subsequent per-segment checkpoints.
+private fun String.checkpointSignature(): String = "sha256:" + sha256Hex()
 
 internal data class HlsMediaSegment(
     val url: String,
     val encryption: HlsEncryption?,
     val durationSeconds: Double,
+    val byteRange: LongRange? = null,
 )
 
 internal data class HlsEncryption(
@@ -574,6 +582,8 @@ private class HlsSingleFilePlanBuilder(
     private val segments = mutableListOf<HlsMediaSegment>()
     private var encryption: HlsEncryption? = null
     private var initUrl: String? = null
+    private var initRange: LongRange? = null
+    private var pendingRange: String? = null
     private var mediaSequence = 0L
     private var nextSegmentDuration = 0.0
 
@@ -583,6 +593,10 @@ private class HlsSingleFilePlanBuilder(
             line.startsWith("#EXT-X-MEDIA-SEQUENCE", ignoreCase = true) -> updateMediaSequence(line)
             line.startsWith("#EXT-X-KEY", ignoreCase = true) -> encryption = line.toHlsEncryption(baseUrl)
             line.startsWith("#EXT-X-MAP", ignoreCase = true) -> updateInitUrl(line)
+            line.startsWith("#EXT-X-BYTERANGE", ignoreCase = true) -> {
+                if (pendingRange != null) throw IOException("Duplicate HLS byte range")
+                pendingRange = line.substringAfter(':', "").trim()
+            }
             line.startsWith("#EXTINF", ignoreCase = true) -> updateSegmentDuration(line)
             line.isBlank() || line.startsWith("#") -> Unit
             else -> appendSegment(line)
@@ -590,9 +604,11 @@ private class HlsSingleFilePlanBuilder(
     }
 
     fun build(): HlsSingleFilePlan {
+        if (pendingRange != null) throw IOException("HLS byte range without a segment")
         return HlsSingleFilePlan(
             mediaSequence = mediaSequence,
             initUrl = initUrl,
+            initRange = initRange,
             outputExtension = outputExtension(),
             variantBandwidth = variantBandwidth,
             segments = segments,
@@ -604,7 +620,27 @@ private class HlsSingleFilePlanBuilder(
     }
 
     private fun updateInitUrl(line: String) {
-        initUrl = line.hlsAttribute("URI")?.let { it.resolveUrlAgainst(baseUrl) }
+        val url = line.hlsAttribute("URI")?.resolveUrlAgainst(baseUrl)
+            ?: throw IOException("Missing HLS initialization URL")
+        val range = line.hlsAttribute("BYTERANGE")?.let { parseRange(it, url) }
+        if (segments.isNotEmpty() && (url != initUrl || range != initRange)) {
+            throw IOException("Changing HLS initialization sections cannot be joined into one file")
+        }
+        initUrl = url
+        initRange = range
+    }
+
+    private fun parseRange(value: String, url: String): LongRange {
+        val length = value.substringBefore('@').toLongOrNull()
+        val start = if ('@' in value) {
+            value.substringAfter('@').toLongOrNull()
+        } else {
+            segments.lastOrNull()?.takeIf { it.url == url }?.byteRange?.last?.plus(1L)
+        }
+        if (length == null || length !in 1L..Int.MAX_VALUE.toLong() ||
+            start == null || start < 0 || start > Long.MAX_VALUE - (length - 1)
+        ) throw IOException("Invalid HLS byte range")
+        return start..(start + (length - 1))
     }
 
     private fun updateSegmentDuration(line: String) {
@@ -616,11 +652,14 @@ private class HlsSingleFilePlanBuilder(
     }
 
     private fun appendSegment(line: String) {
+        val url = line.resolveUrlAgainst(baseUrl)
         segments += HlsMediaSegment(
-            url = line.resolveUrlAgainst(baseUrl),
+            url = url,
             encryption = encryption,
             durationSeconds = nextSegmentDuration,
+            byteRange = pendingRange?.let { parseRange(it, url) },
         )
+        pendingRange = null
         nextSegmentDuration = 0.0
     }
 
@@ -646,7 +685,7 @@ internal suspend fun YummyAnimeRepository.decryptHlsSegment(
     bytes: ByteArray,
     encryption: HlsEncryption,
     sequenceNumber: Long,
-    headers: Map<String, String>,
+    stream: ResolvedVideoStream,
     keyCache: MutableMap<String, ByteArray>,
     bandwidthLimiter: DownloadBandwidthLimiter,
 ): ByteArray {
@@ -654,7 +693,7 @@ internal suspend fun YummyAnimeRepository.decryptHlsSegment(
         throw IOException("HLS ${encryption.method} is not supported for offline downloading")
     }
     val keyUrl = encryption.keyUrl ?: throw IOException("HLS encryption key was not found")
-    val key = keyCache[keyUrl] ?: downloadUrlBytes(keyUrl, headers, bandwidthLimiter).also { keyCache[keyUrl] = it }
+    val key = keyCache[keyUrl] ?: downloadUrlBytes(keyUrl, stream, bandwidthLimiter).also { keyCache[keyUrl] = it }
     if (key.size != 16) throw IOException("Invalid HLS encryption key")
     val iv = encryption.iv ?: sequenceNumber.toAesIv()
     val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
@@ -781,29 +820,43 @@ private val hlsResolutionHeightRegex = Regex("""(?i)RESOLUTION\s*=\s*\d+\s*x\s*(
 private val hlsBandwidthRegex = Regex("""(?i)BANDWIDTH\s*=\s*(\d+)""")
 
 // HlsPlaylistDownload
-internal suspend fun YummyAnimeRepository.downloadText(url: String, headers: Map<String, String>): String {
-    val request = Request.Builder()
+private data class DownloadedPlaylist(val url: String, val text: String)
+
+private fun ResolvedVideoStream.hlsRequest(url: String, byteRange: LongRange? = null): Request {
+    val builder = Request.Builder()
         .url(url)
         .headers(headers.toOkHttpHeaders())
-        .build()
+        .tag(DownloadOrigin::class.java, DownloadOrigin(this.url.toHttpUrl()))
+    if (byteRange != null) {
+        builder.header("Range", "bytes=${byteRange.first}-${byteRange.last}")
+        builder.header("Accept-Encoding", "identity")
+    }
+    return builder.build()
+}
+
+private suspend fun YummyAnimeRepository.downloadPlaylist(url: String, stream: ResolvedVideoStream): DownloadedPlaylist {
+    val request = stream.hlsRequest(url)
     return downloadClient.withCancellableResponse(request) { response ->
         if (!response.isSuccessful) throw IOException("Download HTTP ${response.code}")
-        response.body?.string().orEmpty().takeIf { it.isNotBlank() }
+        val text = response.body.string().takeIf { it.isNotBlank() }
             ?: throw IOException("Empty playlist")
+        DownloadedPlaylist(response.request.url.toString(), text)
     }
 }
 
 // HlsResourceDownload
 internal suspend fun YummyAnimeRepository.downloadUrlBytes(
     url: String,
-    headers: Map<String, String>,
+    stream: ResolvedVideoStream,
     bandwidthLimiter: DownloadBandwidthLimiter,
+    byteRange: LongRange? = null,
 ): ByteArray {
+    val request = stream.hlsRequest(url, byteRange)
     var attempt = 0
     while (true) {
         try {
-            return downloadUrlBytesOnce(url, headers, bandwidthLimiter)
-        } catch (throwable: Throwable) {
+            return downloadUrlBytesOnce(request, bandwidthLimiter, byteRange)
+        } catch (throwable: Exception) {
             attempt = nextHlsResourceDownloadAttempt(attempt, throwable)
         }
     }
@@ -811,41 +864,54 @@ internal suspend fun YummyAnimeRepository.downloadUrlBytes(
 
 private suspend fun nextHlsResourceDownloadAttempt(attempt: Int, throwable: Throwable): Int {
     throwable.throwIfCancellation()
-    if (throwable is DownloadSourceCoolingDown) throw throwable
+    if (throwable is DownloadSourceCoolingDown || throwable is InvalidHlsRangeResponse) throw throwable
     val nextAttempt = attempt + 1
     if (nextAttempt >= DOWNLOAD_RETRY_COUNT) throw throwable
     delay(DOWNLOAD_RETRY_DELAY_MS * nextAttempt)
     return nextAttempt
 }
 
+private class InvalidHlsRangeResponse(cause: IOException? = null) :
+    IOException("HLS server returned an unexpected byte range", cause)
+
 private suspend fun YummyAnimeRepository.downloadUrlBytesOnce(
-    url: String,
-    headers: Map<String, String>,
+    request: Request,
     bandwidthLimiter: DownloadBandwidthLimiter,
+    byteRange: LongRange?,
 ): ByteArray {
-    val request = Request.Builder()
-        .url(url)
-        .headers(headers.toOkHttpHeaders())
-        .build()
     return downloadClient.withCancellableResponse(request) { response ->
         if (!response.isSuccessful) throw IOException("Download HTTP ${response.code}")
-        val body = response.body ?: throw IOException("Empty HLS resource")
+        val body = response.body
+        val expectedBytes = byteRange?.let { range ->
+            val received = try {
+                parseDownloadContentRange(response.header("Content-Range"))
+            } catch (failure: IOException) {
+                throw InvalidHlsRangeResponse(failure)
+            }
+            if (response.code != 206 || received != range) {
+                throw InvalidHlsRangeResponse()
+            }
+            range.last - range.first + 1
+        }
         body.byteStream().use { input ->
-            input.readBytes(bandwidthLimiter)
+            input.readBytes(bandwidthLimiter, expectedBytes)
         }
     }
 }
 
 private suspend fun InputStream.readBytes(
     bandwidthLimiter: DownloadBandwidthLimiter,
+    expectedBytes: Long?,
 ): ByteArray = ByteArrayOutputStream().use { output ->
     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
     while (true) {
         val read = read(buffer)
         if (read <= 0) break
+        if (expectedBytes != null && output.size().toLong() + read > expectedBytes) throw InvalidHlsRangeResponse()
         bandwidthLimiter.throttle(read.toLong())
         output.write(buffer, 0, read)
     }
+    if (expectedBytes != null && output.size().toLong() != expectedBytes) throw EOFException("Incomplete HLS byte range")
     output.toByteArray()
 }
 
@@ -1063,7 +1129,9 @@ internal data class HlsResumeState(
 internal fun File.readHlsResumeState(signature: String): HlsResumeState? {
     if (!exists()) return null
     val lines = runCatching { readLines() }.getOrNull() ?: return null
-    if (lines.getOrNull(0) != signature) return null
+    val stored = lines.firstOrNull() ?: return null
+    // Older checkpoints contain the original (unhashed) playlist signature.
+    if (stored != signature && stored.checkpointSignature() != signature) return null
     return HlsResumeState(
         initWritten = lines.getOrNull(1)?.toBooleanStrictOrNull() ?: return null,
         nextSegmentIndex = lines.getOrNull(2)?.toIntOrNull()?.takeIf { it >= 0 } ?: return null,

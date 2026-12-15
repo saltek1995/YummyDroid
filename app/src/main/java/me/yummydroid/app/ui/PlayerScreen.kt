@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -395,6 +397,7 @@ private fun PlayerShellAndroidView(
 
 @OptIn(UnstableApi::class)
 private fun PlayerView.configureShellPlayerView() {
+    touchGestures?.cancel()
     unbindSkipControls()
     player = null
     clearTagValue(R.id.yummy_player_view_configured)
@@ -698,8 +701,10 @@ internal fun PlayerResumeChoiceDialog(
         resumeFocusRequester.requestFocusSafely()
     }
 
-    AlertDialog(
-        modifier = Modifier.yummyDialogMotion(),
+    ShelfDialog(
+        icon = Icons.Default.PlayArrow,
+        maxPanelWidth = 440.dp,
+        scrollBody = true,
         onDismissRequest = onDismiss,
         title = { Text(uiText(UiStringKey.ContinueWatching)) },
         text = {
@@ -827,7 +832,7 @@ internal fun PlayerScreenContent(
                 onDismiss = actions.onBack,
             )
         }
-        if (state.interactive && dialogPosition == null) {
+        if (state.interactive && dialogPosition == null && !state.isInPictureInPicture) {
             state.nextTitleSuggestion?.let { suggestion ->
                 PlayerNextTitleDialog(
                     suggestion,
@@ -1012,10 +1017,6 @@ internal data class VideoZoomGestureState(
     var scale: Float = 1f,
     var offsetX: Float = 0f,
     var offsetY: Float = 0f,
-    var lastX: Float = 0f,
-    var lastY: Float = 0f,
-    var moved: Boolean = false,
-    var handlingTouch: Boolean = false,
 )
 
 internal data class ActiveSkipPrompt(
@@ -1113,8 +1114,10 @@ internal fun PlayerNextTitleDialog(suggestion: NextTitleSuggestion, onConfirm: (
         withFrameNanos { }
         focus.requestFocusSafely()
     }
-    AlertDialog(
-        modifier = Modifier.yummyDialogMotion(),
+    ShelfDialog(
+        icon = Icons.Default.SkipNext,
+        maxPanelWidth = 440.dp,
+        scrollBody = true,
         onDismissRequest = onDismiss,
         title = { Text(uiText(R.string.ui_next_title_prompt)) },
         text = { Text(suggestion.title, style = MaterialTheme.typography.titleMedium) },

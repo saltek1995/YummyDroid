@@ -30,59 +30,38 @@
 
         <div class="receiver__loading" aria-hidden="true"></div>
 
-        <div class="receiver__center-controls">
-            <button id="previous" class="receiver__transport-button" type="button"
-                aria-label="Предыдущая серия">
-                <span class="receiver__previous-icon"></span>
-            </button>
-            <button id="play-pause" class="receiver__transport-button receiver__transport-button--primary"
-                type="button" aria-label="Воспроизвести">
-                <span class="receiver__play-icon"></span>
-                <span class="receiver__pause-icon"><i></i><i></i></span>
-            </button>
-            <button id="next" class="receiver__transport-button" type="button"
-                aria-label="Следующая серия">
-                <span class="receiver__next-icon"></span>
-            </button>
-        </div>
-
         <section class="receiver__controls" aria-label="Управление воспроизведением">
             <div id="skip-controls" class="receiver__skip-controls" hidden>
                 <button id="skip-segment" class="receiver__skip-button" type="button"></button>
                 <button id="watch-segment" class="receiver__skip-button" type="button"></button>
             </div>
 
-            <input id="timeline" class="receiver__timeline" type="range" min="0" max="1000"
-                value="0" step="1" aria-label="Позиция воспроизведения">
+            <div class="receiver__timeline-row">
+                <span id="current-time" class="receiver__current-time">0:00</span>
+                <div class="receiver__timeline-wrap">
+                    <input id="timeline" class="receiver__timeline" type="range" min="0" max="1000"
+                        value="0" step="1" aria-label="Позиция воспроизведения">
+                    <output id="seek-preview" class="receiver__seek-preview" hidden></output>
+                </div>
+                <span id="duration" class="receiver__duration">0:00</span>
+            </div>
 
             <div class="receiver__control-row">
-                <div class="receiver__time-group">
-                    <span id="current-time" class="receiver__current-time">0:00</span>
-                    <span class="receiver__time-separator">/</span>
-                    <span id="duration" class="receiver__duration">0:00</span>
+                <div class="receiver__transport-area">
+                    <span class="receiver__transport-slot"><button id="previous" class="receiver__transport-button" type="button" aria-label="Предыдущая серия"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h3v14H5zm4 7 11 7V5z"/></svg></button></span>
+                    <button id="play-pause" class="receiver__transport-button receiver__transport-button--primary" type="button" aria-label="Воспроизвести"><svg class="receiver__play-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg><svg class="receiver__pause-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zm6 0h4v14h-4z"/></svg></button>
+                    <span class="receiver__transport-slot"><button id="next" class="receiver__transport-button" type="button" aria-label="Следующая серия"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5h3v14h-3zm-1 7L4 5v14z"/></svg></button></span>
                 </div>
 
                 <div class="receiver__selection-area">
                     <span id="source" class="receiver__source"></span>
                     <div id="selection-controls" class="receiver__selection-controls">
-                        <button id="select-voice" class="receiver__selection-button" type="button" hidden>
-                            <span id="voice-caption" class="receiver__selection-caption">Озвучка</span>
-                            <span id="voice-value" class="receiver__selection-value"></span>
-                        </button>
-                        <button id="select-source" class="receiver__selection-button" type="button" hidden>
-                            <span id="source-caption" class="receiver__selection-caption">Источник</span>
-                            <span id="source-value" class="receiver__selection-value"></span>
-                        </button>
-                        <button id="select-quality" class="receiver__selection-button" type="button" hidden>
-                            <span id="quality-caption" class="receiver__selection-caption">Качество</span>
-                            <span id="quality-value" class="receiver__selection-value"></span>
-                        </button>
+                        <button id="select-quality" class="receiver__selection-button" type="button" aria-label="Качество" hidden><span id="quality-caption" class="receiver__selection-caption">Качество</span><span id="quality-value" class="receiver__selection-value"></span></button>
+                        <button id="select-voice" class="receiver__selection-button" type="button" aria-label="Озвучка" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 20v-1c0-5 14-5 14 0v1z M12 8a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M16 5a5 5 0 0 1 0 6m3-9a9 9 0 0 1 0 12"/></svg><span id="voice-caption" class="receiver__selection-caption">Озвучка</span><span id="voice-value" class="receiver__selection-value"></span></button>
+                        <button id="select-source" class="receiver__selection-button" type="button" aria-label="Источник" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h15v14H6z M3 7v14h14 M12 7l5 3-5 3z"/></svg><span id="source-caption" class="receiver__selection-caption">Источник</span><span id="source-value" class="receiver__selection-value"></span></button>
+                        <button id="speed" class="receiver__selection-button receiver__speed" type="button" aria-label="Скорость воспроизведения" hidden>1×</button>
+                        <button id="captions" class="receiver__captions" type="button" aria-label="Субтитры"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3z M10 10H7v4h3m7-4h-3v4h3"/></svg></button>
                     </div>
-                </div>
-
-                <div class="receiver__status-group">
-                    <button id="captions" class="receiver__captions" type="button"
-                        aria-label="Субтитры">CC</button>
                 </div>
             </div>
         </section>

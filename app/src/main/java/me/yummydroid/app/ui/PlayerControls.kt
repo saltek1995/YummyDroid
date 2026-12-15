@@ -84,6 +84,10 @@ internal fun PlayerView.bindPlayerSpeedControl(binding: PlayerControllerBinding)
             onRememberPlayerControlFocus = binding.onRememberPlayerControlFocus,
             onSelected = { speed ->
                 binding.onSettingsChange(binding.settings.copy(playerSpeed = speed))
+                touchGestures?.feedback?.apply {
+                    speed(speed.value)
+                    dismissSoon()
+                }
             },
         )
         applyPlayerIconControl(
@@ -114,12 +118,14 @@ internal fun PlayerView.bindPlayerPictureInPictureControl(binding: PlayerControl
 }
 
 internal fun PlayerView.bindPlayerCastControl(binding: PlayerControllerBinding) {
-    findViewById<androidx.mediarouter.app.MediaRouteButton>(R.id.yummy_player_cast)
-        ?.let { button -> binding.castSession.bind(button, binding.toCastControllerBinding(context)) }
+    val button = findViewById<YummyCastRouteButton>(R.id.yummy_player_cast) ?: return
+    button.servesLocalMedia = binding.isLocalPlayback
+    binding.castSession.bind(button, if (binding.isRemotePlayback) binding.toCastControllerBinding(context) else null)
 }
 
 internal fun PlayerView.bindPlayerSkipControls(binding: PlayerControllerBinding) {
-    if (!shouldBindSkipPromptControls(binding.settings.skipOpeningsAndEndings, binding.currentVideo.skipSegments)) {
+    // The receiver owns the countdown and its "watch" decision during a Cast session.
+    if (!shouldBindSkipPromptControls(binding.settings.skipOpeningsAndEndings, binding.currentVideo.skipSegments, binding.isRemotePlayback)) {
         unbindSkipControls()
     } else {
         bindSkipControls(
@@ -133,8 +139,9 @@ internal fun PlayerView.bindPlayerSkipControls(binding: PlayerControllerBinding)
 internal fun shouldBindSkipPromptControls(
     skipOpeningsAndEndings: Boolean,
     skipSegments: List<VideoSkipSegment>,
+    isRemotePlayback: Boolean = false,
 ): Boolean {
-    return skipOpeningsAndEndings && skipSegments.isNotEmpty()
+    return !isRemotePlayback && skipOpeningsAndEndings && skipSegments.isNotEmpty()
 }
 
 // PlayerControllerBinder
@@ -153,11 +160,11 @@ internal fun PlayerView.bindYummyController(binding: PlayerControllerBinding) {
     // The controller outlives the media. Refresh only sections whose displayed data changed.
     val first = previous == null || previous.playbackPlayer !== binding.playbackPlayer
     val textsChanged = previous?.texts != binding.texts
-    if (first || textsChanged || previous?.animeTitle != binding.animeTitle ||
+    if (first || textsChanged || previous.animeTitle != binding.animeTitle ||
         previous.selectedVideo != binding.selectedVideo || previous.groups != binding.groups ||
         previous.isLocalPlayback != binding.isLocalPlayback) bindPlayerMetadata(binding)
-    if (first || previous?.previousVideo != binding.previousVideo || previous.nextVideo != binding.nextVideo) bindPlayerEpisodeControls(binding)
-    if (first || textsChanged || previous?.selectedVideo != binding.selectedVideo || previous.groups != binding.groups) {
+    if (first || previous.previousVideo != binding.previousVideo || previous.nextVideo != binding.nextVideo) bindPlayerEpisodeControls(binding)
+    if (first || textsChanged || previous.selectedVideo != binding.selectedVideo || previous.groups != binding.groups) {
         bindPlayerEpisodeListControl(
             selectedVideo = binding.selectedVideo,
             videos = binding.groups.values.flatten(),
@@ -171,16 +178,20 @@ internal fun PlayerView.bindYummyController(binding: PlayerControllerBinding) {
             },
         )
     }
-    if (first || textsChanged || previous?.voiceOptions != binding.voiceOptions || previous.selectedKey != binding.selectedKey) bindPlayerVoiceControl(binding)
-    if (first || textsChanged || previous?.sourceOptions != binding.sourceOptions || previous.selectedSourceKey != binding.selectedSourceKey) bindPlayerSourceControl(binding)
-    if (first || textsChanged || previous?.qualityOptions != binding.qualityOptions || previous.selectedQualityKey != binding.selectedQualityKey || previous.selectionPending != binding.selectionPending) bindPlayerQualityControl(binding)
-    if (first || textsChanged || previous?.subtitleOptions != binding.subtitleOptions || previous.selectedSubtitleKey != binding.selectedSubtitleKey || previous.subtitlesLoading != binding.subtitlesLoading) bindPlayerSubtitleControl(binding)
-    if (first || textsChanged || previous?.allowSubscription != binding.allowSubscription || previous.subscriptionActive != binding.subscriptionActive) bindPlayerSubscriptionControl(binding)
-    if (first || textsChanged || previous?.settings != binding.settings || playerSpeedControlNeedsRestore()) bindPlayerSpeedControl(binding)
-    if (first || previous?.castSession !== binding.castSession || previous.stream != binding.stream || previous.currentVideo != binding.currentVideo) bindPlayerCastControl(binding)
-    if (first || previous?.canUsePictureInPicture != binding.canUsePictureInPicture || previous.isRemotePlayback != binding.isRemotePlayback) bindPlayerPictureInPictureControl(binding)
+    if (first || textsChanged || previous.voiceOptions != binding.voiceOptions || previous.selectedKey != binding.selectedKey) bindPlayerVoiceControl(binding)
+    if (first || textsChanged || previous.sourceOptions != binding.sourceOptions || previous.selectedSourceKey != binding.selectedSourceKey) bindPlayerSourceControl(binding)
+    if (first || textsChanged || previous.qualityOptions != binding.qualityOptions || previous.selectedQualityKey != binding.selectedQualityKey || previous.selectionPending != binding.selectionPending) bindPlayerQualityControl(binding)
+    if (first || textsChanged || previous.subtitleOptions != binding.subtitleOptions || previous.selectedSubtitleKey != binding.selectedSubtitleKey || previous.subtitlesLoading != binding.subtitlesLoading ||
+        previous.retrySubtitles !== binding.retrySubtitles) bindPlayerSubtitleControl(binding)
+    if (first || textsChanged || previous.allowSubscription != binding.allowSubscription || previous.subscriptionActive != binding.subscriptionActive) bindPlayerSubscriptionControl(binding)
+    if (first || textsChanged || previous.settings != binding.settings || playerSpeedControlNeedsRestore()) bindPlayerSpeedControl(binding)
+    // Options and callbacks can change after the stream was bound (e.g. quality discovery).
+    if (first || binding.isRemotePlayback || previous.isRemotePlayback ||
+        previous.castSession !== binding.castSession || previous.isLocalPlayback != binding.isLocalPlayback
+    ) bindPlayerCastControl(binding)
+    if (first || previous.canUsePictureInPicture != binding.canUsePictureInPicture || previous.isRemotePlayback != binding.isRemotePlayback) bindPlayerPictureInPictureControl(binding)
     bindPlayerSkipControls(binding)
-    if (first || previous?.currentVideo != binding.currentVideo) bindSkipTimelineMarkers(currentVideo = binding.currentVideo)
+    if (first || previous.currentVideo != binding.currentVideo) bindSkipTimelineMarkers(currentVideo = binding.currentVideo)
     bindPlayerDebugOverlay(binding)
     if (first) configurePlayerFocusNavigation()
 
@@ -238,27 +249,28 @@ internal class PlayerControllerBinding(
     val selectionPending: Boolean = false,
     val onPauseForSelection: () -> Unit = onPausePlayback,
     val onPlayerControlSeek: (Long) -> Unit = {},
+    val retrySubtitles: (() -> Unit)? = null,
 )
 
 // PlayerControlRegistry
 // Rows are a navigation contract shared by loaded playback and the loading shell.
+internal val playerActionIds = intArrayOf(
+    R.id.yummy_player_episodes, R.id.yummy_player_quality, R.id.yummy_player_source, R.id.yummy_player_voice,
+    R.id.yummy_player_subtitles, R.id.yummy_player_subscription, R.id.yummy_player_speed,
+    R.id.yummy_player_cast, R.id.yummy_player_pip,
+)
 internal val playerControlRows = listOf(
     intArrayOf(R.id.yummy_player_back),
-    intArrayOf(R.id.yummy_episode_previous, Media3R.id.exo_play_pause, R.id.yummy_episode_next),
     intArrayOf(R.id.yummy_skip_skip, R.id.yummy_skip_watch),
     intArrayOf(Media3R.id.exo_progress),
-    intArrayOf(
-        R.id.yummy_player_episodes, R.id.yummy_player_quality, R.id.yummy_player_source, R.id.yummy_player_voice,
-        R.id.yummy_player_subtitles, R.id.yummy_player_subscription, R.id.yummy_player_speed,
-        R.id.yummy_player_cast, R.id.yummy_player_pip,
-    ),
+    intArrayOf(R.id.yummy_episode_previous, Media3R.id.exo_play_pause, R.id.yummy_episode_next) +
+        playerActionIds + R.id.yummy_player_more,
 )
 internal val playerControlIds = playerControlRows.flatMap { it.asList() }.toIntArray()
 
 internal val playerChromeIds = intArrayOf(
     Media3R.id.exo_controls_background,
     R.id.yummy_player_top_bar,
-    R.id.yummy_player_episode_controls,
     R.id.yummy_skip_controls,
     Media3R.id.exo_bottom_bar,
 )
@@ -275,10 +287,6 @@ internal fun PlayerView.applyPlayerControlIconColors() {
     playerPrimaryIconIds.forEach { id ->
         findViewById<ImageButton>(id)?.imageTintList = playerControlContentColors(active = false)
     }
-}
-
-internal fun TextView.applyPlayerSubscriptionState(active: Boolean) {
-    applyPlayerToggleState(active)
 }
 
 internal fun ImageButton.applyPlayerIconControl(
@@ -321,7 +329,7 @@ internal fun playerControlContentColors(active: Boolean): ColorStateList {
         intArrayOf(
             PLAYER_ACCENT_CONTENT_COLOR,
             PLAYER_ACCENT_CONTENT_COLOR,
-            0x66F3F6FA,
+            0x66F7F7FA,
             if (active) PLAYER_ACCENT_COLOR else PLAYER_CONTROL_CONTENT_COLOR,
         ),
     )
@@ -350,12 +358,13 @@ private fun String.compactQualityControlText(): String? {
 private val compactQualityHeightPattern =
     Regex("""(?i)(2160|1440|1080|720|576|540|480|360|240|144)\s*p""")
 
-internal val PLAYER_ACCENT_COLOR: Int = 0xFFFFB454.toInt()
-internal val PLAYER_ACCENT_CONTENT_COLOR: Int = 0xFF1B1305.toInt()
-internal val PLAYER_CONTROL_CONTENT_COLOR: Int = 0xFFF3F6FA.toInt()
+internal val PLAYER_ACCENT_COLOR: Int = 0xFFFFBD78.toInt()
+internal val PLAYER_ACCENT_CONTENT_COLOR: Int = 0xFF101116.toInt()
+internal val PLAYER_CONTROL_CONTENT_COLOR: Int = 0xFFF7F7FA.toInt()
 internal const val PLAYER_AUTO_QUALITY_LABEL = "AUTO"
 
 internal fun View.setPlayerControlEnabled(enabled: Boolean) {
+    if (isEnabled != enabled) requestLayout()
     isEnabled = enabled
     isFocusable = enabled
     alpha = if (enabled) 1f else 0.45f
@@ -364,6 +373,7 @@ internal fun View.setPlayerControlEnabled(enabled: Boolean) {
 // PlayerControlsVisibility
 @OptIn(UnstableApi::class)
 internal fun PlayerView.applyPictureInPictureControllerMode(enabled: Boolean) {
+    if (enabled) touchGestures?.cancel()
     useController = !enabled
     controllerAutoShow = false
     if (enabled) {
@@ -526,19 +536,19 @@ internal fun PlayerView.setPlayerControlChromeAlpha(alpha: Float) {
     }
 }
 
-internal fun PlayerView.resumePlayerControlsAutoHide() {
-    if (hasVisiblePlayerControls()) {
-        schedulePlayerControlsAutoHide()
+/** Only the current timer can hide controls after another interaction reschedules it. */
+private class AutoHidePlayerControls(private val view: PlayerView) : Runnable {
+    override fun run() {
+        if (view.tagValue<Runnable>(R.id.yummy_player_controls_auto_hide_runnable) !== this) return
+        view.clearTagValue(R.id.yummy_player_controls_auto_hide_runnable)
+        if (view.player?.playWhenReady == true) view.autoHidePlayerControls()
     }
 }
 
-private fun PlayerView.schedulePlayerControlsAutoHide() {
+internal fun PlayerView.schedulePlayerControlsAutoHide() {
     removeTaggedRunnable(R.id.yummy_player_controls_auto_hide_runnable)
-    if (player == null || isSkipOnlyControllerMode() || hasPlayerPopupMenu()) return
-    val hideRunnable = Runnable {
-        clearTagValue(R.id.yummy_player_controls_auto_hide_runnable)
-        autoHidePlayerControls()
-    }
+    if (player?.playWhenReady != true || isSkipOnlyControllerMode() || hasPlayerPopupMenu()) return
+    val hideRunnable = AutoHidePlayerControls(this)
     setTag(R.id.yummy_player_controls_auto_hide_runnable, hideRunnable)
     postDelayed(hideRunnable, playerControlsAutoHideMs())
 }
@@ -601,7 +611,7 @@ internal fun PlayerView.suspendPlayerControlFocus(): PlayerControlFocusSnapshot 
         .mapNotNull { id -> findViewById<View>(id) }
         .distinctBy { view -> view.id }
         .map { view ->
-            PlayerControlFocusEntry(view = view, focusable = view.isFocusable).also {
+            PlayerControlFocusEntry(view, view.isFocusable, view.isFocusableInTouchMode).also {
                 view.clearFocus()
                 view.isFocusable = false
             }
@@ -617,6 +627,7 @@ internal class PlayerControlFocusSnapshot(
     fun restore() {
         entries.forEach { entry ->
             entry.view.isFocusable = entry.focusable
+            entry.view.isFocusableInTouchMode = entry.focusableInTouchMode
         }
     }
 }
@@ -624,6 +635,7 @@ internal class PlayerControlFocusSnapshot(
 internal data class PlayerControlFocusEntry(
     val view: View,
     val focusable: Boolean,
+    val focusableInTouchMode: Boolean,
 )
 
 @OptIn(UnstableApi::class)
@@ -691,7 +703,6 @@ internal fun PlayerView.setSkipOnlyControllerMode(enabled: Boolean) {
     }
     findViewById<View>(Media3R.id.exo_controls_background)?.visibility = if (enabled) View.GONE else View.VISIBLE
     findViewById<View>(R.id.yummy_player_top_bar)?.visibility = if (enabled) View.GONE else View.VISIBLE
-    findViewById<View>(R.id.yummy_player_episode_controls)?.visibility = if (enabled) View.GONE else View.VISIBLE
     findViewById<View>(Media3R.id.exo_bottom_bar)?.visibility = if (enabled) View.GONE else View.VISIBLE
     updateSkipControlsPresentation()
 }
@@ -788,6 +799,7 @@ internal fun PlayerView.bindPlayerMetadata(binding: PlayerControllerBinding) {
 }
 
 internal fun PlayerView.bindPlayerEpisodeControls(binding: PlayerControllerBinding) {
+    findViewById<View>(R.id.yummy_player_episode_controls)?.visibility = View.VISIBLE
     findViewById<View>(R.id.yummy_episode_previous)?.apply {
         visibility = if (binding.previousVideo != null) View.VISIBLE else View.GONE
         setOnClickListener {
@@ -1136,7 +1148,7 @@ private class PlayerSkipControlSession(
     private fun checkSkipPrompt(): Long? {
         val position = player.currentPosition.coerceAtLeast(0L)
         clearExpiredPrompt(position)
-        if (views.container.visibility == View.VISIBLE) {
+        if (views.container.isVisible) {
             return activePromptExpiryDelayMs(position)
         }
         val dismissedKeys = playerView.dismissedSkipKeys()
@@ -1290,6 +1302,10 @@ internal fun PlayerView.seekTimelineIfFocused(
     state.commitRunnable = commitRunnable
     setTag(R.id.yummy_player_timeline_scrub_state, state)
     renderTimelineScrubPosition(state)
+    touchGestures?.feedback?.apply {
+        position(currentPlayer.currentPosition, state.pendingPositionMs, duration)
+        dismissSoon()
+    }
     postTimelineScrubRender(commitGeneration)
     holdTimelineScrubPosition()
     postDelayed(commitRunnable, PLAYER_TIMELINE_SCRUB_COMMIT_DELAY_MS)
@@ -1624,9 +1640,18 @@ private fun PlayerView.installPlayerControlSeekListener() {
     val bar = findViewById<View>(Media3R.id.exo_progress) as? TimeBar ?: return
     if (tagValue<Any>(R.id.yummy_player_control_seek_listener) != null) return
     val listener = object : TimeBar.OnScrubListener {
-        override fun onScrubStart(timeBar: TimeBar, position: Long) = Unit
-        override fun onScrubMove(timeBar: TimeBar, position: Long) = Unit
+        private var startMs = 0L
+        override fun onScrubStart(timeBar: TimeBar, position: Long) {
+            startMs = player?.currentPosition ?: position
+            onScrubMove(timeBar, position)
+        }
+
+        override fun onScrubMove(timeBar: TimeBar, position: Long) {
+            touchGestures?.feedback?.position(startMs, position, player?.duration?.takeIf { it > 0L })
+        }
+
         override fun onScrubStop(timeBar: TimeBar, position: Long, canceled: Boolean) {
+            if (canceled) touchGestures?.feedback?.hide() else touchGestures?.feedback?.dismissSoon()
             if (!canceled) tagValue<PlayerControllerBinding>(R.id.yummy_player_controller_binding)
                 ?.onPlayerControlSeek?.invoke(position.coerceAtLeast(0L))
         }

@@ -249,7 +249,7 @@ private fun BrowsePagerRuntime.selectSection(
     onRequestSectionTabsFocus: (BrowseSection, Boolean) -> Boolean,
     onBrowseSectionChange: (BrowseSection) -> Unit,
 ): Boolean {
-    if (section !in pagerSections) return false
+    if (section !in pagerSections && section != BrowseSection.Downloads) return false
     val focusPlan = resolveBrowseSectionFocusPlan(
         keepTabsFocused = keepTabsFocused,
         dpadFocusEnabled = dpadFocusEnabled,
@@ -260,7 +260,7 @@ private fun BrowsePagerRuntime.selectSection(
         return true
     }
     applySectionFocusPlan(section, focusPlan, onRequestSectionTabsFocus)
-    if (usePager) {
+    if (usePager && section in pagerSections) {
         prepareSectionTransition(
             targetPage = pagerSections.indexOf(section),
             sourcePage = pagerPage,
@@ -537,9 +537,6 @@ internal class BrowsePagerRuntime(
     var programmaticTabTargetPosition by mutableStateOf<Float?>(null)
     var wasAligned by mutableStateOf(false)
 
-    val sectionTabsFocusEnabled: Boolean
-        get() = transitionFocusSourcePage == null
-
     fun hasPagerTransition(): Boolean {
         return pagerState.isScrollInProgress ||
             programmaticScrollTarget != null ||
@@ -677,7 +674,9 @@ private suspend fun retainSectionTabFocus(
     runtime.keepTabsFocusedForSectionChange = false
     if (dpadFocusEnabled) {
         withFrameNanos { }
-        onRequestSectionTabsFocus(targetFocusSection, false)
+        if (runtime.suppressedContentFocusSection == targetFocusSection) {
+            onRequestSectionTabsFocus(targetFocusSection, false)
+        }
     }
 }
 

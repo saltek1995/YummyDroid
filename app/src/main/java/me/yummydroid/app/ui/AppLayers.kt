@@ -21,7 +21,6 @@ import androidx.compose.ui.zIndex
 import kotlinx.coroutines.delay
 import me.yummydroid.app.AppRoute
 import me.yummydroid.app.BrowseSection
-import me.yummydroid.app.InputAction
 import me.yummydroid.app.YummyDroidUiState
 import me.yummydroid.app.navigationStackAfterOptionalPush
 import me.yummydroid.app.data.AnimeDetails
@@ -571,6 +570,7 @@ internal fun HomeLayerScreen(
                 profileDialogOpen = runtime.profileDialogOpen,
                 settingsDialogOpen = runtime.settingsDialogOpen,
                 active = interactive,
+                onResumeFromShelf = activeLayerValue(interactive, actions.onResumeFromShelf, { _ -> }),
                 onOpenAnime = activeLayerValue(interactive, runtime.onOpenAnimeFromCatalog, { _ -> }),
             )
         }

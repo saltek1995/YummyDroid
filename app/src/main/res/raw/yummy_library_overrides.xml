@@ -1,0 +1,3 @@
+<!-- Referenced by MediaRouter and PlayerControlViewLayoutManager across the AAR boundary. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@layout/mr_chooser_dialog,@string/mr_chooser_title,@string/mr_chooser_zero_routes_found_title,@string/mr_chooser_wifi_warning_description_*,@dimen/exo_styled_progress_margin_bottom" />

@@ -64,7 +64,7 @@ class PlaybackLoadErrorHandlingPolicyTest {
     }
 
     private fun taskError(error: IOException, count: Int, taskId: Long): LoadErrorInfo = LoadErrorInfo(
-        LoadEventInfo(taskId, DataSpec(Uri.parse("https://fixture.invalid/media")), 0),
+        LoadEventInfo.Builder(taskId, DataSpec(Uri.parse("https://fixture.invalid/media")), 0).build(),
         MediaLoadData(C.DATA_TYPE_MEDIA), error, count,
     )
 
@@ -74,7 +74,7 @@ class PlaybackLoadErrorHandlingPolicyTest {
         val expired = me.yummydroid.app.data.CvhMediaAccessException(403, 1, null)
         assertTrue(expired.isTerminalPlaybackSessionFailure())
         assertEquals(C.TIME_UNSET, cvh.getRetryDelayMsFor(errorInfo(expired, 1)))
-        assertNull(cvh.getFallbackSelectionFor(FallbackOptions(2, 0, 2, 0), errorInfo(expired, 1)))
+        assertNull(cvh.getFallbackSelectionFor(FallbackOptions(2, 0, 2, 0, false), errorInfo(expired, 1)))
         val flood = me.yummydroid.app.data.CvhMediaAccessException(403, 8, null)
         assertEquals(403, flood.responseCode)
         assertEquals(429, flood.playbackHttpDetails()?.statusCode)
@@ -83,7 +83,7 @@ class PlaybackLoadErrorHandlingPolicyTest {
     }
 
     private val policy = PlaybackLoadErrorHandlingPolicy()
-    private val alternatives = FallbackOptions(2, 0, 2, 0)
+    private val alternatives = FallbackOptions(2, 0, 2, 0, false)
 
     @Test
     fun restrictionsNeverRetryOrSwitchTracksAndLocations() {
@@ -202,7 +202,7 @@ class PlaybackLoadErrorHandlingPolicyTest {
     }
 
     // These policies only inspect exception/errorCount, not Android-backed event metadata.
-    private fun errorInfo(error: IOException, attempt: Int) = PlaybackErrorFixtures.info(error, attempt)
+    private fun errorInfo(error: IOException, attempt: Int) = taskError(error, attempt, LoadEventInfo.getNewId())
 
     private fun httpError(code: Int) = PlaybackErrorFixtures.httpError(code)
 }

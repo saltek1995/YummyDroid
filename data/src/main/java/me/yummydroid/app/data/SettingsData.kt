@@ -148,14 +148,30 @@ private fun Map<String, *>.toAppSettings(): AppSettings {
             ?: PosterCardSize.Standard,
         interfaceScale = InterfaceScale.fromPersistedValue(this[KEY_INTERFACE_SCALE]) ?: InterfaceScale.Default,
         contentLanguage = getString(KEY_CONTENT_LANGUAGE, null)?.let(ContentLanguage::fromName) ?: ContentLanguage.Russian,
-        siteDomains = getString(KEY_SITE_DOMAINS, null)
-            ?.lineSequence()
-            ?.toList()
-            ?.normalizedSiteBaseUrls()
-            ?.ifEmpty { SiteDomainResolver.DEFAULT_SITE_DOMAINS }
-            ?: SiteDomainResolver.DEFAULT_SITE_DOMAINS,
+        siteDomains = readSiteDomains(),
         savedBrowseFilters = readBrowseFilters(),
     ).normalized()
+}
+
+// Earlier versions persisted the entire built-in list on every settings change.
+private val legacyDefaultSiteDomains = listOf(
+    "https://ru.yummyani.me/",
+    "https://old.yummyani.me/",
+    "https://yummyani.me/",
+    "https://yummy-ani.me/",
+    "https://old.yummy-ani.me/",
+    "https://yummyani.meme/",
+    "https://site.yummyani.me/",
+    "https://en.yummyani.me/",
+    "https://uk.yummyani.me/",
+    "https://yummy-anime.ru/",
+)
+
+private fun Map<String, *>.readSiteDomains(): List<String> {
+    val custom = getString(KEY_CUSTOM_SITE_DOMAINS, null)
+    val stored = custom ?: getString(KEY_SITE_DOMAINS, null) ?: return SiteDomainResolver.DEFAULT_SITE_DOMAINS
+    val domains = stored.lines().normalizedSiteBaseUrls()
+    return if (custom == null && domains == legacyDefaultSiteDomains) SiteDomainResolver.DEFAULT_SITE_DOMAINS else domains
 }
 
 private fun Map<String, *>.readBrowseFilters(): BrowseFilters {
@@ -212,7 +228,12 @@ internal fun AppSettingsPreferences.saveAppSettings(settings: AppSettings) {
         putString(KEY_POSTER_CARD_SIZE, normalizedSettings.posterCardSize.name)
         putInt(KEY_INTERFACE_SCALE, normalizedSettings.interfaceScale.percent)
         putString(KEY_CONTENT_LANGUAGE, normalizedSettings.contentLanguage.name)
-        putString(KEY_SITE_DOMAINS, normalizedSettings.siteDomains.joinToString("\n"))
+        remove(KEY_SITE_DOMAINS)
+        if (normalizedSettings.siteDomains == SiteDomainResolver.DEFAULT_SITE_DOMAINS) {
+            remove(KEY_CUSTOM_SITE_DOMAINS)
+        } else {
+            putString(KEY_CUSTOM_SITE_DOMAINS, normalizedSettings.siteDomains.joinToString("\n"))
+        }
         putString(KEY_BROWSE_FILTERS, normalizedSettings.savedBrowseFilters.encodeAppJson())
         putInt(KEY_BROWSE_FILTER_VERSION, 1)
     }
@@ -237,6 +258,7 @@ private const val KEY_POSTER_CARD_SIZE = "poster_card_size"
 private const val KEY_INTERFACE_SCALE = "interface_scale"
 private const val KEY_CONTENT_LANGUAGE = "content_language"
 private const val KEY_SITE_DOMAINS = "site_domains"
+private const val KEY_CUSTOM_SITE_DOMAINS = "custom_site_domains"
 private const val KEY_BROWSE_FILTERS = "browse_filters"
 private const val KEY_BROWSE_FILTER_VERSION = "browse_filter_version"
 
@@ -341,7 +363,6 @@ data class InterfaceScale(
 const val DEFAULT_DOWNLOAD_SPEED_LIMIT_MB_PER_SECOND = 5
 const val MIN_DOWNLOAD_SPEED_LIMIT_MB_PER_SECOND = 1
 const val MAX_DOWNLOAD_SPEED_LIMIT_MB_PER_SECOND = 50
-const val DOWNLOAD_SPEED_LIMIT_WARNING_THRESHOLD_MB_PER_SECOND = 10
 
 internal const val BYTES_PER_MEGABYTE = 1024L * 1024L
 

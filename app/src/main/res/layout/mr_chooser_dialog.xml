@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    tools:override="true"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:minWidth="320dp"
@@ -18,7 +20,7 @@
         android:fontFamily="sans-serif-medium"
         android:gravity="center_vertical"
         android:maxLines="2"
-        android:text="@string/mr_chooser_title"
+        android:text="@string/cast_title"
         android:textAppearance="@style/TextAppearance.MediaRouter.Title"
         android:textColor="#FFF3F6FA"
         android:textSize="20sp" />
@@ -29,7 +31,7 @@
         android:layout_height="wrap_content"
         android:minHeight="48dp"
         android:gravity="center_vertical"
-        android:text="@string/mr_chooser_looking_for_devices"
+        android:text="@string/cast_looking_for_devices"
         android:textAppearance="@style/TextAppearance.MediaRouter.SecondaryText"
         android:textColor="#CCDCE3EE"
         android:textSize="15sp" />
@@ -52,8 +54,8 @@
                 android:layout_height="28dp"
                 android:layout_marginTop="2dp"
                 android:layout_marginEnd="16dp"
-                android:contentDescription="@string/ic_media_route_learn_more_accessibility"
-                android:src="?attr/mediaRouteWifiIconDrawable" />
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_cast_wifi" />
 
             <LinearLayout
                 android:layout_width="0dp"
@@ -66,7 +68,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:lineSpacingExtra="3dp"
-                    android:text="@string/mr_chooser_wifi_warning_description_phone"
+                    android:text="@string/cast_wifi_warning_description_phone"
                     android:textAppearance="@style/TextAppearance.MediaRouter.SecondaryText"
                     android:textColor="#CCDCE3EE"
                     android:textSize="15sp" />
@@ -76,7 +78,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="48dp"
                     android:gravity="center_vertical"
-                    android:text="@string/mr_chooser_wifi_learn_more"
+                    android:text="@string/cast_wifi_learn_more"
                     android:textAppearance="@style/TextAppearance.MediaRouter.SecondaryText"
                     android:textColorLink="#FFFFB454"
                     android:textSize="14sp"

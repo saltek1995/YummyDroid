@@ -332,7 +332,7 @@ internal class AllohaHttpTelemetry(
 
     private fun startTimerLocked() {
         if (autoSchedule && timer == null && !stopped && !closing) {
-            timer = scheduler.scheduleAtFixedRate({ runCatching { tick() } }, 250, 250, TimeUnit.MILLISECONDS)
+            timer = scheduler.scheduleWithFixedDelay({ runCatching { tick() } }, 250, 250, TimeUnit.MILLISECONDS)
         }
     }
 

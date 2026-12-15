@@ -4,7 +4,6 @@
     const COUNTDOWN_SECONDS = 8;
     const MIN_REMAINING_MS = 1_500;
     const CLUSTER_TOLERANCE_MS = 2_000;
-    const POLL_MS = 500;
     const SKIP_LABEL = '\u041f\u0440\u043e\u043f\u0443\u0441\u0442\u0438\u0442\u044c';
     const WATCH_LABEL = '\u0421\u043c\u043e\u0442\u0440\u0435\u0442\u044c';
 
@@ -28,7 +27,7 @@
             this.skipButton.addEventListener('click', () => this.skipActivePrompt());
             this.watchButton.addEventListener('click', () => this.watchActivePrompt());
             this.watchButton.textContent = WATCH_LABEL;
-            global.setInterval(() => this.poll(), POLL_MS);
+            this.countdownTimer = null;
         }
 
         get visible() {
@@ -40,22 +39,31 @@
         }
 
         update(payload, currentPositionMs, durationMs) {
-            const segments = normalizeSegments(payload?.video?.skipSegments, durationMs);
-            const bindingKey = playbackBindingKey(payload, segments);
-            if (bindingKey !== this.bindingKey) {
-                this.bindingKey = bindingKey;
-                this.dismissedKeys = new Set();
-                this.clearActivePrompt(false);
+            const video = payload?.video;
+            const source = video?.skipSegments;
+            if (source !== this.source || video !== this.video || durationMs !== this.durationMs) {
+                this.video = video;
+                this.source = source;
+                this.durationMs = durationMs;
+                this.segments = normalizeSegments(source, durationMs);
+                const key = playbackBindingKey(payload, this.segments);
+                if (key !== this.bindingKey) {
+                    this.bindingKey = key;
+                    this.dismissedKeys.clear();
+                    this.clearActivePrompt(false);
+                }
+                this.renderTimelineSegments(this.segments, durationMs);
             }
-            this.segments = segments;
             this.currentPositionMs = Math.max(0, Number(currentPositionMs) || 0);
             this.skipEnabled = payload?.skipOpeningsAndEndings !== false;
-            this.renderTimelineSegments(segments, durationMs);
+            if (!this.activePrompt && (!this.skipEnabled || !this.segments.length)) return;
             this.poll();
         }
 
         cancelAutoCountdown() {
             if (!this.activePrompt?.autoSkipEnabled) return;
+            clearTimeout(this.countdownTimer);
+            this.countdownTimer = null;
             this.activePrompt.autoSkipEnabled = false;
             this.skipButton.textContent = SKIP_LABEL;
         }
@@ -71,7 +79,7 @@
             }
             if (this.activePrompt) {
                 if (!hasUsefulSkip(this.activePrompt, this.currentPositionMs)) {
-                    this.clearActivePrompt(true);
+                    this.clearActivePrompt(false);
                     return;
                 }
                 this.updateCountdown();
@@ -108,6 +116,12 @@
             const seconds = Math.min(COUNTDOWN_SECONDS, Math.ceil(remainingMs / 1_000));
             const label = `${SKIP_LABEL} ${seconds}`;
             if (this.skipButton.textContent !== label) this.skipButton.textContent = label;
+            if (this.countdownTimer === null) {
+                this.countdownTimer = setTimeout(() => {
+                    this.countdownTimer = null;
+                    this.poll();
+                }, remainingMs - (seconds - 1) * 1_000);
+            }
         }
 
         skipActivePrompt() {
@@ -126,6 +140,8 @@
         }
 
         clearActivePrompt(markDismissed) {
+            clearTimeout(this.countdownTimer);
+            this.countdownTimer = null;
             if (markDismissed && this.activePrompt) {
                 this.activePrompt.dismissKeys.forEach((key) => this.dismissedKeys.add(key));
             }
@@ -238,7 +254,9 @@ const selectionMenu = document.getElementById('selection-menu');
 const selectionMenuTitle = document.getElementById('selection-menu-title');
 const selectionOptions = document.getElementById('selection-options');
 
+const seekPreview = document.getElementById('seek-preview');
 const selectionControls = {
+    speed: { button: document.getElementById('speed') },
     voice: {
         button: document.getElementById('select-voice'),
         caption: document.getElementById('voice-caption'),
@@ -257,12 +275,18 @@ const selectionControls = {
 };
 
 const selectionState = {
+    speed: { title: 'Скорость', options: [], selectedKey: null },
     voice: { title: 'Озвучка', options: [], selectedKey: null },
     source: { title: 'Источник', options: [], selectedKey: null },
     quality: { title: 'Качество', options: [], selectedKey: null },
 };
 
 let timelineSeeking = false;
+let seekTarget = null;
+let seekPreviewTimer = null;
+let playbackOverrides = {};
+let controlsRendered = false;
+let selectionDirty = true;
 let controlsVisibleUntil = 0;
 let controlsVisibilityTimer = null;
 let activeSenderId;
@@ -274,7 +298,6 @@ let episodeChangePendingTimer = null;
 let autoAdvanceRequested = false;
 let playbackPhase = 'active';
 let lastPlaybackPayload = null;
-let remoteNavigationActive = false;
 let receiverStopping = false;
 let receiverStopNotified = false;
 let controlsDismissed = false;
@@ -286,7 +309,7 @@ const RECEIVER_SUPPORTED_COMMANDS =
     cast.framework.messages.Command.ALL_BASIC_MEDIA |
     cast.framework.messages.Command.STREAM_TRANSFER;
 const NAVIGATION_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
-const SELECTION_TYPES = ['voice', 'source', 'quality'];
+const SELECTION_TYPES = ['quality', 'voice', 'source', 'speed'];
 const REMOTE_KEY_BY_CODE = new Map([
     [4, 'Back'],
     [8, 'Back'],
@@ -319,7 +342,7 @@ function playbackPayload() {
     if (playerData.media) {
         lastPlaybackPayload = playerData.media.customData?.yummydroid || null;
     }
-    return lastPlaybackPayload;
+    return lastPlaybackPayload ? { ...lastPlaybackPayload, ...playbackOverrides } : null;
 }
 
 function mediaSubtitle(payload) {
@@ -354,8 +377,7 @@ function activateRemoteNavigation() {
     publishReceiverMediaCommands();
     requestControls();
     requestAnimationFrame(() => {
-        updateInterface();
-        focusPrimaryControl();
+        if (controlsAreVisible() && document.activeElement === document.body) focusPrimaryControl();
     });
 }
 
@@ -382,12 +404,8 @@ function subtitleState() {
 }
 
 function bufferedPosition(total) {
-    if (total <= 0 || media.buffered.length === 0) return 0;
-    let bufferedEnd = 0;
-    for (let index = 0; index < media.buffered.length; index += 1) {
-        bufferedEnd = Math.max(bufferedEnd, media.buffered.end(index));
-    }
-    return Math.min(total, bufferedEnd);
+    const ranges = media.buffered;
+    return total > 0 && ranges.length ? Math.min(total, ranges.end(ranges.length - 1)) : 0;
 }
 
 function updateTimeline(current, total) {
@@ -414,10 +432,14 @@ function updateSelectionControls() {
         const group = selectionState[type];
         const control = selectionControls[type];
         const selected = selectedOption(group);
-        control.caption.textContent = group.title;
-        control.value.textContent = selected?.label || '';
-        control.button.hidden = group.options.length === 0;
-        control.button.disabled = group.options.length < 2;
+        if (type === 'speed') {
+            control.button.textContent = (selected?.label || '1x').replace(/x$/, '×');
+        } else {
+            control.caption.textContent = group.title;
+            control.value.textContent = selected?.label || '';
+        }
+        control.button.hidden = group.options.length < 2;
+        control.button.disabled = control.button.hidden;
         control.button.setAttribute('aria-label', `${group.title}: ${selected?.label || ''}`);
         if (!control.button.hidden) visibleSelectionCount += 1;
     }
@@ -440,7 +462,7 @@ function receiverPlaybackPresentation() {
 }
 
 function receiverIsLoading(state, interactive, hasMedia) {
-    if (pendingSelection || episodeChangePendingTimer !== null) return true;
+    if ((pendingSelection && pendingSelection.type !== 'speed') || episodeChangePendingTimer !== null) return true;
     if (playbackPhase !== 'active') return false;
     if (interactive && !hasMedia) return true;
     return state === cast.framework.ui.State.LOADING || state === cast.framework.ui.State.BUFFERING;
@@ -455,12 +477,16 @@ function shouldShowReceiverControls(isIdle, isPlaying) {
         Date.now() < controlsVisibleUntil;
 }
 
+function setText(element, text) {
+    if (element.textContent !== text) element.textContent = text;
+}
+
 function updateInterface() {
     const payload = playbackPayload();
     const current = Number(playerData.currentTime) || 0;
     const presentation = receiverPlaybackPresentation();
     const { isIdle, isLoading, isPlaying, total } = presentation;
-    skipController?.update(payload, current * 1_000, total * 1_000);
+    skipController?.update(playerData.media && playbackPhase === 'active' ? payload : null, current * 1_000, total * 1_000);
     const showControls = shouldShowReceiverControls(isIdle, isPlaying);
 
     receiver.classList.toggle('receiver--idle', isIdle);
@@ -468,15 +494,26 @@ function updateInterface() {
     receiver.classList.toggle('receiver--playing', isPlaying);
     receiver.classList.toggle('receiver--controls-visible', showControls);
 
-    title.textContent = playerData.title || payload?.animeTitle || 'YummyDroid';
-    subtitle.textContent = mediaSubtitle(payload);
-    subtitle.hidden = subtitle.textContent.length === 0;
-    source.textContent = mediaSource(payload);
-    updateSelectionControls();
+    // CAF emits ANY_CHANGE for every position tick, including when the UI is hidden.
+    // Always process the skip state above, but leave the hidden DOM untouched.
+    if (!showControls && controlsRendered && !selectionDirty) return;
+    controlsRendered = true;
+    setText(title, playerData.title || payload?.animeTitle || 'YummyDroid');
+    const subtitleText = mediaSubtitle(payload);
+    setText(subtitle, subtitleText);
+    if (subtitle.hidden !== !subtitleText) subtitle.hidden = !subtitleText;
+    const sourceText = mediaSource(payload);
+    if (selectionDirty || source.textContent !== sourceText) {
+        setText(source, sourceText);
+        updateSelectionControls();
+        selectionDirty = false;
+    }
 
-    currentTime.textContent = formatTime(current);
-    duration.textContent = formatTime(total);
-    updateTimeline(current, total);
+    setText(duration, formatTime(total));
+    if (!timelineSeeking) {
+        setText(currentTime, formatTime(seekTarget ?? current));
+        updateTimeline(seekTarget ?? current, total);
+    }
     updatePlaybackControls(payload, presentation);
     if (showControls) restoreAvailableControlFocus(presentation);
 }
@@ -489,6 +526,7 @@ function updatePlaybackControls(payload, { hasMedia, needsSelection, isPlaying }
     nextButton.disabled = nextButton.hidden;
 
     const subtitles = subtitleState();
+    captionsButton.hidden = !subtitles.available;
     captionsButton.disabled = !subtitles.available;
     captionsButton.setAttribute('aria-pressed', String(subtitles.active));
 
@@ -500,7 +538,7 @@ function updatePlaybackControls(payload, { hasMedia, needsSelection, isPlaying }
 function restoreAvailableControlFocus({ isLoading, needsSelection, interactive }) {
     if (!selectionMenu.hidden) return;
     const active = document.activeElement;
-    if (active?.disabled || active?.hidden) {
+    if (active?.disabled || active?.hidden || (skipControls.hidden && (active === skipButton || active === watchButton))) {
         focusPrimaryControl();
         return;
     }
@@ -599,13 +637,13 @@ function receiverNavigationRows() {
     const skipButtons = availableSkipButtons();
     const bottomControls = availableBottomControls();
     const seekControl = timeline.disabled ? null : timeline;
-    const playbackControl = playPauseButton.disabled ? preferredSelectionControl() : playPauseButton;
-    const primaryControl = primaryPlaybackControl();
+    const controls = [...availableCenterButtons(), ...bottomControls];
+    const playbackControl = playbackPhase === 'ended' ? primaryPlaybackControl()
+        : playPauseButton.disabled ? preferredSelectionControl() || controls[0] : playPauseButton;
     return [
-        { controls: availableCenterButtons(), ArrowDown: skipButtons[0] || seekControl || bottomControls[0] },
-        { controls: skipButtons, ArrowUp: playbackControl, ArrowDown: seekControl || bottomControls[0] },
-        { controls: seekControl ? [seekControl] : [], ArrowUp: primaryControl, ArrowDown: bottomControls[0] },
-        { controls: bottomControls, ArrowUp: seekControl || primaryControl },
+        { controls: skipButtons, ArrowDown: seekControl || playbackControl },
+        { controls: seekControl ? [seekControl] : [], ArrowUp: skipButtons[0], ArrowDown: playbackControl },
+        { controls, ArrowUp: seekControl || skipButtons[0] || playbackControl },
     ];
 }
 
@@ -618,7 +656,7 @@ function moveFocus(key) {
     }
     if (key === 'ArrowLeft' || key === 'ArrowRight') {
         const offset = key === 'ArrowLeft' ? -1 : 1;
-        if (active === timeline) seekBy(offset * 10);
+        if (active === timeline) seekBy(offset * 15);
         else moveFocusInRow(row.controls, active, offset);
     } else {
         row[key]?.focus();
@@ -677,11 +715,38 @@ function toggleCaptions() {
     if (firstTrack) textTracksManager.setActiveByIds([firstTrack.trackId]);
 }
 
+function clearSeekPreview() {
+    clearTimeout(seekPreviewTimer);
+    seekTarget = null;
+    timelineSeeking = false;
+    seekPreview.hidden = true;
+}
+
+function showSeekPreview(target, total) {
+    clearTimeout(seekPreviewTimer);
+    seekPreview.hidden = false;
+    seekPreview.style.left = `${100 * target / total}%`;
+    seekPreview.textContent = formatTime(target);
+    currentTime.textContent = seekPreview.textContent;
+    timeline.style.setProperty('--timeline-progress', `${100 * target / total}%`);
+}
+
+function seekToTarget(target, total) {
+    if (!(total > 0) || !Number.isFinite(target)) return;
+    timelineSeeking = false;
+    seekTarget = Math.max(0, Math.min(total, target));
+    showSeekPreview(seekTarget, total);
+    updateTimeline(seekTarget, total);
+    seekPreviewTimer = setTimeout(() => {
+        clearSeekPreview();
+        updateInterface();
+    }, 850);
+    playerManager.seek(seekTarget);
+}
+
 function seekBy(seconds) {
-    const total = Number(playerData.duration) || 0;
-    const current = Number(playerData.currentTime) || 0;
-    if (total <= 0) return;
-    playerManager.seek(Math.max(0, Math.min(total, current + seconds)));
+    const current = seekTarget ?? (Number(playerData.currentTime) || 0);
+    seekToTarget(current + seconds, Number(playerData.duration));
 }
 
 function normalizeSelectionGroup(value, fallbackTitle) {
@@ -701,6 +766,12 @@ function normalizeSelectionGroup(value, fallbackTitle) {
 }
 
 function applySelectionState(message) {
+    selectionDirty = true;
+    playbackOverrides = {};
+    for (const key of ['skipOpeningsAndEndings', 'autoplayNextEpisode', 'hasPreviousEpisode', 'hasNextEpisode']) {
+        if (typeof message[key] === 'boolean') playbackOverrides[key] = message[key];
+    }
+    selectionState.speed = normalizeSelectionGroup(message.speed, 'Скорость');
     selectionState.voice = normalizeSelectionGroup(message.voice, 'Озвучка');
     selectionState.source = normalizeSelectionGroup(message.source, 'Источник');
     selectionState.quality = normalizeSelectionGroup(message.quality, 'Качество');
@@ -716,7 +787,6 @@ function applySelectionState(message) {
         else renderSelectionMenu(openSelectionType);
     }
     updateInterface();
-    activateRemoteNavigation();
 }
 
 function setSelectionPending(type, key) {
@@ -834,6 +904,8 @@ function requestSelectionState() {
 function setActiveSender(senderId) {
     if (activeSenderId === senderId) return;
     activeSenderId = senderId;
+    selectionDirty = true;
+    playbackOverrides = {};
     selectionStateSenderId = undefined;
     clearSelectionPending();
     clearEpisodeChangePending();
@@ -867,7 +939,6 @@ function notifySenderReceiverStopping() {
 }
 
 function dismissInterfaceForBack() {
-    remoteNavigationActive = false;
     if (openSelectionType) {
         closeSelectionMenu();
         return true;
@@ -918,36 +989,6 @@ function activateFocusedControl() {
     return false;
 }
 
-function directionalSeekKey(request) {
-    const relativeTime = Number(request.relativeTime);
-    if (!Number.isFinite(relativeTime) || relativeTime === 0) return null;
-    return relativeTime < 0 ? 'ArrowLeft' : 'ArrowRight';
-}
-
-function interceptPlayPause(request) {
-    if (!remoteNavigationActive) return request;
-    remoteNavigationActive = false;
-    activateFocusedControl();
-    return null;
-}
-
-function interceptSeek(request) {
-    const key = directionalSeekKey(request);
-    if (!key || (document.activeElement === timeline && !playbackNeedsSelection())) return request;
-    requestControls();
-    skipController.cancelAutoCountdown();
-    remoteNavigationActive = true;
-    if (openSelectionType) moveSelectionMenuFocus(key);
-    else moveFocus(key);
-    return null;
-}
-
-function interceptStop(request) {
-    if (dismissInterfaceForBack()) return null;
-    notifySenderReceiverStopping();
-    return request;
-}
-
 function consumeKeyEvent(event) {
     event.preventDefault();
     event.stopPropagation();
@@ -991,15 +1032,18 @@ timeline.addEventListener('input', () => {
     skipController.cancelAutoCountdown();
     timelineSeeking = true;
     const total = Number(playerData.duration) || 0;
-    const preview = total * Number(timeline.value) / 1000;
-    currentTime.textContent = formatTime(preview);
-    timeline.style.setProperty('--timeline-progress', `${Number(timeline.value) / 10}%`);
+    if (total > 0) showSeekPreview(total * Number(timeline.value) / 1000, total);
 });
 
 timeline.addEventListener('change', () => {
-    const total = Number(playerData.duration) || 0;
-    if (total > 0) playerManager.seek(total * Number(timeline.value) / 1000);
-    timelineSeeking = false;
+    const total = Number(playerData.duration);
+    clearSeekPreview();
+    seekToTarget(total * Number(timeline.value) / 1000, total);
+});
+
+timeline.addEventListener('pointercancel', () => {
+    clearSeekPreview();
+    updateInterface();
 });
 
 window.addEventListener('keydown', (event) => {
@@ -1012,7 +1056,6 @@ window.addEventListener('keydown', (event) => {
         consumeKeyEvent(event);
         requestControls();
         skipController.cancelAutoCountdown();
-        remoteNavigationActive = true;
         if (openSelectionType) moveSelectionMenuFocus(key);
         else moveFocus(key);
         return;
@@ -1024,7 +1067,6 @@ window.addEventListener('keydown', (event) => {
     }
     if (key === 'Enter') {
         consumeKeyEvent(event);
-        remoteNavigationActive = false;
         activateFocusedControl();
         return;
     }
@@ -1061,8 +1103,12 @@ playerManager.addEventListener(
         setActiveSender(event.senderId);
         autoAdvanceRequested = false;
         playbackPhase = 'active';
-        timelineSeeking = false;
-        remoteNavigationActive = false;
+        clearSeekPreview();
+        controlsRendered = false;
+        lastPlaybackPayload = null;
+        skipController.update(null, 0, 0);
+        selectionStateSenderId = undefined;
+        playbackOverrides = {};
         receiverStopNotified = false;
         clearEpisodeChangePending();
         activateRemoteNavigation();
@@ -1074,6 +1120,7 @@ playerManager.addEventListener(
     cast.framework.events.EventType.ERROR,
     () => {
         playbackPhase = 'failed';
+        clearSeekPreview();
         clearSelectionPending();
         clearEpisodeChangePending();
         activateRemoteNavigation();
@@ -1126,22 +1173,6 @@ context.addEventListener(
 
 window.addEventListener('pagehide', notifySenderReceiverStopping);
 
-playerManager.setMessageInterceptor(
-    cast.framework.messages.MessageType.PLAY,
-    interceptPlayPause,
-);
-playerManager.setMessageInterceptor(
-    cast.framework.messages.MessageType.PAUSE,
-    interceptPlayPause,
-);
-playerManager.setMessageInterceptor(
-    cast.framework.messages.MessageType.SEEK,
-    interceptSeek,
-);
-playerManager.setMessageInterceptor(
-    cast.framework.messages.MessageType.STOP,
-    interceptStop,
-);
 context.addEventListener(
     cast.framework.system.EventType.SENDER_DISCONNECTED,
     (event) => {

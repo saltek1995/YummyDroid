@@ -1,5 +1,9 @@
 package me.yummydroid.app.ui
 
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
+import me.yummydroid.app.R
+
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -234,7 +238,7 @@ internal class ScheduleCalendarRuntime(
             if (selectedEpochDay != pendingSelectionEpochDay) return
             pendingSelectionEpochDay = NoPendingScheduleCalendarSelection
         }
-        if (selectedEpochDay != Long.MIN_VALUE && navigationEpochDay != selectedEpochDay) {
+        if (selectedEpochDay != Long.MIN_VALUE && dayGroups.isNotEmpty()) {
             navigationEpochDay = selectedEpochDay
             requestDayVisible(selectedDayIndex(), direction = 0)
         }
@@ -389,7 +393,9 @@ internal fun ScheduleCalendarEffects(
     focusRequestNonce: Long,
     focusEnabled: Boolean,
 ) {
-    LaunchedEffect(runtime.selectedEpochDay) {
+    LaunchedEffect(runtime.dayKeys, runtime.selectedEpochDay, runtime.dayTileWidthPx) {
+        if (runtime.dayKeys.isEmpty()) return@LaunchedEffect
+        snapshotFlow { runtime.listState.layoutInfo.viewportSize.width }.first { it > 0 }
         runtime.synchronizeSelectedDay()
     }
     val shouldRequestFocus = shouldHandleScheduleCalendarFocusRequest(
@@ -888,13 +894,16 @@ private fun ScheduleCalendarDayList(
         backwardEdgeInset = dayLayerBackwardEdgeInset,
     )
     val monthDragState = rememberScheduleCalendarMonthDragState(runtime.listState)
+    val viewportEndPx by remember(runtime.listState) {
+        derivedStateOf { runtime.listState.layoutInfo.viewportSize.width.toFloat() }
+    }
     var calendarFocused by remember { mutableStateOf(false) }
     val inputModeManager = LocalInputModeManager.current
     val showFocusedSelection = calendarFocused && inputModeManager.inputMode != InputMode.Touch
     Box(modifier = Modifier.fillMaxWidth()) {
         ScheduleCalendarMonthLayer(
             monthOverlay = monthOverlay,
-            viewportEndPx = runtime.listState.layoutInfo.viewportSize.width.toFloat(),
+            viewportEndPx = viewportEndPx,
             edgeVisibility = edgeVisibility,
             dragState = monthDragState,
             modifier = Modifier
@@ -1061,6 +1070,7 @@ private fun ScheduleDayTileContent(
             .replace(".", "")
             .replaceFirstChar { char -> char.uppercase(locale) }
     }
+    val today = group.date == LocalDate.now(ZoneId.systemDefault())
     val isWeekend = remember(group.date) { group.date.dayOfWeek.value >= 6 }
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -1069,8 +1079,9 @@ private fun ScheduleDayTileContent(
             verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Text(
-                text = dayOfWeek,
-                style = MaterialTheme.typography.titleSmall,
+                text = if (today) uiText(R.string.ux_today) else dayOfWeek,
+                maxLines = 1,
+                style = if (today) MaterialTheme.typography.labelSmall else MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Black,
                 color = if (focusVisible) dayContentColor else if (isWeekend) Color(0xFFFF626B) else dayContentColor,
             )
@@ -1359,7 +1370,6 @@ internal fun upcomingScheduleItems(
 @Composable
 internal fun ScheduleSection(
     state: LoadState<List<ScheduleAnime>>,
-    precomputedDayGroups: List<ScheduleDayGroup>? = null,
     gridState: LazyGridState,
     cardSize: PosterCardSize,
     locale: Locale,
@@ -1385,12 +1395,14 @@ internal fun ScheduleSection(
         LoadState.Loading -> LoadingPane(Modifier.fillMaxSize())
         is LoadState.Error -> ErrorPane(
             message = state.message,
+            focusRequestNonce = focusCurrentRequestNonce,
+            focusEnabled = contentFocusEnabled,
+            onExitUp = onExitUp,
             onRetry = onRetry,
             modifier = Modifier.fillMaxSize(),
         )
         is LoadState.Ready -> ScheduleReadySection(
             schedule = state.data,
-            precomputedDayGroups = precomputedDayGroups,
             gridState = gridState,
             cardSize = cardSize,
             locale = locale,
@@ -1495,7 +1507,7 @@ private fun ScheduleReadyGrid(
                 end = layout.gridHorizontalPadding,
                 bottom = layout.gridBottomContentPadding,
             ),
-            horizontalArrangement = Arrangement.spacedBy(BrowseGridHorizontalGap),
+            horizontalArrangement = Arrangement.spacedBy(CatalogGridGap),
             verticalArrangement = Arrangement.spacedBy(layout.gridVerticalGap),
         ) {
             scheduleCalendarItem(
@@ -1876,7 +1888,6 @@ internal fun ScheduleReadyCoordinator(
 @Composable
 internal fun ScheduleReadySection(
     schedule: List<ScheduleAnime>,
-    precomputedDayGroups: List<ScheduleDayGroup>? = null,
     gridState: LazyGridState,
     cardSize: PosterCardSize,
     locale: Locale,
@@ -1900,7 +1911,6 @@ internal fun ScheduleReadySection(
     ScheduleReadyGridRoot(
         ScheduleReadyParams(
             schedule = schedule,
-            precomputedDayGroups = precomputedDayGroups,
             gridState = gridState,
             cardSize = cardSize,
             locale = locale,
@@ -1927,7 +1937,6 @@ internal fun ScheduleReadySection(
 // BrowseScheduleReadyState
 internal data class ScheduleReadyParams(
     val schedule: List<ScheduleAnime>,
-    val precomputedDayGroups: List<ScheduleDayGroup>?,
     val gridState: LazyGridState,
     val cardSize: PosterCardSize,
     val locale: Locale,
@@ -1978,8 +1987,8 @@ internal fun rememberScheduleReadyData(params: ScheduleReadyParams): ScheduleRea
     val timeFormatter = remember(params.locale) {
         DateTimeFormatter.ofPattern("HH:mm", params.locale)
     }
-    val dayGroups = remember(params.schedule, zoneId, params.precomputedDayGroups) {
-        params.precomputedDayGroups ?: params.schedule.toScheduleDayGroups(zoneId)
+    val dayGroups = remember(params.schedule, zoneId) {
+        params.schedule.toScheduleDayGroups(zoneId)
     }
     val dayGroupKeys = remember(dayGroups) { dayGroups.map { group -> group.epochDay } }
     val selectedGroup = remember(dayGroups, params.selectedEpochDay) {
@@ -2005,10 +2014,9 @@ internal fun rememberScheduleReadyLayout(
     maxHeight: Dp,
 ): ScheduleReadyLayout {
     val responsiveWidth = currentResponsiveWindowSizeDp().width
-    val horizontalPadding = browseGridHorizontalContentPadding(responsiveWidth)
-    val columnsCount = remember(maxWidth, horizontalPadding, params.cardSize) {
-        params.cardSize.resolveCatalogColumns(maxWidth.value.roundToInt(), horizontalPadding.value.roundToInt())
-    }
+    val adaptive = adaptiveGrid(maxWidth, params.cardSize)
+    val horizontalPadding = adaptive.padding
+    val columnsCount = adaptive.columns
     val density = LocalDensity.current
     val focusedGridTopInset = browseGridFocusedCardTopInset(params.pinnedTopPadding, responsiveWidth)
     val focusedGridBottomInset = BrowseFocusedCardBottomGap + params.contentBottomPadding
@@ -2027,11 +2035,7 @@ internal fun rememberScheduleReadyLayout(
         focusedGridTopInsetPx = with(density) { focusedGridTopInset.toPx() },
         focusedGridBottomInsetPx = with(density) { focusedGridBottomInset.toPx() },
         focusedGridItemHeightPx = with(density) {
-            browseGridItemHeight(
-                maxWidth = maxWidth,
-                columns = columnsCount,
-                horizontalPadding = horizontalPadding,
-            ).toPx()
+            adaptive.itemHeight.toPx()
         },
         leadingGridItemCount = if (params.showCalendarInGrid) 1 else 0,
         gridTopContentPadding = if (params.showCalendarInGrid) {
@@ -2047,6 +2051,7 @@ internal fun rememberScheduleReadyLayout(
             topInset = focusedGridTopInset,
             bottomInset = focusedGridBottomInset,
             basePadding = baseBottomPadding,
+            adaptiveHeight = adaptive.itemHeight,
         ),
         gridHorizontalPadding = horizontalPadding,
         gridVerticalGap = if (params.showCalendarInGrid) BrowseTvScheduleBlockGap else BrowseChromeItemGap,

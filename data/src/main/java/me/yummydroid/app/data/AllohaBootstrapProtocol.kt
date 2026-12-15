@@ -1,7 +1,6 @@
 package me.yummydroid.app.data
 
 import java.io.IOException
-import java.security.MessageDigest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -65,7 +64,7 @@ internal fun extractAllohaBootstrapGuard(
         val value = decodeJsString(raw) ?: return@mapNotNull null
         val start = bundle.indexOf(body) + match.groups[3]!!.range.first
         val normalized = bundle.replaceRange(start, start + raw.length, "\"__PROVIDER_GUARD__\"")
-        value.takeIf { it.isNotBlank() && sha256(normalized) == expectedNormalizedSha256 }
+        value.takeIf { it.isNotBlank() && normalized.sha256Hex() == expectedNormalizedSha256 }
     }.toList()
     return candidates.singleOrNull() ?: unsupported()
 }
@@ -73,8 +72,6 @@ internal fun extractAllohaBootstrapGuard(
 private val RETURN_GUARD = Regex("""return\s+([A-Za-z_$][\w$]*)\s*\[\s*(['"])a\2\s*]\s*\(\s*[-+0-9xa-fA-F\s()]+\s*,\s*((?:'(?:\\.|[^'\\])*')|(?:"(?:\\.|[^"\\])*"))\s*\)""")
 
 private fun unsupported(): Nothing = throw UnsupportedAllohaBootstrap()
-
-private fun sha256(text: String): String = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 
 private fun assignment(source: String, name: String): String? {
     val matches = Regex("""(?:const|let|var)\s+${Regex.escape(name)}\s*=""").findAll(source).mapNotNull {

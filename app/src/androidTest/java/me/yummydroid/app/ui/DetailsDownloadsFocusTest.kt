@@ -14,7 +14,7 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import me.yummydroid.app.AuthUiState
@@ -32,6 +32,9 @@ import org.junit.runner.RunWith
 @OptIn(ExperimentalTestApi::class)
 class DetailsDownloadsFocusTest {
     @get:Rule val compose = createComposeRule()
+
+    private fun action(label: String) =
+        compose.onNode((hasText(label) or hasContentDescription(label)) and hasClickAction())
 
     @Test fun confirmedResetRestoresWatchAndDpadNavigation() = checkReset(hasVideo = true, confirm = true)
     @Test fun confirmedResetWithoutVideoRestoresRemainingHeroTarget() = checkReset(hasVideo = false, confirm = true)
@@ -58,12 +61,12 @@ class DetailsDownloadsFocusTest {
                 }
             }
         }
-        compose.onNodeWithContentDescription(watchText).assertIsEnabled().performClick()
+        action(watchText).assertIsEnabled().performClick()
         compose.runOnIdle {
             assertEquals(1, watchCalls)
             resume.value = HeroResumeTarget(model(true, false).watchVideo!!, 12_000L)
         }
-        compose.onNodeWithContentDescription(continueText).assertIsEnabled().performClick()
+        action(continueText).assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(12_000L, continuedAt) }
     }
 
@@ -113,14 +116,14 @@ class DetailsDownloadsFocusTest {
             // Repository progress emission occurs after modal dismissal, not in the click callback.
             compose.runOnIdle { progress.value = false }
             reset.assertDoesNotExist()
-            val restored = compose.onNodeWithContentDescription(if (hasVideo) watchText else shareText)
+            val restored = action(if (hasVideo) watchText else shareText)
             restored.assertIsFocused()
             restored.performKeyInput { keyDown(Key.DirectionDown); keyUp(Key.DirectionDown) }
             compose.onNodeWithTag("poster").assertIsFocused()
         } else {
             reset.assertIsFocused()
             reset.performKeyInput { keyDown(Key.DirectionLeft); keyUp(Key.DirectionLeft) }
-            compose.onNodeWithContentDescription(watchText).assertIsFocused()
+            action(watchText).assertIsFocused()
         }
     }
 
@@ -140,9 +143,9 @@ class DetailsDownloadsFocusTest {
             LaunchedEffect(Unit) { mode.requestInputMode(InputMode.Keyboard) }
             CompositionLocalProvider(LocalAppNavigationController provides remember { AppNavigationController() }) {
                 YummyDroidTheme {
-                    emptyText = uiText(UiStringKey.NoDownloadedEpisodesYet)
-                    catalogText = BrowseSection.Catalog.localizedTitle()
-                    historyText = BrowseSection.History.localizedTitle()
+                    emptyText = uiText(me.yummydroid.app.R.string.ux_open_catalog)
+                    catalogText = uiText(me.yummydroid.app.R.string.preview_catalog)
+                    historyText = uiText(me.yummydroid.app.R.string.preview_history)
                     val sections = resolveBrowsePagerSections(isAuthorized = false, forcedOfflineMode = false)
                     val binding = rememberBrowseFocusBinding(sections)
                     val pager = rememberBrowsePagerRuntime(0, BrowseSection.Downloads) { sections.size }
@@ -162,15 +165,12 @@ class DetailsDownloadsFocusTest {
                         DialogActionButton("Settings", {}, Modifier.testTag("settings").navigationKeyPolicy { event ->
                             event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown && requestTabs()
                         })
-                        BrowseTvSectionIndicatorBar(
-                            activeSection = BrowseSection.Downloads,
-                            visibleSections = sections,
-                            onSectionSelected = { selected = it },
-                            sectionFocusRequesters = binding.sectionFocusRequesters,
-                            sectionTabsFocusEnabled = pager.sectionTabsFocusEnabled,
-                            onExitDown = { nonce.longValue++; true },
-                            drawBackdrop = false,
-                        )
+                        androidx.compose.foundation.layout.Row {
+                            ShelfSectionActions(
+                                sections, BrowseSection.Downloads, binding.sectionFocusRequesters, 0,
+                                Modifier.weight(1f), { nonce.longValue++ }, { selected = it },
+                            )
+                        }
                         androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().height(300.dp)) {
                             DownloadsSection(
                                 state = YummyDroidUiState(offlineEntries = entries.value),
@@ -185,16 +185,16 @@ class DetailsDownloadsFocusTest {
             }
         }
         compose.runOnIdle { entries.value = LoadState.Ready(emptyList()) }
-        val empty = compose.onNode(isFocused() and hasAnyDescendant(hasText(emptyText)))
+        val empty = compose.onNode(isFocused() and hasText(emptyText))
         empty.assertExists().performKeyInput { keyDown(Key.DirectionUp); keyUp(Key.DirectionUp) }
-        compose.onNodeWithText(catalogText).assertIsFocused()
-        compose.onNodeWithText(catalogText).performKeyInput { keyDown(Key.DirectionRight); keyUp(Key.DirectionRight) }
-        compose.onNodeWithText(historyText).assertIsFocused()
-        compose.onNodeWithText(historyText).performKeyInput { keyDown(Key.Enter); keyUp(Key.Enter) }
+        compose.onNodeWithContentDescription(catalogText).assertIsFocused()
+        compose.onNodeWithContentDescription(catalogText).performKeyInput { keyDown(Key.DirectionRight); keyUp(Key.DirectionRight) }
+        compose.onNodeWithContentDescription(historyText).assertIsFocused()
+        compose.onNodeWithContentDescription(historyText).performKeyInput { keyDown(Key.Enter); keyUp(Key.Enter) }
         compose.runOnIdle { assertEquals(BrowseSection.History, selected) }
         compose.onNodeWithTag("settings").performSemanticsAction(SemanticsActions.RequestFocus)
         compose.onNodeWithTag("settings").performKeyInput { keyDown(Key.DirectionDown); keyUp(Key.DirectionDown) }
-        compose.onNodeWithText(catalogText).assertIsFocused()
+        compose.onNodeWithContentDescription(catalogText).assertIsFocused()
         compose.runOnIdle { nonce.longValue++ }
         empty.assertExists()
     }

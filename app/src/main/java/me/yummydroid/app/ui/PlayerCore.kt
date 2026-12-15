@@ -1,7 +1,6 @@
 package me.yummydroid.app.ui
 
 import android.content.Context
-import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
@@ -40,15 +39,16 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioOffloadSupport
 import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.R as Media3R
-import kotlin.math.abs
 import me.yummydroid.app.R
 import me.yummydroid.app.data.APP_USER_AGENT
 import me.yummydroid.app.data.AppSettings
+import me.yummydroid.app.data.PlayerDecoderMode
 import me.yummydroid.app.data.ResolvedVideoStream
 import me.yummydroid.app.data.SourceQuality
 import me.yummydroid.app.data.VideoVariant
@@ -73,11 +73,12 @@ internal fun rememberPlayerViewContent(): PlayerViewContent {
             AndroidView(
                 factory = { context ->
                     val themed = ContextThemeWrapper(context, R.style.Theme_YummyDroid_Player)
-                    LayoutInflater.from(themed).inflate(R.layout.yummy_player_view, FrameLayout(themed), false) as PlayerView
+                    LayoutInflater.from(themed).inflate(R.layout.yummy_player_view, FrameLayout(themed), false) as YummyPlayerView
                 },
                 modifier = modifier,
-                onReset = {},
+                onReset = { it.touchGestures?.cancel() },
                 onRelease = { view ->
+                    view.touchGestures?.cancel()
                     view.unbindSkipControls()
                     view.player = null
                 },
@@ -89,34 +90,21 @@ internal fun rememberPlayerViewContent(): PlayerViewContent {
 
 // PlayerVideoZoom
 @OptIn(UnstableApi::class)
-internal fun PlayerView.installVideoZoomGestures(token: String) {
+internal fun YummyPlayerView.installVideoZoomGestures(token: String) {
     val state = videoZoomGestureState(token)
     if (isVideoZoomGestureHandlerInstalled(token)) {
         return
     }
     val scaleDetector = createVideoScaleDetector(state)
-    val gestureHandler = { event: MotionEvent -> handleVideoGesture(event, state, scaleDetector) }
-    val touchListener = videoGestureTouchListener(state, gestureHandler)
+    val gestures = PlayerTouchGestures(this, state, scaleDetector)
+    setTag(R.id.yummy_player_touch_gestures, gestures)
     setTag(R.id.yummy_video_zoom_handler_token_tag, token)
-    (this as? YummyPlayerView)?.videoGestureHandler = gestureHandler
-
-    if (this is YummyPlayerView) {
-        post { applyVideoZoom(state) }
-        return
-    }
-
-    installVideoGestureTargets(touchListener)
-    post {
-        installVideoGestureTargets(touchListener)
-        applyVideoZoom(state)
-    }
-    postDelayed({ installVideoGestureTargets(touchListener) }, 250L)
-    postDelayed({ installVideoGestureTargets(touchListener) }, 1_000L)
+    post { applyVideoZoom(state) }
 }
 
 private fun PlayerView.isVideoZoomGestureHandlerInstalled(token: String): Boolean {
     if (tagValue<String>(R.id.yummy_video_zoom_handler_token_tag) != token) return false
-    return this !is YummyPlayerView || videoGestureHandler != null
+    return touchGestures != null
 }
 
 private fun PlayerView.videoZoomGestureState(token: String): VideoZoomGestureState {
@@ -147,7 +135,7 @@ private fun PlayerView.createVideoScaleDetector(state: VideoZoomGestureState): S
                 applyVideoZoom(state)
             }
         },
-    )
+    ).apply { isQuickScaleEnabled = false }
 }
 
 private fun PlayerView.updateVideoScale(
@@ -172,115 +160,16 @@ private fun VideoZoomGestureState.resetVideoTransform() {
     offsetY = 0f
 }
 
-private fun PlayerView.handleVideoGesture(
-    event: MotionEvent,
-    state: VideoZoomGestureState,
-    scaleDetector: ScaleGestureDetector,
-): Boolean {
-    if (event.actionMasked == MotionEvent.ACTION_DOWN && isInsideInteractivePlayerControl(event)) {
-        state.handlingTouch = false
-        return false
-    }
-    if (event.actionMasked != MotionEvent.ACTION_DOWN && !state.handlingTouch) return false
-    scaleDetector.onTouchEvent(event)
-    return when (event.actionMasked) {
-        MotionEvent.ACTION_DOWN -> startVideoGesture(event, state)
-        MotionEvent.ACTION_POINTER_DOWN -> hidePlayerControls().let { true }
-        MotionEvent.ACTION_MOVE -> moveVideoGesture(event, state, scaleDetector)
-        MotionEvent.ACTION_UP -> finishVideoGesture(state)
-        MotionEvent.ACTION_CANCEL -> cancelVideoGesture(state)
-        else -> event.pointerCount > 1 || state.scale > 1f
-    }
-}
-
-private fun PlayerView.startVideoGesture(event: MotionEvent, state: VideoZoomGestureState): Boolean {
-    state.handlingTouch = true
-    setTag(R.id.yummy_player_last_touch_down_at, SystemClock.uptimeMillis())
-    clearPlayerControlFocusAfterTouch()
-    state.lastX = event.x
-    state.lastY = event.y
-    state.moved = false
-    return true
-}
-
-private fun PlayerView.moveVideoGesture(
-    event: MotionEvent,
-    state: VideoZoomGestureState,
-    scaleDetector: ScaleGestureDetector,
-): Boolean {
-    if (event.isScalingVideo(scaleDetector)) return true
-    val dx = event.x - state.lastX
-    val dy = event.y - state.lastY
-    if (state.scale <= 1f) {
-        state.markVideoGestureMoved(dx, dy)
-        return true
-    }
-    state.lastX = event.x
-    state.lastY = event.y
-    if (hasVideoGestureMovement(dx, dy, 0.5f)) {
-        state.offsetX += dx
-        state.offsetY += dy
-        state.markVideoGestureMoved(dx, dy)
-        applyVideoZoom(state)
-    }
-    return true
-}
-
-private fun MotionEvent.isScalingVideo(scaleDetector: ScaleGestureDetector): Boolean =
-    pointerCount > 1 || scaleDetector.isInProgress
-
-private fun VideoZoomGestureState.markVideoGestureMoved(dx: Float, dy: Float) {
-    if (!moved && hasVideoGestureMovement(dx, dy, 6f)) moved = true
-}
-
-private fun hasVideoGestureMovement(dx: Float, dy: Float, threshold: Float): Boolean =
-    abs(dx) > threshold || abs(dy) > threshold
-
-private fun PlayerView.finishVideoGesture(state: VideoZoomGestureState): Boolean {
-    state.handlingTouch = false
-    if (state.moved) return state.scale > 1f
-    if (state.scale > 1f) {
-        showPlayerControls()
-        clearPlayerControlFocusAfterTouch()
-        return true
-    }
-    if (hasVisiblePlayerControls()) {
-        hidePlayerControls()
-    } else {
-        showPlayerControls()
-        clearPlayerControlFocusAfterTouch()
-    }
-    return true
-}
-
-private fun cancelVideoGesture(state: VideoZoomGestureState): Boolean {
-    state.handlingTouch = false
-    return true
-}
-
-private fun PlayerView.videoGestureTouchListener(
-    state: VideoZoomGestureState,
-    gestureHandler: (MotionEvent) -> Boolean,
-): View.OnTouchListener = View.OnTouchListener { view, event ->
-    val clickDetected = event.actionMasked == MotionEvent.ACTION_UP && !state.moved
-    val handled = gestureHandler(event)
-    if (handled && clickDetected) view.performClick()
-    handled
-}
+internal val PlayerView.touchGestures: PlayerTouchGestures?
+    get() = tagValue(R.id.yummy_player_touch_gestures)
 
 @OptIn(UnstableApi::class)
-private fun PlayerView.installVideoGestureTargets(touchListener: View.OnTouchListener) {
-    setOnTouchListener(touchListener)
-    findViewById<View>(Media3R.id.exo_content_frame)?.setTouchListenerRecursively(touchListener)
-    findViewById<View>(Media3R.id.exo_overlay)?.setTouchListenerRecursively(touchListener)
-    findViewById<View>(Media3R.id.exo_subtitles)?.setTouchListenerRecursively(touchListener)
-    videoSurfaceView?.setOnTouchListener(touchListener)
-}
-
-private fun PlayerView.isInsideInteractivePlayerControl(event: MotionEvent): Boolean {
+internal fun PlayerView.isInsideInteractivePlayerControl(event: MotionEvent): Boolean {
     if (!hasVisiblePlayerControls()) return false
-    val bottomControls = findViewById<View>(R.id.yummy_player_bottom_content)
-    if (bottomControls?.isVisible == true && bottomControls.containsRawPoint(event.rawX, event.rawY)) {
+    val bottomControls = findViewById<View>(Media3R.id.exo_bottom_bar)
+    if (bottomControls?.isVisible == true && bottomControls.containsRawPoint(event.rawX, event.rawY) &&
+        event.y >= height - bottomControls.height + bottomControls.paddingTop
+    ) {
         return true
     }
     return playerControlIds.any { id ->
@@ -297,15 +186,6 @@ private fun View.containsRawPoint(rawX: Float, rawY: Float): Boolean {
         rawX <= location[0] + width &&
         rawY >= location[1] &&
         rawY <= location[1] + height
-}
-
-private fun View.setTouchListenerRecursively(listener: View.OnTouchListener) {
-    setOnTouchListener(listener)
-    if (this is ViewGroup) {
-        for (index in 0 until childCount) {
-            getChildAt(index).setTouchListenerRecursively(listener)
-        }
-    }
 }
 
 @OptIn(UnstableApi::class)
@@ -331,8 +211,7 @@ internal fun PlayerView.resetVideoZoom() {
         state.scale = 1f
         state.offsetX = 0f
         state.offsetY = 0f
-        state.moved = false
-        state.handlingTouch = false
+        touchGestures?.cancel()
     }
     videoSurfaceView?.apply {
         scaleX = 1f
@@ -400,8 +279,7 @@ internal class ReusableVideoPlayer internal constructor(
             .firstOrNull().takeIf { providerMetrics.firstFrame }
         session.update(PlaybackRuntimeState(
             positionMs = player.currentPosition.coerceAtLeast(0L),
-            playWhenReady = player.playWhenReady &&
-                (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING),
+            playWhenReady = player.hasActivePlaybackIntent(),
             speed = player.playbackParameters.speed,
             providerResolution = videoFormat?.height?.takeIf { it > 0 }?.toString()
                 ?: activeStream?.selectedVideoHeight?.toString(),
@@ -620,7 +498,6 @@ internal fun createVideoPlayer(
         .setWakeMode(C.WAKE_MODE_NETWORK)
         .build()
         .apply {
-            setForegroundMode(true)
             setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -688,16 +565,37 @@ internal class YummyPlayerView @JvmOverloads constructor(
     attrs: AttributeSet? = null,
     defStyleAttr: Int = 0,
 ) : PlayerView(context, attrs, defStyleAttr) {
-    var videoGestureHandler: ((MotionEvent) -> Boolean)? = null
+    private val controlsListener = object : Player.Listener {
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (hasVisiblePlayerControls()) schedulePlayerControlsAutoHide()
+        }
+    }
+
+    override fun setPlayer(player: Player?) {
+        if (this.player === player) return
+        this.player?.removeListener(controlsListener)
+        super.setPlayer(player)
+        player?.addListener(controlsListener)
+        if (hasVisiblePlayerControls()) schedulePlayerControlsAutoHide()
+    }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (hasPlayerPopupMenu()) {
+            touchGestures?.cancel()
             return super.dispatchTouchEvent(event)
         }
-        if (videoGestureHandler?.invoke(event) == true) {
-            return true
-        }
+        if (touchGestures?.handle(event) == true) return true
         return super.dispatchTouchEvent(event)
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        if (!hasWindowFocus) touchGestures?.cancel()
+        super.onWindowFocusChanged(hasWindowFocus)
+    }
+
+    override fun onDetachedFromWindow() {
+        touchGestures?.cancel()
+        super.onDetachedFromWindow()
     }
 
     override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
@@ -717,20 +615,32 @@ internal class YummyPlayerView @JvmOverloads constructor(
     }
 }
 
+internal fun Player.hasActivePlaybackIntent(): Boolean =
+    playWhenReady && (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING)
+
 // YummyRenderersFactory
 @OptIn(UnstableApi::class)
 internal class YummyRenderersFactory(
     context: Context,
+    decoderMode: PlayerDecoderMode = PlayerDecoderMode.Auto,
 ) : DefaultRenderersFactory(context) {
+    init {
+        setEnableDecoderFallback(true)
+        setMediaCodecSelector(decoderMode.mediaCodecSelector())
+    }
+
     override fun buildAudioSink(
         context: Context,
         enableFloatOutput: Boolean,
         enableAudioTrackPlaybackParams: Boolean,
     ): AudioSink {
+        val outputProvider = AudioTrackAudioOutputProvider.Builder(context)
+            .setAudioOffloadSupportProvider { _, _ -> AudioOffloadSupport.DEFAULT_UNSUPPORTED }
+            .build()
         val sink = DefaultAudioSink.Builder(context)
             .setEnableFloatOutput(enableFloatOutput)
             .setEnableAudioOutputPlaybackParameters(enableAudioTrackPlaybackParams)
-            .setAudioOffloadSupportProvider { _, _ -> AudioOffloadSupport.DEFAULT_UNSUPPORTED }
+            .setAudioOutputProvider(outputProvider)
             .build()
         return if (me.yummydroid.app.BuildConfig.DEBUG) sink.withPlaybackGainDiagnostics() else sink
     }

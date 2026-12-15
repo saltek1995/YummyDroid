@@ -1,0 +1,11 @@
+<resources>
+    <string name="preview_schedule">График</string>
+    <string name="preview_catalog">Каталог</string>
+    <string name="preview_history">История</string>
+    <string name="preview_continue">Продолжить</string>
+    <string name="preview_clear_data">Удалить локальные данные</string>
+    <string name="preview_delete_data">Удалить данные</string>
+    <string name="preview_episode">Серия %1$s</string>
+    <string name="preview_resume_hint">Продолжить воспроизведение</string>
+    <string name="preview_resume_unavailable">Сохранённая серия недоступна. Выберите серию в карточке.</string>
+</resources>

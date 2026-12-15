@@ -37,7 +37,7 @@ internal class MainActivityPictureInPictureController(
         return MainActivityPipPolicy.shouldEnterOnUserLeaveHint(
             sdkInt = sdkInt,
             isPlayerRoute = isPlayerRoute(),
-            hasPlayer = PlayerPipController.hasPlayer,
+            hasPlayer = PlayerPipController.hasLocalPlayer,
         )
     }
 
@@ -50,7 +50,7 @@ internal class MainActivityPictureInPictureController(
             !MainActivityPipPolicy.canEnter(
                 isPlayerRoute = isPlayerRoute(),
                 isInPictureInPictureMode = activity.isInPictureInPictureMode,
-                hasPlayer = PlayerPipController.hasPlayer,
+                hasPlayer = PlayerPipController.hasLocalPlayer,
             )
         ) {
             return
@@ -88,7 +88,7 @@ internal class MainActivityPictureInPictureController(
             paramsBuilder.setAutoEnterEnabled(
                 MainActivityPipPolicy.shouldAutoEnter(
                     isPlayerRoute = isPlayerRoute(),
-                    hasPlayer = PlayerPipController.hasPlayer,
+                    hasPlayer = PlayerPipController.hasLocalPlayer,
                 ),
             )
         }
@@ -126,9 +126,9 @@ internal class MainActivityPictureInPictureController(
     }
 
     private fun buildPlayPauseAction(): RemoteAction {
-        val isPlaying = PlayerPipController.isPlaying
-        val iconRes = if (isPlaying) R.drawable.ic_pip_pause else R.drawable.ic_pip_play
-        val label = activity.getString(if (isPlaying) R.string.pip_pause else R.string.pip_play)
+        val showPause = PlayerPipController.showPause
+        val iconRes = if (showPause) R.drawable.ic_pip_pause else R.drawable.ic_pip_play
+        val label = activity.getString(if (showPause) R.string.pip_pause else R.string.pip_play)
         return buildAction(
             action = PipActionReceiver.ACTION_TOGGLE_PLAY_PAUSE,
             iconRes = iconRes,
@@ -218,7 +218,10 @@ class PipActionReceiver : BroadcastReceiver() {
 
 // PlayerPipController
 interface PipPlayerHandle {
+    val isRemotePlayback: Boolean get() = false
     val isPlaying: Boolean
+    val showPause: Boolean
+        get() = isPlaying
     val canPlayPreviousEpisode: Boolean
         get() = false
     val canPlayNextEpisode: Boolean
@@ -239,14 +242,17 @@ object PlayerPipController {
     val isPlaying: Boolean
         get() = playerHandle?.isPlaying == true
 
+    internal val showPause: Boolean
+        get() = playerHandle?.showPause == true
+
     val canPlayPreviousEpisode: Boolean
         get() = playerHandle?.canPlayPreviousEpisode == true
 
     val canPlayNextEpisode: Boolean
         get() = playerHandle?.canPlayNextEpisode == true
 
-    val hasPlayer: Boolean
-        get() = playerHandle != null
+    val hasLocalPlayer: Boolean
+        get() = playerHandle?.isRemotePlayback == false
 
     fun registerPlayer(handle: PipPlayerHandle) {
         playerHandle = handle
@@ -275,7 +281,7 @@ object PlayerPipController {
         if (inPictureInPicture) {
             handle.hideAppControls()
         }
-        if (handle.isPlaying) {
+        if (handle.showPause) {
             handle.pause()
         } else {
             handle.play()

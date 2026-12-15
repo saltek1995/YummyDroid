@@ -157,7 +157,7 @@ internal class YummyAnimeApiResponseReader(
     @PublishedApi
     internal suspend inline fun <reified T> read(request: Request): T {
         return client.withCancellableResponse(request) { response ->
-            val body = response.body?.string().orEmpty()
+            val body = response.body.string()
             if (!response.isSuccessful) throwApiError(response.code, body)
             YUMMY_ANIME_API_JSON.decodeFromString<ApiEnvelope<T>>(body).response
         }
@@ -165,7 +165,7 @@ internal class YummyAnimeApiResponseReader(
 
     suspend fun isSuccessful(request: Request): Boolean {
         return client.withCancellableResponse(request) { response ->
-            val body = response.body?.string().orEmpty()
+            val body = response.body.string()
             if (!response.isSuccessful) throwApiError(response.code, body)
             true
         }
@@ -457,7 +457,7 @@ internal suspend fun OkHttpClient.readResponseSnapshot(
 
     return withCancellableResponse(request) { response ->
         val responseBody = response.body
-        val contentType = responseBody?.contentType()
+        val contentType = responseBody.contentType()
         HttpResponseSnapshot(
             code = response.code,
             message = response.message.ifBlank { "HTTP ${response.code}" },
@@ -466,7 +466,7 @@ internal suspend fun OkHttpClient.readResponseSnapshot(
             },
             mimeType = contentType?.let { type -> "${type.type}/${type.subtype}" },
             encoding = contentType?.charset(StandardCharsets.UTF_8)?.name() ?: StandardCharsets.UTF_8.name(),
-            body = responseBody?.bytes() ?: ByteArray(0),
+            body = responseBody.bytes(),
         )
     }
 }
@@ -488,7 +488,7 @@ internal suspend fun OkHttpClient.awaitRequiredResponseBody(
     errorMessage: (Int) -> String,
 ): String {
     return withCancellableResponse(request) { response ->
-        val body = response.body?.string().orEmpty()
+        val body = response.body.string()
         if (!response.isSuccessful || body.isBlank()) {
             throw IOException(errorMessage(response.code))
         }

@@ -129,7 +129,7 @@ class NativeVideoPlayerTest {
             booleanArrayOf(true, true),
         )))
         var videoFormat: Format? = null
-        var parameters = TrackSelectionParameters.Builder(RuntimeEnvironment.getApplication()).build()
+        var parameters = TrackSelectionParameters.DEFAULT
         var parameterUpdates = 0
         val player = Proxy.newProxyInstance(
             ExoPlayer::class.java.classLoader,

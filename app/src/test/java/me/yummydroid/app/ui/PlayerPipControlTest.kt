@@ -7,16 +7,20 @@ import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.FrameLayout
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import java.time.Duration
+import java.lang.reflect.Proxy
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import me.yummydroid.app.R
-import me.yummydroid.app.YummyCastPlaybackPayload
+import me.yummydroid.app.PipPlayerHandle
+import me.yummydroid.app.PlayerPipController
+import me.yummydroid.app.createYummyCastPlaybackPayload
 import me.yummydroid.app.data.AppSettings
 import me.yummydroid.app.data.ResolvedVideoStream
 import me.yummydroid.app.data.VideoVariant
@@ -31,6 +35,42 @@ import org.robolectric.annotation.Config
 @androidx.annotation.OptIn(UnstableApi::class)
 class PlayerPipControlTest {
     @Test
+    fun pipCanPauseDuringBufferingWithoutTreatingEndedMediaAsPlaying() {
+        var state = Player.STATE_BUFFERING
+        var requested = true
+        val player = Proxy.newProxyInstance(Player::class.java.classLoader, arrayOf(Player::class.java)) { _, method, _ ->
+            when (method.name) {
+                "getPlayWhenReady" -> requested
+                "getPlaybackState" -> state
+                else -> error(method.name)
+            }
+        } as Player
+        val handle = object : PipPlayerHandle {
+            override val isPlaying = false
+            override val showPause get() = player.hasActivePlaybackIntent()
+            override fun play() { requested = true }
+            override fun pause() { requested = false }
+        }
+        PlayerPipController.registerPlayer(handle)
+        try {
+            assertTrue(PlayerPipController.showPause)
+            assertFalse(PlayerPipController.isPlaying)
+            PlayerPipController.togglePlayPause()
+            assertFalse(requested)
+            state = Player.STATE_READY
+            assertFalse(PlayerPipController.showPause)
+            PlayerPipController.togglePlayPause()
+            assertTrue(PlayerPipController.showPause)
+            state = Player.STATE_ENDED
+            assertFalse(PlayerPipController.showPause)
+            state = Player.STATE_IDLE
+            assertFalse(PlayerPipController.showPause)
+        } finally {
+            PlayerPipController.unregisterPlayer(handle)
+        }
+    }
+
+    @Test
     fun readyPlaybackRestoresPipOnTheSameViewAfterEveryLoadingTransition() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup()
         val context = ContextThemeWrapper(activity.get(), R.style.Theme_YummyDroid_Player)
@@ -39,8 +79,7 @@ class PlayerPipControlTest {
         val player = ExoPlayer.Builder(context).build()
         val video = VideoVariant(1, 1, "CVH", dubbing = "Test", episode = "1",
             url = "https://example.invalid/video", index = 1, durationSeconds = 120, views = 0)
-        val cast = PlayerCastSession.create(context, player, YummyCastPlaybackPayload(
-            animeTitle = "Test", video = video, episodeVideos = listOf(video), preferredQualityName = "Auto"))
+        val cast = PlayerCastSession.create(context, player, createYummyCastPlaybackPayload("Test", video))
         var entries = 0
         fun ready(supported: Boolean = true, remote: Boolean = false) {
             view.bindPlayerPictureInPictureControl(PlayerControllerBinding(

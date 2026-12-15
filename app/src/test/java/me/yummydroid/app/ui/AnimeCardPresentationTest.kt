@@ -9,20 +9,16 @@ import me.yummydroid.app.data.Anime
 
 class AnimeCardPresentationTest {
     @Test
-    fun touchScaleIsDisabledForTvUiMode() {
-        assertFalse(animeCardTouchScaleEnabled(Configuration.UI_MODE_TYPE_TELEVISION))
-        assertTrue(animeCardTouchScaleEnabled(Configuration.UI_MODE_TYPE_NORMAL))
+    fun touchHoldIsDisabledForTvUiMode() {
+        assertFalse(animeCardTouchHoldEnabled(Configuration.UI_MODE_TYPE_TELEVISION))
+        assertTrue(animeCardTouchHoldEnabled(Configuration.UI_MODE_TYPE_NORMAL))
     }
 
     @Test
-    fun expandedAndScaledStatesFollowInputModeFlags() {
+    fun expandedStateFollowsFocusAndHold() {
         assertTrue(animeCardExpanded(dpadFocused = true, touchHeld = false))
         assertTrue(animeCardExpanded(dpadFocused = false, touchHeld = true))
         assertFalse(animeCardExpanded(dpadFocused = false, touchHeld = false))
-
-        assertTrue(animeCardScaled(touchScaleEnabled = true, touchHeld = true))
-        assertFalse(animeCardScaled(touchScaleEnabled = false, touchHeld = true))
-        assertFalse(animeCardScaled(touchScaleEnabled = true, touchHeld = false))
     }
 
     @Test

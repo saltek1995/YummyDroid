@@ -2,6 +2,7 @@ package me.yummydroid.app.data
 
 import android.content.Context
 import android.net.Uri
+import androidx.core.net.toUri
 import java.io.File
 import java.io.FileOutputStream
 import java.net.URLDecoder
@@ -358,7 +359,7 @@ internal class SubtitleTrackMaterializer(
     ): ResolvedSubtitleTrack? {
         val body = when {
             track.uri.startsWith("file:", ignoreCase = true) -> {
-                val path = runCatching { Uri.parse(track.uri).path }.getOrNull() ?: return null
+                val path = runCatching { track.uri.toUri().path }.getOrNull() ?: return null
                 File(path).subtitleTextOrNull() ?: return null
             }
             track.uri.startsWith("content:", ignoreCase = true) -> return track

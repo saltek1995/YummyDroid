@@ -71,6 +71,7 @@ class AnimeLinksTest {
             val host = URI(baseUrl).host
             for (scheme in listOf("http", "https")) {
                 val intent = viewIntent("$scheme://$host/catalog/item/test-anime").setPackage(context.packageName)
+                assertEquals(AnimeOpenTarget(0, "test-anime"), intent.toMainActivityRequest().animeTarget)
                 val matches = context.packageManager.queryIntentActivities(intent, 0)
                 assertEquals("$scheme://$host", listOf(MainActivity::class.java.name), matches.map { it.activityInfo.name })
             }

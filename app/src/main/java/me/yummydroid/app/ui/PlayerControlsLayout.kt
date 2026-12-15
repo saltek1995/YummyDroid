@@ -6,6 +6,8 @@ import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import androidx.core.view.isGone
+import androidx.core.view.isVisible
 import androidx.media3.ui.R as Media3R
 import kotlin.math.roundToInt
 import me.yummydroid.app.R
@@ -19,7 +21,7 @@ internal class PlayerControlsViewport @JvmOverloads constructor(
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         // Keep the floating Watch slot stable when the ordinary panels are hidden.
         for (id in intArrayOf(R.id.yummy_player_top_bar, Media3R.id.exo_bottom_bar)) {
-            findViewById<View>(id)?.takeIf { it.visibility == GONE }?.let {
+            findViewById<View>(id)?.takeIf { it.isGone }?.let {
                 measureChild(it, widthMeasureSpec, heightMeasureSpec)
             }
         }
@@ -27,89 +29,144 @@ internal class PlayerControlsViewport @JvmOverloads constructor(
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
-        val transport = findViewById<View>(R.id.yummy_player_episode_controls) ?: return
-        val playPause = findViewById<View>(Media3R.id.exo_play_pause) ?: return
-        val prompt = findViewById<View>(R.id.yummy_skip_controls) ?: return
-        val skip = findViewById<View>(R.id.yummy_skip_skip) ?: return
-        val headerHeight = findViewById<View>(R.id.yummy_player_top_bar).measuredHeight
-        val footerHeight = findViewById<View>(Media3R.id.exo_bottom_bar).measuredHeight
-        val halfTouchHeight = playPause.layoutParams.height / 2f
-        val minimumCenter = headerHeight + dp(1) + halfTouchHeight
-        val maximumCenter = height - footerHeight - dp(1) - halfTouchHeight
-        var centerY = height / 2f
-        if (minimumCenter <= maximumCenter) centerY = centerY.coerceIn(minimumCenter, maximumCenter)
-
-        if (prompt.visibility != GONE) {
-            val edge = (prompt.layoutParams as LayoutParams).marginEnd
-            val skipLeft = width - edge - skip.measuredWidth
-            val transportRight = (width + transport.layoutParams.width) / 2f
-            var lastRowTop = height - footerHeight - dp(8) - skip.measuredHeight
-            // Reserve the same right-hand slot in floating and full-controller modes.
-            // On short, narrow windows use spare space above the footer before moving transport.
-            if (skipLeft < transportRight + dp(4)) {
-                val lowestRowTop = height - footerHeight - dp(1) - skip.measuredHeight
-                lastRowTop = maxOf(lastRowTop, minOf(
-                    (centerY + halfTouchHeight + dp(4)).roundToInt(), lowestRowTop,
-                ))
-                centerY = minOf(centerY, lastRowTop - dp(4) - halfTouchHeight)
-                    .coerceAtLeast(minimumCenter)
-            }
-            val highestRowTop = headerHeight + dp(1)
-            val lowestRowTop = height - footerHeight - skip.measuredHeight - dp(1)
-            if (highestRowTop <= lowestRowTop) lastRowTop = lastRowTop.coerceIn(highestRowTop, lowestRowTop)
-            val promptBottom = (lastRowTop + skip.measuredHeight)
-                .coerceAtLeast(minOf(prompt.measuredHeight, height))
-            prompt.layout(prompt.left, promptBottom - prompt.measuredHeight, prompt.right, promptBottom)
-        }
-
-        if (transport.visibility != GONE) {
-            val transportTop = (centerY - transport.measuredHeight / 2f).roundToInt()
-            transport.layout(transport.left, transportTop, transport.right, transportTop + transport.measuredHeight)
-        }
+        val prompt = findViewById<View>(R.id.yummy_skip_controls)
+        if (prompt.isGone) return
+        val header = findViewById<View>(R.id.yummy_player_top_bar).measuredHeight
+        val footer = findViewById<View>(Media3R.id.exo_bottom_bar).measuredHeight
+        val y = (height - footer - dp(8) - prompt.measuredHeight)
+            .coerceAtLeast(if (isFloating()) 0 else header)
+        prompt.layout(prompt.left, y, prompt.right, y + prompt.measuredHeight)
     }
 
+    private fun isFloating() = findViewById<View>(Media3R.id.exo_bottom_bar).isGone
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
 }
 
-/** Keeps a balanced action grid centered beneath the timeline at fixed touch-target sizes. */
+/** A single row anchored on Play/Pause, with secondary actions at the end. */
 internal class PlayerBottomControlsLayout @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
 ) : FrameLayout(context, attrs) {
-    private var rows = emptyList<List<View>>()
-    private var actionHeight = 0
+    private val transport by lazy { findViewById<View>(R.id.yummy_player_episode_controls) }
+    private val more by lazy { findViewById<View>(R.id.yummy_player_more) }
+    private val actions by lazy { playerActionIds.map { findViewById<View>(it) } }
+    private val playSlot by lazy { findViewById<View>(R.id.yummy_play_pause_container) }
+    private val previous by lazy { findViewById<View>(R.id.yummy_episode_previous) }
+    private val next by lazy { findViewById<View>(R.id.yummy_episode_next) }
+    private var inline = emptyList<View>()
+    private var endInset = 0
+    private var overflow = emptyList<View>()
+    private var popup: PopupMenu? = null
+    private var gap = 0
+    private var transportLeft = 0
+
+    override fun onFinishInflate() {
+        super.onFinishInflate()
+        more.setOnClickListener { showOverflow() }
+    }
+
+    private fun overflowRows() = overflow.filter { it.isClickable || it.id == R.id.yummy_player_subtitles }
+
+    private fun showOverflow(previousId: Int? = null) {
+        popup?.dispose()
+        val rows = overflowRows()
+        if (rows.isEmpty()) {
+            popup = null
+            transport.requestFocus()
+            return
+        }
+        popup = PopupMenu(context, more).apply {
+            rows.forEachIndexed { index, action ->
+                menu.add(0, action.id, index, action.contentDescription ?: "")
+            }
+            setOnMenuItemClickListener { item ->
+                val action = overflow.firstOrNull { it.id == item.itemId }
+                if (action?.isEnabled == true && action.isVisible && action.isClickable) action.performClick()
+                true
+            }
+            show(rows.indexOfFirst { it.id == previousId }.takeIf { it >= 0 })
+        }
+    }
+
+    private val refreshOverflow = Runnable {
+        val current = popup?.takeIf { it.isShowing } ?: return@Runnable
+        val entries = current.menu.items
+        val rows = overflowRows()
+        if (entries.size != rows.size || entries.indices.any { index ->
+                entries[index].itemId != rows[index].id || entries[index].title != (rows[index].contentDescription ?: "")
+            }) {
+            val previousId = current.highlightedIndex?.let { entries.getOrNull(it)?.itemId }
+            showOverflow(previousId)
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(refreshOverflow)
+        popup?.dispose()
+        popup = null
+        super.onDetachedFromWindow()
+    }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val available = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(1)
+        val width = MeasureSpec.getSize(widthMeasureSpec)
+        val available = (width - paddingLeft - paddingRight).coerceAtLeast(0)
         val free = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
-        val actions = playerControlRows.last().asList().mapNotNull { findViewById<View>(it) }.filter { it.visibility != GONE }
-        actions.forEach { measureChild(it, free, free) }
-        val gap = dp(4)
-        actionHeight = actions.maxOfOrNull { it.measuredHeight } ?: 0
-        val columns = ((available + gap) / ((actions.maxOfOrNull { it.measuredWidth } ?: 1) + gap)).coerceAtLeast(1)
-        val rowCount = (actions.size + columns - 1) / columns
-        val balancedColumns = if (rowCount == 0) 1 else (actions.size + rowCount - 1) / rowCount
-        rows = actions.chunked(balancedColumns)
-        val gridHeight = rows.size * actionHeight + gap * (rows.size - 1).coerceAtLeast(0)
-        val height = maxOf(minimumHeight, gridHeight) + paddingTop + paddingBottom
-        setMeasuredDimension(resolveSize(MeasureSpec.getSize(widthMeasureSpec), widthMeasureSpec),
-            resolveSize(height, heightMeasureSpec))
+        measureChild(more, free, free)
+        val size = more.measuredWidth
+        // At 240dp keep five 48dp slots: three for transport and one clear slot on either side.
+        val spacing = ((width - 5 * size) / 2).coerceIn(0, dp(4))
+        val margins = playSlot.layoutParams as LinearLayout.LayoutParams
+        // Reserve the missing episode's slot so Play/Pause never shifts between episodes.
+        val before = spacing + if (previous.isGone) previous.layoutParams.width else 0
+        val after = spacing + if (next.isGone) next.layoutParams.width else 0
+        if (margins.leftMargin != before || margins.rightMargin != after) {
+            margins.setMargins(before, 0, after, 0)
+            transport.forceLayout()
+        }
+        measureChild(transport, free, free)
+        val groupWidth = if (transport.isGone) 0 else transport.measuredWidth
+        val side = (width - groupWidth) / 2
+        endInset = (side - size).coerceIn(0, paddingRight)
+        transportLeft = side
+        val right = if (groupWidth == 0) available else (side - endInset - dp(8)).coerceAtLeast(0)
+        val buttons = actions.filter { it.isVisible && (it.isEnabled || it.id == R.id.yummy_player_subtitles) }
+        gap = if (buttons.size * size <= right && buttons.size * (size + dp(4)) - dp(4) > right) 0 else dp(4)
+        val slots = ((right + gap) / (size + gap)).coerceAtLeast(1)
+        val capacity = if (width < dp(480)) 1 else slots
+        overflow = if (buttons.size > capacity) buttons.drop(capacity - 1) else emptyList()
+        more.visibility = if (overflow.isEmpty()) GONE else VISIBLE
+        inline = if (overflow.isEmpty()) buttons else buttons.take(capacity - 1) + more
+        inline.forEach { measureChild(it, free, free) }
+        if (groupWidth > 0 && side < size && inline.size == 1) {
+            val action = inline.single()
+            action.measure(
+                MeasureSpec.makeMeasureSpec(side.coerceAtLeast(0), MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(action.measuredHeight, MeasureSpec.EXACTLY),
+            )
+        }
+        setMeasuredDimension(width, resolveSize(dp(52), heightMeasureSpec))
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-        val gap = dp(4)
-        val contentHeight = height - paddingTop - paddingBottom
-        val gridHeight = rows.size * actionHeight + gap * (rows.size - 1).coerceAtLeast(0)
-        var y = paddingTop + (contentHeight - gridHeight) / 2
-        for (row in rows) {
-            val rowWidth = row.sumOf { it.measuredWidth } + gap * (row.size - 1)
-            var x = paddingLeft + (width - paddingLeft - paddingRight - rowWidth) / 2
-            for (action in row) {
-                val actionTop = y + (actionHeight - action.measuredHeight) / 2
-                action.layout(x, actionTop, x + action.measuredWidth, actionTop + action.measuredHeight)
-                x += action.measuredWidth + gap
+        if (transport.visibility != GONE) {
+            val y = (height - transport.measuredHeight) / 2
+            transport.layout(transportLeft, y, transportLeft + transport.measuredWidth, y + transport.measuredHeight)
+        }
+        for (action in actions) {
+            if (action !in inline) {
+                if (action.hasFocus() && more.isVisible) more.requestFocus()
+                action.layout(0, 0, 0, 0)
             }
-            y += actionHeight + gap
+        }
+        if (popup?.isShowing == true) {
+            removeCallbacks(refreshOverflow)
+            post(refreshOverflow)
+        }
+        var x = width - endInset
+        for (action in inline.asReversed()) {
+            val y = (height - action.measuredHeight) / 2
+            action.layout(x - action.measuredWidth, y, x, y + action.measuredHeight)
+            x -= action.measuredWidth + gap
         }
     }
 

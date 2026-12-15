@@ -5,6 +5,35 @@ import kotlin.test.assertEquals
 
 class OfflineAnimeEntryTest {
     @Test
+    fun inventoryValidatesRegisteredMediaWithoutWalkingEpisodeFolders() {
+        val directory = java.nio.file.Files.createTempDirectory("offline-inventory").toFile()
+        try {
+            val storage = OfflineAnimeStorage(directory)
+            val video = video(11, "1", "CVH", emptyList())
+            val payload = storage.targetFile(video)
+            java.io.RandomAccessFile(payload, "rw").use { it.setLength(MIN_COMPLETED_VIDEO_BYTES) }
+            val file = offlineFile(payload.toURI().toString(), payload.length())
+            val entry = offlineEntry(listOf(video.copy(localFiles = listOf(file))))
+            java.io.File(directory, OFFLINE_ANIME_INDEX_FILE_NAME).writeJson(mapOf(1L to entry))
+            assertEquals(emptyList(), storage.readAll())
+            OfflineDownloadRegistry(directory).upsert(video, file)
+            val stale = java.io.File(payload.parentFile, "stale.part").apply {
+                writeText("partial")
+                check(setLastModified(System.currentTimeMillis() - 24 * 60 * 60 * 1000L))
+            }
+            java.io.RandomAccessFile(payload, "rw").use { it.setLength(MIN_COMPLETED_VIDEO_BYTES + 512L) }
+            assertEquals(payload.length(), storage.readAll().single().totalBytes)
+            assertEquals(true, stale.exists())
+            assertEquals(payload.length(), storage.read(1L)!!.totalBytes)
+            assertEquals(false, stale.exists())
+            check(payload.delete())
+            assertEquals(emptyList(), storage.readAll())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun offlineCardRefreshKeepsRegisteredDownloadsAndDoesNotTrustIndexOnlyFiles() {
         val directory = java.nio.file.Files.createTempDirectory("offline-card-refresh").toFile()
         try {
@@ -82,6 +111,7 @@ class OfflineAnimeEntryTest {
                 assertEquals(expected, repository.getAnimeWithVideos(1).value.second.single().subscribed)
                 assertEquals(expected, repository.getVideos(1).single().subscribed)
                 assertEquals(expected, repository.offlineAnime().single().videos.single().subscribed)
+                assertEquals(false, repository.offlineInventory().single().videos.single().subscribed)
             }
             offline.saveAnime(entry.details, entry.videos)
             val saved = java.io.File(directory, OFFLINE_ANIME_INDEX_FILE_NAME).readJsonOrNull<Map<Long, OfflineAnimeEntry>>()!!.getValue(1L)

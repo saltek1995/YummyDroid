@@ -201,7 +201,7 @@ private class Bootstrap(
                     }
                 }
             }
-            val body = response.body ?: throw IOException("Alloha bootstrap is empty")
+            val body = response.body
             if (body.contentLength() > 2_097_152) throw UnsupportedAllohaBootstrap()
             val source = body.source()
             source.request(2_097_153)

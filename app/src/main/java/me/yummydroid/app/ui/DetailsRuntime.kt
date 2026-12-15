@@ -1,5 +1,7 @@
 package me.yummydroid.app.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -45,7 +47,6 @@ import me.yummydroid.app.data.matchingEpisodeKey
 import me.yummydroid.app.data.matchingVoiceKey
 import me.yummydroid.app.data.normalizedVoiceKey
 import me.yummydroid.app.data.siteDefaultVideo
-import me.yummydroid.app.ui.theme.yummyAppBackground
 
 // DetailsContentRuntime
 @OptIn(ExperimentalFoundationApi::class)
@@ -267,7 +268,7 @@ internal fun DetailsScreenModern(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .yummyAppBackground(),
+            .background(MaterialTheme.colorScheme.background),
     ) {
         DetailsStateContent(
             state = state.details,

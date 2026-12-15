@@ -9,6 +9,9 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 
 class HlsDownloadSessionTest {
     private val plan = HlsSingleFilePlan(
@@ -83,6 +86,119 @@ class HlsDownloadSessionTest {
         assertFailsWith<IOException> { session.complete() }
         assertTrue(session.temp.hlsStateFile().exists())
         assertEquals("initsegment", session.temp.readText())
+    }
+
+    @Test
+    fun legacyCheckpointResumesAndNewWritesExcludeSignedUrls() = withTarget { target ->
+        val url = "https://example.test/segment?token=private"
+        val single = plan.copy(initUrl = null, segments = listOf(HlsMediaSegment(url, null, 6.0)))
+        val temp = target.partFile()
+        temp.writeText("one")
+        temp.hlsStateFile().writeText("0||mp4|0|$url@6.0@@@\ntrue\n1\n3")
+        val resumed = HlsDownloadSession(target, single, "", "")
+        resumed.prepareResume()
+        assertEquals(1, resumed.nextSegmentIndex)
+        val large = single.copy(segments = List(1_000) { single.segments.first().copy(url = "$url&part=$it") })
+        val session = HlsDownloadSession(target, large, "", "")
+        session.prepareResume()
+        assertEquals(0, session.nextSegmentIndex)
+        temp.writeText("one")
+        session.recordSegment(0, 3)
+        assertEquals(80L, temp.hlsStateFile().length())
+        assertFalse(temp.hlsStateFile().readText().contains("token"))
+    }
+
+    @Test
+    fun redirectedPlaylistsDownloadOnlyTheRequestedInitializationAndMediaRanges() = withTarget { target ->
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/master/index.m3u8"))
+            server.enqueue(MockResponse().setBody("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=500\nvariant.m3u8"))
+            server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/media/index.m3u8"))
+            server.enqueue(MockResponse().setBody("""
+                #EXTM3U
+                #EXT-X-MAP:URI="video.mp4",BYTERANGE="2@0"
+                #EXT-X-BYTERANGE:3@2
+                video.mp4
+                #EXT-X-BYTERANGE:2
+                video.mp4
+            """.trimIndent()))
+            val parts = mapOf("0-1" to "ab", "2-4" to "cde", "5-6" to "fg")
+            parts.forEach { (range, payload) ->
+                server.enqueue(MockResponse().setResponseCode(206)
+                    .setHeader("Content-Range", "bytes $range/7").setBody(payload))
+            }
+            val stream = ResolvedVideoStream(server.url("/entry").toString(), null, emptyMap())
+            val repository = YummyAnimeRepository()
+            runBlocking {
+                val resolved = repository.resolveHlsDownloadPlan(stream, PreferredQuality.Auto)
+                val session = HlsDownloadSession(target, resolved.plan, "", "")
+                session.prepareResume()
+                repository.writeHlsDownload(session, stream, {}, { false }, NoOpDownloadBandwidthLimiter)
+                session.complete()
+            }
+            assertEquals("abcdefg", target.readText())
+            assertEquals(7, server.requestCount)
+            assertEquals(listOf("/entry", "/master/index.m3u8", "/master/variant.m3u8", "/media/index.m3u8"),
+                List(4) { server.takeRequest().path })
+            parts.keys.forEach { range ->
+                val request = server.takeRequest()
+                assertEquals("/media/video.mp4", request.path)
+                assertEquals("bytes=$range", request.getHeader("Range"))
+            }
+        }
+    }
+
+    @Test
+    fun redirectedPlaylistsDoNotForwardCredentialsToAnotherOriginOrItsChildren() = withTarget { target ->
+        MockWebServer().use { origin ->
+            MockWebServer().use { cdn ->
+                origin.enqueue(MockResponse().setResponseCode(302).setHeader("Location", cdn.url("/media/index.m3u8")))
+                cdn.enqueue(MockResponse().setBody("#EXTM3U\n#EXTINF:5,\npart.ts"))
+                cdn.enqueue(MockResponse().setBody("video"))
+                val stream = ResolvedVideoStream(
+                    origin.url("/entry").toString(), null,
+                    mapOf("Authorization" to "Bearer test", "Cookie" to "test=1", "User-Agent" to "TestPlayer"),
+                )
+                val repository = YummyAnimeRepository()
+                runBlocking {
+                    val plan = repository.resolveHlsDownloadPlan(stream, PreferredQuality.Auto).plan
+                    val session = HlsDownloadSession(target, plan, "", "")
+                    session.prepareResume()
+                    repository.writeHlsDownload(session, stream, {}, { false }, NoOpDownloadBandwidthLimiter)
+                    session.complete()
+                }
+                val initial = origin.takeRequest()
+                assertEquals("Bearer test", initial.getHeader("Authorization"))
+                assertEquals("test=1", initial.getHeader("Cookie"))
+                assertEquals(2, cdn.requestCount)
+                repeat(2) {
+                    val request = cdn.takeRequest()
+                    assertEquals(null, request.getHeader("Cookie"))
+                    assertEquals(null, request.getHeader("Authorization"))
+                    assertEquals("TestPlayer", request.getHeader("User-Agent"))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun rangeRequestsRejectIgnoredMismatchedAndOversizedResponses() = runBlocking {
+        MockWebServer().use { server ->
+            val repository = YummyAnimeRepository()
+            for (response in listOf(
+                MockResponse().setBody("abcde"),
+                MockResponse().setResponseCode(206).setBody("bc"),
+                MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes 0-1/5").setBody("ab"),
+                MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes 1-2/5").setChunkedBody("bcd", 1),
+            )) {
+                server.enqueue(response)
+                assertFailsWith<IOException> {
+                    val stream = ResolvedVideoStream(server.url("/video").toString(), null, emptyMap())
+                    repository.downloadUrlBytes(stream.url, stream, NoOpDownloadBandwidthLimiter, 1L..2L)
+                }
+            }
+            assertEquals(4, server.requestCount)
+        }
     }
 
     @Test

@@ -2,7 +2,11 @@ package me.yummydroid.app
 
 import androidx.lifecycle.ViewModel
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
@@ -19,6 +23,36 @@ import me.yummydroid.app.data.UserAnimeMark
 import me.yummydroid.app.data.UserProfile
 
 class YummyDroidRuntimeTest {
+    @Test
+    fun cancellingAllProgressWritesAllowsImmediateCompletionCallbacks() {
+        val coordinator = KeyedLatestStateOperationCoordinator<Long>()
+        val parent = Job()
+        val scope = CoroutineScope(parent + Dispatchers.Unconfined)
+        try {
+            coordinator.launchLatest(1L, scope) { awaitCancellation() }
+            coordinator.launchLatest(2L, scope) { awaitCancellation() }
+            coordinator.cancelAll()
+            assertTrue(parent.children.none())
+        } finally {
+            parent.cancel()
+        }
+    }
+
+    @Test
+    fun synchronousCancellationOfOldWriteKeepsReplacementCancellable() {
+        val coordinator = KeyedLatestStateOperationCoordinator<Long>()
+        val parent = Job()
+        val scope = CoroutineScope(parent + Dispatchers.Unconfined)
+        try {
+            coordinator.launchLatest(1L, scope) { awaitCancellation() }
+            coordinator.launchLatest(1L, scope) { awaitCancellation() }
+            coordinator.cancel(1L)
+            assertTrue(parent.children.none())
+        } finally {
+            parent.cancel()
+        }
+    }
+
     @Test
     fun endedSessionClearsEveryAccountPanelAndOnlyAccountFilters() {
         val filters = BrowseFilters(userMarks = setOf("favorite"), fromYear = 2020)

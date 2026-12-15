@@ -28,6 +28,7 @@ class YummyDroidViewModel(
     application: Application,
 ) : AndroidViewModel(application) {
     private val runtime = YummyDroidRuntime(application, viewModelScope)
+    val lastVerifiedSite get() = runtime.lastVerifiedSite
 
     val uiState: StateFlow<YummyDroidUiState> = runtime.uiState
 
@@ -41,6 +42,7 @@ class YummyDroidViewModel(
 
     fun updateSearchQuery(query: String) = runtime.updateSearchQuery(query)
 
+    fun editSearchHistory(query: String, catalog: Boolean, restoreAt: Int?) = runtime.editSearchHistory(query, catalog, restoreAt)
     fun submitSearchQuery(query: String) = runtime.submitSearchQuery(query)
 
     fun selectSearchHistoryQuery(query: String) = runtime.selectSearchHistoryQuery(query)
@@ -64,6 +66,8 @@ class YummyDroidViewModel(
     fun filterByStudio(animeId: Long, studio: FilterOption) = runtime.filterByStudio(animeId, studio)
 
     fun filterByCreator(animeId: Long, creator: FilterOption) = runtime.filterByCreator(animeId, creator)
+
+    fun resumeFromShelf(animeId: Long) = runtime.resumeFromShelf(animeId)
 
     fun openAnime(animeId: Long, pushCurrent: Boolean = true, reload: Boolean = false) {
         runtime.openAnime(animeId, pushCurrent, reload)
@@ -172,6 +176,7 @@ class YummyDroidViewModel(
 
     fun resetAnimeWatchProgress(animeId: Long) = runtime.resetAnimeWatchProgress(animeId)
 
+    fun retryMetadata() = runtime.retryMetadata()
     fun retryVideo() = runtime.retryVideo()
 
     fun submitCaptchaResponse(captchaResponse: String) = runtime.submitCaptchaResponse(captchaResponse)

@@ -17,7 +17,7 @@ import me.yummydroid.app.data.toAnimeSummary
 
 // WatchHistoryRuntime
 internal sealed interface WatchHistoryResolution {
-    data class Ready(val anime: List<Anime>) : WatchHistoryResolution
+    data class Ready(val anime: List<Anime>, val progress: Map<Long, PlaybackProgress> = emptyMap()) : WatchHistoryResolution
 
     data class Failed(val cause: Throwable) : WatchHistoryResolution
 }
@@ -148,15 +148,16 @@ internal class WatchHistoryCoordinator(
         )
         val animes = resolveAnimeSummaries(selectedHistory)
         if (readHistoryRevision() != reconciledRevision) return resolveCurrentLocalHistory(onPlaybackHistoryUpdated)
-        return WatchHistoryResolution.Ready(animes)
+        return WatchHistoryResolution.Ready(animes, selectedHistory.associateBy { it.animeId })
     }
 
     private suspend fun resolveCurrentLocalHistory(onPlaybackHistoryUpdated: () -> Unit): WatchHistoryResolution.Ready {
         while (true) {
             val revision = readHistoryRevision()
             onPlaybackHistoryUpdated()
-            val animes = resolveAnimeSummaries(readLatestLocalProgress())
-            if (readHistoryRevision() == revision) return WatchHistoryResolution.Ready(animes)
+            val local = readLatestLocalProgress()
+            val animes = resolveAnimeSummaries(local)
+            if (readHistoryRevision() == revision) return WatchHistoryResolution.Ready(animes, local.associateBy { it.animeId })
         }
     }
 
@@ -553,6 +554,7 @@ internal class PlaybackHistoryStateRuntime(
                                 accepted = true
                                 state.copy(
                                     historyAnime = LoadState.Ready(animes),
+                                    historyProgress = entries.latestHistoryByAnime().associateBy { it.animeId },
                                     playbackHistoryLoading = !state.forcedOfflineMode,
                                 )
                             } else state
@@ -725,7 +727,7 @@ internal class PlaybackHistoryStateRuntime(
         val history = entries.latestHistoryByAnime()
         val animes = watchHistoryCoordinator.resolveAnimeSummaries(history)
         if (!playbackProgressStorage.withHistoryRevision(revision) {
-                updateHistoryAnime(profileId, lease, animes)
+                updateHistoryAnime(profileId, lease, animes, entries)
             }) {
             refreshPlaybackHistoryFromLocalFallback(profileId, lease)
         }
@@ -759,7 +761,7 @@ internal class PlaybackHistoryStateRuntime(
                 }) continue
             val animes = watchHistoryCoordinator.resolveAnimeSummaries(entries.latestHistoryByAnime())
             if (playbackProgressStorage.withHistoryRevision(revision) {
-                    updateHistoryAnime(profileId, lease, animes)
+                    updateHistoryAnime(profileId, lease, animes, entries)
                 }) return
         }
     }
@@ -788,11 +790,13 @@ internal class PlaybackHistoryStateRuntime(
         profileId: Long,
         lease: StateOperationLease,
         animes: List<Anime>,
+        entries: List<PlaybackProgress>,
     ) {
         if (!lease.isCurrent || !isActiveProfile(profileId)) return
         uiState.update {
             it.copy(
                 historyAnime = LoadState.Ready(animes),
+                historyProgress = entries.latestHistoryByAnime().associateBy { it.animeId },
                 playbackHistoryLoading = false,
             )
         }

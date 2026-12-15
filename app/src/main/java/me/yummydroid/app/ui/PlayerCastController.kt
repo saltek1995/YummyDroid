@@ -1,11 +1,15 @@
 package me.yummydroid.app.ui
 
+import android.Manifest
 import android.app.Dialog
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.AttributeSet
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.SoundEffectConstants
 import android.view.View
@@ -13,6 +17,7 @@ import android.view.ViewGroup
 import android.view.accessibility.AccessibilityEvent
 import android.widget.FrameLayout
 import android.widget.ImageButton
+import android.widget.PopupMenu
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.media3.common.C
@@ -20,7 +25,9 @@ import androidx.media3.common.Player
 import androidx.mediarouter.app.MediaRouteButton
 import java.util.Locale
 import kotlin.math.min
+import me.yummydroid.app.MainActivityRuntime
 import me.yummydroid.app.R
+import me.yummydroid.app.data.PlayerSpeed
 import me.yummydroid.app.data.PreferredQuality
 
 class YummyCastRouteButton : MediaRouteButton {
@@ -31,12 +38,25 @@ class YummyCastRouteButton : MediaRouteButton {
     constructor(context: Context, attrs: AttributeSet?, defStyleAttr: Int) :
         super(context, attrs, defStyleAttr)
 
+    internal var servesLocalMedia = false
     internal var onConnectedClick: (() -> Boolean)? = null
 
     override fun performClick(): Boolean {
         if (onConnectedClick?.invoke() == true) {
             playSoundEffect(SoundEffectConstants.CLICK)
             sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_CLICKED)
+            return true
+        }
+        // Downloaded episodes are served to the receiver by LocalCastMediaServer.
+        if (servesLocalMedia && Build.VERSION.SDK_INT >= 37 &&
+            context.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED
+        ) {
+            val host = context.findActivity() as? MainActivityRuntime ?: return false
+            host.requestLocalCastPermission {
+                if (isAttachedToWindow && isShown && isEnabled && !host.supportFragmentManager.isStateSaved) {
+                    super.performClick()
+                }
+            }
             return true
         }
         return super.performClick()
@@ -54,6 +74,7 @@ internal data class PlayerCastControllerBinding(
     val onSelectVoice: (String) -> Unit,
     val onSelectSource: (String) -> Unit,
     val onSelectQuality: (String) -> Unit,
+    val onSelectSpeed: (String) -> Unit = {},
 )
 
 internal fun PlayerControllerBinding.toCastControllerBinding(context: Context): PlayerCastControllerBinding {
@@ -61,12 +82,6 @@ internal fun PlayerControllerBinding.toCastControllerBinding(context: Context): 
         .takeIf(String::isNotBlank)
         ?.let { context.getString(R.string.player_cast_episode_format, it) }
         .orEmpty()
-    val voiceOptions = playerVoiceSelectionOptions(
-        groups = groups,
-        preferredGroupKey = currentVideo.groupKey,
-        currentVideo = currentVideo,
-        texts = texts,
-    )
     val voiceOptionsByKey = voiceOptions.associateBy(PlayerVoiceSelectionOption::key)
     val sourceOptionsByKey = sourceOptions.associateBy(SourceOption::key)
     val castQualityOptions = qualityOptions
@@ -84,7 +99,7 @@ internal fun PlayerControllerBinding.toCastControllerBinding(context: Context): 
         title = animeTitle,
         subtitle = listOf(currentVideo.groupTitle, episodeTitle)
             .filter(String::isNotBlank)
-            .joinToString("  |  "),
+            .joinToString(" · "),
         hasPrevious = previousVideo != null,
         hasNext = nextVideo != null,
         onPrevious = {
@@ -100,6 +115,17 @@ internal fun PlayerControllerBinding.toCastControllerBinding(context: Context): 
             }
         },
         selectionState = CastSelectionState(
+            skipOpeningsAndEndings = settings.skipOpeningsAndEndings,
+            autoplayNextEpisode = settings.autoplayNextEpisode,
+            hasPreviousEpisode = previousVideo != null,
+            hasNextEpisode = nextVideo != null,
+            speed = CastSelectionGroup(
+                title = context.getString(R.string.player_speed),
+                options = if (playbackPlayer.isCommandAvailable(Player.COMMAND_SET_SPEED_AND_PITCH)) {
+                    PlayerSpeed.entries.map { CastSelectionOption(it.name, it.title) }
+                } else emptyList(),
+                selectedKey = settings.playerSpeed.name,
+            ),
             voice = CastSelectionGroup(
                 title = texts.voice,
                 options = voiceOptions.map { option -> CastSelectionOption(option.key, option.label) },
@@ -118,6 +144,9 @@ internal fun PlayerControllerBinding.toCastControllerBinding(context: Context): 
                 selectedKey = selectedCastQualityKey,
             ),
         ),
+        onSelectSpeed = { key ->
+            PlayerSpeed.fromName(key)?.let { speed -> onSettingsChange(settings.copy(playerSpeed = speed)) }
+        },
         onSelectVoice = { key ->
             voiceOptionsByKey[key]?.let { option ->
                 performCastPlaybackSelection {
@@ -162,12 +191,13 @@ internal class PlayerCastController(
     private val context: Context,
     private val player: Player,
     private val deviceName: String,
-    private val binding: PlayerCastControllerBinding,
+    private var binding: PlayerCastControllerBinding,
     private val onStopCasting: () -> Unit,
-    private val onDismissed: () -> Unit,
+    private val onDismissed: (PlayerCastController) -> Unit,
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private var dialog: Dialog? = null
+    private var selectionMenu: PopupMenu? = null
     private var seeking = false
     private var cleanedUp = false
 
@@ -178,15 +208,17 @@ internal class PlayerCastController(
 
     private val playerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
-            updatePlaybackState()
+            refreshProgress()
         }
     }
 
-    private val progressUpdate = object : Runnable {
-        override fun run() {
-            updatePlaybackState()
-            handler.postDelayed(this, PROGRESS_UPDATE_INTERVAL_MS)
-        }
+    private val progressUpdate = Runnable { refreshProgress() }
+
+    private fun refreshProgress() {
+        handler.removeCallbacks(progressUpdate)
+        if (cleanedUp) return
+        updatePlaybackState()
+        if (player.isPlaying && !seeking) handler.postDelayed(progressUpdate, PROGRESS_UPDATE_INTERVAL_MS)
     }
 
     fun show() {
@@ -197,6 +229,7 @@ internal class PlayerCastController(
             false,
         )
         bindContent(content)
+        bindEpisode(content)
         dialog = Dialog(context, R.style.Theme_YummyDroid_MediaRouteDialog).apply {
             setContentView(content)
             setCanceledOnTouchOutside(true)
@@ -206,26 +239,86 @@ internal class PlayerCastController(
             window?.setGravity(Gravity.CENTER)
         }
         player.addListener(playerListener)
-        updatePlaybackState()
-        handler.postDelayed(progressUpdate, PROGRESS_UPDATE_INTERVAL_MS)
+        refreshProgress()
     }
 
     fun dismiss() {
         dialog?.dismiss() ?: cleanup()
     }
 
-    private fun bindContent(content: View) {
-        content.findViewById<TextView>(R.id.cast_controller_device).text =
-            deviceName.ifBlank { context.getString(R.string.player_cast) }
+    fun updateBinding(next: PlayerCastControllerBinding) {
+        val previous = binding
+        binding = next
+        if (previous.title != next.title || previous.subtitle != next.subtitle ||
+            previous.hasNext != next.hasNext || previous.hasPrevious != next.hasPrevious ||
+            previous.selectionState != next.selectionState
+        ) dialog?.window?.decorView?.let(::bindEpisode)
+    }
+
+    private fun bindEpisode(content: View) {
+        bindSelector(content, R.id.cast_controller_quality, CastSelectionType.Quality)
+        bindSelector(content, R.id.cast_controller_voice, CastSelectionType.Voice)
+        bindSelector(content, R.id.cast_controller_source, CastSelectionType.Source)
+        bindSelector(content, R.id.cast_controller_speed, CastSelectionType.Speed)
         content.findViewById<TextView>(R.id.cast_controller_title).text = binding.title
         content.findViewById<TextView>(R.id.cast_controller_subtitle).apply {
             text = binding.subtitle
             visibility = if (binding.subtitle.isBlank()) View.GONE else View.VISIBLE
         }
+        content.findViewById<ImageButton>(R.id.cast_controller_previous).apply {
+            visibility = if (binding.hasPrevious) View.VISIBLE else View.INVISIBLE
+            isEnabled = binding.hasPrevious
+        }
+        content.findViewById<ImageButton>(R.id.cast_controller_next).apply {
+            visibility = if (binding.hasNext) View.VISIBLE else View.INVISIBLE
+            isEnabled = binding.hasNext
+        }
+    }
+
+    private fun bindSelector(content: View, id: Int, type: CastSelectionType) {
+        val anchor = content.findViewById<View>(id)
+        val group = binding.selectionState.group(type)
+        val selected = group.options.firstOrNull { it.key == group.selectedKey }
+        if (group.options.size < 2 && anchor.hasFocus()) playPauseButton.requestFocus()
+        anchor.visibility = if (group.options.size > 1) View.VISIBLE else View.GONE
+        anchor.contentDescription = listOfNotNull(group.title, selected?.label).joinToString(": ")
+        if (anchor is TextView) anchor.text = selected?.label ?: group.title
+        anchor.setOnClickListener {
+            selectionMenu?.dismiss()
+            val popup = PopupMenu(dialog?.context ?: context, anchor)
+            group.options.forEachIndexed { index, option ->
+                popup.menu.add(0, index, index, option.label).isChecked = option.key == group.selectedKey
+            }
+            popup.menu.setGroupCheckable(0, true, true)
+            popup.setOnMenuItemClickListener { item ->
+                val key = group.options[item.itemId].key
+                dispatchCastSelectionCommand(CastSelectionCommand(type, key), binding)
+            }
+            popup.setOnDismissListener { if (selectionMenu === popup) selectionMenu = null }
+            selectionMenu = popup
+            popup.show()
+        }
+    }
+
+    private fun bindContent(content: View) {
+        content.findViewById<TextView>(R.id.cast_controller_device).text =
+            deviceName.ifBlank { context.getString(R.string.player_cast) }
         positionText = content.findViewById(R.id.cast_controller_position)
         durationText = content.findViewById(R.id.cast_controller_duration)
         seekBar = content.findViewById<SeekBar>(R.id.cast_controller_seek).apply {
             max = SEEK_BAR_MAX
+            setOnKeyListener { _, keyCode, event ->
+                val direction = when (keyCode) {
+                    KeyEvent.KEYCODE_DPAD_LEFT -> -1
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> 1
+                    else -> return@setOnKeyListener false
+                }
+                if (event.action == KeyEvent.ACTION_DOWN && isEnabled) {
+                    val target = (player.currentPosition + direction * 15_000L).coerceIn(0L, player.duration.validDuration())
+                    player.seekTo(target)
+                }
+                true
+            }
             setOnSeekBarChangeListener(
                 object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
@@ -237,8 +330,9 @@ internal class PlayerCastController(
                     }
 
                     override fun onStopTrackingTouch(seekBar: SeekBar) {
-                        player.seekTo(progressPosition(seekBar.progress))
+                        if (seekBar.isEnabled && player.duration.validDuration() > 0) player.seekTo(progressPosition(seekBar.progress))
                         seeking = false
+                        refreshProgress()
                     }
                 },
             )
@@ -248,21 +342,13 @@ internal class PlayerCastController(
                 if (player.playWhenReady) player.pause() else player.play()
             }
         }
-        content.findViewById<ImageButton>(R.id.cast_controller_previous).apply {
-            visibility = if (binding.hasPrevious) View.VISIBLE else View.INVISIBLE
-            isEnabled = binding.hasPrevious
-            setOnClickListener {
-                binding.onPrevious()
-                dismiss()
-            }
+        content.findViewById<ImageButton>(R.id.cast_controller_previous).setOnClickListener {
+            binding.onPrevious()
+            dismiss()
         }
-        content.findViewById<ImageButton>(R.id.cast_controller_next).apply {
-            visibility = if (binding.hasNext) View.VISIBLE else View.INVISIBLE
-            isEnabled = binding.hasNext
-            setOnClickListener {
-                binding.onNext()
-                dismiss()
-            }
+        content.findViewById<ImageButton>(R.id.cast_controller_next).setOnClickListener {
+            binding.onNext()
+            dismiss()
         }
         content.findViewById<View>(R.id.cast_controller_stop).setOnClickListener {
             onStopCasting()
@@ -275,7 +361,7 @@ internal class PlayerCastController(
         val duration = player.duration.validDuration()
         val position = player.currentPosition.coerceAtLeast(0L).coerceAtMost(duration.coerceAtLeast(0L))
         if (!seeking) {
-            seekBar.isEnabled = duration > 0L
+            seekBar.isEnabled = duration > 0L && player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
             seekBar.progress = if (duration > 0L) {
                 ((position.toDouble() / duration.toDouble()) * SEEK_BAR_MAX).toInt()
             } else {
@@ -298,15 +384,17 @@ internal class PlayerCastController(
     private fun cleanup() {
         if (cleanedUp) return
         cleanedUp = true
+        selectionMenu?.dismiss()
+        selectionMenu = null
         handler.removeCallbacks(progressUpdate)
         player.removeListener(playerListener)
         dialog = null
-        onDismissed()
+        onDismissed(this)
     }
 
     private fun dialogWidth(): Int {
         val displayWidth = context.resources.displayMetrics.widthPixels
-        return min(displayWidth - context.dp(32), context.dp(380)).coerceAtLeast(context.dp(280))
+        return min(displayWidth - context.dp(28), context.dp(440)).coerceAtLeast(1)
     }
 }
 

@@ -372,30 +372,6 @@ class BrowseHomeScreensTest {
     }
 
     @Test
-    fun phoneScheduleCalendarProgressFollowsNearbyPagerPosition() {
-        assertEquals(
-            1f,
-            resolvePhoneScheduleCalendarProgress(false, false, 2, true, visualPagerPosition = 2f),
-        )
-        assertEquals(
-            0.5f,
-            resolvePhoneScheduleCalendarProgress(false, false, 2, true, visualPagerPosition = 1.5f),
-        )
-        assertEquals(
-            0f,
-            resolvePhoneScheduleCalendarProgress(false, false, 2, true, visualPagerPosition = 1f),
-        )
-        assertEquals(
-            0f,
-            resolvePhoneScheduleCalendarProgress(true, false, 2, true, visualPagerPosition = 2f),
-        )
-        assertEquals(
-            0f,
-            resolvePhoneScheduleCalendarProgress(false, true, 2, true, visualPagerPosition = 2f),
-        )
-    }
-
-    @Test
     fun focusFirstRequestsRouteTransientNonceToActiveSection() {
         assertEquals(
             BrowseFocusFirstRequests(

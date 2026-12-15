@@ -1,5 +1,7 @@
 package me.yummydroid.app.ui
 
+import me.yummydroid.app.R
+
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -9,7 +11,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -18,7 +19,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -156,8 +158,9 @@ private fun DownloadSelectionDialogShell(
     presentation: DownloadSelectionPresentation,
     callbacks: DownloadSelectionCallbacks,
 ) {
-    AlertDialog(
-        modifier = Modifier.yummyDialogMotion(),
+    ShelfDialog(
+        icon = Icons.Default.Download,
+        maxPanelWidth = 620.dp,
         onDismissRequest = callbacks.onDismiss,
         title = {
             Text(if (presentation.showQualityStep) uiText(UiStringKey.Quality) else presentation.title)
@@ -385,128 +388,11 @@ private fun DownloadSelectionActions(
     }
 }
 
-// EpisodeDeleteDialogContent
-@Composable
-internal fun EpisodeDeleteDialog(
-    video: VideoVariant,
-    downloadedVariants: List<VideoVariant>,
-    onDelete: (List<OfflineDeleteTarget>) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    if (downloadedVariants.isEmpty()) return
-    val voiceGroups = downloadedVariants
-        .groupBy { it.matchingVoiceKey }
-        .values
-        .map { variants -> variants.sortedForPlayer() }
-    AlertDialog(
-        modifier = Modifier.yummyDialogMotion(),
-        onDismissRequest = onDismiss,
-        title = { Text("${uiText(UiStringKey.Delete)} ${video.localizedEpisodeTitle()}") },
-        text = {
-            EpisodeDeleteChoices(downloadedVariants, voiceGroups, onDelete)
-        },
-        confirmButton = {
-            DialogActionRow {
-                DialogActionButton(
-                    text = uiText(UiStringKey.Close),
-                    onClick = onDismiss,
-                )
-            }
-        },
-    )
-}
-
-@Composable
-private fun EpisodeDeleteChoices(
-    downloadedVariants: List<VideoVariant>,
-    voiceGroups: List<List<VideoVariant>>,
-    onDelete: (List<OfflineDeleteTarget>) -> Unit,
-) {
-    val navigationScrollState = androidx.compose.foundation.lazy.rememberLazyListState()
-    LazyColumn(
-        state = navigationScrollState,
-        modifier = Modifier.navigationScrollRegion(navigationScrollState)
-            .fillMaxWidth()
-            .heightIn(max = 360.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        item {
-            SelectableFilterRow(
-                title = uiText(UiStringKey.AllDownloadedVariants),
-                selected = false,
-                onClick = { onDelete(downloadedVariants.offlineDeleteTargets()) },
-            )
-        }
-        items(voiceGroups, key = { variants -> "delete-offline:${variants.first().matchingVoiceKey}" }) { variants ->
-            EpisodeDeleteVoiceGroup(variants, onDelete)
-        }
-    }
-}
-
-@Composable
-private fun EpisodeDeleteVoiceGroup(
-    variants: List<VideoVariant>,
-    onDelete: (List<OfflineDeleteTarget>) -> Unit,
-) {
-    val files = variants.offlineDeleteFiles()
-    val fileRows = files
-        .groupBy { it.displayKey() }
-        .values
-        .map { group -> group.sortedBy { it.file.playbackUrl } }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        SelectableFilterRow(
-            title = files.offlineVoiceGroupInfo(),
-            selected = false,
-            onClick = { onDelete(variants.offlineDeleteTargets()) },
-        )
-        if (fileRows.size > 1) {
-            fileRows.forEach { row ->
-                SelectableFilterRow(
-                    title = "  ${row.offlineFileRowInfo()}",
-                    selected = false,
-                    onClick = { onDelete(row.map { it.target }) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun List<OfflineDeleteFile>.offlineVoiceGroupInfo(): String {
-    val voiceTitle = firstOrNull()?.displayVoiceTitle().orEmpty().ifBlank { uiText(UiStringKey.Voice) }
-    val qualities = map { it.file.qualityDisplayTitle() }.distinct().joinToString(", ")
-    val bytes = sumOf { it.file.bytes.coerceAtLeast(0L) }
-    return listOf(
-        voiceTitle,
-        qualities.ifBlank { null },
-        bytes.takeIf { it > 0L }?.let { localizedByteSize(it) },
-    ).filterNot { it.isNullOrBlank() }.joinToString(" \u2022 ")
-}
-
-@Composable
-private fun List<OfflineDeleteFile>.offlineFileRowInfo(): String {
-    val rowBytes = sumOf { it.file.bytes.coerceAtLeast(0L) }
-    val voiceTitle = first().displayVoiceTitle().ifBlank { uiText(UiStringKey.Voice) }
-    return first().displayTitle(
-        voiceTitle = voiceTitle,
-        totalBytesLabel = rowBytes.takeIf { it > 0L }?.let { localizedByteSize(it) },
-    )
-}
-
 // OfflineDeleteSelection
-internal data class OfflineDeleteTarget(
-    val animeId: Long,
-    val videoId: Long,
-    val playbackUrl: String?,
-)
-
 internal data class OfflineDeleteFile(
     val variant: VideoVariant,
     val file: OfflineVideoFile,
-) {
-    val target: OfflineDeleteTarget
-        get() = OfflineDeleteTarget(variant.animeId, variant.id, file.playbackUrl)
-}
+)
 
 internal fun List<VideoVariant>.offlineDeleteFiles(): List<OfflineDeleteFile> {
     return flatMap { variant ->
@@ -522,14 +408,6 @@ internal fun List<VideoVariant>.offlineDeleteFiles(): List<OfflineDeleteFile> {
         )
 }
 
-internal fun List<VideoVariant>.offlineDeleteTargets(): List<OfflineDeleteTarget> {
-    val fileTargets = offlineDeleteFiles().map { it.target }
-    if (fileTargets.isNotEmpty()) return fileTargets.distinctBy { it.playbackUrl }
-    return filter { it.isOfflineAvailable }
-        .map { OfflineDeleteTarget(it.animeId, it.id, null) }
-        .distinctBy { Triple(it.animeId, it.videoId, it.playbackUrl) }
-}
-
 internal fun OfflineDeleteFile.displayVoiceTitle(): String {
     return file.voiceTitle
         .ifBlank { file.voiceTitleFromDownloadPath() }
@@ -539,27 +417,12 @@ internal fun OfflineDeleteFile.displayVoiceTitle(): String {
         .orEmpty()
 }
 
-internal fun OfflineDeleteFile.displayKey(): String {
-    return cacheRowKey()
-}
-
 internal fun OfflineDeleteFile.cacheRowKey(): String {
     return listOf(
         variant.offlineEpisodeIdentity(),
         displayVoiceTitle().lowercase(Locale.ROOT),
         file.qualityDisplayTitle().lowercase(Locale.ROOT),
     ).joinToString("|")
-}
-
-internal fun OfflineDeleteFile.displayTitle(
-    voiceTitle: String = displayVoiceTitle(),
-    totalBytesLabel: String? = null,
-): String {
-    return listOf(
-        voiceTitle,
-        file.qualityDisplayTitle(),
-        totalBytesLabel,
-    ).filterNot { it.isNullOrBlank() }.joinToString(" \u2022 ")
 }
 
 internal fun VideoVariant.offlineEpisodeIdentity(): String {
@@ -605,11 +468,9 @@ internal fun OfflineDownloadsDialog(
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        modifier = Modifier
-            .fillMaxWidth(0.94f)
-            .widthIn(max = 920.dp)
-            .yummyDialogMotion(),
+    ShelfDialog(
+        icon = Icons.Default.DownloadDone,
+        maxPanelWidth = 760.dp,
         onDismissRequest = onDismiss,
         title = { Text(uiText(UiStringKey.DownloadedEpisodes)) },
         text = {
@@ -691,7 +552,7 @@ internal fun OfflineAnimeCacheCard(
                             .thenByDescending { it.file.qualityHeight() },
                     )
             }
-            val episodeCount = remember(fileRows, entry.downloadedVideos) {
+            val episodeCount = remember(fileRows, entry) {
                 fileRows
                     .map { it.variant.offlineEpisodeIdentity() }
                     .distinct()
@@ -699,7 +560,7 @@ internal fun OfflineAnimeCacheCard(
                     .takeIf { it > 0 }
                     ?: entry.downloadedVideos.map { it.offlineEpisodeIdentity() }.distinct().size
             }
-            val totalBytes = remember(fileRows, entry.totalBytes) {
+            val totalBytes = remember(fileRows, entry) {
                 fileRows.sumOf { it.file.bytes.coerceAtLeast(0L) }.takeIf { it > 0L } ?: entry.totalBytes
             }
             Row(
@@ -720,8 +581,17 @@ internal fun OfflineAnimeCacheCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                var removing by remember(entry.anime.id) { mutableStateOf(false) }
+                if (removing) ConfirmActionDialog(
+                    uiText(R.string.ux_delete_anime),
+                    uiText(R.string.ux_delete_anime_body, entry.anime.title,
+                        "$episodeCount ${localizedEpisodesWord(episodeCount)}", localizedByteSize(totalBytes)) +
+                        fileRows.map { it.displayVoiceTitle() }.filter(String::isNotBlank).distinct()
+                            .joinToString(", ").takeIf(String::isNotBlank)?.let { "\n" + uiText(R.string.ux_voice, it) }.orEmpty(),
+                    uiText(UiStringKey.Delete), { removing = false }, { onDeleteAnime(entry.anime.id) },
+                )
                 IconButton(
-                    onClick = { onDeleteAnime(entry.anime.id) },
+                    onClick = { removing = true },
                     modifier = Modifier.focusRing(RoundedCornerShape(8.dp)),
                 ) {
                     Icon(Icons.Default.Delete, contentDescription = uiText(UiStringKey.DeleteAnime))
@@ -783,8 +653,14 @@ internal fun OfflineDownloadFileRow(
                 )
             }
         }
+        var removing by remember(title, size) { mutableStateOf(false) }
+        if (removing) ConfirmActionDialog(
+            uiText(R.string.ux_delete_episode),
+            uiText(R.string.ux_delete_episode_body, listOf(title, size).filter(String::isNotBlank).joinToString(" · ")),
+            uiText(UiStringKey.Delete), { removing = false }, onDelete,
+        )
         IconButton(
-            onClick = onDelete,
+            onClick = { removing = true },
             modifier = Modifier.focusRing(RoundedCornerShape(8.dp)),
         ) {
             Icon(Icons.Default.Close, contentDescription = uiText(UiStringKey.DeleteEpisode))

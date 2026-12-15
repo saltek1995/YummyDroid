@@ -1,5 +1,7 @@
 package me.yummydroid.app.data
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
@@ -790,7 +792,9 @@ class PlaybackProgressStorage internal constructor(
     )
 
     // In-flight remote snapshots must not replace intervening player saves or resets.
-    private var historyRevision = 0L
+    private val mutableHistoryRevision = MutableStateFlow(0L)
+    val historyRevisions = mutableHistoryRevision.asStateFlow()
+    private val historyRevision get() = mutableHistoryRevision.value
 
     @Synchronized
     fun readHistoryRevision(): Long = historyRevision
@@ -847,10 +851,10 @@ class PlaybackProgressStorage internal constructor(
 
     @Synchronized
     fun save(progress: PlaybackProgress) {
-        historyRevision += 1L
         val normalized = progress.normalized()
         val history = (readAnimeHistory(progress.animeId) + normalized).distinctLatestByEpisode()
         prefs.putJson(progress.animeId.historyKey, history)
+        mutableHistoryRevision.value += 1L
     }
 
     @Synchronized
@@ -875,11 +879,11 @@ class PlaybackProgressStorage internal constructor(
         }
         if (removedKeys.isEmpty() && changedReplacements.isEmpty()) return
 
-        historyRevision += 1L
         prefs.edit {
             removedKeys.forEach(::remove)
             changedReplacements.forEach { (animeId, json) -> putString(animeId.historyKey, json) }
         }
+        mutableHistoryRevision.value += 1L
     }
 
     @Synchronized
@@ -890,10 +894,10 @@ class PlaybackProgressStorage internal constructor(
         val current = prefs.all
         if (if (json == null) key !in current else current[key] == json) return
 
-        historyRevision += 1L
         prefs.edit {
             if (json == null) remove(key) else putString(key, json)
         }
+        mutableHistoryRevision.value += 1L
     }
 
     private fun replacementHistory(entries: List<PlaybackProgress>): List<PlaybackProgress> {
@@ -923,8 +927,8 @@ class PlaybackProgressStorage internal constructor(
         if (selected != null && selected != current) {
             val updated = (history + selected).distinctLatestByEpisode()
             if (updated != history) {
-                historyRevision += 1L
                 prefs.putJson(progress.animeId.historyKey, updated)
+                mutableHistoryRevision.value += 1L
             }
         }
         return selected ?: normalized
@@ -932,10 +936,10 @@ class PlaybackProgressStorage internal constructor(
 
     @Synchronized
     fun clearAnime(animeId: Long) {
-        historyRevision += 1L
         prefs.edit {
             remove(animeId.historyKey)
         }
+        mutableHistoryRevision.value += 1L
     }
 
     @Synchronized
@@ -944,11 +948,11 @@ class PlaybackProgressStorage internal constructor(
     }
 
     private fun clearHistory() {
-        historyRevision += 1L
         val historyKeys = prefs.all.keys.filter { it.startsWith(HISTORY_KEY_PREFIX) }
         prefs.edit {
             historyKeys.forEach(::remove)
         }
+        mutableHistoryRevision.value += 1L
     }
 
     private fun PlaybackProgress.normalized(): PlaybackProgress {
@@ -1026,7 +1030,7 @@ class SourceQualityCacheStorage internal constructor(
         }
     }
 
-    fun save(video: VideoVariant, stream: ResolvedVideoStream) = synchronized(lock) {
+    fun save(video: VideoVariant, stream: ResolvedVideoStream): Unit = synchronized(lock) {
         if (video.id <= 0L) return
         val qualities = stream.availableQualities
             .ifEmpty { stream.maxVideoHeight?.let { listOf(SourceQuality(height = it)) }.orEmpty() }

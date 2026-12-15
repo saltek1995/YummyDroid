@@ -149,13 +149,13 @@ class SearchHistoryStorage(context: Context) {
             .normalizedSearchHistory()
     }
 
-    fun add(query: String): List<String> {
+    fun add(query: String, index: Int = 0): List<String> {
         val normalizedQuery = query.normalizedSearchQuery()
-        if (normalizedQuery.isBlank()) return read()
+        if (!isValidCatalogQuery(normalizedQuery) || normalizedQuery.isEmpty()) return read()
 
-        val updated = (listOf(normalizedQuery) + read())
-            .normalizedSearchHistory()
-            .take(MAX_HISTORY_ENTRIES)
+        val entries = read().filterNot { it.equals(normalizedQuery, ignoreCase = true) }.toMutableList()
+        entries.add(index.coerceIn(0, entries.size), normalizedQuery)
+        val updated = entries.take(MAX_HISTORY_ENTRIES)
         prefs.edit { putString(KEY_HISTORY, updated.encodeAppJson()) }
         return updated
     }
@@ -176,6 +176,9 @@ class SearchHistoryStorage(context: Context) {
     }
 }
 
+// Empty clears the catalog. Padding alone cannot satisfy its minimum length.
+fun isValidCatalogQuery(query: String): Boolean = query.isEmpty() || query.trim().length >= 2
+
 internal fun String.normalizedSearchQuery(): String {
     return trim()
         .split(Regex("\\s+"))
@@ -186,7 +189,7 @@ internal fun String.normalizedSearchQuery(): String {
 internal fun List<String>.normalizedSearchHistory(): List<String> {
     val seen = mutableSetOf<String>()
     return map { it.normalizedSearchQuery() }
-        .filter { it.isNotBlank() }
+        .filter { it.isNotEmpty() && isValidCatalogQuery(it) }
         .filter { seen.add(it.lowercase(Locale.ROOT)) }
 }
 

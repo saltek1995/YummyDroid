@@ -439,6 +439,7 @@ data class ResolvedVideoStream(
     val playbackGeneration: Long = 0L,
     val providerAudioId: String? = null,
     val cvhRequestRecovery: CvhMediaRequestRecovery? = null,
+    val subtitleValidationFailed: Boolean = false,
 ) {
     val hasResolvedSubtitles: Boolean
         get() = subtitles.isNotEmpty() || embeddedSubtitles.isNotEmpty()
@@ -743,8 +744,24 @@ fun defaultVideoPlaybackClient(): OkHttpClient {
         .build()
 }
 
+internal class DownloadOrigin(val url: HttpUrl)
+
 fun defaultVideoDownloadClient(): OkHttpClient {
     return OkHttpClient.Builder()
+        .addNetworkInterceptor { chain ->
+            // Check every redirect hop as well as child URLs supplied by a playlist.
+            val initial = chain.call().request()
+            val origin = initial.tag(DownloadOrigin::class.java)?.url ?: initial.url
+            val request = chain.request()
+            val target = request.url
+            val sameOrigin = origin.scheme == target.scheme && origin.host == target.host && origin.port == target.port
+            val outgoing = if (sameOrigin) request else request.newBuilder()
+                .removeHeader("Authorization")
+                .removeHeader("Proxy-Authorization")
+                .removeHeader("Cookie")
+                .build()
+            chain.proceed(outgoing)
+        }
         .callTimeout(0, TimeUnit.MILLISECONDS)
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)

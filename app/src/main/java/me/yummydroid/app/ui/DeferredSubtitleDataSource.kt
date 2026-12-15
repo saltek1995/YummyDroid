@@ -1,6 +1,7 @@
 package me.yummydroid.app.ui
 
 import android.net.Uri
+import androidx.core.net.toUri
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.ByteArrayDataSource
 import androidx.media3.datasource.DataSource
@@ -35,7 +36,7 @@ internal class DeferredSubtitleDataSource(
         loading = job
         val localUri = try {
             // Loader.cancelLoading interrupts this thread; runBlocking cancels the HTTP coroutine.
-            runBlocking(job) { subtitle.resolve() }
+            runBlocking(job) { subtitle.resolve() }?.toUri()
         } catch (failure: InterruptedException) {
             throw InterruptedIOException("Subtitle load cancelled").apply { initCause(failure) }
         } catch (failure: CancellationException) {
@@ -44,10 +45,10 @@ internal class DeferredSubtitleDataSource(
             loading = null
             job.cancel()
         }
-        if (localUri != null && Uri.parse(localUri).scheme == "file") {
+        if (localUri?.scheme == "file") {
             active = FileDataSource().also { source -> listeners.forEach(source::addTransferListener) }
             try {
-                return active.open(dataSpec.withUri(Uri.parse(localUri)))
+                return active.open(dataSpec.withUri(localUri))
             } catch (_: IOException) {
                 // Cache clearing may race selection. An optional caption must not fail the video.
                 active.close()

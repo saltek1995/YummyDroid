@@ -19,7 +19,6 @@ import androidx.core.view.isVisible
 import androidx.media3.common.C
 import androidx.media3.common.DeviceInfo
 import androidx.media3.common.Player
-import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.DefaultTimeBar
@@ -150,11 +149,6 @@ internal fun Player.currentVideoDisplayInfo(): VideoDisplayInfo? {
         }
 }
 
-internal fun VideoSize.toVideoDisplayInfo(): VideoDisplayInfo? {
-    if (width <= 0 || height <= 0) return null
-    return VideoDisplayInfo(width = width, height = height, frameRate = 0f)
-}
-
 // PlayerEpisodeNavigation
 internal fun VideoVariant.playbackSubtitle(
     texts: PlayerControlTexts,
@@ -263,7 +257,7 @@ internal fun View?.playerFocusableTarget(): View? {
 internal fun PlayerView.restorePlayerControlFocus(controlId: Int?): Boolean {
     if (controlId == null || isInTouchMode) return false
     removeTaggedRunnable(R.id.yummy_player_focus_restore_runnable)
-    val target = findViewById<View>(controlId)
+    val target = findViewById<View>(controlId)?.popupSource()
     if (target?.hasFocus() == true) return true
     showPlayerControls()
     return target
@@ -359,22 +353,10 @@ internal fun playerFocusDirectionalTarget(
 
 internal fun View.playerVisibleFocusBounds(): PlayerFocusBounds? {
     val rect = Rect()
-    val scroll = generateSequence(parent) { it.parent }
-        .filterIsInstance<android.widget.HorizontalScrollView>()
-        .firstOrNull()
-    if (scroll != null) {
-        // Offscreen actions in the scrollable row remain D-pad neighbours.
-        // requestFocus scrolls the selected action into the viewport.
-        val location = IntArray(2)
-        getLocationOnScreen(location)
-        rect.set(location[0], location[1], location[0] + width, location[1] + height)
-    } else {
-        if (!getGlobalVisibleRect(rect)) return null
-        // getGlobalVisibleRect is root-relative; scrolling controls and Compose use screen coordinates.
-        val rootLocation = IntArray(2)
-        rootView.getLocationOnScreen(rootLocation)
-        rect.offset(rootLocation[0], rootLocation[1])
-    }
+    if (!getGlobalVisibleRect(rect)) return null
+    val rootLocation = IntArray(2)
+    rootView.getLocationOnScreen(rootLocation)
+    rect.offset(rootLocation[0], rootLocation[1])
     if (rect.width() <= 0 || rect.height() <= 0) return null
     return PlayerFocusBounds(
         id = id,
@@ -391,9 +373,9 @@ internal fun View.applyPlayerTimelineFocusColors() {
     val timeBar = this as? DefaultTimeBar ?: return
     timeBar.defaultFocusHighlightEnabled = false
     fun update(focused: Boolean) {
-        val accent = if (focused) PLAYER_ACCENT_COLOR else android.graphics.Color.WHITE
-        timeBar.setScrubberColor(accent)
-        timeBar.setPlayedColor(accent)
+        timeBar.setScrubberColor(if (focused) PLAYER_CONTROL_CONTENT_COLOR else PLAYER_ACCENT_COLOR)
+        timeBar.setPlayedColor(PLAYER_ACCENT_COLOR)
+        timeBar.setUnplayedColor(if (focused) 0x88FFBD78.toInt() else 0x55BCC1CD)
     }
     update(hasFocus())
     setOnFocusChangeListener { _, focused -> update(focused) }
@@ -518,9 +500,9 @@ internal fun PlayerView.handleRemoteInputAction(
     val pausePlayback = onPausePlayback ?: pausePlaybackCallback()
     if (!useController) return false
     if (event.isRepeated && event.action == InputAction.Confirm) return true
-    if (!hasPlayerPopupMenu() && event.action in setOf(InputAction.Play, InputAction.Pause, InputAction.PlayPause)) {
+    if (event.action in setOf(InputAction.Play, InputAction.Pause, InputAction.PlayPause)) {
         cancelSkipAutoCountdown()
-        keepVisiblePlayerControlsAwake()
+        if (!hasPlayerPopupMenu()) keepVisiblePlayerControlsAwake()
         return handlePlaybackPlayerInput(event.action, requestPlay, pausePlayback)
     }
     if (isSkipOnlyControllerMode()) {

@@ -15,7 +15,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsFocused
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -38,7 +38,8 @@ import org.junit.runner.RunWith
 
 /** Regression coverage for focus crossing between the error overlay and native player controls. */
 @RunWith(AndroidJUnit4::class)
-@OptIn(ExperimentalTestApi::class, UnstableApi::class)
+@OptIn(ExperimentalTestApi::class)
+@androidx.annotation.OptIn(UnstableApi::class)
 class PlayerShellErrorFocusTest {
     @get:Rule val compose = createComposeRule()
 

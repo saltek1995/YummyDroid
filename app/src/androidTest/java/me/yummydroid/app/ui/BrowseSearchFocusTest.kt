@@ -11,7 +11,7 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import me.yummydroid.app.BrowseSection
 import me.yummydroid.app.LoadState
@@ -33,7 +33,7 @@ class BrowseSearchFocusTest {
     private fun checkFocus(firstRequest: Boolean) {
         val results = mutableStateOf<LoadState<List<Anime>>>(LoadState.Ready(listOf(anime(1))))
         val open = mutableStateOf(true)
-        val query = mutableStateOf("")
+        val query = androidx.compose.foundation.text.input.TextFieldState()
         val firstNonce = mutableLongStateOf(if (firstRequest) 1L else 0L)
         val navigation = AppNavigationController()
         compose.setContent {
@@ -61,8 +61,8 @@ class BrowseSearchFocusTest {
                             )
                         }
                         if (open.value) BasicTextField(
-                            value = query.value,
-                            onValueChange = { query.value = it; results.value = LoadState.Loading },
+                            state = query,
+                            inputTransformation = { results.value = LoadState.Loading },
                             modifier = Modifier.focusRequester(input).testTag("search-input"),
                         )
                     }

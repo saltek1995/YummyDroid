@@ -16,7 +16,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -295,8 +294,9 @@ private fun ProfileRootDialog(
     onDismiss: () -> Unit,
 ) {
     val profile = auth.profile
-    AlertDialog(
-        modifier = Modifier.yummyDialogMotion(),
+    ShelfDialog(
+        icon = Icons.Default.AccountCircle,
+        maxPanelWidth = 500.dp,
         onDismissRequest = onDismiss,
         title = { Text(if (profile == null) uiText(UiStringKey.Account) else uiText(UiStringKey.ProfileEb0b9b)) },
         text = { ProfileDialogContent(profile = profile, authError = auth.error) },
@@ -346,7 +346,7 @@ internal fun ProfileDialogActions(
         ProfileActionRow(
             firstText = uiText(UiStringKey.SignOut),
             onFirst = onLogout,
-            firstPrimary = true,
+            firstPrimary = false,
             secondText = uiText(UiStringKey.Close),
             onSecond = onDismiss,
         )

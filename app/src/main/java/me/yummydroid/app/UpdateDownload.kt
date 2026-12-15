@@ -11,6 +11,7 @@ import android.content.SharedPreferences
 import android.os.IBinder
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import androidx.core.content.edit
 import androidx.core.net.toUri
 import java.io.File
 import java.io.FileOutputStream
@@ -228,10 +229,10 @@ internal object PendingUpdateInstallStore {
     }
 
     fun save(preferences: SharedPreferences, apkPath: String, version: String) {
-        preferences.edit()
-            .putString(KEY_APK_PATH, apkPath)
-            .putString(KEY_VERSION, version)
-            .apply()
+        preferences.edit {
+            putString(KEY_APK_PATH, apkPath)
+            putString(KEY_VERSION, version)
+        }
     }
 
     fun read(preferences: SharedPreferences): PendingUpdateInstall? {
@@ -242,7 +243,7 @@ internal object PendingUpdateInstallStore {
     }
 
     fun clear(preferences: SharedPreferences) {
-        preferences.edit().clear().apply()
+        preferences.edit { clear() }
     }
 
     private fun preferences(context: Context): SharedPreferences {
@@ -268,7 +269,7 @@ internal suspend fun downloadUpdateApk(
         operation.ensureActive()
         client.withCancellableResponse(request) { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            val body = response.body ?: throw IOException("Empty update response")
+            val body = response.body
             val total = body.contentLength()
             var downloaded = 0L
             var lastNotifyAt = 0L

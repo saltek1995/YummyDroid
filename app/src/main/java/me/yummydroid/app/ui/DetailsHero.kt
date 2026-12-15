@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -25,14 +26,16 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -53,21 +56,19 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.unit.sp
 import me.yummydroid.app.AnimeDetailsExtras
 import me.yummydroid.app.AuthUiState
 import me.yummydroid.app.DownloadPlan
@@ -86,6 +87,7 @@ import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.formatDuration
 import me.yummydroid.app.formatRating
 import me.yummydroid.app.ui.components.dpadClickable
+import me.yummydroid.app.ui.components.focusRing
 import me.yummydroid.app.ui.theme.YummyColors
 import me.yummydroid.app.ui.theme.yummyActionBorder
 import me.yummydroid.app.ui.theme.yummyActionContentColor
@@ -158,10 +160,23 @@ internal fun DetailsHeroSiteLayout(
             responsiveWidth = responsiveWindowSize.width,
             responsiveHeight = responsiveWindowSize.height,
         )
-        if (geometry.expanded) {
-            DetailsHeroWideLayout(model, actions, heroFocusGridState, geometry)
+        val wide = maxWidth >= 640.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
+        if (wide) {
+            val poster = minOf(maxWidth * 0.30f, windowSize.height * 0.44f, 300.dp).coerceAtLeast(150.dp)
+            DetailsHeroWideLayout(model, actions, heroFocusGridState, geometry.copy(
+                expanded = true, compact = false, posterWidth = poster, markMaxWidth = poster,
+                horizontalPadding = 20.dp, verticalPadding = 16.dp, gap = 20.dp,
+            ))
         } else {
-            DetailsHeroCompactLayout(model, actions, heroFocusGridState, geometry)
+            val poster = minOf(maxWidth * 0.27f, windowSize.height * 0.28f, 144.dp)
+            DetailsHeroSiteInfo(
+                model, actions, compact = false, isWide = false, heroFocusGridState = heroFocusGridState,
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                thumbnail = {
+                    DetailsHeroMediaCard(model, actions, heroFocusGridState, poster, Modifier.width(poster), showMarks = false)
+                },
+                marks = { HeroMarks(model, actions, heroFocusGridState, (maxWidth - 32.dp).coerceAtLeast(0.dp)) },
+            )
         }
     }
 }
@@ -202,40 +217,6 @@ private fun DetailsHeroWideLayout(
 }
 
 @Composable
-private fun DetailsHeroCompactLayout(
-    model: DetailsHeroModel,
-    actions: DetailsHeroActions,
-    focusGridState: VisualFocusGridState,
-    geometry: DetailsHeroLayoutGeometry,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = geometry.verticalPadding),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(geometry.gap),
-    ) {
-        DetailsHeroMediaCard(
-            model = model,
-            actions = actions,
-            focusGridState = focusGridState,
-            markMaxWidth = geometry.markMaxWidth,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        DetailsHeroInfoBlock(
-            model = model,
-            actions = actions,
-            compact = geometry.compact,
-            isWide = false,
-            focusGridState = focusGridState,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = geometry.horizontalPadding),
-        )
-    }
-}
-
-@Composable
 private fun DetailsHeroInfoBlock(
     model: DetailsHeroModel,
     actions: DetailsHeroActions,
@@ -263,34 +244,51 @@ internal fun DetailsHeroSiteInfo(
     isWide: Boolean,
     heroFocusGridState: VisualFocusGridState?,
     modifier: Modifier = Modifier,
+    thumbnail: (@Composable () -> Unit)? = null,
+    marks: (@Composable () -> Unit)? = null,
 ) {
     val details = model.details
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 10.dp),
     ) {
-        DetailsHeroHeading(
-            details = details,
-            compact = compact,
-            isWide = isWide,
-            detailsExtras = model.detailsExtras,
-            auth = model.auth,
-            showHeroRating = model.showHeroRating,
-            onSetAnimeRating = actions.onSetAnimeRating,
-            onRegisterModalInputActionHandler = actions.onRegisterModalInputActionHandler,
-            interactive = model.interactive,
-            heroFocusGridState = heroFocusGridState,
-        )
+        val fullWidthTitle = thumbnail != null && currentWindowSizeDp().width / LocalDensity.current.fontScale < 300.dp
+        if (fullWidthTitle) HeroTitle(details.title, compact, isWide)
+        val heading: @Composable () -> Unit = {
+            DetailsHeroHeading(
+                details = details,
+                compact = compact,
+                isWide = isWide,
+                showTitle = !fullWidthTitle,
+                detailsExtras = model.detailsExtras,
+                auth = model.auth,
+                showHeroRating = model.showHeroRating,
+                onSetAnimeRating = actions.onSetAnimeRating,
+                onRegisterModalInputActionHandler = actions.onRegisterModalInputActionHandler,
+                interactive = model.interactive,
+                heroFocusGridState = heroFocusGridState,
+            )
+        }
+        if (thumbnail == null) heading() else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    heading()
+                    DetailsHeroProgressSummary(model.episodeSummary, model.downloadedSummary, model.episodeAvailabilitySummary)
+                }
+                thumbnail()
+            }
+        }
         DetailsHeroActionPanel(
             model = model,
             actions = actions,
             heroFocusGridState = heroFocusGridState,
         )
-        DetailsHeroProgressSummary(
+        if (thumbnail == null) DetailsHeroProgressSummary(
             episodeSummary = model.episodeSummary,
             downloadedSummary = model.downloadedSummary,
             episodeAvailabilitySummary = model.episodeAvailabilitySummary,
         )
+        marks?.invoke()
         DetailsHeroFactRows(
             details = details,
             apiEpisodeCount = model.apiEpisodeCount,
@@ -313,6 +311,7 @@ internal fun DetailsHeroMediaCard(
     focusGridState: VisualFocusGridState,
     markMaxWidth: Dp,
     modifier: Modifier,
+    showMarks: Boolean = model.showMarkPanel,
 ) {
     var posterViewerOpen by remember(model.details.posterUrl) { mutableStateOf(false) }
     LaunchedEffect(model.interactive) {
@@ -341,21 +340,7 @@ internal fun DetailsHeroMediaCard(
                     blockedDirections = setOf(VisualGridDirection.Right),
                 ),
         )
-        if (model.showMarkPanel) {
-            AnimeMarkPanelModern(
-                auth = model.auth,
-                animeMark = model.animeMark,
-                onOpenLogin = actions.onOpenLogin,
-                onSelectListMark = actions.onSelectListMark,
-                onToggleFavorite = actions.onToggleFavorite,
-                onRetry = actions.onRetry,
-                focusGridState = focusGridState,
-                focusIndexOffset = DetailsHeroFocusIndex.MarkStart,
-                focusBlockKey = DetailsFocusBlockKey.HeroMarks,
-                maxWidth = markMaxWidth,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
+        if (showMarks) HeroMarks(model, actions, focusGridState, markMaxWidth)
     }
     if (model.interactive && posterViewerOpen) {
         ScreenshotViewerDialog(
@@ -363,6 +348,30 @@ internal fun DetailsHeroMediaCard(
             initialIndex = 0,
             onDismiss = { posterViewerOpen = false },
             onRegisterInputActionHandler = actions.onRegisterModalInputActionHandler,
+        )
+    }
+}
+
+@Composable
+private fun HeroMarks(
+    model: DetailsHeroModel,
+    actions: DetailsHeroActions,
+    focusGridState: VisualFocusGridState,
+    markMaxWidth: Dp,
+) {
+    if (model.showMarkPanel) {
+        AnimeMarkPanelModern(
+            auth = model.auth,
+            animeMark = model.animeMark,
+            onOpenLogin = actions.onOpenLogin,
+            onSelectListMark = actions.onSelectListMark,
+            onToggleFavorite = actions.onToggleFavorite,
+            onRetry = actions.onRetry,
+            focusGridState = focusGridState,
+            focusIndexOffset = DetailsHeroFocusIndex.MarkStart,
+            focusBlockKey = DetailsFocusBlockKey.HeroMarks,
+            maxWidth = markMaxWidth,
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }
@@ -386,6 +395,7 @@ internal data class DetailsHeroActions(
     val onDownloadAllVideos: (DownloadPlan) -> Unit,
     val onRegisterModalInputActionHandler: (((InputAction) -> Boolean)?) -> Unit,
     val onResetWatchProgress: () -> Unit,
+    val onJumpEpisodes: (() -> Unit)? = null,
 )
 
 internal const val DETAILS_HERO_FOCUS_GRAPH_SIZE = 80
@@ -397,6 +407,7 @@ internal object DetailsHeroFocusIndex {
     const val RatingBadge = 3
     const val Poster = 4
     const val ShareAction = 5
+    const val EpisodesAction = 6
     const val MarkStart = 24
     const val FactGenreStart = 32
     const val FactYear = 40
@@ -438,41 +449,59 @@ internal fun DetailsHeroActionButtons(
 ) {
     val context = LocalContext.current
     val shareError = uiText(UiStringKey.CouldNotShareAnimeLink)
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        policy.primaryVideo?.let {
-            DetailsHeroPrimaryAction(policy, actions, focus)
-        }
-        if (policy.showDownload) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val secondaryCount = listOf(policy.showDownload, policy.showReset, actions.onJumpEpisodes != null, true).count { it }
+        val compactActions = maxWidth < 56.dp * secondaryCount + 148.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            policy.primaryVideo?.let {
+                DetailsHeroPrimaryAction(
+                    policy,
+                    actions,
+                    focus,
+                    if (compactActions) Modifier.widthIn(min = 48.dp, max = 88.dp).weight(1f) else Modifier.weight(1f),
+                    compactActions,
+                )
+            }
+            actions.onJumpEpisodes?.let { jump ->
+                DialogActionIconButton(
+                    icon = Icons.AutoMirrored.Filled.PlaylistPlay,
+                    label = uiText(UiStringKey.Episodes),
+                    modifier = with(focus) { Modifier.actionModifier(DetailsHeroFocusIndex.EpisodesAction) },
+                    onClick = jump,
+                )
+            }
+            if (policy.showDownload) {
+                DialogActionIconButton(
+                    icon = Icons.Filled.Download,
+                    label = uiText(UiStringKey.Download),
+                    modifier = with(focus) { Modifier.actionModifier(DetailsHeroFocusIndex.DownloadAction) },
+                    onClick = dialogState::openDownload,
+                )
+            }
+            if (policy.showReset) {
+                DialogActionIconButton(
+                    icon = Icons.Filled.RestartAlt,
+                    label = uiText(UiStringKey.ResetWatchProgress),
+                    modifier = with(focus) { Modifier.actionModifier(DetailsHeroFocusIndex.ResetAction) },
+                    onClick = dialogState::openReset,
+                )
+            }
             DialogActionIconButton(
-                icon = Icons.Filled.Download,
-                label = uiText(UiStringKey.Download),
-                modifier = focus.actionModifier(DetailsHeroFocusIndex.DownloadAction),
-                onClick = dialogState::openDownload,
+                icon = Icons.Filled.Share,
+                label = uiText(UiStringKey.ShareAnimeLink),
+                modifier = with(focus) { Modifier.actionModifier(DetailsHeroFocusIndex.ShareAction) },
+                onClick = {
+                    try {
+                        context.startActivity(animeShareIntent(animeId))
+                    } catch (_: ActivityNotFoundException) {
+                        Toast.makeText(context, shareError, Toast.LENGTH_SHORT).show()
+                    }
+                },
             )
         }
-        if (policy.showReset) {
-            DialogActionIconButton(
-                icon = Icons.Filled.RestartAlt,
-                label = uiText(UiStringKey.ResetWatchProgress),
-                modifier = focus.actionModifier(DetailsHeroFocusIndex.ResetAction),
-                onClick = dialogState::openReset,
-            )
-        }
-        DialogActionIconButton(
-            icon = Icons.Filled.Share,
-            label = uiText(UiStringKey.ShareAnimeLink),
-            modifier = focus.actionModifier(DetailsHeroFocusIndex.ShareAction),
-            onClick = {
-                try {
-                    context.startActivity(animeShareIntent(animeId))
-                } catch (_: ActivityNotFoundException) {
-                    Toast.makeText(context, shareError, Toast.LENGTH_SHORT).show()
-                }
-            },
-        )
     }
 }
 @Composable
@@ -480,23 +509,32 @@ private fun DetailsHeroPrimaryAction(
     policy: DetailsHeroActionPolicy,
     actions: DetailsHeroActions,
     focus: DetailsHeroActionFocus,
+    modifier: Modifier,
+    iconOnly: Boolean = false,
 ) {
     val primaryVideo = policy.primaryVideo ?: return
     val resumeTarget = policy.resumeTarget
-    DialogActionIconButton(
-        icon = if (resumeTarget != null) ImageVector.vectorResource(R.drawable.ic_resume_playback) else Icons.Filled.PlayArrow,
-        label = when {
-            resumeTarget != null -> uiText(UiStringKey.Continue)
-            else -> uiText(UiStringKey.Watch5af041)
+    val shape = RoundedCornerShape(12.dp)
+    Surface(
+        color = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
+        shape = shape,
+        modifier = with(focus) { modifier.actionModifier(DetailsHeroFocusIndex.PrimaryAction) }.heightIn(min = 48.dp).focusRing(shape),
+        onClick = {
+            if (resumeTarget != null) actions.onPlayVideoAt(resumeTarget.video, resumeTarget.positionMs)
+            else actions.onPlayVideo(primaryVideo)
         },
-        primary = true,
-        modifier = focus.actionModifier(DetailsHeroFocusIndex.PrimaryAction),
-        onClick = if (resumeTarget != null) {
-            { actions.onPlayVideoAt(resumeTarget.video, resumeTarget.positionMs) }
-        } else {
-            { actions.onPlayVideo(primaryVideo) }
-        },
-    )
+    ) {
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val actionText = uiText(if (resumeTarget != null) UiStringKey.Continue else UiStringKey.Watch5af041)
+            Icon(Icons.Default.PlayArrow, if (iconOnly) actionText else null)
+            if (!iconOnly) Text(actionText, fontWeight = FontWeight.Bold)
+        }
+    }
 }
 // DetailsHeroActionDialogs
 @Composable
@@ -538,8 +576,10 @@ private fun ResetWatchProgressDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        modifier = androidx.compose.ui.Modifier.yummyDialogMotion(),
+    ShelfDialog(
+        icon = Icons.Default.RestartAlt,
+        maxPanelWidth = 420.dp,
+        scrollBody = true,
         onDismissRequest = onDismiss,
         title = { Text(uiText(UiStringKey.ResetWatchProgress)) },
         text = { Text(uiText(UiStringKey.DeleteWatchProgressForAllEpisodesOfThisAnime)) },
@@ -629,13 +669,13 @@ internal class DetailsHeroActionFocus(
     private val gridState: VisualFocusGridState?,
     private val primaryFocusIndex: Int,
 ) {
-    fun actionModifier(index: Int): Modifier {
+    fun Modifier.actionModifier(index: Int): Modifier {
         val state = gridState ?: return if (index == primaryFocusIndex) {
-            Modifier.focusRequester(primaryRequester)
+            focusRequester(primaryRequester)
         } else {
-            Modifier
+            this
         }
-        return Modifier.visualFocusGridItem(
+        return visualFocusGridItem(
             state = state,
             index = index,
             horizontal = true,
@@ -808,9 +848,9 @@ internal fun HeroExternalRatingBadges(ratingDetails: RatingDetails) {
 
 @Composable
 private fun HeroExternalRatingItem(entry: ExternalRatingDisplay) {
-    val textStyle = MaterialTheme.typography.titleMedium.withoutFontPadding()
+    val textStyle = MaterialTheme.typography.labelLarge.withoutFontPadding()
     Row(
-        modifier = Modifier.height(36.dp),
+        modifier = Modifier.heightIn(min = 26.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
@@ -818,7 +858,7 @@ private fun HeroExternalRatingItem(entry: ExternalRatingDisplay) {
             painter = painterResource(id = entry.iconResId),
             contentDescription = entry.title,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(entry.iconSize),
+            modifier = Modifier.size(entry.iconSize * 0.85f),
         )
         Text(
             text = entry.value,
@@ -926,12 +966,6 @@ internal fun detailsHeroFactLimits(compact: Boolean): DetailsHeroFactLimits =
         DetailsHeroFactLimits(genres = 8, linkedOptions = 6, plainFacts = 8)
     }
 
-private val DetailsHeroLinkedFactLabels = setOf(
-    UiStringKey.Year92264e,
-    UiStringKey.Studio,
-    UiStringKey.Director,
-)
-
 @Composable
 internal fun DetailsHeroFactRows(
     details: AnimeDetails,
@@ -946,41 +980,99 @@ internal fun DetailsHeroFactRows(
 ) {
     val content = details.heroFactContent(apiEpisodeCount, compact)
     if (content.isEmpty) return
+    AdaptiveTitleFacts(content, heroFocusGridState, onGenreFilterSelected, onYearFilterSelected, onStudioFilterSelected, onCreatorFilterSelected)
+}
 
-    Column(verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)) {
-        DetailsHeroGenreRow(content.details, narrow, compact, onGenreFilterSelected, heroFocusGridState)
-        DetailsHeroOptionalYearRow(
-            animeId = content.details.id,
-            year = content.year,
-            narrow = narrow,
-            compact = compact,
-            onSelected = onYearFilterSelected,
-            heroFocusGridState = heroFocusGridState,
-        )
-        DetailsHeroOptionRow(
-            label = uiText(UiStringKey.Studio),
-            narrow = narrow,
-            compact = compact,
-            options = content.studios,
-            onSelected = onStudioFilterSelected,
-            focusGridState = heroFocusGridState,
-            focusIndexOffset = DetailsHeroFocusIndex.FactStudioStart,
-            focusBlockKey = DetailsFocusBlockKey.HeroFacts,
-        )
-        DetailsHeroOptionRow(
-            label = uiText(UiStringKey.Director),
-            narrow = narrow,
-            compact = compact,
-            options = content.creators,
-            onSelected = onCreatorFilterSelected,
-            focusGridState = heroFocusGridState,
-            focusIndexOffset = DetailsHeroFocusIndex.FactCreatorStart,
-            focusBlockKey = DetailsFocusBlockKey.HeroFacts,
-        )
-        DetailsHeroPlainFacts(content.facts, narrow, compact)
+@Composable
+private fun AdaptiveTitleFacts(
+    content: DetailsHeroFactContent,
+    focus: VisualFocusGridState?,
+    genreSelected: (FilterOption) -> Unit,
+    yearSelected: (Int) -> Unit,
+    studioSelected: (FilterOption) -> Unit,
+    creatorSelected: (FilterOption) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val style = MaterialTheme.typography.bodyMedium
+    val details = content.details
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            content.year?.let { year ->
+                val label = uiText(UiStringKey.Year92264e)
+                Text(
+                    year.toString(), color = colors.primary, fontWeight = FontWeight.Bold, style = style,
+                    modifier = Modifier.factTarget(focus, DetailsHeroFocusIndex.FactYear)
+                        .semantics { contentDescription = "$label $year" }
+                        .dpadClickable(RoundedCornerShape(6.dp)) { yearSelected(year) }
+                        .padding(vertical = 5.dp),
+                )
+            }
+            content.facts.forEach { fact ->
+                val label = uiText(fact.label)
+                Row(
+                    Modifier.semantics(mergeDescendants = true) { contentDescription = "$label ${fact.value}" },
+                    horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val icon = when (fact.label) {
+                        UiStringKey.EpisodeCount -> Icons.Default.VideoLibrary
+                        UiStringKey.Duration -> Icons.Default.Schedule
+                        else -> null
+                    }
+                    if (icon != null) Icon(icon, null, Modifier.size(16.dp), colors.onSurfaceVariant)
+                    Text(fact.value, color = colors.onSurfaceVariant, style = style)
+                }
+            }
+        }
+        if (details.genreTags.isNotEmpty()) FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            details.genreTags.take(detailsHeroFactLimits(false).genres).forEachIndexed { index, genre ->
+                val shape = RoundedCornerShape(10.dp)
+                Text(
+                    genre.title, color = colors.onSurface, style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.factTarget(focus, DetailsHeroFocusIndex.FactGenreStart + index)
+                        .background(colors.surface, shape).dpadClickable(shape) { genreSelected(genre) }
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                )
+            }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            AdaptiveCredits(uiText(UiStringKey.Studio), content.studios, focus, DetailsHeroFocusIndex.FactStudioStart, studioSelected)
+            AdaptiveCredits(uiText(UiStringKey.Director), content.creators, focus, DetailsHeroFocusIndex.FactCreatorStart, creatorSelected)
+        }
     }
 }
 
+private fun Modifier.factTarget(focus: VisualFocusGridState?, index: Int): Modifier =
+    if (focus == null) this else heroFactFocusItem(focus, index, DetailsFocusBlockKey.HeroFacts)
+
+@Composable
+private fun AdaptiveCredits(
+    label: String, options: List<FilterOption>, focus: VisualFocusGridState?, start: Int, onSelected: (FilterOption) -> Unit,
+) {
+    if (options.isEmpty()) return
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        options.forEachIndexed { index, option ->
+            Text(
+                option.title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.factTarget(focus, start + index)
+                    .dpadClickable(RoundedCornerShape(6.dp)) { onSelected(option) }.padding(vertical = 5.dp),
+            )
+        }
+    }
+}
+
+@Composable
 private fun AnimeDetails.heroFactContent(apiEpisodeCount: Int, compact: Boolean): DetailsHeroFactContent {
     val limits = detailsHeroFactLimits(compact)
     return DetailsHeroFactContent(
@@ -993,31 +1085,14 @@ private fun AnimeDetails.heroFactContent(apiEpisodeCount: Int, compact: Boolean)
 }
 
 @Composable
-private fun DetailsHeroPlainFacts(
-    facts: List<DetailsHeroFact>,
-    narrow: Boolean,
-    compact: Boolean,
-) {
-    facts.forEach { fact ->
-        DetailsHeroValueRow(uiText(fact.label), narrow, compact) {
-            Text(
-                text = fact.value,
-                style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleSmall,
-                color = if (fact.label in DetailsHeroLinkedFactLabels) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
-                fontWeight = FontWeight.SemiBold,
-                maxLines = if (compact) 1 else 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-        }
-    }
-}
-
 private fun AnimeDetails.heroFacts(apiEpisodeCount: Int): List<DetailsHeroFact> {
+    val duration = when {
+        durationSeconds >= 3600 -> uiText(
+            if (apiEpisodeCount > 1) R.string.ux_total_duration else R.string.ux_hours_minutes,
+            durationSeconds / 3600, durationSeconds / 60 % 60,
+        )
+        else -> formatDuration(durationSeconds)
+    }
     val linkedValues = buildSet {
         year?.takeIf { it > 0 }?.let { add(it.toString()) }
         studios.takeIf { it.isNotEmpty() }?.let { add(it.joinToString { studio -> studio.title }) }
@@ -1031,9 +1106,7 @@ private fun AnimeDetails.heroFacts(apiEpisodeCount: Int): List<DetailsHeroFact> 
         if (studios.isNotEmpty()) add(DetailsHeroFact(UiStringKey.Studio, studios.joinToString { it.title }))
         if (creators.isNotEmpty()) add(DetailsHeroFact(UiStringKey.Director, creators.joinToString { it.title }))
         apiEpisodeCount.takeIf { it > 0 }?.let { add(DetailsHeroFact(UiStringKey.EpisodeCount, it.toString())) }
-        durationSeconds.takeIf { it > 0 }?.let { seconds ->
-            formatDuration(seconds)?.let { add(DetailsHeroFact(UiStringKey.Duration, it)) }
-        }
+        if (durationSeconds > 0 && duration != null) add(DetailsHeroFact(UiStringKey.Duration, duration))
     }.filter { it.value.isPresentFactValue() && it.value !in linkedValues }
 }
 // DetailsHeroHeading
@@ -1049,17 +1122,10 @@ internal fun DetailsHeroHeading(
     onRegisterModalInputActionHandler: (((InputAction) -> Boolean)?) -> Unit,
     interactive: Boolean,
     heroFocusGridState: VisualFocusGridState?,
+    showTitle: Boolean = true,
 ) {
     val compactHeading = compact || !isWide
-    Text(
-        text = details.title,
-        style = when {
-            !isWide -> MaterialTheme.typography.headlineSmall
-            compact -> MaterialTheme.typography.headlineMedium
-            else -> MaterialTheme.typography.displaySmall
-        },
-        fontWeight = FontWeight.Black,
-    )
+    if (showTitle) HeroTitle(details.title, compact, isWide)
     DetailsHeroAlternateTitles(details = details, compact = compactHeading)
     DetailsHeroRatingAndStats(
         details = details,
@@ -1073,6 +1139,21 @@ internal fun DetailsHeroHeading(
         compact = compactHeading,
     )
 }
+
+@Composable
+private fun HeroTitle(title: String, compact: Boolean, isWide: Boolean) {
+    Text(
+        text = title,
+        style = when {
+            !isWide -> MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp, lineHeight = 26.sp)
+            !isWide -> MaterialTheme.typography.headlineSmall
+            compact -> MaterialTheme.typography.headlineMedium
+            else -> MaterialTheme.typography.displaySmall
+        },
+        fontWeight = FontWeight.Black,
+    )
+}
+
 // DetailsHeroLayoutGeometry
 internal data class DetailsHeroLayoutGeometry(
     val expanded: Boolean,
@@ -1276,7 +1357,7 @@ internal fun HeroRatingBadge(
 ) {
     val shape = RoundedCornerShape(8.dp)
     val ratingColor = ratingColorForSiteScale(rating)
-    val textStyle = MaterialTheme.typography.headlineSmall.withoutFontPadding()
+    val textStyle = MaterialTheme.typography.titleLarge.withoutFontPadding()
     val focusModifier = if (enabled && heroFocusGridState != null) {
         Modifier.visualFocusGridItem(
             state = heroFocusGridState,
@@ -1299,7 +1380,7 @@ internal fun HeroRatingBadge(
         contentColor = ratingColor,
     ) {
         Row(
-            modifier = Modifier.height(36.dp),
+            modifier = Modifier.heightIn(min = 26.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
@@ -1370,39 +1451,22 @@ internal fun DetailsHeroRatingDialog(
         val focusIndex = ((ratingSummary.userRating ?: 1).coerceIn(1, 10) - 1)
         dialogFocusGridState.requester(focusIndex)?.requestFocusSafely()
     }
-    Dialog(
+    ShelfDialog(
+        icon = Icons.Default.Star,
+        maxPanelWidth = 580.dp,
+        scrollBody = true,
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Surface(
-            modifier = Modifier
-                .padding(24.dp)
-                .widthIn(max = 460.dp)
-                .yummyDialogMotion(),
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            tonalElevation = 6.dp,
-        ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.padding(18.dp),
-            ) {
-                Text(
-                    text = uiText(UiStringKey.RateAnime),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                RatingScale(
-                    selected = ratingSummary.userRating,
-                    onSelected = onSelected,
-                    focusGridState = dialogFocusGridState,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-    }
+        title = { Text(uiText(UiStringKey.RateAnime)) },
+        text = {
+            RatingScale(
+                selected = ratingSummary.userRating,
+                onSelected = onSelected,
+                focusGridState = dialogFocusGridState,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = { DialogActionButton(text = uiText(UiStringKey.Close), onClick = onDismiss) },
+    )
 }
 // DetailsHeroRatings
 @Composable
@@ -1414,7 +1478,7 @@ internal fun DetailsHeroAlternateTitles(
         .filter { it.isPresentFactValue() && !it.equals(details.title, ignoreCase = true) }
         .take(if (compact) 2 else 3)
         .joinToString(" | ")
-        .ifBlank { details.meta }
+        .ifBlank { "" }
     if (alternateTitle.isBlank()) return
     Text(
         text = alternateTitle,
@@ -1506,9 +1570,6 @@ private fun DetailsHeroMetrics(
                 text = localizedViews(count),
             )
         }
-        if (details.ratingDetails.hasExternalRatings()) {
-            HeroMetricSeparator()
-        }
         HeroExternalRatingBadges(ratingDetails = details.ratingDetails)
     }
 }
@@ -1518,9 +1579,9 @@ private fun HeroMetricItem(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     text: String,
 ) {
-    val textStyle = MaterialTheme.typography.titleMedium.withoutFontPadding()
+    val textStyle = MaterialTheme.typography.labelLarge.withoutFontPadding()
     Row(
-        modifier = Modifier.height(36.dp),
+        modifier = Modifier.heightIn(min = 26.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -1537,22 +1598,6 @@ private fun HeroMetricItem(
             fontWeight = FontWeight.Black,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun HeroMetricSeparator() {
-    val textStyle = MaterialTheme.typography.titleLarge.withoutFontPadding()
-    Box(
-        modifier = Modifier.height(36.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = "|",
-            style = textStyle,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontWeight = FontWeight.Black,
         )
     }
 }
@@ -1578,36 +1623,44 @@ internal fun RatingScale(
     val effectiveFocusIndexOffset = if (focusGridState == null) 0 else focusIndexOffset
     Surface(
         modifier = modifier
-            .fillMaxWidth()
-            .height(44.dp),
+            .fillMaxWidth(),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.70f),
         contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.58f)),
         shape = shape,
     ) {
-        Row(modifier = Modifier.fillMaxSize()) {
-            RatingScaleItems(
-                selected = selected,
-                focusedRating = focusedRating,
-                focusGridState = effectiveFocusGridState,
-                focusIndexOffset = effectiveFocusIndexOffset,
-                verticalFocusEnabled = focusGridState != null,
-                leftExitRequester = leftExitRequester,
-                onFocusChanged = { value, focused ->
-                    focusedRating = when {
-                        focused -> value
-                        focusedRating == value -> null
-                        else -> focusedRating
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val split = maxWidth < 490.dp
+            Column {
+                for (values in if (split) listOf(1..5, 6..10) else listOf(1..10)) {
+                    Row(Modifier.fillMaxWidth().height(48.dp)) {
+                        RatingScaleItems(
+                            values = values,
+                            selected = selected,
+                            focusedRating = focusedRating,
+                            focusGridState = effectiveFocusGridState,
+                            focusIndexOffset = effectiveFocusIndexOffset,
+                            verticalFocusEnabled = split || focusGridState != null,
+                            leftExitRequester = leftExitRequester,
+                            onFocusChanged = { value, focused ->
+                                focusedRating = when {
+                                    focused -> value
+                                    focusedRating == value -> null
+                                    else -> focusedRating
+                                }
+                            },
+                            onSelected = onSelected,
+                        )
                     }
-                },
-                onSelected = onSelected,
-            )
+                }
+            }
         }
     }
 }
 
 @Composable
 private fun RowScope.RatingScaleItems(
+    values: IntRange,
     selected: Int?,
     focusedRating: Int?,
     focusGridState: VisualFocusGridState,
@@ -1619,7 +1672,7 @@ private fun RowScope.RatingScaleItems(
 ) {
     val filledRating = focusedRating ?: selected
     val fillAlpha = if (focusedRating != null) 0.24f else 0.16f
-    (1..10).forEach { value ->
+    values.forEach { value ->
         RatingScaleItem(
             value = value,
             active = filledRating != null && value <= filledRating,
@@ -1631,7 +1684,7 @@ private fun RowScope.RatingScaleItems(
             onFocusChanged = onFocusChanged,
             onSelected = onSelected,
         )
-        if (value < 10) RatingScaleDivider()
+        if (value < values.last) RatingScaleDivider()
     }
 }
 
@@ -1667,11 +1720,13 @@ private fun RowScope.RatingScaleItem(
             .dpadClickable(itemShape) { onSelected(value) },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = Icons.Default.Star,
-            contentDescription = "${uiText(UiStringKey.Rating)} $value",
-            modifier = Modifier.size(19.dp),
-            tint = if (active) siteScaleColor else MaterialTheme.colorScheme.onSurface,
+        val label = "${uiText(UiStringKey.Rating)} $value"
+        Text(
+            text = value.toString(),
+            modifier = Modifier.semantics { contentDescription = label },
+            color = if (active) siteScaleColor else MaterialTheme.colorScheme.onSurface,
+            fontWeight = FontWeight.Bold,
+            style = MaterialTheme.typography.titleMedium,
         )
     }
 }

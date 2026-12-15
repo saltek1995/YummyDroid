@@ -42,7 +42,7 @@ internal class GenericStreamResolver(
             .headers(playbackRequestHeaders.iframe(sourceUrl, siteBaseUrl).toOkHttpHeaders())
             .build()
         return client.withCancellableResponse(request) { response ->
-            val body = response.body?.string().orEmpty()
+            val body = response.body.string()
             if (!response.isSuccessful) {
                 throw IOException("Player returned HTTP ${response.code}")
             }
@@ -128,6 +128,9 @@ class SiteDomainResolver(
 
     private val state = AtomicReference(DomainState(candidates.normalizedSiteBaseUrls().ifEmpty { DEFAULT_SITE_DOMAINS }))
 
+    private val lastVerified = kotlinx.coroutines.flow.MutableStateFlow<Pair<String, Long>?>(null)
+    val lastVerifiedSite: kotlinx.coroutines.flow.StateFlow<Pair<String, Long>?> get() = lastVerified
+
     suspend fun activeBaseUrl(): String = selectBaseUrl(useCache = true, allowFallback = true)!!
 
     suspend fun checkReachableBaseUrl(): String? = selectBaseUrl(useCache = false, allowFallback = false)
@@ -156,9 +159,12 @@ class SiteDomainResolver(
     }
 
     fun markAvailable(baseUrl: String) {
-        state.updateAndGet { previous ->
+        val verified = state.updateAndGet { previous ->
             if (previous.candidates.none { it.sameUrlOrigin(baseUrl) }) previous
             else previous.copy(cachedBaseUrl = baseUrl.toRootSiteBaseUrl(), checkedAtMs = System.currentTimeMillis())
+        }
+        verified.cachedBaseUrl?.takeIf { it.sameUrlOrigin(baseUrl) }?.let {
+            lastVerified.value = it to verified.checkedAtMs
         }
     }
 
@@ -184,7 +190,10 @@ class SiteDomainResolver(
             val reachable = snapshot.candidates.firstOrNull { isReachable(it) }
             val selected = reachable ?: snapshot.candidates.first().takeIf { allowFallback }
             val updated = if (selected == null) snapshot else snapshot.copy(cachedBaseUrl = selected, checkedAtMs = now)
-            if (state.compareAndSet(snapshot, updated)) return selected
+            if (state.compareAndSet(snapshot, updated)) {
+                if (reachable != null) lastVerified.value = reachable to System.currentTimeMillis()
+                return selected
+            }
         }
     }
 
@@ -258,14 +267,19 @@ const val BROWSER_USER_AGENT =
 
 val DEFAULT_YUMMY_SITE_DOMAINS: List<String> = listOf(
     DEFAULT_SITE_BASE_URL,
+    "https://ru.yummy-ani.me/",
     "https://old.yummyani.me/",
+    "https://old.yummy-ani.me/",
+    "https://new.yummyani.me/",
+    "https://new.yummy-ani.me/",
     "https://yummyani.me/",
     "https://yummy-ani.me/",
-    "https://old.yummy-ani.me/",
     "https://yummyani.meme/",
     "https://site.yummyani.me/",
     "https://en.yummyani.me/",
+    "https://en.yummy-ani.me/",
     "https://uk.yummyani.me/",
+    "https://uk.yummy-ani.me/",
     "https://yummy-anime.ru/",
 )
 
@@ -964,13 +978,13 @@ internal class ProviderStreamResolver(
                     add(PlaybackStreamAlternative(url, source.mimeType,
                         playbackRequestHeaders.cvhPlayback(url, sourceUrl, siteBaseUrl), source.height))
                 }
-                cvhVideo.sources?.alternativesFor(source, preferredQuality).orEmpty().forEach { alternative ->
+                cvhVideo.sources.alternativesFor(source, preferredQuality).forEach { alternative ->
                     add(PlaybackStreamAlternative(alternative.url, alternative.mimeType,
                         playbackRequestHeaders.cvhPlayback(alternative.url, sourceUrl, siteBaseUrl), alternative.height))
                 }
             },
             maxVideoHeight = selectedHeight,
-            availableQualities = (cvhVideo.sources?.availableQualities().orEmpty() + source.url.detectSourceQualities())
+            availableQualities = (cvhVideo.sources.availableQualities() + source.url.detectSourceQualities())
                 .normalizedSourceQualities(),
             selectedVideoHeight = selectedHeight,
             skipPlaybackProbe = true,
@@ -1092,10 +1106,10 @@ internal class ResolvedStreamPostProcessor(
                 throw IOException("Source returned HTTP ${response.code}")
             }
             val contentType = response.header("Content-Type").orEmpty()
-            val bodyPrefix = response.body?.source()?.use { source ->
+            val bodyPrefix = response.body.source().use { source ->
                 source.request(512)
                 source.buffer.clone().readUtf8().take(512)
-            }.orEmpty()
+            }
             if (!streamResponseLooksPlayable(stream, contentType, bodyPrefix)) {
                 throw IOException("Source does not look like an HLS/DASH/MP4 stream")
             }
@@ -1130,15 +1144,16 @@ internal class ResolvedStreamPostProcessor(
             ).normalizedSourceQualities()
         val detectedSubtitles = detectSubtitleTracks(manifestText)
         val subtitleCandidates = (subtitles + detectedSubtitles.tracks).normalizedSubtitleTracks()
+        val validated = when {
+            !validateSubtitles -> subtitleCandidates
+            deferSubtitles -> subtitleTrackMaterializer.deferPlainVttTracks(subtitleCandidates, headers)
+            else -> subtitleTrackMaterializer.validateTracks(subtitleCandidates, headers)
+        }
         return copy(
             maxVideoHeight = resolvedHeight,
             availableQualities = resolvedQualities,
-            subtitles = if (validateSubtitles) {
-                if (deferSubtitles) subtitleTrackMaterializer.deferPlainVttTracks(subtitleCandidates, headers)
-                else subtitleTrackMaterializer.validateTracks(subtitleCandidates, headers)
-            } else {
-                subtitleCandidates
-            },
+            subtitles = validated,
+            subtitleValidationFailed = validateSubtitles && subtitleCandidates.isNotEmpty() && validated.isEmpty(),
             embeddedSubtitles = (embeddedSubtitles + detectedSubtitles.embeddedSubtitles)
                 .normalizedEmbeddedSubtitleTracks(),
             hasEmbeddedSubtitles = hasEmbeddedSubtitles ||
@@ -1193,7 +1208,7 @@ internal class ResolvedStreamPostProcessor(
                 .build()
             client.withCancellableResponse(request) { response ->
                 if (response.code !in listOf(200, 206)) return@withCancellableResponse null
-                response.body?.string()
+                response.body.string()
             }
         }.onFailure { it.throwIfResolutionStopped() }.getOrNull()
     }

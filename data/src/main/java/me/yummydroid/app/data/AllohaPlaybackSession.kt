@@ -6,6 +6,8 @@ import java.net.URI
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -45,7 +47,8 @@ internal class AllohaPlaybackSession(
     private val initialTokenWaitMs: Long = 5_000,
     private val reconnectBaseMs: Long = 1_000,
 ) : PlaybackRuntimeSession {
-    private val lock = Object()
+    private val lock = ReentrantLock()
+    private val tokenChanged = lock.newCondition()
     private val httpTelemetry = descriptor.telemetry?.let { captured ->
         // Optional reporting must never prevent media playback if capture was incomplete.
         runCatching { AllohaHttpTelemetry(captured, client, now) }.getOrNull()
@@ -92,7 +95,7 @@ internal class AllohaPlaybackSession(
     private var lastFailureClass: String? = null
     private var lastCloseCode: Int? = null
 
-    override fun diagnostics(): String = synchronized(lock) {
+    override fun diagnostics(): String = lock.withLock {
         "Alloha connected=$connected connections=$successfulConnections/$connectionCount " +
             "received=$receivedMessages tokenUpdates=$tokenUpdates sent=$sentMessages retries=$attempts " +
             "exhausted=$reconnectExhausted http=$lastHandshakeStatus " +
@@ -104,16 +107,16 @@ internal class AllohaPlaybackSession(
     }
 
     init {
-        scheduler.scheduleAtFixedRate({ synchronized(lock) {
+        scheduler.scheduleWithFixedDelay({ lock.withLock {
             if (active() && state.playWhenReady && !finished) send("playing")
         } }, heartbeatIntervalMs, heartbeatIntervalMs, TimeUnit.MILLISECONDS)
-        synchronized(lock) { queueConnectionIfNeeded() }
+        lock.withLock { queueConnectionIfNeeded() }
     }
 
     override fun requestHeaders(url: String): Map<String, String> {
         val host = runCatching { URI(url).host?.lowercase() }.getOrNull()
         if (host !in hosts) return emptyMap()
-        synchronized(lock) {
+        lock.withLock {
             val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(initialTokenWaitMs)
             while (true) {
                 checkUsable()
@@ -128,7 +131,7 @@ internal class AllohaPlaybackSession(
                 val remaining = deadline - System.nanoTime()
                 if (remaining <= 0) throw IOException("Playback session token was not received")
                 try {
-                    TimeUnit.NANOSECONDS.timedWait(lock, remaining)
+                    tokenChanged.awaitNanos(remaining)
                 } catch (exception: InterruptedException) {
                     Thread.currentThread().interrupt()
                     throw InterruptedIOException("Interrupted waiting for playback session").apply {
@@ -139,8 +142,8 @@ internal class AllohaPlaybackSession(
         }
     }
 
-    override fun update(state: PlaybackRuntimeState): Unit = synchronized(lock) {
-        if (!active()) return@synchronized
+    override fun update(state: PlaybackRuntimeState): Unit = lock.withLock {
+        if (!active()) return@withLock
         // Media3 often exposes only a language such as "rus". The provider's HTTP
         // audio label names the selected translation, and remains authoritative only
         // while the provider track ID still identifies the captured translation.
@@ -151,7 +154,7 @@ internal class AllohaPlaybackSession(
         val restarting = finished && state.playWhenReady
         if (finished && !restarting) {
             this.state = state
-            return@synchronized
+            return@withLock
         }
         val changed = this.state.playWhenReady != state.playWhenReady
         val providerChanged = (state.providerResolution ?: capturedResolution) !=
@@ -169,8 +172,8 @@ internal class AllohaPlaybackSession(
         }
     }
 
-    override fun seek(positionMs: Long): Unit = synchronized(lock) {
-        if (!active()) return@synchronized
+    override fun seek(positionMs: Long): Unit = lock.withLock {
+        if (!active()) return@withLock
         httpTelemetry?.seek(positionMs)
         finished = false
         state = state.copy(positionMs = positionMs)
@@ -178,8 +181,8 @@ internal class AllohaPlaybackSession(
         send("seeked")
     }
 
-    override fun ended() = synchronized(lock) {
-        if (!active() || finished) return@synchronized
+    override fun ended() = lock.withLock {
+        if (!active() || finished) return@withLock
         httpTelemetry?.ended()
         send("ended")
         finished = true
@@ -199,8 +202,8 @@ internal class AllohaPlaybackSession(
         httpTelemetry?.playbackError(errorCode)
     }
 
-    override fun close() = synchronized(lock) {
-        if (closed) return@synchronized
+    override fun close() = lock.withLock {
+        if (closed) return@withLock
         closed = true
         httpTelemetry?.close()
         generation++
@@ -209,7 +212,7 @@ internal class AllohaPlaybackSession(
         socket?.cancel()
         socket = null
         scheduler.shutdownNow()
-        lock.notifyAll()
+        tokenChanged.signalAll()
     }
 
     private fun active(): Boolean {
@@ -240,12 +243,12 @@ internal class AllohaPlaybackSession(
         socket?.cancel()
         socket = null
         scheduler.shutdownNow()
-        lock.notifyAll()
+        tokenChanged.signalAll()
     }
 
-    private fun connect(): Unit = synchronized(lock) {
+    private fun connect(): Unit = lock.withLock {
         reconnect = null
-        if (!active() || finished) return@synchronized
+        if (!active() || finished) return@withLock
         val currentGeneration = ++generation
         connectionCount++
         try {
@@ -256,10 +259,10 @@ internal class AllohaPlaybackSession(
                 descriptor.webSocketHeaders.forEach { (name, value) -> header(name, value) }
             }.build()
             socket = client.newWebSocket(request, object : WebSocketListener() {
-                override fun onOpen(webSocket: WebSocket, response: Response) = synchronized(lock) {
+                override fun onOpen(webSocket: WebSocket, response: Response) = lock.withLock {
                     if (currentGeneration != generation || !active()) {
                         webSocket.cancel()
-                        return@synchronized
+                        return@withLock
                     }
                     socket = webSocket
                     connected = true
@@ -275,12 +278,12 @@ internal class AllohaPlaybackSession(
                     }
                 }
 
-                override fun onMessage(webSocket: WebSocket, text: String) = synchronized(lock) {
-                    if (currentGeneration != generation || !active()) return@synchronized
+                override fun onMessage(webSocket: WebSocket, text: String) = lock.withLock {
+                    if (currentGeneration != generation || !active()) return@withLock
                     receivedMessages++
                     val message = runCatching { Json.parseToJsonElement(text).jsonObject }.getOrNull()
-                        ?: return@synchronized
-                    if ((message["type"] as? JsonPrimitive)?.content != "config_update") return@synchronized
+                        ?: return@withLock
+                    if ((message["type"] as? JsonPrimitive)?.content != "config_update") return@withLock
                     val next = (message["edge_hash"] as? JsonPrimitive)?.content
                     if (!next.isNullOrBlank() && next != "null") {
                         if (token != next) tokenChanges++
@@ -288,7 +291,7 @@ internal class AllohaPlaybackSession(
                         tokenUpdates++
                         lastTokenUpdateAt = now()
                         attempts = 0
-                        lock.notifyAll()
+                        tokenChanged.signalAll()
                     }
                 }
 
@@ -310,8 +313,8 @@ internal class AllohaPlaybackSession(
     }
 
     private fun disconnected(callbackGeneration: Long, response: Response?, error: Throwable? = null,
-        closeCode: Int? = null): Unit = synchronized(lock) {
-        if (callbackGeneration != generation || !active()) return@synchronized
+        closeCode: Int? = null): Unit = lock.withLock {
+        if (callbackGeneration != generation || !active()) return@withLock
         lastHandshakeStatus = response?.code ?: lastHandshakeStatus
         lastFailureClass = error?.javaClass?.simpleName
         lastCloseCode = closeCode
@@ -325,15 +328,15 @@ internal class AllohaPlaybackSession(
         // usable while the same bounded reconnect path handles transient socket failures.
         if (response?.code == 429 || (response?.code == 403 && retryAt != null && retryAt > disconnectedAt)) {
             stop(PlaybackSessionRestrictedException(response.code, retryAt))
-            return@synchronized
+            return@withLock
         }
-        if (finished) return@synchronized
+        if (finished) return@withLock
         if (attempts >= 30) {
             // Like the website, stop reconnecting without invalidating an existing media
             // token. A failed control socket is not evidence of rejected media access.
             reconnectExhausted = true
             if (token == null) stop(IOException("Playback session reconnection limit reached"))
-            return@synchronized
+            return@withLock
         }
         val backoff = (reconnectBaseMs * (1L shl attempts.coerceAtMost(20))).coerceAtMost(15_000)
         val retryDelay = if (response?.code == 503 && retryAt != null && retryAt > disconnectedAt) {

@@ -1,13 +1,12 @@
 package me.yummydroid.app.ui
 
-import android.app.Application
 import android.content.res.Configuration
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.media3.ui.PlayerView
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertSame
@@ -18,7 +17,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = Application::class)
+@Config(sdk = [35], application = ComposeTestApplication::class)
 class PlayerSurfaceRetentionTest {
     @get:Rule val compose = createComposeRule()
 
@@ -51,7 +50,7 @@ class PlayerSurfaceRetentionTest {
         }
         compose.runOnIdle {
             assertSame(initialView, currentView)
-            assertSame(initialSurface, currentView!!.videoSurfaceView)
+            assertSame(initialSurface, requireNotNull(currentView).videoSurfaceView)
             configuration.value = Configuration(configuration.value).apply {
                 orientation = Configuration.ORIENTATION_PORTRAIT
                 screenWidthDp = 540
@@ -61,7 +60,7 @@ class PlayerSurfaceRetentionTest {
         }
         compose.runOnIdle {
             assertSame(initialView, currentView)
-            assertSame(initialSurface, currentView!!.videoSurfaceView)
+            assertSame(initialSurface, requireNotNull(currentView).videoSurfaceView)
         }
     }
 }

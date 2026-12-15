@@ -5,6 +5,44 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
 class AppSettingsStorageRoundTripTest {
+    private val previousDefaults = listOf(
+        "ru.yummyani.me", "old.yummyani.me", "yummyani.me", "yummy-ani.me", "old.yummy-ani.me",
+        "yummyani.meme", "site.yummyani.me", "en.yummyani.me", "uk.yummyani.me", "yummy-anime.ru",
+    ).map { "https://$it/" }
+
+    @Test
+    fun previouslySavedDefaultsFollowCurrentMirrorsUntilExplicitlyEdited() {
+        val preferences = InMemoryAppSettingsPreferences().apply {
+            values["site_domains"] = previousDefaults.joinToString("\n")
+        }
+        val storage = AppSettingsStorage(preferences)
+        val current = storage.read()
+        assertEquals(DEFAULT_YUMMY_SITE_DOMAINS, current.siteDomains)
+        assertEquals("https://ru.yummy-ani.me/", current.siteDomains[1])
+        storage.save(current.copy(notificationsEnabled = false))
+        assertFalse("site_domains" in preferences.values)
+        assertFalse("custom_site_domains" in preferences.values)
+        assertEquals(current.siteDomains, storage.read().siteDomains)
+
+        storage.save(current.copy(siteDomains = previousDefaults))
+        assertEquals(previousDefaults, storage.read().siteDomains)
+        storage.save(current)
+        assertFalse("custom_site_domains" in preferences.values)
+        assertEquals(current, storage.read())
+    }
+
+    @Test
+    fun customMirrorOrderAndRemovalsSurviveUpgrade() {
+        val custom = listOf("https://my-site.test/") + previousDefaults.drop(1)
+        val preferences = InMemoryAppSettingsPreferences().apply {
+            values["site_domains"] = custom.joinToString("\n")
+        }
+        val storage = AppSettingsStorage(preferences)
+        assertEquals(custom, storage.read().siteDomains)
+        storage.save(storage.read())
+        assertEquals(custom, storage.read().siteDomains)
+    }
+
     @Test
     fun savedReverseOrderIsDiscardedWithoutChangingOtherFilters() {
         for (sort in catalogSortOptions) {

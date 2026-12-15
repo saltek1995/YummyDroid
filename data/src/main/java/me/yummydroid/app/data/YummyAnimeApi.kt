@@ -60,7 +60,7 @@ class GitHubUpdateChecker(
             .build()
 
         client.withCancellableResponse(request) { response ->
-            val body = response.body?.string().orEmpty()
+            val body = response.body.string()
             if (!response.isSuccessful) {
                 throw IOException("GitHub releases are unavailable: HTTP ${response.code}")
             }

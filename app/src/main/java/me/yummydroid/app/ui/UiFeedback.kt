@@ -2,6 +2,7 @@ package me.yummydroid.app.ui
 
 import me.yummydroid.app.data.offlineTypeKey
 
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +32,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,36 +48,10 @@ import me.yummydroid.app.ui.theme.YummyRadii
 import me.yummydroid.app.ui.theme.YummySpacing
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.ui.text.font.FontWeight
-import java.util.Locale
 import me.yummydroid.app.data.FilterCatalog
 import me.yummydroid.app.data.FilterOption
 import me.yummydroid.app.data.OfflineAnimeEntry
 import me.yummydroid.app.ui.theme.YummySizes
-
-// CommonStatePanes
-@Composable
-internal fun <T> AnimeListStateContent(
-    state: LoadState<List<T>>,
-    onRetry: () -> Unit,
-    emptyMessage: String,
-    content: @Composable (List<T>) -> Unit,
-) {
-    when (state) {
-        LoadState.Loading -> LoadingPane(Modifier.fillMaxSize())
-        is LoadState.Error -> ErrorPane(
-            message = state.message,
-            onRetry = onRetry,
-            modifier = Modifier.fillMaxSize(),
-        )
-        is LoadState.Ready -> {
-            if (state.data.isEmpty()) {
-                EmptyPane(emptyMessage, Modifier.fillMaxSize())
-            } else {
-                content(state.data)
-            }
-        }
-    }
-}
 
 // OfflineFilterCatalog
 internal fun List<OfflineAnimeEntry>.toOfflineFilterCatalog(): FilterCatalog = FilterCatalog(
@@ -84,16 +63,6 @@ internal fun List<OfflineAnimeEntry>.toOfflineFilterCatalog(): FilterCatalog = F
     studios = flatMap { entry -> entry.details.studios }.toDistinctFilterOptions(),
     creators = flatMap { entry -> entry.details.creators }.toDistinctFilterOptions(),
 )
-
-private fun List<String>.toFilterOptions(): List<FilterOption> {
-    return asSequence()
-        .map(String::trim)
-        .filter(String::isNotBlank)
-        .distinctBy { value -> value.lowercase(Locale.ROOT) }
-        .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { value -> value })
-        .map { value -> FilterOption(title = value, value = value) }
-        .toList()
-}
 
 private fun List<FilterOption>.toDistinctFilterOptions(): List<FilterOption> {
     return asSequence()
@@ -171,7 +140,7 @@ internal fun InlineErrorMessage(
             horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm),
         ) {
             Text(
-                text = message,
+                text = readableLoadError(message),
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.bodySmall,
                 overflow = TextOverflow.Visible,
@@ -181,17 +150,30 @@ internal fun InlineErrorMessage(
 }
 
 @Composable
+private fun readableLoadError(message: String): String {
+    val lower = message.trim().lowercase()
+    return if (listOf("connection closed", "connection reset", "failed to connect", "unable to resolve host",
+            "unexpected end of stream", "timeout", "socket closed", "could not load data").any { lower.startsWith(it) }) {
+        uiText(me.yummydroid.app.R.string.ux_connection_error)
+    } else message
+}
+
+@Composable
 internal fun ErrorPane(
     message: String,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    focusRequestNonce: Long = 0L,
+    focusEnabled: Boolean = true,
+    onExitUp: () -> Boolean = { false },
 ) {
     val retryFocusRequester = remember(message) { FocusRequester() }
     val inputModeManager = LocalInputModeManager.current
     UiControlEffect(
         message,
         inputModeManager.inputMode,
-        enabled = inputModeManager.inputMode != InputMode.Touch,
+        focusRequestNonce,
+        enabled = focusEnabled && inputModeManager.inputMode != InputMode.Touch,
     ) {
         repeat(4) {
             withFrameNanos { }
@@ -199,7 +181,7 @@ internal fun ErrorPane(
         }
     }
     Box(
-        modifier = modifier.padding(24.dp),
+        modifier = modifier.padding(horizontal = 24.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         Column(
@@ -207,16 +189,20 @@ internal fun ErrorPane(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = message,
+                text = readableLoadError(message),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.error,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.weight(1f, fill = false).fillMaxWidth()
+                    .navigationVerticalScroll(rememberScrollState()),
             )
             DialogActionButton(
                 text = uiText(UiStringKey.Retry),
                 primary = true,
-                modifier = Modifier.focusRequester(retryFocusRequester),
+                modifier = Modifier.focusRequester(retryFocusRequester)
+                    .navigationKeyPolicy { event ->
+                        event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp && onExitUp()
+                    },
                 onClick = onRetry,
             )
         }
@@ -252,8 +238,8 @@ internal fun Int.notificationBadgeText(): String? {
 internal fun PagingGridFooter(
     paging: PagingUiState,
     onLoadMore: () -> Unit,
+    modifier: Modifier = Modifier,
     onRetry: () -> Unit = onLoadMore,
-    retryModifier: Modifier = Modifier,
 ) {
     LaunchedEffect(paging.isLoadingMore, paging.canLoadMore, paging.error) {
         if (paging.canLoadMore && !paging.isLoadingMore && paging.error == null) {
@@ -271,7 +257,7 @@ internal fun PagingGridFooter(
             paging.isLoadingMore -> CircularProgressIndicator(modifier = Modifier.size(28.dp))
             paging.error != null -> Button(
                 onClick = onRetry,
-                modifier = retryModifier.focusRing(RoundedCornerShape(8.dp)),
+                modifier = modifier.focusRing(RoundedCornerShape(8.dp)),
             ) {
                 Icon(Icons.Default.Refresh, contentDescription = null)
                 Spacer(Modifier.width(8.dp))

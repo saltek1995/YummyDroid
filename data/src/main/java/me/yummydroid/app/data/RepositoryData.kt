@@ -6,11 +6,9 @@ import android.net.NetworkCapabilities
 import java.io.IOException
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.async
@@ -119,7 +117,7 @@ internal suspend fun YummyAnimeRepository.repositoryGetUserAnimeMarks(
     if (session.profile.id != userId) throw IOException("Account session changed. Please retry.")
     val marks = api.getUserAnimeMarks(userId, session.token)
     currentCoroutineContext().ensureActive()
-    if (authStorage?.withSession(session) {} != true) throw IOException("Account session changed. Please retry.")
+    if (authStorage.withSession(session) {} != true) throw IOException("Account session changed. Please retry.")
     marks
 }
 
@@ -1158,13 +1156,19 @@ internal suspend fun YummyAnimeRepository.repositoryResolvePlaybackMetadata(
         preferredQuality = preferredQuality,
         waitForRuntimeSubtitles = true,
     )
-    return playback.withMetadataFromAttempts(
+    if (attempts.none { it.playback != null }) {
+        attempts.firstNotNullOfOrNull { it.failure }?.let { throw it }
+    }
+    val merged = playback.withMetadataFromAttempts(
         attempts + SourceResolveAttempt(
             index = -1,
             candidate = playback.video,
             playback = playback,
         ),
     )
+    val validationFailed = attempts.any { it.playback?.stream?.subtitleValidationFailed == true }
+    return if (merged.stream.subtitleValidationFailed == validationFailed) merged
+        else merged.copy(stream = merged.stream.copy(subtitleValidationFailed = validationFailed))
 }
 
 internal suspend fun YummyAnimeRepository.repositoryResolveDownloadPlaybacks(
@@ -1444,7 +1448,11 @@ class YummyAnimeRepository(
         videos = videos,
     )
 
-    val offlineContentChanges: Flow<Long> get() = offlineStorage?.changes ?: emptyFlow()
+    val offlineContentChanges: StateFlow<Long> = offlineStorage?.changes ?: MutableStateFlow(0L)
+
+    suspend fun offlineInventory(): List<OfflineAnimeEntry> = withContext(Dispatchers.IO) {
+        offlineStorage?.readAll().orEmpty()
+    }
 
     suspend fun offlineAnime(): List<OfflineAnimeEntry> = repositoryOfflineAnime()
 
@@ -1548,7 +1556,7 @@ class YummyAnimeRepository(
     fun cacheUserAnimeMarks(userId: Long, marks: Map<Long, UserAnimeMark>) {
         synchronized(contentContextLock) {
             val session = authStorage?.readSession() ?: return
-            if (session.profile.id == userId) authStorage?.withSession(session) {
+            if (session.profile.id == userId) authStorage.withSession(session) {
                 contentCache?.saveUserAnimeMarks(userId, marks)
             }
         }

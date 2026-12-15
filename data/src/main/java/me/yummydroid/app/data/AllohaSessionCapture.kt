@@ -146,7 +146,7 @@ internal class AllohaSessionCapture(private val providerPageUrl: String? = null,
         text("socketUrl")?.let { observed ->
             val parsed = observed.replaceFirst(Regex("^ws"), "http").toHttpUrlOrNull()
             if ((observed.startsWith("wss://") || observed.startsWith("ws://")) &&
-                !parsed?.queryParameter("sid").isNullOrBlank() && parsed?.queryParameter("v") == "2.1"
+                !parsed?.queryParameter("sid").isNullOrBlank() && parsed.queryParameter("v") == "2.1"
             ) {
                 if (socketUrl != observed) {
                     // Never combine an old socket's credentials/template with a new SID.

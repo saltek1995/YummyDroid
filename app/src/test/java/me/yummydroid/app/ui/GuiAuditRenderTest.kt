@@ -1,24 +1,31 @@
 package me.yummydroid.app.ui
 
-import android.app.Application
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import me.yummydroid.app.ui.components.LocalBackdropBlurEnabled
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.SemanticsNode
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.*
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.runtime.LaunchedEffect
+import me.yummydroid.app.InputAction
+import me.yummydroid.app.InputActionEvent
+import me.yummydroid.app.watchHistoryProgress
 import androidx.compose.ui.unit.dp
 import java.io.File
 import me.yummydroid.app.AppRoute
@@ -45,7 +52,7 @@ import org.robolectric.annotation.GraphicsMode
 /** Offline visual audit only: no action can start an app runtime or provider request. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [35], application = Application::class, qualifiers = "w360dp-h800dp-mdpi")
+@Config(sdk = [35], application = ComposeTestApplication::class, qualifiers = "w360dp-h800dp-mdpi")
 class GuiAuditRenderTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
@@ -74,18 +81,12 @@ class GuiAuditRenderTest {
                         verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(20.dp),
                     ) {
                         androidx.compose.material3.Text("Без оценки / Оценено")
-                        androidx.compose.foundation.layout.Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(24.dp)) {
-                            RatingBadge(6.4)
-                            RatingBadge(6.4, userRating = 8)
-                        }
                         for (rating in listOf(4.8, 6.4, 8.2)) {
                             androidx.compose.foundation.layout.Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(24.dp)) {
                                 HeroRatingBadge(rating, enabled = false, onClick = {}, heroFocusGridState = null)
                                 HeroRatingBadge(rating, userRating = 8, enabled = false, onClick = {}, heroFocusGridState = null)
                             }
                         }
-                        androidx.compose.material3.Text("Без общей оценки")
-                        RatingBadge(null, userRating = 8)
                     }
                 }
             }
@@ -138,6 +139,107 @@ class GuiAuditRenderTest {
     @Test @Config(qualifiers = "w960dp-h540dp-mdpi")
     fun tv_player_error() = television("tv-player-error", playerState(LoadState.Error("Offline stream unavailable")), "Offline stream unavailable")
 
+    @OptIn(ExperimentalTestApi::class)
+    @Test @Config(qualifiers = "w960dp-h540dp-mdpi")
+    fun retryCanBeReachedAgainFromToolbarAfterLongError() {
+        var label = ""
+        var attempts = 0
+        val actions = noOpActions(refresh = { attempts++ })
+        val state = catalog().copy(featured = LoadState.Error("Network error\n".repeat(80)))
+        compose.setContent {
+            val mode = LocalInputModeManager.current
+            LaunchedEffect(Unit) { mode.requestInputMode(InputMode.Keyboard) }
+            YummyDroidTheme {
+                label = uiText(UiStringKey.Retry)
+                YummyDroidApp(state, false, false, 0, actions)
+            }
+        }
+        compose.mainClock.advanceTimeBy(600)
+        val retry = compose.onNodeWithText(label)
+        repeat(2) {
+            retry.assertIsDisplayed().assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
+            retry.assertIsNotFocused()
+            compose.onNode(isFocused()).performKeyInput { pressKey(Key.DirectionDown) }
+        }
+        retry.assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+        compose.runOnIdle { assertEquals(1, attempts) }
+    }
+
+    @Test @Config(qualifiers = "w480dp-h240dp-land-mdpi")
+    fun shelfSurvivesLoadingFailureAndEmptyCatalog() {
+        val progress = watchHistoryProgress(9, 2, updatedAtMs = 10)
+        val state = mutableStateOf(catalog().copy(shelfResume = progress))
+        val opened = mutableListOf<Long>()
+        val actions = noOpActions(resume = { opened.add(it) })
+        var retry = ""
+        compose.setContent {
+            YummyDroidTheme {
+                retry = uiText(UiStringKey.Retry)
+                YummyDroidApp(state.value, false, false, 0, actions)
+            }
+        }
+        for (result in listOf(LoadState.Loading, LoadState.Error("Unavailable"), LoadState.Ready(emptyList()), catalog().featured)) {
+            compose.runOnIdle { state.value = state.value.copy(featured = result) }
+            compose.mainClock.advanceTimeBy(450)
+            compose.onNodeWithText(progress.animeTitle).performScrollTo().assertIsDisplayed().performClick()
+            if (result is LoadState.Error) {
+                compose.onNodeWithText(retry).performScrollTo().assertIsDisplayed()
+            }
+        }
+        compose.runOnIdle { assertEquals(List(4) { 9L }, opened) }
+    }
+
+    @Test
+    fun backCanExitAfterScrolledCatalogIsReplacedByError() {
+        val state = mutableStateOf(catalog().copy(featured = LoadState.Ready((1L..80L).map(::anime))))
+        var handler: ((InputActionEvent) -> Boolean)? = null
+        var exits = 0
+        val actions = noOpActions(register = { handler = it }, exit = { exits++ })
+        compose.setContent { YummyDroidTheme { YummyDroidApp(state.value, false, false, 0, actions) } }
+        compose.mainClock.advanceTimeBy(500)
+        val grid = compose.onNode(
+            hasScrollToIndexAction() and
+                SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange),
+        )
+        grid.performScrollToIndex(48)
+        compose.runOnIdle { checkNotNull(handler)(InputActionEvent(InputAction.Back, followsPointerInput = true)) }
+        compose.mainClock.advanceTimeBy(1200)
+        compose.runOnIdle { assertEquals(0, exits) }
+        compose.onNodeWithText("Fixture Anime 1").assertIsDisplayed()
+        grid.performScrollToIndex(48)
+        compose.runOnIdle { state.value = state.value.copy(featured = LoadState.Error("Connection lost")) }
+        compose.mainClock.advanceTimeBy(500)
+        compose.runOnIdle { checkNotNull(handler)(InputActionEvent(InputAction.Back, followsPointerInput = true)) }
+        compose.mainClock.advanceTimeBy(500)
+        compose.runOnIdle { assertEquals(1, exits) }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun horizontalArrowsLeaveFilterSearchForApplyWithKeyboardHidden() {
+        compose.setContent {
+            val mode = LocalInputModeManager.current
+            val apply = remember { FocusRequester() }
+            LaunchedEffect(Unit) { mode.requestInputMode(InputMode.Keyboard) }
+            CompositionLocalProvider(LocalAppNavigationController provides remember { AppNavigationController() }) {
+                YummyDroidTheme {
+                    Column {
+                        FilterAccordionSection(
+                            "genres", "Genres", listOf(me.yummydroid.app.data.FilterOption("Comedy", "1")),
+                            emptySet(), "genres", {}, {}, { apply.requestFocusSafely() }, searchable = true,
+                        )
+                        DialogActionButton("Apply", {}, Modifier.focusRequester(apply))
+                    }
+                }
+            }
+        }
+        for (key in listOf(Key.DirectionLeft, Key.DirectionRight)) {
+            compose.onNode(hasSetTextAction()).performSemanticsAction(SemanticsActions.RequestFocus)
+                .assertIsFocused().performKeyInput { pressKey(key) }
+            compose.onNodeWithText("Apply").assertIsFocused()
+        }
+    }
+
     private fun catalog() = YummyDroidUiState(
         featured = LoadState.Ready(listOf(anime(1), anime(2))), searchResults = LoadState.Ready(emptyList()),
         filterCatalog = LoadState.Ready(me.yummydroid.app.data.FilterCatalog()),
@@ -186,7 +288,7 @@ class GuiAuditRenderTest {
                 screenWidthDp = scene.value.width
                 screenHeightDp = scene.value.height
             }
-            CompositionLocalProvider(LocalConfiguration provides configuration, LocalBackdropBlurEnabled provides false) {
+            CompositionLocalProvider(LocalConfiguration provides configuration) {
                 YummyDroidTheme {
                     androidx.compose.material3.Surface(
                         modifier = Modifier.requiredSize(scene.value.width.dp, scene.value.height.dp),
@@ -284,8 +386,13 @@ class GuiAuditRenderTest {
         state = DownloadTaskState.Running,
     )
 
-    private fun noOpActions() = YummyDroidAppActions(
-        onQueryChange = {}, onSearchSubmitted = {}, onSearchHistorySelected = {}, onRefresh = {}, onRefreshFilterCatalog = {}, onLoadMoreAnime = {},
+    private fun noOpActions(
+        refresh: () -> Unit = {},
+        resume: (Long) -> Unit = {},
+        register: (((InputActionEvent) -> Boolean)?) -> Unit = {},
+        exit: () -> Unit = {},
+    ) = YummyDroidAppActions(
+        onQueryChange = {}, onSearchSubmitted = {}, onSearchHistorySelected = {}, onRefresh = refresh, onResumeFromShelf = resume, onRefreshFilterCatalog = {}, onLoadMoreAnime = {},
         onBrowseSectionChange = {}, onFiltersChange = {}, onResetFilters = {}, onSettingsChange = {}, onOpenAnime = {}, onOpenAnimeTarget = {},
         onFilterByGenre = { _, _ -> }, onFilterByYear = { _, _ -> }, onFilterByStudio = { _, _ -> }, onFilterByCreator = { _, _ -> },
         onSelectVideoGroup = {}, onPlayVideo = {}, onPlayVideoWithResumeChoice = { _, _ -> }, onPlayVideoAt = { _, _ -> },
@@ -299,6 +406,6 @@ class GuiAuditRenderTest {
         onResolveSampledDownloadQualities = { _, _ -> emptyMap() }, onDownloadAllVideos = {}, onDeleteOfflineVideo = { _, _, _ -> },
         onDeleteOfflineAnime = {}, onClearAppContentCache = {}, onRefreshAppContentCacheSize = {}, onRefreshOfflineDownloads = {},
         onClearDownloadHistory = {}, onCancelDownload = {}, onPauseDownload = {}, onResumeDownload = {}, onCheckForUpdates = {},
-        onConsumePlayerNotice = {}, onBack = {}, onExitApp = {}, onProfileNotificationsRequestConsumed = {}, registerInputActionHandler = {},
+        onConsumePlayerNotice = {}, onBack = {}, onExitApp = exit, onProfileNotificationsRequestConsumed = {}, registerInputActionHandler = register,
     )
 }

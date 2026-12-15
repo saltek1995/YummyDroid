@@ -13,7 +13,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertSame
 import me.yummydroid.app.R
-import me.yummydroid.app.YummyCastPlaybackPayload
+import me.yummydroid.app.createYummyCastPlaybackPayload
 import me.yummydroid.app.data.AppSettings
 import me.yummydroid.app.data.ResolvedVideoStream
 import me.yummydroid.app.data.VideoVariant
@@ -45,9 +45,7 @@ class PlayerSelectionMetadataTest {
             working,
         )
         val stream = ResolvedVideoStream(working.localPlaybackUrl, null, emptyMap())
-        val cast = PlayerCastSession.create(context, player, YummyCastPlaybackPayload(
-            animeTitle = "Anime", video = working, episodeVideos = listOf(working), preferredQualityName = "Auto",
-        ))
+        val cast = PlayerCastSession.create(context, player, createYummyCastPlaybackPayload("Anime", working))
         try {
             for (pending in selected) {
                 val binding = PlayerControllerBinding(

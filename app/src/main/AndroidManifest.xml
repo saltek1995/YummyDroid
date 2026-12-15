@@ -2,6 +2,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
@@ -25,7 +26,7 @@
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher"
-        android:label="@string/app_name"
+        android:label="${appLabel}"
         android:name=".YummyDroidApplication"
         android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"
@@ -66,7 +67,7 @@
 
         <receiver
             android:name="androidx.mediarouter.media.MediaTransferReceiver"
-            android:exported="true" />
+            android:exported="false" />
 
         <service
             android:name=".DownloadService"
@@ -108,7 +109,7 @@
             <intent-filter>
                 <action android:name="android.intent.action.SEARCH" />
             </intent-filter>
-            <intent-filter android:autoVerify="true">
+            <intent-filter android:autoVerify="${verifyLinks}">
                 <action android:name="android.intent.action.VIEW" />
 
                 <category android:name="android.intent.category.DEFAULT" />
@@ -117,14 +118,19 @@
                 <data android:scheme="http" />
                 <data android:scheme="https" />
                 <data android:host="ru.yummyani.me" />
+                <data android:host="ru.yummy-ani.me" />
                 <data android:host="old.yummyani.me" />
+                <data android:host="old.yummy-ani.me" />
+                <data android:host="new.yummyani.me" />
+                <data android:host="new.yummy-ani.me" />
                 <data android:host="yummyani.me" />
                 <data android:host="yummy-ani.me" />
-                <data android:host="old.yummy-ani.me" />
                 <data android:host="yummyani.meme" />
                 <data android:host="site.yummyani.me" />
                 <data android:host="en.yummyani.me" />
+                <data android:host="en.yummy-ani.me" />
                 <data android:host="uk.yummyani.me" />
+                <data android:host="uk.yummy-ani.me" />
                 <data android:host="yummy-anime.ru" />
                 <data android:pathPrefix="/catalog/item/" />
             </intent-filter>

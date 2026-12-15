@@ -12,6 +12,11 @@ import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -62,6 +67,7 @@ import kotlinx.coroutines.launch
 import me.yummydroid.app.BrowseSection
 import me.yummydroid.app.LoadState
 import me.yummydroid.app.PagingUiState
+import me.yummydroid.app.readyListOrEmpty
 import me.yummydroid.app.data.Anime
 import me.yummydroid.app.data.PosterCardSize
 
@@ -86,7 +92,7 @@ internal fun AnimeGridContent(
                 end = layout.horizontalPadding,
                 bottom = layout.bottomContentPadding,
             ),
-            horizontalArrangement = Arrangement.spacedBy(BrowseGridHorizontalGap),
+            horizontalArrangement = Arrangement.spacedBy(CatalogGridGap),
             verticalArrangement = Arrangement.spacedBy(BrowseGridVerticalGap),
             modifier = Modifier.navigationScrollRegion(params.gridState)
                 .fillMaxSize()
@@ -96,6 +102,11 @@ internal fun AnimeGridContent(
                 )
                 .focusGroup(),
         ) {
+            params.header?.let { header ->
+                item(key = "shelf-resume", span = { GridItemSpan(maxLineSpan) }, contentType = "shelf-resume") {
+                    header.content()
+                }
+            }
             animeGridCards(
                 params = params,
                 animes = animes,
@@ -154,7 +165,7 @@ private fun LazyGridScope.animeGridFooter(
             paging = pagingState,
             onLoadMore = params.onLoadMore,
             onRetry = actions::retryPaging,
-            retryModifier = Modifier
+            modifier = Modifier
                 .focusRequester(layout.pagingRetryFocusRequester)
                 .navigationKeyPolicy { event ->
                     if (event.type != KeyEventType.KeyDown) return@navigationKeyPolicy false
@@ -357,12 +368,12 @@ private suspend fun restoreAnimeGridFocus(
     withFrameNanos { }
     val firstVisibleIndex = params.gridState.layoutInfo.visibleItemsInfo
         .asSequence()
-        .map { item -> item.index }
+        .map { item -> item.index - params.leadingItems }
         .filter { index -> index in animes.indices }
         .minOrNull()
     val targetIndex = retainedIndex
         ?: firstVisibleIndex
-        ?: params.gridState.firstVisibleItemIndex.coerceIn(0, animes.lastIndex)
+        ?: (params.gridState.firstVisibleItemIndex - params.leadingItems).coerceIn(0, animes.lastIndex)
     actions.updateFocusedIndex(targetIndex)
     focusController.focusItemWhenVisible(targetIndex)
     onHandledCurrentNonceChange(params.focusCurrentRequestNonce)
@@ -432,6 +443,7 @@ internal fun AnimeGridCoordinator(
         posterUrls = remember(animes) { animes.map { it.posterUrl } },
         columnsCount = layout.columnsCount,
         enabled = params.contentFocusEnabled,
+        leadingItemCount = params.leadingItems,
         onNeedMoreItems = { runtime.actions.maybeLoadMoreNear(animes.lastIndex) },
     )
     AnimeGridEffects(
@@ -491,7 +503,7 @@ private fun createAnimeGridRuntime(
         gridState = params.gridState,
         itemFocusRequesters = layout.itemFocusRequesters,
         columns = layout.columnsCount,
-        leadingGridItemCount = 0,
+        leadingGridItemCount = params.leadingItems,
         currentFocusedIndex = params.currentFocusedIndex,
         updateFocusedIndex = updateFocusedIndex,
         protectedTopPx = layout.focusedTopInsetPx,
@@ -572,6 +584,7 @@ internal fun AnimeGridSection(
             currentFocusedIndex = currentFocusedIndex,
             onFocusedIndexChange = onFocusedIndexChange,
             backToTopSection = backToTopSection,
+            header = if (backToTopSection == BrowseSection.Catalog) LocalShelfHeader.current else null,
             onRegisterBackToTopHandler = onRegisterBackToTopHandler,
             emptyMessage = emptyMessage,
             onRetry = onRetry,
@@ -587,14 +600,43 @@ internal fun AnimeGridSection(
 @Composable
 private fun AnimeGridRoot(params: AnimeGridParams) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        AnimeListStateContent(
-            state = params.contentState,
-            onRetry = params.onRetry,
-            emptyMessage = params.emptyMessage,
-        ) { animes ->
-            val layout = rememberAnimeGridLayout(params, animes.size, maxWidth, maxHeight)
+        val animes = params.contentState.readyListOrEmpty()
+        val layout = rememberAnimeGridLayout(params, animes.size, maxWidth, maxHeight)
+        if (animes.isNotEmpty()) {
             AnimeGridCoordinator(params, animes, layout)
+        } else {
+            val space = maxHeight - layout.topContentPadding - params.contentBottomPadding
+            // Keep Retry reachable even when the resume card fills a short landscape window.
+            val compact = params.header != null && space < 240.dp
+            val scroll = if (compact) Modifier.navigationVerticalScroll(rememberScrollState()) else Modifier
+            Column(
+                Modifier.fillMaxSize().padding(top = layout.topContentPadding, bottom = params.contentBottomPadding)
+                    .then(scroll),
+            ) {
+                params.header?.let { header ->
+                    Box(Modifier.padding(horizontal = layout.horizontalPadding)) { header.content() }
+                }
+                Box(if (compact) Modifier.height(136.dp) else Modifier.weight(1f)) {
+                    AnimeGridStatus(params)
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun AnimeGridStatus(params: AnimeGridParams) {
+    when (val state = params.contentState) {
+        LoadState.Loading -> LoadingPane(Modifier.fillMaxSize())
+        is LoadState.Ready -> EmptyPane(params.emptyMessage, Modifier.fillMaxSize())
+        is LoadState.Error -> ErrorPane(
+            message = state.message,
+            onRetry = params.onRetry,
+            modifier = Modifier.fillMaxSize(),
+            focusRequestNonce = params.focusCurrentRequestNonce,
+            focusEnabled = params.contentFocusEnabled,
+            onExitUp = { params.header?.focus?.requestFocusSafely() == true || params.onExitUp() },
+        )
     }
 }
 
@@ -620,7 +662,10 @@ internal data class AnimeGridParams(
     val onExitUp: () -> Boolean,
     val onExitDown: () -> Boolean,
     val onOpenAnime: (Long) -> Unit,
-)
+    val header: ShelfHeader? = null,
+) {
+    val leadingItems: Int get() = if (header != null) 1 else 0
+}
 
 internal data class AnimeGridLayout(
     val columnsCount: Int,
@@ -643,10 +688,9 @@ internal fun rememberAnimeGridLayout(
     maxHeight: Dp,
 ): AnimeGridLayout {
     val responsiveWidth = currentResponsiveWindowSizeDp().width
-    val horizontalPadding = browseGridHorizontalContentPadding(responsiveWidth)
-    val columnsCount = remember(maxWidth, horizontalPadding, params.cardSize) {
-        params.cardSize.resolveCatalogColumns(maxWidth.value.roundToInt(), horizontalPadding.value.roundToInt())
-    }
+    val adaptive = adaptiveGrid(maxWidth, params.cardSize)
+    val horizontalPadding = adaptive.padding
+    val columnsCount = adaptive.columns
     val density = LocalDensity.current
     val focusedTopInset = browseGridFocusedCardTopInset(params.contentTopPadding, responsiveWidth)
     val focusedBottomInset = BrowseFocusedCardBottomGap + params.contentBottomPadding
@@ -672,17 +716,14 @@ internal fun rememberAnimeGridLayout(
             topInset = focusedTopInset,
             bottomInset = focusedBottomInset,
             basePadding = baseBottomPadding,
+            adaptiveHeight = adaptive.itemHeight,
         ),
         itemFocusRequesters = itemFocusRequesters,
         pagingRetryFocusRequester = pagingRetryFocusRequester,
         focusedTopInsetPx = with(density) { focusedTopInset.toPx() },
         focusedBottomInsetPx = with(density) { focusedBottomInset.toPx() },
         focusedItemHeightPx = with(density) {
-            browseGridItemHeight(
-                maxWidth = maxWidth,
-                columns = columnsCount,
-                horizontalPadding = horizontalPadding,
-            ).toPx()
+            adaptive.itemHeight.toPx()
         },
     )
 }
@@ -731,7 +772,7 @@ internal class AnimeGridActions(
             VisualGridDirection.Left,
             VisualGridDirection.Right -> params.onExitHorizontalDirection(direction)
             VisualGridDirection.Down -> params.onExitDown()
-            VisualGridDirection.Up -> params.onExitUp()
+            VisualGridDirection.Up -> params.header?.focus?.requestFocusSafely() == true || params.onExitUp()
         }
     }
 
@@ -972,29 +1013,25 @@ private fun focusedGridScrollOffsetPx(
 }
 
 // BrowseGridLayout
+internal val BrowseChromeItemGap = 8.dp
 internal val BrowseTvScheduleBlockGap = 10.dp
 internal val BrowseGridTopContentPadding = 12.dp
 internal val BrowseFocusedCardBottomGap = 20.dp
 private const val BrowseTouchBounceOverscrollResistance = 0.48f
 
 internal val BrowseGridHorizontalGap = 18.dp
-internal val BrowseGridVerticalGap = 22.dp
-
-internal fun browseGridHorizontalContentPadding(maxWidth: Dp): Dp {
-    return if (maxWidth >= 720.dp) {
-        BrowseChromeWideHorizontalPadding
-    } else {
-        BrowseChromePhoneHorizontalPadding
-    }
-}
+internal val ShelfGridGap = 12.dp
+internal val CatalogGridGap = ShelfGridGap
+internal val BrowseGridVerticalGap = 16.dp
 
 internal fun browseGridItemHeight(
     maxWidth: Dp,
     columns: Int,
     horizontalPadding: Dp,
+    gap: Dp = BrowseGridHorizontalGap,
 ): Dp {
     if (columns <= 0 || maxWidth <= 0.dp) return 0.dp
-    val horizontalGaps = BrowseGridHorizontalGap * (columns - 1).coerceAtLeast(0).toFloat()
+    val horizontalGaps = gap * (columns - 1).coerceAtLeast(0).toFloat()
     val itemWidth = ((maxWidth - horizontalPadding * 2f - horizontalGaps) / columns.toFloat())
         .coerceAtLeast(0.dp)
     return itemWidth / AnimeCardPosterAspectRatio
@@ -1006,7 +1043,7 @@ internal fun browseGridFocusedCardTopInset(
 ): Dp {
     if (contentTopPadding <= 0.dp) return 0.dp
     return if (maxWidth >= 720.dp) {
-        BrowseTvSectionIndicatorHeight + BrowseFocusedCardBottomGap
+        56.dp + BrowseFocusedCardBottomGap
     } else {
         contentTopPadding
     }
@@ -1020,9 +1057,10 @@ internal fun browseGridFocusedCardBottomPadding(
     topInset: Dp,
     bottomInset: Dp,
     basePadding: Dp,
+    adaptiveHeight: Dp? = null,
 ): Dp {
     if (columns <= 0 || maxWidth <= 0.dp || maxHeight <= 0.dp) return basePadding
-    val itemHeight = browseGridItemHeight(
+    val itemHeight = adaptiveHeight ?: browseGridItemHeight(
         maxWidth = maxWidth,
         columns = columns,
         horizontalPadding = horizontalPadding,

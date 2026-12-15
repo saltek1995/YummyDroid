@@ -6,7 +6,7 @@
         android:id="@id/exo_controls_background"
         android:layout_width="0dp"
         android:layout_height="0dp"
-        android:background="#99000000" />
+        android:background="@android:color/transparent" />
 
     <me.yummydroid.app.ui.PlayerControlsViewport
         android:id="@+id/yummy_player_controls_viewport"
@@ -24,10 +24,12 @@
             android:background="@drawable/player_top_control_scrim"
             android:gravity="center_vertical"
             android:orientation="horizontal"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp"
             android:paddingStart="10dp"
             android:paddingEnd="14dp">
 
-            <ImageButton
+            <androidx.appcompat.widget.AppCompatImageButton
                 android:id="@+id/yummy_player_back"
                 android:layout_width="48dp"
                 android:layout_height="48dp"
@@ -37,12 +39,13 @@
                 android:focusable="true"
                 android:padding="14dp"
                 android:scaleType="centerInside"
+                app:tint="@color/player_control_content"
                 android:src="@drawable/ic_player_back" />
 
             <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
+                android:layout_marginStart="4dp"
                 android:layout_weight="1"
                 android:orientation="vertical">
 
@@ -56,7 +59,7 @@
                     android:lineSpacingExtra="0dp"
                     android:lineSpacingMultiplier="1"
                     android:textColor="@color/player_control_content"
-                    android:textSize="15sp"
+                    android:textSize="16sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -66,63 +69,11 @@
                     android:ellipsize="end"
                     android:includeFontPadding="false"
                     android:maxLines="2"
-                    android:textColor="#CCFFFFFF"
+                    android:layout_marginTop="2dp"
+                    android:textColor="@color/shelf_secondary_text"
                     android:textSize="12sp" />
             </LinearLayout>
         </LinearLayout>
-
-        <FrameLayout
-            android:id="@+id/yummy_player_episode_controls"
-            android:layout_width="192dp"
-            android:layout_height="64dp"
-            android:layout_gravity="center"
-            android:clipChildren="false"
-            android:clipToPadding="false">
-
-            <ImageButton
-                android:id="@+id/yummy_episode_previous"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:layout_gravity="center"
-                android:background="@drawable/player_center_control_background"
-                android:clickable="true"
-                android:contentDescription="@string/player_previous"
-                android:focusable="true"
-                android:padding="14dp"
-                android:scaleType="centerInside"
-                android:src="@drawable/ic_episode_previous"
-                android:translationX="-72dp" />
-
-            <FrameLayout
-                android:id="@+id/yummy_play_pause_container"
-                android:layout_width="60dp"
-                android:layout_height="60dp"
-                android:layout_gravity="center">
-
-                <ImageButton
-                    android:id="@id/exo_play_pause"
-                    style="@style/ExoStyledControls.Button.Center.PlayPause"
-                    android:layout_width="52dp"
-                    android:layout_height="52dp"
-                    android:layout_gravity="center"
-                    android:background="@drawable/player_center_control_background"
-                    android:contentDescription="@string/player_play_pause" />
-            </FrameLayout>
-
-            <ImageButton
-                android:id="@+id/yummy_episode_next"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:layout_gravity="center"
-                android:background="@drawable/player_center_control_background"
-                android:clickable="true"
-                android:contentDescription="@string/player_next"
-                android:focusable="true"
-                android:padding="14dp"
-                android:scaleType="centerInside"
-                android:src="@drawable/ic_episode_next"
-                android:translationX="72dp" />
-        </FrameLayout>
 
         <me.yummydroid.app.ui.PlayerSkipControlsLayout
             android:id="@+id/yummy_skip_controls"

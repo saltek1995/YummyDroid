@@ -3,7 +3,7 @@ package me.yummydroid.app.ui
 import android.os.SystemClock
 import android.util.Base64
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
@@ -265,7 +265,7 @@ class LiveProviderBufferingTest {
                     android.util.Log.i(LOG_TAG, "loadError baseline=$baselineCvh bytes=${loadEventInfo.bytesLoaded} " +
                         "offset=${loadEventInfo.dataSpec.position} canceled=$wasCanceled detail=$detail")
                     if (error is androidx.media3.common.ParserException) {
-                        failures += "parser:${error.message?.replace(Regex("https?://[^\\s]+"), "<url>")}"
+                        failures += "parser:${error.message.replace(Regex("https?://[^\\s]+"), "<url>")}"
                         terminal.set(true)
                     }
                 }

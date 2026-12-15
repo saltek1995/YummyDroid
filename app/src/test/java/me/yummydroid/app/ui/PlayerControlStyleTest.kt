@@ -9,9 +9,9 @@ class PlayerControlStyleTest {
     fun controlColorsAreCreatedAfterPaletteInitialization() {
         assertNotSame(playerControlContentColors(active = false), playerControlContentColors(active = false))
         assertNotSame(playerControlContentColors(active = true), playerControlContentColors(active = true))
-        assertEquals(0xFFFFB454.toInt(), PLAYER_ACCENT_COLOR)
-        assertEquals(0xFF1B1305.toInt(), PLAYER_ACCENT_CONTENT_COLOR)
-        assertEquals(0xFFF3F6FA.toInt(), PLAYER_CONTROL_CONTENT_COLOR)
+        assertEquals(0xFFFFBD78.toInt(), PLAYER_ACCENT_COLOR)
+        assertEquals(0xFF101116.toInt(), PLAYER_ACCENT_CONTENT_COLOR)
+        assertEquals(0xFFF7F7FA.toInt(), PLAYER_CONTROL_CONTENT_COLOR)
     }
 
     @Test

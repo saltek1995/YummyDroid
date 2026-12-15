@@ -121,6 +121,29 @@ class BrowseActionRuntimeTest {
         }
     }
 
+    @Test
+    fun undoRestoresPreviousPositionForBothHistoryAndCatalog() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val original = listOf("Bleach", "Naruto", "One Piece")
+        val state = StateHolder(YummyDroidUiState(homeSection = BrowseSection.History, historySearchHistory = original))
+        try {
+            val runtime = actionRuntime(scope, state, CompletableDeferred(), mutableListOf(), { error("Unexpected filter update") })
+            runtime.editSearchHistory("Naruto", catalog = false, restoreAt = null)
+            assertEquals(listOf("Bleach", "One Piece"), state.value.historySearchHistory)
+            runtime.editSearchHistory("Naruto", catalog = false, restoreAt = 1)
+            assertEquals(original, state.value.historySearchHistory)
+
+            val storage = SearchHistoryStorage(RuntimeEnvironment.getApplication())
+            original.reversed().forEach { storage.add(it) }
+            storage.remove("Naruto")
+            storage.add("Naruto", 1)
+            storage.add(" K ")
+            assertEquals(original, SearchHistoryStorage(RuntimeEnvironment.getApplication()).read())
+        } finally {
+            scope.cancel()
+        }
+    }
+
     private fun actionRuntime(
         scope: CoroutineScope,
         state: StateHolder,

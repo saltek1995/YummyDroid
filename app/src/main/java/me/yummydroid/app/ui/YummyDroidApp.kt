@@ -1,5 +1,7 @@
 package me.yummydroid.app.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.material3.MaterialTheme
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.layout.Box
@@ -12,14 +14,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.input.InputMode
@@ -31,7 +27,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
 import me.yummydroid.app.AnimeOpenTarget
 import me.yummydroid.app.AppBackAction
 import me.yummydroid.app.AppRoute
@@ -54,8 +49,8 @@ import me.yummydroid.app.data.VideoSubscription
 import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.readyDataOrNull
 import me.yummydroid.app.readyListOrEmpty
+import me.yummydroid.app.visibleHistoryAnime
 import me.yummydroid.app.resolveAppBackAction
-import me.yummydroid.app.ui.theme.yummyAppBackground
 
 // YummyDroidAppEntryPoint
 @Composable
@@ -78,6 +73,7 @@ fun YummyDroidApp(
 // YummyDroidAppActions
 @Stable
 class YummyDroidAppActions(
+    val onEditSearchHistory: (String, Boolean, Int?) -> Unit = { _, _, _ -> },
     val onQueryChange: (String) -> Unit,
     val onSearchSubmitted: (String) -> Unit,
     val onSearchHistorySelected: (String) -> Unit,
@@ -89,6 +85,7 @@ class YummyDroidAppActions(
     val onResetFilters: () -> Unit,
     val onSettingsChange: (AppSettings) -> Unit,
     val onOpenAnime: (Long) -> Unit,
+    val onResumeFromShelf: (Long) -> Unit = onOpenAnime,
     val onOpenAnimeTarget: (AnimeOpenTarget) -> Unit,
     val onFilterByGenre: (Long, FilterOption) -> Unit,
     val onFilterByYear: (Long, Int) -> Unit,
@@ -102,6 +99,8 @@ class YummyDroidAppActions(
     val onSelectPlaybackSource: (VideoVariant, Long) -> Unit,
     val onChoosePlayerResumePosition: (Long) -> Unit,
     val onRetryVideo: () -> Unit,
+    val onRetryMetadata: () -> Unit = {},
+    val lastVerifiedSite: kotlinx.coroutines.flow.StateFlow<Pair<String, Long>?>? = null,
     val onPlaybackFailed: (VideoVariant, Long, PlaybackFailure) -> Unit,
     val onPlaybackStarted: (VideoVariant) -> Unit,
     val onPlaybackEnded: (VideoVariant) -> Unit,
@@ -371,7 +370,15 @@ internal class AppNavigationBinding(
         if (state.route != AppRoute.Home || state.canNavigateBack) return false
         val backSection = rootHomeBackSection(treatAsTouchBack)
         val handler = inputState.homeBackToTopHandlers[backSection]
-        return browseCoordinator.canScrollToTop(backSection) || handler?.canHandleBackToTop() == true
+        // LazyGridState keeps its offset while loading, empty and error panes replace the grid.
+        if (handler?.canHandleBackToTop() == true) return true
+        val hasGrid = when (backSection) {
+            BrowseSection.Catalog -> state.catalogItems.readyListOrEmpty().isNotEmpty()
+            BrowseSection.History -> state.visibleHistoryAnime.readyListOrEmpty().isNotEmpty()
+            BrowseSection.Schedule -> state.schedule.readyListOrEmpty().isNotEmpty()
+            BrowseSection.Downloads -> false
+        }
+        return hasGrid && browseCoordinator.canScrollToTop(backSection)
     }
 
     private fun scrollRootHomeToTopFromBack(treatAsTouchBack: Boolean): Boolean {
@@ -401,6 +408,7 @@ internal class AppNavigationBinding(
         }
         return browseCoordinator.canExitAppFromBack(
             section = backSection,
+            catalogVisible = state.catalogItems.readyListOrEmpty().isNotEmpty(),
             settledAtSection = inputState.homeBrowseBackState.settledAtStateSection,
         )
     }
@@ -493,19 +501,25 @@ internal fun YummyDroidAppRuntime(
     val cardRatings = rememberAnimeCardRatings(state)
     CompositionLocalProvider(
         LocalImageNetworkPolicy provides if (state.forcedOfflineMode) coil.request.CachePolicy.DISABLED else coil.request.CachePolicy.ENABLED,
+        LocalVerifiedSite provides actions.lastVerifiedSite,
+        LocalSubtitleRecovery provides SubtitleRecovery(state.playbackMetadataFailed, actions.onRetryMetadata),
+        LocalEditSearchHistory provides actions.onEditSearchHistory,
+        LocalGoToCatalog provides { actions.onBrowseSectionChange(BrowseSection.Catalog) },
         LocalAnimeCardMarks provides state.cardAnimeMarks,
         LocalAnimeCardRatings provides cardRatings,
         LocalUiLanguage provides state.settings.contentLanguage,
         LocalAppNavigationController provides core.inputState,
     ) {
-        YummyDroidAppContent(
-            state = displayState,
-            actions = actions,
-            core = core,
-            isInPictureInPicture = isInPictureInPicture,
-            canUsePictureInPicture = canUsePictureInPicture,
-            openProfileNotificationsRequest = openProfileNotificationsRequest,
-        )
+        ShelfTheme {
+            YummyDroidAppContent(
+                state = displayState,
+                actions = actions,
+                core = core,
+                isInPictureInPicture = isInPictureInPicture,
+                canUsePictureInPicture = canUsePictureInPicture,
+                openProfileNotificationsRequest = openProfileNotificationsRequest,
+            )
+        }
     }
 }
 
@@ -639,7 +653,7 @@ private fun YummyDroidAppContent(
                     }
                 }
             }
-            .then(appChromeModifier(state.route)),
+            .appChromeModifier(state.route),
     ) {
         YummyDroidAppLayerHost(
             renderedLayers = core.layerSnapshot.renderedLayers,
@@ -658,12 +672,13 @@ private fun YummyDroidAppContent(
     }
 }
 
-private fun appChromeModifier(route: AppRoute): Modifier {
-    if (route is AppRoute.Player) return Modifier
-    return Modifier
+@Composable
+private fun Modifier.appChromeModifier(route: AppRoute): Modifier {
+    if (route is AppRoute.Player) return this
+    return this
         .statusBarsPadding()
         .navigationBarsPadding()
-        .yummyAppBackground()
+        .background(MaterialTheme.colorScheme.background)
 }
 
 private fun buildYummyDroidAppLayerRuntime(

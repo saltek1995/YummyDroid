@@ -16,9 +16,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.RadioButton
@@ -90,9 +92,8 @@ internal fun DownloadEpisodeSelectionError.localizedMessage(): String = when (th
 
 @Composable
 internal fun DownloadEpisodeRangeField(
-    value: String,
+    field: TextFieldState,
     error: String?,
-    onValueChange: (String) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Text(
@@ -111,21 +112,20 @@ internal fun DownloadEpisodeRangeField(
             shape = YummyRadii.smallShape,
         ) {
             BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                singleLine = true,
+                state = field,
+                lineLimits = TextFieldLineLimits.SingleLine,
                 textStyle = MaterialTheme.typography.bodySmall.copy(
                     color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.SemiBold,
                 ),
-                decorationBox = { innerTextField ->
+                decorator = { innerTextField ->
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 42.dp)
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                     ) {
-                        if (value.isBlank()) {
+                        if (field.text.isBlank()) {
                             Text(
                                 text = uiText(UiStringKey.AllEf8ff2),
                                 style = MaterialTheme.typography.bodySmall,
@@ -253,13 +253,14 @@ internal data class DownloadPlanDialogUiState(
     val selectedVoiceKey: String?,
     val sources: List<DownloadPlanSourceChoice>,
     val selectedSourceKey: String?,
-    val episodeRange: String,
+    val episodeRange: TextFieldState,
     val rangeError: DownloadEpisodeSelectionError?,
     val onlyMissing: Boolean,
     val qualityOptions: List<PreferredQuality>,
     val selectedQuality: PreferredQuality?,
     val qualitiesResolved: Boolean,
     val qualityError: String?,
+    val retryAtMs: Long = 0L,
     val planResult: DownloadPlanBuildResult?,
     val voiceStepReady: Boolean,
     val sourceStepReady: Boolean,
@@ -288,9 +289,9 @@ internal class DownloadPlanDialogUiActions(
     val onOnlyMissingToggle: () -> Unit,
     val onVoiceSelected: (String) -> Unit,
     val onSourceSelected: (String) -> Unit,
-    val onEpisodeRangeChange: (String) -> Unit,
     val onQualitySelected: (PreferredQuality) -> Unit,
     val onConfirm: (DownloadPlanBuildResult) -> Unit,
+    val retry: () -> Unit = {},
 )
 
 @Composable
@@ -298,8 +299,9 @@ internal fun DownloadPlanDialogContent(
     state: DownloadPlanDialogUiState,
     actions: DownloadPlanDialogUiActions,
 ) {
-    AlertDialog(
-        modifier = Modifier.yummyDialogMotion(),
+    ShelfDialog(
+        icon = Icons.Default.Download,
+        maxPanelWidth = 680.dp,
         onDismissRequest = actions.onDismiss,
         title = { DownloadPlanDialogTitle(state.step) },
         text = { DownloadPlanDialogStepContent(state, actions) },
@@ -440,9 +442,8 @@ private fun LazyListScope.downloadPlanEpisodeItems(
                 DownloadVoiceRanges(coverage.ranges)
             }
             DownloadEpisodeRangeField(
-                value = state.episodeRange,
+                field = state.episodeRange,
                 error = state.rangeError?.localizedMessage(),
-                onValueChange = actions.onEpisodeRangeChange,
             )
         }
     }
@@ -481,6 +482,17 @@ private fun LazyListScope.downloadPlanQualityItems(
                     modifier = Modifier.padding(top = 4.dp),
                 )
             }
+            if (state.qualitiesResolved && (state.qualityError != null || state.qualityOptions.isEmpty())) {
+                var ready by remember(state.retryAtMs) { mutableStateOf(state.retryAtMs <= System.currentTimeMillis()) }
+                LaunchedEffect(state.retryAtMs) {
+                    kotlinx.coroutines.delay((state.retryAtMs - System.currentTimeMillis()).coerceAtLeast(0L))
+                    ready = true
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DialogActionButton(uiText(UiStringKey.Retry), actions.retry, enabled = ready)
+                    DialogActionButton(uiText(R.string.ux_change_source), { actions.onStepChange(DownloadPlanStep.Source) })
+                }
+            }
         }
     }
     item("summary") {
@@ -501,6 +513,7 @@ internal data class DownloadPlanQualityResult(
     val samples: List<VideoVariant>,
     val qualities: Map<String, List<PreferredQuality>>,
     val error: String? = null,
+    val retryAtMs: Long = 0L,
 )
 
 internal data class DownloadPlanBuildRequest(
@@ -540,8 +553,9 @@ internal class DownloadPlanDialogMutableState(
         private set
     var selectedSourceKey by mutableStateOf(initialSource(selectedVoiceKey, selectedVideo))
         private set
-    var episodeRange by mutableStateOf("")
+    val episodeRange = TextFieldState()
     var selectedQuality by mutableStateOf(selectedQuality.takeIf { it.height != null })
+    var probeRevision by androidx.compose.runtime.mutableIntStateOf(0)
     var qualityResult by mutableStateOf<DownloadPlanQualityResult?>(null)
     var builtPlan by mutableStateOf<Pair<DownloadPlanBuildRequest, DownloadPlanBuildResult>?>(null)
 
@@ -591,7 +605,7 @@ private fun downloadPlanPresentation(
     val sources = remember(voiceVideos) { downloadPlanSourceChoices(voiceVideos) }
     val selectedVideos = remember(voiceVideos, source) { voiceVideos.filter { it.downloadSourceKey == source } }
     val coverage = sources.firstOrNull { it.key == source }?.coverage
-    val selection = validateDownloadEpisodeSelection(state.episodeRange, coverage?.availableEpisodeRanges.orEmpty())
+    val selection = validateDownloadEpisodeSelection(state.episodeRange.text.toString(), coverage?.availableEpisodeRanges.orEmpty())
     val samples = remember(selectedVideos, selection) {
         if (selection.error != null || voice == null || source == null) emptyList() else downloadPlanSelectedVideos(
             selectedVideos, setOf(voice), mapOf(voice to setOf(source)), mapOf(voice to selection.selection),
@@ -626,6 +640,7 @@ private fun downloadPlanPresentation(
         selectedQuality = quality,
         qualitiesResolved = qualities != null,
         qualityError = qualities?.error,
+        retryAtMs = qualities?.retryAtMs ?: 0L,
         planResult = plan,
         voiceStepReady = voiceVideos.isNotEmpty(),
         sourceStepReady = sourceReady,
@@ -644,9 +659,9 @@ private fun DownloadPlanQualityProbeEffect(
     val context = LocalContext.current
     val language = LocalUiLanguage.current
     val failureMessage = uiText(UiStringKey.SomeSourcesDidNotRespond)
-    LaunchedEffect(state.step, samples) {
+    LaunchedEffect(state.step, samples, state.probeRevision) {
         if (state.step != DownloadPlanStep.Quality) return@LaunchedEffect
-        if (state.qualityResult?.let { it.samples == samples && it.error == null } == true) return@LaunchedEffect
+        if (state.qualityResult?.let { it.samples == samples && (it.error == null || it.retryAtMs > System.currentTimeMillis()) } == true) return@LaunchedEffect
         val voices = samples.mapTo(mutableSetOf()) { it.downloadPlanVoiceKey }
         val result = runCatching { onResolveSampledQualities(voices, samples) }
         currentCoroutineContext().ensureActive()
@@ -660,7 +675,7 @@ private fun DownloadPlanQualityProbeEffect(
             is DownloadSourceCoolingDown -> context.localizedString(R.string.ui_download_source_cooldown, language, ((error.retryAtMs - System.currentTimeMillis()).coerceAtLeast(0L) + 59_999L) / 60_000L)
             null -> null
             else -> failureMessage
-        })
+        }, (error as? DownloadSourceCoolingDown)?.retryAtMs ?: 0L)
     }
 }
 
@@ -682,12 +697,17 @@ internal fun DownloadPlanDialog(
     DownloadPlanDialogContent(presentation, DownloadPlanDialogUiActions(
         onDismiss = onDismiss,
         onStepChange = { state.step = it },
+        retry = {
+            if (state.qualityResult != null) {
+                state.qualityResult = null
+                state.probeRevision++
+            }
+        },
         onOnlyMissingToggle = { state.onlyMissing = !state.onlyMissing },
         onVoiceSelected = state::selectVoice,
         onSourceSelected = state::selectSource,
-        onEpisodeRangeChange = { state.episodeRange = it },
         onQualitySelected = { state.selectedQuality = it },
-        onConfirm = { result -> result.plan?.let(onConfirm) },
+        onConfirm = { result -> onConfirm(result.plan) },
     ))
 }
 

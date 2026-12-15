@@ -1,5 +1,10 @@
 package me.yummydroid.app.ui
 
+import me.yummydroid.app.R
+import androidx.compose.ui.platform.LocalConfiguration
+import android.content.res.Configuration
+import androidx.compose.runtime.LaunchedEffect
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
@@ -24,7 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Icon
@@ -282,7 +287,23 @@ internal fun FilterAccordionSection(
     if (!expanded) return
 
     FilterOptionsColumn {
-        if (searchable) FilterSearchField(query, { query = it }, onSideExit)
+        if (searchable) {
+            val television = LocalConfiguration.current.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION
+            var editing by remember { mutableStateOf(!television) }
+            val field = remember { FocusRequester() }
+            if (editing) {
+                FilterSearchField(query, { query = it }, onSideExit, field)
+                LaunchedEffect(television) { if (television) field.requestFocusSafely() }
+                if (visibleOptions.isEmpty()) {
+                    DialogActionButton(uiText(UiStringKey.Clear), onClick = {
+                        query = ""
+                        field.requestFocusSafely()
+                    })
+                }
+            } else {
+                DialogActionButton(uiText(R.string.ux_find_genre), onClick = { editing = true }, compact = true)
+            }
+        }
         visibleOptions.forEach { option ->
             SelectableFilterRow(
                 title = option.localizedTitle(id),
@@ -312,16 +333,16 @@ private fun FilterSearchField(
     query: String,
     onQueryChange: (String) -> Unit,
     onSideExit: () -> Boolean,
+    requester: FocusRequester,
 ) {
     OutlinedTextField(
         value = query,
         onValueChange = onQueryChange,
         singleLine = true,
         placeholder = { Text(uiText(UiStringKey.Search)) },
-        modifier = Modifier.navigationFocusTarget(textInput = true)
+        modifier = Modifier.focusRequester(requester).navigationFocusTarget(textInput = true, onHorizontalExit = onSideExit)
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 2.dp)
-            .onHorizontalFilterExit(onSideExit),
+            .padding(horizontal = 4.dp, vertical = 2.dp),
     )
 }
 
@@ -477,13 +498,15 @@ internal fun FiltersDialogAccordion(
         onPreserveHistoryOrder = { draft = draft.copy(sort = AnimeSort.Top, sortForward = null, sortExplicitlySelected = false) },
     )
 
-    AlertDialog(
-        modifier = Modifier.yummyDialogMotion(),
+    ShelfDialog(
+        icon = Icons.Default.FilterList,
+        maxPanelWidth = 640.dp,
         onDismissRequest = onDismiss,
         title = { Text(uiText(UiStringKey.Filters)) },
         text = { FiltersDialogContent(contentState, callbacks) },
         confirmButton = {
             FiltersDialogActions(
+                activeCount = draft.activeCount,
                 applyFocusRequester = applyFocusRequester,
                 onReset = {
                     draft = BrowseFilters().normalizedForFiltersDialog(isAuthorized, forcedOfflineMode)
@@ -570,6 +593,7 @@ internal fun FiltersDialogActions(
     onReset: () -> Unit,
     onCancel: () -> Unit,
     onApply: () -> Unit,
+    activeCount: Int = 0,
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         if (maxWidth < 300.dp) {
@@ -580,6 +604,7 @@ internal fun FiltersDialogActions(
                 SecondaryFiltersDialogActions(onReset, onCancel)
                 DialogActionButton(
                     text = uiText(UiStringKey.Apply),
+                    badgeText = activeCount.takeIf { it > 0 }?.toString(),
                     primary = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -597,6 +622,7 @@ internal fun FiltersDialogActions(
                 SecondaryFiltersDialogAction(uiText(UiStringKey.Cancel), onCancel)
                 DialogActionButton(
                     text = uiText(UiStringKey.Apply),
+                    badgeText = activeCount.takeIf { it > 0 }?.toString(),
                     primary = true,
                     compact = true,
                     modifier = Modifier
@@ -832,7 +858,7 @@ private fun AdvancedFiltersButton(activeCount: Int, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 58.dp)
-            .then(selectedFilterModifier(selected, shape))
+            .selectedFilterModifier(selected, shape)
             .dpadClickable(shape, onClick)
             .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -849,9 +875,10 @@ private fun AdvancedFiltersButton(activeCount: Int, onClick: () -> Unit) {
     }
 }
 
-private fun selectedFilterModifier(selected: Boolean, shape: RoundedCornerShape): Modifier {
-    if (!selected) return Modifier
-    return Modifier
+@Composable
+private fun Modifier.selectedFilterModifier(selected: Boolean, shape: RoundedCornerShape): Modifier {
+    if (!selected) return this
+    return this
         .background(yummyActionSurfaceColor(selected = true), shape)
         .border(yummyActionBorder(selected = true), shape)
 }
@@ -1183,10 +1210,9 @@ private fun RowScope.RangeFilterField(
         label = { Text(label) },
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-        modifier = Modifier.navigationFocusTarget(textInput = true)
+        modifier = Modifier.navigationFocusTarget(textInput = true, onHorizontalExit = onSideExit)
             .weight(1f)
             .padding(2.dp)
-            .defaultMinSize(minWidth = 0.dp)
-            .onHorizontalFilterExit(onSideExit),
+            .defaultMinSize(minWidth = 0.dp),
     )
 }

@@ -16,7 +16,7 @@ import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.util.UnstableApi
@@ -24,6 +24,7 @@ import androidx.media3.ui.PlayerView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import me.yummydroid.app.InputAction
 import me.yummydroid.app.R
 import me.yummydroid.app.data.ContentLanguage
 import me.yummydroid.app.ui.theme.YummyDroidTheme
@@ -45,7 +46,8 @@ class PlayerShellStatusLayoutTest {
 
     @Test
     @androidx.annotation.OptIn(UnstableApi::class)
-    fun nativeDirectionalNavigationReachesWrappedActions() {
+    fun nativeDirectionalNavigationReachesInlineAndOverflowActions() {
+        val selected = mutableListOf<Int>()
         lateinit var player: PlayerView
         val ids = listOf(R.id.yummy_player_quality, R.id.yummy_player_source, R.id.yummy_player_voice,
             R.id.yummy_player_subtitles, R.id.yummy_player_subscription, R.id.yummy_player_speed, R.id.yummy_player_pip)
@@ -69,25 +71,44 @@ class PlayerShellStatusLayoutTest {
                             player = it
                             it.setControllerAnimationEnabled(false)
                             it.showController()
-                            ids.forEach { id -> it.findViewById<View>(id).isFocusableInTouchMode = true }
+                            it.findViewById<View>(R.id.yummy_player_more).isFocusableInTouchMode = true
+                            ids.forEach { id ->
+                                it.findViewById<View>(id).apply {
+                                    isEnabled = true
+                                    isFocusableInTouchMode = true
+                                    setOnClickListener { selected.add(id) }
+                                }
+                            }
                         }
                     },
                 )
             }
         }
         compose.runOnIdle {
-            val reached = mutableSetOf(ids.first())
-            val pending = ArrayDeque<Int>().apply { add(ids.first()) }
+            val inline = ids.filter { player.findViewById<View>(it).width > 0 }
+            val more = player.findViewById<View>(R.id.yummy_player_more)
+            val targets = inline + more.id
+            val reached = mutableSetOf(targets.first())
+            val pending = ArrayDeque<Int>().apply { add(targets.first()) }
             while (pending.isNotEmpty()) {
                 val source = player.findViewById<View>(pending.removeFirst())
                 for (direction in PlayerFocusDirection.entries) {
                     assertTrue(source.requestFocus())
                     player.requestDynamicPlayerFocus(source, direction)
                     val focused = player.findFocus() ?: continue
-                    if (focused.id in ids && reached.add(focused.id)) pending.add(focused.id)
+                    if (focused.id in targets && reached.add(focused.id)) pending.add(focused.id)
                 }
             }
-            assertTrue("D-pad reaches every wrapped action", reached.containsAll(ids))
+            assertTrue("D-pad reaches every visible action", reached.containsAll(targets))
+            val overflow = ids - inline.toSet()
+            assertTrue(overflow.isNotEmpty())
+            for (index in overflow.indices) {
+                assertTrue("More after $index choices, focusable=${more.isFocusable}, touch=${more.isFocusableInTouchMode}", more.requestFocus())
+                assertTrue(more.performClick())
+                repeat(index) { assertTrue(player.handlePlayerPopupInput(InputAction.Down)) }
+                assertTrue(player.handlePlayerPopupInput(InputAction.Confirm))
+            }
+            assertEquals(overflow, selected)
         }
     }
 
@@ -180,7 +201,9 @@ class PlayerShellStatusLayoutTest {
             val actions = listOf(R.id.yummy_player_quality, R.id.yummy_player_source, R.id.yummy_player_voice,
                 R.id.yummy_player_subtitles, R.id.yummy_player_subscription, R.id.yummy_player_speed,
                 R.id.yummy_player_pip)
-            for (id in actions) {
+            val inline = actions.filter { player.findViewById<View>(it).width > 0 }
+            val visible = if (inline.size < actions.size) inline + R.id.yummy_player_more else inline
+            for (id in visible) {
                 val action = player.findViewById<View>(id)
                 assertEquals(View.VISIBLE, action.visibility)
                 action.isFocusableInTouchMode = true

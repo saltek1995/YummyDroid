@@ -38,7 +38,6 @@
     <string name="ux_write_comment">Write a comment</string>
     <string name="ux_change_source">Change source</string>
     <string name="ux_find_genre">Find genre</string>
-    <string name="ux_reveal_controls">Swipe up to show controls without pausing</string>
     <string name="ux_subtitles_loading">Loading subtitles…</string>
     <string name="ux_today">Today</string>
     <string name="ux_sections">Sections</string>

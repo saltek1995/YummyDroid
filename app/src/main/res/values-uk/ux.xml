@@ -38,7 +38,6 @@
     <string name="ux_write_comment">Написати коментар</string>
     <string name="ux_change_source">Змінити джерело</string>
     <string name="ux_find_genre">Шукати жанр</string>
-    <string name="ux_reveal_controls">Проведіть угору, щоб показати елементи керування без паузи</string>
     <string name="ux_subtitles_loading">Завантажуємо субтитри…</string>
     <string name="ux_today">Сьогодні</string>
     <string name="ux_sections">Розділи</string>

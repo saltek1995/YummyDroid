@@ -108,29 +108,79 @@ class PlayerTouchDeviceTest {
     }
 
     @Test
-    fun singleTapsToggleWhileDoubleTapsOnlySeek() = withPlayer {
+    fun hiddenControlsRequireAFirstTapBeforePausing() = withPlayer {
         compose.runOnIdle {
+            player.play()
+            view.hidePlayerControls()
+            tap(0.5f)
+            assertTrue(view.hasVisiblePlayerControls())
+            assertTrue(player.playWhenReady)
+            tap(0.5f)
+            assertTrue(!player.playWhenReady)
+            assertTrue(view.hasVisiblePlayerControls())
+            tap(0.5f)
+            assertTrue(player.playWhenReady)
+            assertTrue(!view.hasVisiblePlayerControls())
+        }
+    }
+
+    @Test
+    fun skipPromptAloneDoesNotMakeATapPausePlayback() = withPlayer {
+        compose.runOnIdle {
+            player.play()
+            view.showPlayerControls()
+            view.setSkipOnlyControllerMode(true)
+            tap(0.5f)
+            assertTrue(player.playWhenReady)
+            assertTrue(view.hasVisiblePlayerControls())
+            assertTrue(!view.isSkipOnlyControllerMode())
+        }
+    }
+
+    @Test
+    fun singleEdgeTapChecksControlsBeforeAndAfterDoubleTapTimeout() = withPlayer {
+        compose.runOnIdle {
+            player.play()
+            view.hidePlayerControls()
+            tap(0.9f)
+            view.showPlayerControls()
+        }
+        SystemClock.sleep(ViewConfiguration.getDoubleTapTimeout() + 100L)
+        compose.runOnIdle {
+            assertTrue(player.playWhenReady)
+            tap(0.1f)
+            view.hidePlayerControls()
+        }
+        SystemClock.sleep(ViewConfiguration.getDoubleTapTimeout() + 100L)
+        compose.runOnIdle {
+            assertTrue(player.playWhenReady)
+            assertTrue(view.hasVisiblePlayerControls())
+            tap(0.85f)
+        }
+        SystemClock.sleep(ViewConfiguration.getDoubleTapTimeout() + 100L)
+        compose.runOnIdle { assertTrue(!player.playWhenReady) }
+    }
+
+    @Test
+    fun doubleTapsOnlySeekWithHiddenOrVisibleControls() = withPlayer {
+        compose.runOnIdle {
+            view.hidePlayerControls()
             tap(0.9f)
             tap(0.9f)
             assertEquals(75_000L, player.currentPosition)
             assertTrue(feedback().isShown)
+            assertTrue(!player.playWhenReady)
             tap(0.1f)
             tap(0.1f)
             assertEquals(60_000L, player.currentPosition)
             assertTrue(!player.playWhenReady)
-            tap(0.5f)
-            assertTrue(player.playWhenReady)
-            tap(0.5f)
-            assertTrue(!player.playWhenReady)
-            tap(0.85f)
         }
-        SystemClock.sleep(ViewConfiguration.getDoubleTapTimeout() + 100L)
-        compose.runOnIdle { assertTrue(player.playWhenReady) }
     }
 
     @Test
     fun edgeTapsAccumulateAndExpireWithoutPausing() = withPlayer {
         compose.runOnIdle {
+            view.hidePlayerControls()
             repeat(2) { tap(0.9f) }
             assertEquals(75_000L, player.currentPosition)
             tap(0.9f)
@@ -149,7 +199,10 @@ class PlayerTouchDeviceTest {
             tap(0.1f)
         }
         SystemClock.sleep(ViewConfiguration.getDoubleTapTimeout() + 100L)
-        compose.runOnIdle { assertTrue(player.playWhenReady) }
+        compose.runOnIdle {
+            assertTrue(view.hasVisiblePlayerControls())
+            assertTrue(!player.playWhenReady)
+        }
     }
 
     @Test

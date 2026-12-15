@@ -1,7 +1,5 @@
 package me.yummydroid.app.ui
 
-import androidx.core.content.edit
-
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
@@ -96,6 +94,7 @@ internal class PlayerTouchGestures(
     private var initialUnderruns = 0L
     private val beginSpeedSample = Runnable { localDecoder()?.let(::startSample) }
     private val sampleSpeed = Runnable { checkPlaybackHealth() }
+    private var controlsVisibleOnDown = false
     private var pendingTapAt = -1L
     private var secondTap = false
     private var burst: EdgeBurst? = null
@@ -114,12 +113,21 @@ internal class PlayerTouchGestures(
         val until: Long,
     )
 
+    private fun fullControlsVisible() = view.hasVisiblePlayerControls() && !view.isSkipOnlyControllerMode()
+
     private val singleTap = Runnable {
         pendingTapAt = -1L
         if (view.hasPlayerPopupMenu() || view.player == null) return@Runnable
         view.removeCallbacks(restoreControls)
         restoreHiddenControls = false
         feedback.hide()
+        // Edge taps wait for a possible second tap. The controls may change during that delay.
+        if (!controlsVisibleOnDown || !fullControlsVisible()) {
+            if (view.isSkipOnlyControllerMode()) view.setSkipOnlyControllerMode(false)
+            view.showPlayerControls()
+            view.clearPlayerControlFocusAfterTouch()
+            return@Runnable
+        }
         val pausing = view.player?.playWhenReady == true
         // Only a confirmed single tap is a click. A hold, scrub or second tap never gets here.
         val playPause = view.findViewById<View>(Media3R.id.exo_play_pause)
@@ -129,11 +137,6 @@ internal class PlayerTouchGestures(
         if (pausing) {
             view.showPlayerControls()
             view.clearPlayerControlFocusAfterTouch()
-            val hints = view.context.getSharedPreferences("player_hints", android.content.Context.MODE_PRIVATE)
-            if (!hints.getBoolean("swipe_up", false)) {
-                android.widget.Toast.makeText(view.context, R.string.ux_reveal_controls, android.widget.Toast.LENGTH_SHORT).show()
-                hints.edit { putBoolean("swipe_up", true) }
-            }
         } else view.hideVisiblePlayerControls()
     }
     private val hold = Runnable {
@@ -183,6 +186,7 @@ internal class PlayerTouchGestures(
     private fun begin(event: MotionEvent) {
         view.setTag(R.id.yummy_player_last_touch_down_at, SystemClock.uptimeMillis())
         view.clearPlayerControlFocusAfterTouch()
+        val controlsVisible = fullControlsVisible()
         val side = edge(event.x)
         burst = burst?.takeIf { it.side == side && event.eventTime <= it.until }
         val timeout = ViewConfiguration.getDoubleTapTimeout().toLong()
@@ -195,6 +199,7 @@ internal class PlayerTouchGestures(
             if (!secondTap) singleTap.run()
             pendingTapAt = -1L
         }
+        controlsVisibleOnDown = controlsVisible
         mode = Mode.Tap
         startX = event.x
         startY = event.y

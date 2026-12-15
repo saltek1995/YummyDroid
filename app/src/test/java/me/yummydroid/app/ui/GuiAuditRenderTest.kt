@@ -167,6 +167,45 @@ class GuiAuditRenderTest {
     }
 
     @Test
+    fun lateShelfIsVisibleAtCatalogStart() = checkLateShelf()
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun lateShelfIsVisibleAtCatalogStartWithDpad() = checkLateShelf(keyboard = true)
+
+    @Test
+    fun lateShelfPreservesFirstRowOffset() = checkLateShelf(scrollToIndex = 0)
+
+    @Test
+    fun lateShelfPreservesScrolledCatalog() = checkLateShelf(scrollToIndex = 48)
+
+    private fun checkLateShelf(keyboard: Boolean = false, scrollToIndex: Int? = null) {
+        val progress = watchHistoryProgress(99, 2, updatedAtMs = 10)
+        val state = mutableStateOf(catalog().copy(featured = LoadState.Ready((1L..80L).map(::anime))))
+        val actions = noOpActions()
+        compose.setContent {
+            val mode = LocalInputModeManager.current
+            LaunchedEffect(Unit) { if (keyboard) mode.requestInputMode(InputMode.Keyboard) }
+            YummyDroidTheme { YummyDroidApp(state.value, false, false, 0, actions) }
+        }
+        compose.onNodeWithText("Fixture Anime 1").assertIsDisplayed()
+        if (scrollToIndex != null) {
+            catalogGrid().performScrollToIndex(scrollToIndex)
+                .performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 32f) }
+        }
+        val card = compose.onNodeWithText("Fixture Anime ${(scrollToIndex ?: 0) + 1}")
+        val before = card.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        compose.runOnIdle { state.value = state.value.copy(shelfResume = progress) }
+        val shelf = compose.onNodeWithText(progress.animeTitle)
+        if (scrollToIndex != null) {
+            shelf.assertIsNotDisplayed()
+            assertEquals(before, card.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 1f)
+        } else {
+            shelf.assertIsDisplayed()
+            assertTrue(card.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top > before)
+        }
+    }
+
+    @Test
     fun shelfIgnoresCatalogFiltersButHidesDuringSearch() {
         val progress = watchHistoryProgress(9, 2, updatedAtMs = 10)
         val filtered = catalog().copy(shelfResume = progress, filters = BrowseFilters(genres = setOf("1")))
@@ -211,6 +250,11 @@ class GuiAuditRenderTest {
         compose.runOnIdle { assertEquals(List(4) { 9L }, opened) }
     }
 
+    private fun catalogGrid() = compose.onNode(
+        hasScrollToIndexAction() and
+            SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange),
+    )
+
     @Test
     fun backCanExitAfterScrolledCatalogIsReplacedByError() {
         val state = mutableStateOf(catalog().copy(featured = LoadState.Ready((1L..80L).map(::anime))))
@@ -219,10 +263,7 @@ class GuiAuditRenderTest {
         val actions = noOpActions(register = { handler = it }, exit = { exits++ })
         compose.setContent { YummyDroidTheme { YummyDroidApp(state.value, false, false, 0, actions) } }
         compose.mainClock.advanceTimeBy(500)
-        val grid = compose.onNode(
-            hasScrollToIndexAction() and
-                SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange),
-        )
+        val grid = catalogGrid()
         grid.performScrollToIndex(48)
         compose.runOnIdle { checkNotNull(handler)(InputActionEvent(InputAction.Back, followsPointerInput = true)) }
         compose.mainClock.advanceTimeBy(1200)

@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -82,6 +83,15 @@ internal fun AnimeGridContent(
     focusUpdateBlocked: Boolean,
     onRetainedFocusedIndexChange: (Int) -> Unit,
 ) {
+    if (params.header != null) {
+        val grid = params.gridState
+        SideEffect(grid) {
+            // Before remeasure, anchor the top to index 0 instead of the first poster's key.
+            if (!grid.isScrollInProgress && grid.firstVisibleItemIndex == 0 && grid.firstVisibleItemScrollOffset == 0) {
+                grid.requestScrollToItem(0)
+            }
+        }
+    }
     BrowseGridScrollLocalProvider(touchOverscrollEnabled = layout.touchOverscrollEnabled) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(layout.columnsCount),

@@ -37,6 +37,7 @@ import me.yummydroid.app.LoadState
 import me.yummydroid.app.YummyDroidUiState
 import me.yummydroid.app.data.Anime
 import me.yummydroid.app.data.AnimeDetails
+import me.yummydroid.app.data.BrowseFilters
 import me.yummydroid.app.data.RatingDetails
 import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.ui.theme.YummyDroidTheme
@@ -163,6 +164,27 @@ class GuiAuditRenderTest {
         }
         retry.assertIsFocused().performKeyInput { pressKey(Key.Enter) }
         compose.runOnIdle { assertEquals(1, attempts) }
+    }
+
+    @Test
+    fun shelfIgnoresCatalogFiltersButHidesDuringSearch() {
+        val progress = watchHistoryProgress(9, 2, updatedAtMs = 10)
+        val filtered = catalog().copy(shelfResume = progress, filters = BrowseFilters(genres = setOf("1")))
+        val state = mutableStateOf(filtered)
+        val opened = mutableListOf<Long>()
+        val actions = noOpActions(resume = { opened.add(it) })
+        compose.setContent {
+            YummyDroidTheme { YummyDroidApp(state.value, false, false, 0, actions) }
+        }
+        val shelf = compose.onNodeWithText(progress.animeTitle)
+        shelf.assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(progress.animeId), opened)
+            state.value = filtered.copy(searchQuery = "Fixture", searchResults = filtered.featured)
+        }
+        shelf.assertDoesNotExist()
+        compose.runOnIdle { state.value = filtered }
+        shelf.assertIsDisplayed()
     }
 
     @Test @Config(qualifiers = "w480dp-h240dp-land-mdpi")

@@ -80,7 +80,7 @@ internal fun AdaptiveBrowseHome(
         val topTabs = useShelfTopTabs(maxWidth, maxHeight)
         val showSections = state.pagerSections.size > 1
         val progress = model.state.shelfResume
-        val header = if (progress != null && !model.isSearching && state.homeChromeState.activeFilters == 0) {
+        val header = if (progress != null && !model.isSearching) {
             ShelfHeader(resumeFocus) {
                 FeaturedTitle(
                     title = progress.animeTitle,

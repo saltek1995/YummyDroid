@@ -249,7 +249,7 @@ private fun BrowsePagerRuntime.selectSection(
     onRequestSectionTabsFocus: (BrowseSection, Boolean) -> Boolean,
     onBrowseSectionChange: (BrowseSection) -> Unit,
 ): Boolean {
-    if (section !in pagerSections && section != BrowseSection.Downloads) return false
+    if (section !in pagerSections) return false
     val focusPlan = resolveBrowseSectionFocusPlan(
         keepTabsFocused = keepTabsFocused,
         dpadFocusEnabled = dpadFocusEnabled,
@@ -260,7 +260,7 @@ private fun BrowsePagerRuntime.selectSection(
         return true
     }
     applySectionFocusPlan(section, focusPlan, onRequestSectionTabsFocus)
-    if (usePager && section in pagerSections) {
+    if (usePager) {
         prepareSectionTransition(
             targetPage = pagerSections.indexOf(section),
             sourcePage = pagerPage,

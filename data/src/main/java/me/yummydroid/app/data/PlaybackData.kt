@@ -1484,7 +1484,7 @@ val VideoVariant.downloadVoiceSlotKey: String
     get() = listOf(
         animeId.toString(),
         matchingEpisodeKey,
-        matchingVoiceKey,
+        downloadPlanVoiceKey,
     ).joinToString("|") { it.trim().lowercase(Locale.ROOT) }
 
 val VideoVariant.sourceSlotKey: String

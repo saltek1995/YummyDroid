@@ -253,6 +253,24 @@ class PlaybackProgressStorageTest {
         assertEquals(original, storage.readSelection(original.animeId))
     }
 
+    @Test
+    fun onlyTheOwningProfileRestoresPendingSavesAcrossCacheReplacement() {
+        val prefs = InMemoryPlaybackPreferences()
+        val stored = PlaybackProgressStorage(prefs)
+        val local = progress(1, 15_000)
+        stored.save(local, profileId = 7)
+        assertEquals(emptyList(), stored.readForProfile(2))
+        assertEquals(emptyList(), stored.readForProfile(null))
+        stored.replaceAll(emptyList())
+        val restarted = PlaybackProgressStorage(prefs)
+        assertEquals(listOf(local), restarted.readForProfile(7))
+        restarted.save(local.copy(positionMs = 1_500, updatedAtMs = 16_000), profileId = 7)
+        restarted.markUploaded(7, local)
+        assertEquals(false, restarted.pendingChanges(7).single().sent)
+        restarted.clear()
+        assertEquals(emptyList(), restarted.pendingChanges())
+    }
+
     private fun selection(): PlaybackSelection {
         return PlaybackSelection(
             animeId = 10,

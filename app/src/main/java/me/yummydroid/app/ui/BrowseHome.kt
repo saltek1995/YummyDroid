@@ -275,7 +275,6 @@ private fun createLayoutState(
         contentFocusRequestNonce = model.pagerBinding.focusRequestNonce,
         topActionsFocusRequester = model.focusBinding.runtime.topActionsFocusRequester,
         sectionTabFocusRequesters = model.focusBinding.sectionFocusRequesters,
-        forcedOfflineMode = model.forcedOfflineMode,
     )
 }
 
@@ -535,7 +534,7 @@ internal data class BrowseFocusBinding(
     val sectionFocusRequesters: Map<BrowseSection, FocusRequester>,
 )
 
-// Downloads is outside the online pager. A compact layout may omit its focus target.
+// A compact layout may omit a section focus target.
 internal fun Map<BrowseSection, FocusRequester>.sectionEntryRequester(section: BrowseSection): FocusRequester? =
     get(section) ?: get(BrowseSection.Catalog) ?: values.firstOrNull()
 
@@ -698,7 +697,6 @@ internal data class BrowseHomeLayoutState(
     val contentFocusRequestNonce: Long,
     val topActionsFocusRequester: FocusRequester,
     val sectionTabFocusRequesters: Map<BrowseSection, FocusRequester>,
-    val forcedOfflineMode: Boolean,
 )
 
 internal data class BrowseHomeLayoutActions(
@@ -727,10 +725,7 @@ internal fun BrowsePageHost(
     state: BrowseHomeLayoutState,
     actions: BrowseHomeLayoutActions,
 ) {
-    when {
-        state.effectiveSection == BrowseSection.Downloads || !state.usePager -> BrowseSinglePage(state, actions)
-        else -> BrowseHorizontalPager(state, actions)
-    }
+    if (state.usePager) BrowseHorizontalPager(state, actions) else BrowseSinglePage(state, actions)
 }
 
 @Composable
@@ -814,7 +809,7 @@ internal fun resolveBrowsePagerSections(
     forcedOfflineMode: Boolean,
 ): List<BrowseSection> {
     if (forcedOfflineMode) return listOf(BrowseSection.Downloads)
-    return listOf(BrowseSection.Catalog, BrowseSection.History, BrowseSection.Schedule)
+    return listOf(BrowseSection.Catalog, BrowseSection.History, BrowseSection.Schedule, BrowseSection.Downloads)
 }
 
 internal fun resolveEffectiveBrowseSection(
@@ -865,7 +860,7 @@ internal fun resolveHomeBrowseBackState(
     pagerScrollInProgress: Boolean,
     pagerAwayFromTarget: Boolean,
 ): HomeBrowseBackState {
-    if (!useBrowsePager || effectiveSection == BrowseSection.Downloads || pagerSections.isEmpty()) {
+    if (!useBrowsePager || pagerSections.isEmpty()) {
         return HomeBrowseBackState(effectiveSection, settledAtStateSection = true)
     }
     val visiblePage = pagerPosition.roundToInt().coerceIn(0, pagerSections.lastIndex)

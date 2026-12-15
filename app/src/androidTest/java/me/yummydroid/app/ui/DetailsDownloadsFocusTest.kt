@@ -1,5 +1,6 @@
 package me.yummydroid.app.ui
 
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -133,8 +134,8 @@ class DetailsDownloadsFocusTest {
 
     private fun checkDownloadsTabs(interruptedTransition: Boolean) {
         var emptyText = ""
-        var catalogText = ""
-        var historyText = ""
+        var downloadsText = ""
+        var scheduleText = ""
         var selected: BrowseSection? = null
         val entries = mutableStateOf<LoadState<List<OfflineAnimeEntry>>>(LoadState.Loading)
         val nonce = mutableLongStateOf(1L)
@@ -144,11 +145,11 @@ class DetailsDownloadsFocusTest {
             CompositionLocalProvider(LocalAppNavigationController provides remember { AppNavigationController() }) {
                 YummyDroidTheme {
                     emptyText = uiText(me.yummydroid.app.R.string.ux_open_catalog)
-                    catalogText = uiText(me.yummydroid.app.R.string.preview_catalog)
-                    historyText = uiText(me.yummydroid.app.R.string.preview_history)
+                    downloadsText = uiText(me.yummydroid.app.R.string.ui_downloads)
+                    scheduleText = uiText(me.yummydroid.app.R.string.preview_schedule)
                     val sections = resolveBrowsePagerSections(isAuthorized = false, forcedOfflineMode = false)
                     val binding = rememberBrowseFocusBinding(sections)
-                    val pager = rememberBrowsePagerRuntime(0, BrowseSection.Downloads) { sections.size }
+                    val pager = rememberBrowsePagerRuntime(sections.lastIndex, BrowseSection.Downloads) { sections.size }
                     LaunchedEffect(Unit) {
                         if (interruptedTransition) {
                             pager.transitionFocusSourcePage = 0
@@ -187,16 +188,89 @@ class DetailsDownloadsFocusTest {
         compose.runOnIdle { entries.value = LoadState.Ready(emptyList()) }
         val empty = compose.onNode(isFocused() and hasText(emptyText))
         empty.assertExists().performKeyInput { keyDown(Key.DirectionUp); keyUp(Key.DirectionUp) }
-        compose.onNodeWithContentDescription(catalogText).assertIsFocused()
-        compose.onNodeWithContentDescription(catalogText).performKeyInput { keyDown(Key.DirectionRight); keyUp(Key.DirectionRight) }
-        compose.onNodeWithContentDescription(historyText).assertIsFocused()
-        compose.onNodeWithContentDescription(historyText).performKeyInput { keyDown(Key.Enter); keyUp(Key.Enter) }
-        compose.runOnIdle { assertEquals(BrowseSection.History, selected) }
+        compose.onNodeWithContentDescription(downloadsText).assertIsFocused()
+        compose.onNodeWithContentDescription(downloadsText).performKeyInput { keyDown(Key.DirectionLeft); keyUp(Key.DirectionLeft) }
+        compose.onNodeWithContentDescription(scheduleText).assertIsFocused()
+        compose.onNodeWithContentDescription(scheduleText).performKeyInput { keyDown(Key.Enter); keyUp(Key.Enter) }
+        compose.runOnIdle { assertEquals(BrowseSection.Schedule, selected) }
         compose.onNodeWithTag("settings").performSemanticsAction(SemanticsActions.RequestFocus)
         compose.onNodeWithTag("settings").performKeyInput { keyDown(Key.DirectionDown); keyUp(Key.DirectionDown) }
-        compose.onNodeWithContentDescription(catalogText).assertIsFocused()
+        compose.onNodeWithContentDescription(downloadsText).assertIsFocused()
         compose.runOnIdle { nonce.longValue++ }
         empty.assertExists()
+    }
+
+    @Test fun swipeFromScheduleToDownloadsAndBack() {
+        val section = mutableStateOf(BrowseSection.Schedule)
+        val settled = mutableStateOf<HomeBrowseBackState?>(null)
+        compose.setContent {
+            CompositionLocalProvider(LocalAppNavigationController provides remember { AppNavigationController() }) {
+                YummyDroidTheme {
+                    BrowseScreen(
+                        state = YummyDroidUiState(
+                            homeSection = section.value,
+                            schedule = LoadState.Ready(emptyList()),
+                            offlineEntries = LoadState.Ready(emptyList()),
+                        ),
+                        browseCoordinator = rememberBrowseRootUiCoordinator(
+                            rememberLazyGridState(), rememberLazyGridState(), rememberLazyGridState(),
+                        ),
+                        activeFocusRequestNonce = 0L,
+                        onRegisterHomeBackToTopHandler = { _, _ -> },
+                        onHomeBrowseBackStateChange = { settled.value = it },
+                        onRegisterModalInputActionHandler = {}, onQueryChange = {}, onSearchSubmitted = {},
+                        onSearchHistorySelected = {}, onRefresh = {}, onRefreshFilterCatalog = {},
+                        onLoadMoreAnime = {}, onBrowseSectionChange = { section.value = it },
+                        onFiltersChange = {}, onResetFilters = {}, onOpenSettings = {}, onOpenDownloads = {},
+                        onClearDownloadHistory = {}, onCancelDownload = {}, onPauseDownload = {},
+                        onResumeDownload = {}, onOpenLogin = {}, onOpenProfile = {},
+                        onResumeFromShelf = {}, onOpenAnime = {},
+                    )
+                }
+            }
+        }
+        compose.onRoot().performTouchInput { swipeLeft() }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertEquals(BrowseSection.Downloads, section.value)
+            assertEquals(HomeBrowseBackState(BrowseSection.Downloads, true), settled.value)
+        }
+        compose.onRoot().performTouchInput { swipeRight() }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertEquals(BrowseSection.Schedule, section.value)
+            assertEquals(HomeBrowseBackState(BrowseSection.Schedule, true), settled.value)
+        }
+    }
+
+    @Test fun switchingVoiceRefreshesDownloadedSummary() {
+        val hero = model(hasVideo = true, progress = false)
+        val downloaded = checkNotNull(hero.watchVideo).copy(dubbing = "AniLibria", localPlaybackUrl = "file:///1.mp4")
+        val online = downloaded.copy(dubbing = "AniDub", id = 2L, localPlaybackUrl = "")
+        val selected = mutableStateOf(downloaded.groupKey)
+        var summary: String? = null
+        compose.setContent {
+            YummyDroidTheme {
+                val content = DetailsContentModel(
+                    details = hero.details, screenUiState = remember { DetailsScreenUiState() },
+                    interactive = true, activeFocusRequestNonce = 0, retainedFocusRequestNonce = 0,
+                    settings = YummyDroidUiState().settings, videos = LoadState.Ready(listOf(downloaded, online)),
+                    selectedGroup = selected.value, auth = AuthUiState(), animeMark = LoadState.Ready(null),
+                    detailsExtras = LoadState.Loading, forcedOfflineMode = false, playbackProgress = null,
+                    playbackHistory = emptyList(),
+                )
+                summary = rememberDetailsContentPresentation(content).downloadedSummary
+            }
+        }
+        compose.runOnIdle {
+            assertEquals(true, summary?.endsWith("1"))
+            selected.value = online.groupKey
+        }
+        compose.runOnIdle {
+            assertEquals(null, summary)
+            selected.value = downloaded.groupKey
+        }
+        compose.runOnIdle { assertEquals(true, summary?.endsWith("1")) }
     }
 
     private fun actions(reset: () -> Unit) = DetailsHeroActions(

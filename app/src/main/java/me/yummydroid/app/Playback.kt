@@ -1834,11 +1834,11 @@ internal class PlaybackActionRuntime(
         )
         // Publish to the shared preference cache before exposing the new UI progress.
         // SharedPreferences.apply persists asynchronously; only remote work is debounced.
-        playbackProgressStorage.save(progress)
+        val profileId = stateBeforeUpdate.auth.profile?.id
+        val remoteProgress = playbackProgressSiteMirrors(progress, video)
+        playbackProgressStorage.save(progress, profileId, remoteProgress.map { it.videoId })
         updateState { state -> state.withLocalPlaybackProgress(progress, anime) }
         updateCachedPlaybackProgress(progress, stateBeforeUpdate.playbackHistoryWith(progress))
-        val remoteProgress = playbackProgressSiteMirrors(progress, video)
-        val profileId = currentState().auth.profile?.id
         playbackProgressOperations.launchLatest(video.animeId, scope) { lease ->
             delay(250)
             val storedHistory = withContext(Dispatchers.IO) {
@@ -1862,8 +1862,10 @@ internal class PlaybackActionRuntime(
         lease: StateOperationLease,
     ) {
         if (profileId == null || currentState().forcedOfflineMode) return
+        if (playbackProgressStorage.pendingReset(profileId, progress.animeId)?.sent == false) return
         val uploaded = playbackHistoryStateRuntime.uploadPlaybackProgressToSite(remoteProgress, profileId, lease)
         if (!uploaded || !lease.isCurrent || !isActiveProfile(profileId)) return
+        if (remoteProgress.isNotEmpty()) playbackProgressStorage.markUploaded(profileId, progress)
         profilePlaybackHistoryCache.replaceAnime(profileId, progress.animeId, storedHistory)
     }
 
@@ -1887,8 +1889,8 @@ internal class PlaybackActionRuntime(
                 .filter { it > 0L }
                 .distinct()
 
-            clearAnimeWatchProgressLocally(animeId, lease)
             val profileId = state.auth.profile?.id
+            clearAnimeWatchProgressLocally(animeId, profileId, videoIds, lease)
             if (!lease.isCurrent || state.forcedOfflineMode || profileId == null || videoIds.isEmpty()) {
                 return@launchLatest
             }
@@ -1991,34 +1993,41 @@ internal class PlaybackActionRuntime(
         profileId: Long,
         lease: StateOperationLease,
     ) {
-        runCatching { repository.deleteWatchProgress(videoIds) }
-            .onSuccess {
-                if (lease.isCurrent && isActiveProfile(profileId) &&
-                    currentState().homeSection == BrowseSection.History
-                ) {
+        val reset = playbackProgressStorage.pendingReset(profileId, animeId) ?: return
+        if (!isActiveProfile(profileId) || reset.sent) return
+        runCatching { repository.deleteProfileProgress(profileId, videoIds) }
+            .onSuccess { deleted ->
+                if (!deleted || !lease.isCurrent || !isActiveProfile(profileId)) return@onSuccess
+                playbackProgressStorage.updatePending(reset, reset.copy(sent = true))
+                if (currentState().homeSection == BrowseSection.History) {
                     browseContentCoordinator.loadHistory(force = true)
                 }
             }
             .onFailure { throwable ->
                 if (throwable is CancellationException) throw throwable
                 if (!lease.isCurrent || !isActiveProfile(profileId)) return@onFailure
-                if (!requestCaptchaRetry(throwable) { retryAnimeWatchProgressDeletion(animeId, videoIds) }) {
+                if (!requestCaptchaRetry(throwable) { retryAnimeWatchProgressDeletion(animeId, videoIds, profileId) }) {
                     AppLog.w("YummyDroidHistory", "Failed to reset anime watch progress", throwable)
                     showNotice(throwable.userMessage())
                 }
             }
     }
 
-    private fun retryAnimeWatchProgressDeletion(animeId: Long, videoIds: List<Long>) {
-        val profileId = currentState().auth.profile?.id ?: return
+    private fun retryAnimeWatchProgressDeletion(animeId: Long, videoIds: List<Long>, profileId: Long) {
+        if (!isActiveProfile(profileId)) return
         playbackProgressOperations.launchLatest(animeId, scope) { lease ->
             deleteAnimeWatchProgressFromSite(animeId, videoIds, profileId, lease)
         }
     }
 
-    private suspend fun clearAnimeWatchProgressLocally(animeId: Long, lease: StateOperationLease) {
+    private suspend fun clearAnimeWatchProgressLocally(
+        animeId: Long,
+        profileId: Long?,
+        videoIds: List<Long>,
+        lease: StateOperationLease,
+    ) {
         withContext(Dispatchers.IO) {
-            playbackProgressStorage.clearAnime(animeId)
+            playbackProgressStorage.clearAnime(animeId, profileId, videoIds)
         }
         if (!lease.isCurrent) return
         clearCachedPlaybackProgress(animeId)

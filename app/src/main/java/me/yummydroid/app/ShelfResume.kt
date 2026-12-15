@@ -66,7 +66,7 @@ internal suspend fun observeShelfResume(
     }.distinctUntilChanged().collectLatest { request ->
         val (context, revision) = request ?: return@collectLatest
         val progress = withContext(Dispatchers.IO) {
-            val latest = storage.readAll().latestHistoryByAnime().firstOrNull { it.canResume() } ?: return@withContext null
+            val latest = storage.readForProfile(context.profileId).latestHistoryByAnime().firstOrNull { it.canResume() } ?: return@withContext null
             if (latest.animeTitle.isNotBlank() && latest.posterUrl.isNotBlank()) return@withContext latest
             val summary = summaries.read(latest.animeId) ?: return@withContext latest
             latest.copy(

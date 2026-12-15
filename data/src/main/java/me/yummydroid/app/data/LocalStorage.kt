@@ -187,6 +187,10 @@ class AuthStorage internal constructor(private val prefs: SharedPreferences) {
         prefs.getString(KEY_TOKEN, null)?.takeIf { it.isNotBlank() }
     }
 
+    internal fun tokenForProfile(profileId: Long): String? = synchronized(sessionLock) {
+        if (profileId > 0 && prefs.getLong(KEY_PROFILE_ID, 0L) == profileId) readToken() else null
+    }
+
     fun readProfile(): UserProfile? = synchronized(sessionLock) {
         val id = prefs.getLong(KEY_PROFILE_ID, 0L).takeIf { it > 0L } ?: return@synchronized null
         val nickname = prefs.getString(KEY_PROFILE_NICKNAME, null)?.takeIf { it.isNotBlank() }
@@ -784,6 +788,17 @@ internal fun PlaybackProgress.shouldReplaceCachedProgress(current: PlaybackProgr
 }
 
 // SharedPreferencesPlaybackProgressStorage
+// Kept separately from the replaceable site snapshot. A null progress denotes an anime reset.
+@Serializable
+data class PendingPlaybackChange(
+    val profileId: Long,
+    val animeId: Long,
+    val progress: PlaybackProgress?,
+    val videoIds: List<Long>,
+    val changedAtMs: Long,
+    val sent: Boolean = false,
+)
+
 class PlaybackProgressStorage internal constructor(
     private val prefs: SharedPreferences,
 ) {
@@ -850,11 +865,67 @@ class PlaybackProgressStorage internal constructor(
     }
 
     @Synchronized
-    fun save(progress: PlaybackProgress) {
+    fun save(progress: PlaybackProgress, profileId: Long? = null, videoIds: List<Long> = emptyList()) {
         val normalized = progress.normalized()
         val history = (readAnimeHistory(progress.animeId) + normalized).distinctLatestByEpisode()
-        prefs.putJson(progress.animeId.historyKey, history)
+        if (normalized !in history) return
+        prefs.edit {
+            putString(progress.animeId.historyKey, history.encodeAppJson())
+            if (profileId != null && profileId > 0L) {
+                val targets = (videoIds + normalized.videoId).filter { it > 0L }.distinct()
+                val change = PendingPlaybackChange(profileId, progress.animeId, normalized, targets, normalized.updatedAtMs)
+                putString(change.storageKey, change.encodeAppJson())
+            }
+        }
         mutableHistoryRevision.value += 1L
+    }
+
+    private fun pendingPrefix(profileId: Long, animeId: Long) = "$PENDING_PREFIX${profileId}_${animeId}_"
+
+    private val PendingPlaybackChange.storageKey: String
+        get() = pendingPrefix(profileId, animeId) + (progress?.progressSyncKey() ?: "reset")
+
+    @Synchronized
+    fun pendingChanges(profileId: Long? = null): List<PendingPlaybackChange> {
+        val prefix = if (profileId == null) PENDING_PREFIX else "$PENDING_PREFIX${profileId}_"
+        return prefs.all.keys.asSequence().filter { it.startsWith(prefix) }
+            .mapNotNull { prefs.getJsonOrNull<PendingPlaybackChange>(it) }
+            .filter { profileId == null || it.profileId == profileId }
+            .sortedBy { it.changedAtMs }
+            .toList()
+    }
+
+    // Another account's history refresh may have replaced the shared cache while this profile was away.
+    @Synchronized
+    fun readForProfile(profileId: Long?): List<PlaybackProgress> {
+        val pending = pendingChanges()
+        val cached = readAll()
+        if (pending.isEmpty()) return cached
+        val owned = pending.filter { it.profileId == profileId }
+        val resets = owned.filter { it.progress == null }.associateBy { it.animeId }
+        val foreign = pending.filter { it.profileId != profileId }.mapNotNullTo(mutableSetOf()) { it.progress }
+        val visible = cached.filterNot {
+            it in foreign || it.updatedAtMs <= (resets[it.animeId]?.changedAtMs ?: Long.MIN_VALUE)
+        }
+        return (visible + owned.mapNotNull { it.progress }).distinctLatestByEpisode()
+    }
+
+    @Synchronized
+    fun updatePending(change: PendingPlaybackChange, replacement: PendingPlaybackChange? = null) {
+        val key = change.storageKey
+        if (prefs.getJsonOrNull<PendingPlaybackChange>(key) != change) return
+        if (replacement == null) prefs.edit { remove(key) } else prefs.putJson(key, replacement)
+    }
+
+    @Synchronized
+    fun pendingReset(profileId: Long, animeId: Long): PendingPlaybackChange? =
+        prefs.getJsonOrNull(pendingPrefix(profileId, animeId) + "reset")
+
+    @Synchronized
+    fun markUploaded(profileId: Long, progress: PlaybackProgress) {
+        val key = pendingPrefix(profileId, progress.animeId) + progress.progressSyncKey()
+        val current = prefs.getJsonOrNull<PendingPlaybackChange>(key) ?: return
+        if (current.progress == progress && !current.sent) prefs.putJson(key, current.copy(sent = true))
     }
 
     @Synchronized
@@ -935,9 +1006,16 @@ class PlaybackProgressStorage internal constructor(
     }
 
     @Synchronized
-    fun clearAnime(animeId: Long) {
+    fun clearAnime(animeId: Long, profileId: Long? = null, videoIds: List<Long> = emptyList()) {
+        val pending = if (profileId == null) emptyList() else pendingChanges(profileId).filter { it.animeId == animeId }
         prefs.edit {
             remove(animeId.historyKey)
+            pending.forEach { remove(it.storageKey) }
+            if (profileId != null && profileId > 0L) {
+                val targets = (videoIds + pending.flatMap { it.videoIds }).filter { it > 0L }.distinct()
+                val reset = PendingPlaybackChange(profileId, animeId, null, targets, System.currentTimeMillis())
+                putString(reset.storageKey, reset.encodeAppJson())
+            }
         }
         mutableHistoryRevision.value += 1L
     }
@@ -948,7 +1026,7 @@ class PlaybackProgressStorage internal constructor(
     }
 
     private fun clearHistory() {
-        val historyKeys = prefs.all.keys.filter { it.startsWith(HISTORY_KEY_PREFIX) }
+        val historyKeys = prefs.all.keys.filter { it.startsWith(HISTORY_KEY_PREFIX) || it.startsWith(PENDING_PREFIX) }
         prefs.edit {
             historyKeys.forEach(::remove)
         }
@@ -986,6 +1064,7 @@ class PlaybackProgressStorage internal constructor(
 
     private companion object {
         const val PREFS_NAME = "yummydroid_playback_progress"
+        const val PENDING_PREFIX = "pending_playback_"
         const val HISTORY_KEY_PREFIX = "anime_history_"
         const val SELECTION_KEY_PREFIX = "anime_selection_"
     }

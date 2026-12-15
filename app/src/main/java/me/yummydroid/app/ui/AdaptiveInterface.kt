@@ -210,10 +210,8 @@ private fun ShelfToolbar(
 
 @Composable
 private fun SectionActions(state: BrowseHomeLayoutState, actions: BrowseHomeLayoutActions, modifier: Modifier) {
-    val sections = if (state.forcedOfflineMode) listOf(BrowseSection.Downloads)
-        else (state.pagerSections + BrowseSection.Downloads).distinct()
     ShelfSectionActions(
-        sections, state.effectiveSection, state.sectionTabFocusRequesters, state.homeChromeState.activeDownloadCount,
+        state.pagerSections, state.effectiveSection, state.sectionTabFocusRequesters, state.homeChromeState.activeDownloadCount,
         modifier, { actions.onRequestContentFocus() }, actions.onSectionSelected,
     )
 }

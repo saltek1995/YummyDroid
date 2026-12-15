@@ -8,7 +8,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import me.yummydroid.app.data.downloadPlanVoiceKey
-import me.yummydroid.app.data.downloadEpisodeCandidates
 import me.yummydroid.app.data.matchingEpisodeKey
 import me.yummydroid.app.data.PlaybackProgress
 import me.yummydroid.app.data.VideoVariant
@@ -37,18 +36,17 @@ class VideoPickerTest {
             episode = "1.0",
             localPlaybackUrl = "file:///downloads/episode.mp4",
         )
-        val special = video(3, "CVH", "Voice A", "3").copy(episode = "Special")
-        val unknown = video(4, "CVH", "Voice A", "4").copy(episode = "", index = 4)
-        val videos = listOf(online, downloaded, special, unknown)
-        val index = indexDownloadedEpisodeVariants(videos)
-        videos.forEach { selected ->
-            assertEquals(
-                videos.downloadEpisodeCandidates(selected).filter(VideoVariant::isOfflineAvailable),
-                index[selected.matchingEpisodeKey],
-            )
-        }
+        val sameVoice = video(3, "CVH", "Voice B", "1")
+        val fallback = downloaded.copy(id = 4, episode = "2")
+        val videos = listOf(online, downloaded, sameVoice, fallback)
+        val selected = buildVideoPickerPresentation(videos, online.groupKey)
+        assertEquals(fallback, selected.displayVideos.last())
+        assertEquals(emptyMap(), indexDownloadedEpisodeVariants(videos, selected.selectedVoiceKey))
+        assertEquals(sameVoice.downloadPlanVoiceKey, videos.pickerVoiceKey(sameVoice.groupKey))
+        val index = indexDownloadedEpisodeVariants(videos, sameVoice.downloadPlanVoiceKey)
         assertEquals(listOf(downloaded), index[online.matchingEpisodeKey])
-        assertEquals(emptyMap(), indexDownloadedEpisodeVariants(emptyList()))
+        assertEquals(listOf(fallback), index[fallback.matchingEpisodeKey])
+        assertEquals(null, emptyList<VideoVariant>().pickerVoiceKey(null))
     }
 
     @Test
@@ -194,6 +192,7 @@ class VideoPickerTest {
         val directPlays = mutableListOf<Long>()
         val resumePlays = mutableListOf<Pair<Long, Long>>()
         val binding = EpisodePlaybackBinding(
+            selectedVoice = video.downloadPlanVoiceKey,
             forcedOfflineMode = false,
             onPlayVideo = { selected -> directPlays += selected.id },
             onPlayVideoWithResumeChoice = { selected, position -> resumePlays += selected.id to position },

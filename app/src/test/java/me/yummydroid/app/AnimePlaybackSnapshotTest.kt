@@ -216,7 +216,7 @@ class AnimePlaybackSnapshotTest {
             playbackProgressOperations = KeyedLatestStateOperationCoordinator(),
             playbackHistoryOperations = LatestStateOperationCoordinator(),
             profilePlaybackHistoryCache = ProfilePlaybackHistoryCache(),
-            saveProgressToSite = { error("A remote snapshot must not upload progress") },
+            saveProgressToSite = { _, _ -> error("A remote snapshot must not upload progress") },
             requestCaptchaRetry = { _, _ -> false },
             isActiveProfile = { it == state.value.auth.profile?.id },
         )

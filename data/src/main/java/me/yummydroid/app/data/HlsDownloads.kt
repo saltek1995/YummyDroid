@@ -1233,10 +1233,6 @@ fun List<VideoVariant>.downloadVoiceOptions(selectedVideo: VideoVariant?): List<
         )
 }
 
-fun List<VideoVariant>.downloadEpisodeCandidates(video: VideoVariant): List<VideoVariant> {
-    return filter { it.isSameEpisodeAs(video) }.ifEmpty { listOf(video) }
-}
-
 fun VideoVariant.downloadVoiceEpisodeCount(videos: List<VideoVariant>): Int {
     return videos
         .asSequence()

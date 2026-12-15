@@ -17,6 +17,15 @@ class OfflineMergePerformanceTest {
         videos.indices.forEach { assertSame(videos[it], merged[it]) }
     }
 
+    @Test fun reusedIdsCannotAttachFilesFromAnotherVoiceOrEpisode() {
+        val downloaded = video(1).copy(id = 0, dubbing = "AniLibria", localPlaybackUrl = "file:///a.mp4")
+        val online = listOf(downloaded.copy(dubbing = "Voice B"), downloaded.copy(episode = "2"))
+        val merged = online.withOfflineDownloads(listOf(downloaded))
+        assertEquals(online.map { it.withoutOfflinePlayback() }, merged)
+        val alternate = video(1).copy(player = "CVH", dubbing = downloaded.dubbing)
+        assertEquals(downloaded.localPlaybackUrl, listOf(alternate).withOfflineDownloads(listOf(downloaded)).single().localPlaybackUrl)
+    }
+
     @Test fun emptyDownloadsStillClearEveryStaleLocalField() {
         val online = video(1)
         val stale = online.copy(localPlaybackUrl = "file:///stale.mp4", localMimeType = "video/mp4", localBytes = 1)

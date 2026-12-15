@@ -134,6 +134,101 @@ class WatchHistoryStartupCacheTest {
         assertTrue(state.value.historyAnime.readyListOrEmpty().isEmpty())
     }
 
+    @Test
+    fun offlineEpisodesSurviveRestartFailedUploadAndStaleSnapshotsUntilConfirmed() = runBlocking {
+        val old = watchHistoryProgress(1, 10, positionMs = 1_000, updatedAtMs = 10_000).copy(groupKey = "")
+        val local = old.copy(groupKey = "CVH|AniDub", positionMs = 1_890, updatedAtMs = 20_600)
+        val completed = local.copy(videoId = 20, episode = "2", positionMs = 2_000, updatedAtMs = 21_200)
+        val later = old.copy(videoId = 30, episode = "3")
+        storage().apply {
+            save(local, 1, listOf(10, 11))
+            save(completed, 1)
+        }
+        val restarted = PlaybackProgressStorage(RuntimeEnvironment.getApplication())
+        val state = state(offline = true)
+        val calls = mutableListOf<Long>()
+        var remote = listOf(old, later)
+        val runtime = runtime(this, state, restarted, fetch = { _, _ -> remote }, upload = { profile, progress ->
+            check(profile == 1L)
+            calls += progress.videoId
+            if (calls.size == 2) throw java.io.IOException("No connection")
+            true
+        })
+        suspend fun refresh() {
+            runtime.syncPlaybackHistoryFromSite()
+            coroutineContext.job.children.toList().joinAll()
+        }
+        refresh()
+        assertTrue(calls.isEmpty())
+        state.value = state.value.copy(forcedOfflineMode = false)
+        refresh()
+        assertEquals(listOf(10L, 11L, 20L), calls)
+        assertEquals(completed, state.value.historyProgress[1L])
+        assertEquals(listOf(local, completed, later), restarted.readAll())
+        remote = listOf(old.copy(updatedAtMs = 20_000), later)
+        refresh()
+        refresh()
+        assertEquals(listOf(10L, 11L, 20L, 11L), calls)
+        assertEquals(listOf(remote.first(), completed, later), restarted.readAll())
+        remote = listOf(old.copy(updatedAtMs = 20_000), completed.copy(groupKey = "", updatedAtMs = 21_000), later)
+        refresh()
+        assertTrue(restarted.pendingChanges().isEmpty())
+        assertEquals(remote, restarted.readAll())
+    }
+
+    @Test
+    fun pendingResetHidesRemoteUntilDeletedAndDoesNotEraseRewatch() = runBlocking {
+        val stored = storage()
+        val remote = watchHistoryProgress(1, 10, updatedAtMs = 1_000)
+        stored.save(remote, 1)
+        stored.clearAnime(1, 1, listOf(10))
+        val rewatch = remote.copy(positionMs = 500, updatedAtMs = System.currentTimeMillis() + 1_000)
+        stored.save(rewatch, 1)
+        val calls = mutableListOf<String>()
+        val pending = PendingHistorySync(
+            stored,
+            save = { _, _ -> calls += "save"; true },
+            delete = { _, ids -> calls += "delete " + ids.single(); calls.size > 1 },
+        )
+        repeat(2) {
+            assertEquals(listOf(rewatch), pending.reconcile(1, listOf(remote), stored.readHistoryRevision()) { true })
+        }
+        assertEquals(listOf("delete 10", "delete 10", "save"), calls)
+        pending.reconcile(1, listOf(rewatch), stored.readHistoryRevision()) { true }
+        assertTrue(stored.pendingChanges().isEmpty())
+    }
+
+    @Test
+    fun historyTabProtectsPendingProgressAndRejectsLateAcknowledgement() = runBlocking {
+        val stored = storage()
+        val local = watchHistoryProgress(1, 10, updatedAtMs = 10_000)
+        val next = local.copy(positionMs = 1_800, updatedAtMs = 12_000)
+        stored.save(local, 1)
+        var uploads = 0
+        val pending = PendingHistorySync(stored, { _, _ ->
+            uploads++
+            if (uploads == 1) stored.save(next, 1)
+            true
+        }, { _, _ -> false })
+        val coordinator = WatchHistoryCoordinator(
+            readProgress = stored::readAll, saveProgressIfNewer = {}, readHistoryRevision = stored::readHistoryRevision,
+            replaceHistoryIfRevision = stored::replaceAllIfRevision, readCachedAnime = { emptyMap() },
+            saveCachedAnime = {}, fetchHistoryPage = { _, _ -> emptyList() }, uploadProgress = { false },
+            fetchAnimeSummary = { watchHistoryAnime(it) }, pendingSync = pending,
+        )
+        assertTrue(pending.reconcile(2, emptyList(), stored.readHistoryRevision()) { true }.isEmpty())
+        assertEquals(0, uploads)
+        repeat(2) {
+            coordinator.load(WatchHistoryRefreshPlan(false), { true }, {}, { false }, profileId = 1)
+            assertEquals(next, stored.read(1))
+            assertEquals(next, stored.pendingChanges(1).single().progress)
+        }
+        assertEquals(2, uploads)
+        val newer = next.copy(groupKey = "", updatedAtMs = 15_000, positionMs = 400)
+        assertEquals(listOf(newer), pending.reconcile(1, listOf(newer), stored.readHistoryRevision()) { true })
+        assertTrue(stored.pendingChanges().isEmpty())
+    }
+
     private fun state(offline: Boolean = false) = MutableStateFlow(YummyDroidUiState(
         auth = AuthUiState(profile = UserProfile(1, "User", "")),
         forcedOfflineMode = offline,
@@ -152,8 +247,10 @@ class WatchHistoryStartupCacheTest {
         storage: PlaybackProgressStorage,
         fetch: suspend (Int, Int) -> List<PlaybackProgress>,
         readCachedAnime: (Collection<Long>) -> Map<Long, Anime> = { emptyMap() },
+        upload: suspend (Long, PlaybackProgress) -> Boolean = { _, _ -> error("Unexpected upload") },
     ): PlaybackHistoryStateRuntime {
         val coordinator = WatchHistoryCoordinator(
+            pendingSync = PendingHistorySync(storage, upload) { _, _ -> false },
             readProgress = storage::readAll,
             saveProgressIfNewer = { storage.saveIfNewer(it) },
             replaceProgressHistory = storage::replaceAll,
@@ -174,7 +271,7 @@ class WatchHistoryStartupCacheTest {
             playbackProgressOperations = KeyedLatestStateOperationCoordinator(),
             playbackHistoryOperations = LatestStateOperationCoordinator(),
             profilePlaybackHistoryCache = ProfilePlaybackHistoryCache(),
-            saveProgressToSite = { error("A cached snapshot must not upload progress") },
+            saveProgressToSite = { _, _ -> error("A cached snapshot must not upload progress") },
             requestCaptchaRetry = { _, _ -> false },
             isActiveProfile = { !state.value.forcedOfflineMode && state.value.auth.profile?.id == it },
         )

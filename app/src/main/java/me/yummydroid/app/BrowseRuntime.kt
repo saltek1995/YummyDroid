@@ -259,7 +259,10 @@ internal class BrowseContentCoordinator(
         historyOperations.launchLatest(scope) { lease ->
             val resolution = watchHistoryCoordinator.load(
                 plan = plan,
-                canUseRemote = { currentState().canUseRemoteAccountData() },
+                profileId = state.auth.profile?.id,
+                canUseRemote = {
+                    lease.isCurrent && currentState().contentContext() == context && currentState().canUseRemoteAccountData()
+                },
                 onCachedSnapshot = { anime ->
                     if (lease.isCurrent) updateState { it.copy(historyAnime = LoadState.Ready(anime)) }
                 },

@@ -162,9 +162,9 @@ internal fun resolveRootHomeBackSection(
     if (treatAsTouchBack || inputModeIsTouch) return stateSection
     return when (visualSection) {
         BrowseSection.Schedule,
-        BrowseSection.History -> visualSection
-        BrowseSection.Catalog,
-        BrowseSection.Downloads -> stateSection
+        BrowseSection.History,
+        BrowseSection.Downloads -> visualSection
+        BrowseSection.Catalog -> stateSection
     }
 }
 

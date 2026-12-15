@@ -42,11 +42,11 @@ class BrowseHomeScreensTest {
     @Test
     fun pagerSectionsRespectAuthorizationAndForcedOfflineMode() {
         assertEquals(
-            listOf(BrowseSection.Catalog, BrowseSection.History, BrowseSection.Schedule),
+            listOf(BrowseSection.Catalog, BrowseSection.History, BrowseSection.Schedule, BrowseSection.Downloads),
             resolveBrowsePagerSections(isAuthorized = false, forcedOfflineMode = false),
         )
         assertEquals(
-            listOf(BrowseSection.Catalog, BrowseSection.History, BrowseSection.Schedule),
+            listOf(BrowseSection.Catalog, BrowseSection.History, BrowseSection.Schedule, BrowseSection.Downloads),
             resolveBrowsePagerSections(isAuthorized = true, forcedOfflineMode = false),
         )
         assertEquals(
@@ -249,6 +249,18 @@ class BrowseHomeScreensTest {
                 usePager = true,
                 alignment = PagerAlignmentState(true, 1, 1, 0f),
             ),
+        )
+    }
+
+    @Test
+    fun downloadsIsTheLastPageAndTracksTheVisiblePageDuringASwipe() {
+        val sections = resolveBrowsePagerSections(isAuthorized = false, forcedOfflineMode = false)
+        assertEquals(BrowseSection.Downloads, resolveHorizontalBrowseSection(sections, 2, VisualGridDirection.Right))
+        assertEquals(BrowseSection.Schedule, resolveHorizontalBrowseSection(sections, 3, VisualGridDirection.Left))
+        assertNull(resolveHorizontalBrowseSection(sections, 3, VisualGridDirection.Right))
+        assertEquals(
+            HomeBrowseBackState(BrowseSection.Schedule, settledAtStateSection = false),
+            resolveHomeBrowseBackState(true, BrowseSection.Downloads, sections, 2.3f, true, true),
         )
     }
 

@@ -1567,6 +1567,16 @@ class YummyAnimeRepository(
         offset: Int = 0,
     ): List<PlaybackProgress> = repositoryGetWatchHistory(limit, offset)
 
+    suspend fun saveProfileProgress(profileId: Long, progress: PlaybackProgress): Boolean = withContext(Dispatchers.IO) {
+        val token = authStorage?.tokenForProfile(profileId) ?: return@withContext false
+        api.saveWatchProgress(progress, token)
+    }
+
+    suspend fun deleteProfileProgress(profileId: Long, videoIds: List<Long>): Boolean = withContext(Dispatchers.IO) {
+        val token = authStorage?.tokenForProfile(profileId) ?: return@withContext false
+        api.deleteWatchProgress(videoIds, token)
+    }
+
     suspend fun saveWatchProgress(progress: PlaybackProgress): Boolean =
         repositorySaveWatchProgress(progress)
 

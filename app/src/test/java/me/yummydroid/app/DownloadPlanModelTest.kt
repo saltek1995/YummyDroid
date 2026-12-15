@@ -17,10 +17,10 @@ class DownloadPlanModelTest {
 
     @Test
     fun unavailablePlanEpisodesRemainFailuresInsteadOfDisappearingAsAlreadyDownloaded() {
-        val first = DownloadPlanItem("1", "Episode 1", 10L, "voice", "Voice", "group")
+        val first = DownloadPlanItem("1", "Episode 1", 10L, "anilibria", "AniLibria", "group")
         val second = first.copy(episodeKey = "2", videoId = 20L)
         val selected = plan(PreferredQuality.P720.name).copy(items = listOf(first, second))
-        val video = downloadPlanTestVideo(10L, "CVH", "Voice", "1", 720)
+        val video = downloadPlanTestVideo(10L, "CVH", "AniLibria", "1", 720)
 
         val partial = selected.resolveExecution(listOf(video))
         assertEquals(2, partial.total)

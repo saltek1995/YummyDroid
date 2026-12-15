@@ -223,6 +223,10 @@ internal fun rememberDetailsContentPresentation(model: DetailsContentModel): Det
     val playableVideos = remember(readyVideos, model.forcedOfflineMode) {
         if (model.forcedOfflineMode) readyVideos.filter { it.isOfflineAvailable } else readyVideos
     }
+    val downloadedVideos = remember(playableVideos, model.selectedGroup) {
+        val voice = playableVideos.pickerVoiceKey(model.selectedGroup)
+        playableVideos.filter { it.isOfflineAvailable && it.downloadPlanVoiceKey == voice }
+    }
     val watchVideo = remember(playableVideos, model.selectedGroup) {
         playableVideos.heroStartVideo(model.selectedGroup)
     }
@@ -236,20 +240,18 @@ internal fun rememberDetailsContentPresentation(model: DetailsContentModel): Det
             .resolveLatestResumeTarget(playableVideos, model.selectedGroup)
     }
     val focusLayout = rememberDetailsFocusLayout(model, playableVideos)
-    val availabilityCount = remember(
-        model.videos,
-        model.forcedOfflineMode,
-    ) {
-        episodeAvailabilityCount(
-            videos = model.videos,
-            forcedOfflineMode = model.forcedOfflineMode,
-        )
+    val availabilityCount = remember(model.videos, model.forcedOfflineMode, downloadedVideos) {
+        if (model.forcedOfflineMode && model.videos is LoadState.Ready) {
+            downloadedVideos.distinctBy(VideoVariant::matchingEpisodeKey).size
+        } else {
+            episodeAvailabilityCount(model.videos, model.forcedOfflineMode)
+        }
     }
     return DetailsContentPresentation(
         isWide = windowSize.width >= 900.dp || (isLandscape && windowSize.width >= 600.dp),
         readyVideos = readyVideos,
         playableVideos = playableVideos,
-        downloadedSummary = readyVideos.downloadedEpisodeSummary(),
+        downloadedSummary = downloadedVideos.downloadedEpisodeSummary(),
         episodeAvailabilitySummary = availabilityCount?.takeIf { it != model.details.episodeAired }?.let { count ->
             uiText(
                 if (model.forcedOfflineMode) UiStringKey.OfflineEpisodeAvailability

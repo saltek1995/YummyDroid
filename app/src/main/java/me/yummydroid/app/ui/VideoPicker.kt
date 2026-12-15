@@ -390,19 +390,23 @@ internal data class VideoPickerPresentation(
     val episodeViewsByKey: Map<String, Long>,
 )
 
+internal fun List<VideoVariant>.pickerVoiceKey(selectedGroup: String?): String? {
+    if (selectedGroup != null) {
+        firstOrNull { it.groupKey == selectedGroup }?.let { return it.downloadPlanVoiceKey }
+        if (any { it.downloadPlanVoiceKey == selectedGroup }) return selectedGroup
+    }
+    return siteDefaultVoiceKey() ?: firstOrNull()?.downloadPlanVoiceKey
+}
+
 internal fun buildVideoPickerPresentation(
     videos: List<VideoVariant>,
     selectedGroup: String?,
 ): VideoPickerPresentation {
     require(videos.isNotEmpty())
 
-    val voiceGroups = videos.groupBy(VideoVariant::downloadPlanVoiceKey)
     val selectedSourceKey = selectedGroup
         ?.takeIf { groupKey -> videos.any { video -> video.groupKey == groupKey } }
-    val selectedVoiceKey = videos.matchingVoiceKeyForGroup(selectedSourceKey)
-        ?: selectedGroup?.takeIf(voiceGroups::containsKey)
-        ?: videos.siteDefaultVoiceKey()
-        ?: voiceGroups.keys.first()
+    val selectedVoiceKey = checkNotNull(videos.pickerVoiceKey(selectedGroup))
     // The details grid covers every available episode, even when the preferred voice is incomplete.
     val displayVideos = videos.groupBy(VideoVariant::matchingEpisodeKey)
         .values
@@ -666,7 +670,7 @@ internal data class EpisodePlaybackBinding(
     val forcedOfflineMode: Boolean,
     val onPlayVideo: (VideoVariant) -> Unit,
     val onPlayVideoWithResumeChoice: (VideoVariant, Long) -> Unit,
-    val selectedVoice: String? = null,
+    val selectedVoice: String,
 ) {
     fun play(video: VideoVariant, watchProgress: PlaybackProgress?, enabled: Boolean) {
         if (!enabled) return
@@ -691,8 +695,8 @@ internal fun EpisodeGridPager(
     onPageSelected: (page: Int, focusSlot: Int?) -> Unit,
     onPointerDown: (Boolean) -> Unit = {},
 ) {
-    val downloadedVariantsByEpisode = remember(allVideos) {
-        indexDownloadedEpisodeVariants(allVideos)
+    val downloadedVariantsByEpisode = remember(allVideos, playbackBinding.selectedVoice) {
+        indexDownloadedEpisodeVariants(allVideos, playbackBinding.selectedVoice)
     }
     Column(
         modifier = Modifier
@@ -773,8 +777,7 @@ private fun EpisodeGridPage(
                             localIndex = localIndex,
                             activePage = activePage,
                             activeItemCount = activeItemCount,
-                            downloadedVariants = downloadedVariantsByEpisode[video.matchingEpisodeKey]
-                                ?: listOf(video).filter(VideoVariant::isOfflineAvailable),
+                            downloadedVariants = downloadedVariantsByEpisode[video.matchingEpisodeKey].orEmpty(),
                             playbackHistory = playbackHistory,
                             episodeViews = episodeViewsByKey[video.matchingEpisodeKey] ?: video.views,
                             compact = layout.compactCards,
@@ -829,7 +832,7 @@ private fun EpisodeGridCard(
         enabled = enabled,
         onClick = { playbackBinding.play(video, watchProgress, enabled) },
         compact = compact,
-        fallbackVoice = playbackBinding.selectedVoice?.let { it != video.downloadPlanVoiceKey } == true,
+        fallbackVoice = playbackBinding.selectedVoice != video.downloadPlanVoiceKey,
         modifier = modifier.then(focusModifier).then(
             if (activePage && localIndex == focusBinding.highlight) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, YummyRadii.smallShape)
             else Modifier
@@ -837,9 +840,12 @@ private fun EpisodeGridCard(
     )
 }
 
-internal fun indexDownloadedEpisodeVariants(videos: List<VideoVariant>): Map<String, List<VideoVariant>> =
-    videos.groupBy(VideoVariant::matchingEpisodeKey)
-        .mapValues { (_, variants) -> variants.filter(VideoVariant::isOfflineAvailable) }
+internal fun indexDownloadedEpisodeVariants(
+    videos: List<VideoVariant>,
+    selectedVoice: String,
+): Map<String, List<VideoVariant>> = videos
+    .filter { it.isOfflineAvailable && it.downloadPlanVoiceKey == selectedVoice }
+    .groupBy(VideoVariant::matchingEpisodeKey)
 
 @Composable
 private fun Modifier.episodeCardFocusModifier(

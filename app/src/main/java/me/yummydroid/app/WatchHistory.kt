@@ -52,6 +52,7 @@ internal class WatchHistoryCoordinator(
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     monotonicClockMs: () -> Long = System::currentTimeMillis,
     refreshIntervalMs: Long = BROWSE_REMOTE_REFRESH_INTERVAL_MS,
+    private val pendingSync: PendingHistorySync? = null,
 ) {
     private val refreshState = WatchHistoryRefreshState(monotonicClockMs, refreshIntervalMs)
     private val progressSync = WatchHistoryProgressSync(
@@ -92,6 +93,7 @@ internal class WatchHistoryCoordinator(
         onCachedSnapshot: (List<Anime>) -> Unit,
         shouldRetryRemoteFailure: (Throwable) -> Boolean,
         onPlaybackHistoryUpdated: () -> Unit = {},
+        profileId: Long? = null,
     ): WatchHistoryResolution? {
         val localHistorySnapshot = readLatestLocalProgress()
         if (plan.showCachedSnapshot && localHistorySnapshot.isNotEmpty()) {
@@ -109,8 +111,21 @@ internal class WatchHistoryCoordinator(
         val remoteFailure = remoteResult.exceptionOrNull()
         if (remoteFailure != null && shouldRetryRemoteFailure(remoteFailure)) return null
 
-        return reconcileRemoteHistory(remoteResult, remoteEnabled, historyRevision, onPlaybackHistoryUpdated)
+        val result = if (remoteEnabled && profileId != null && remoteResult.isSuccess) {
+            if (!canUseRemote()) return null
+            val entries = reconcilePending(profileId, remoteResult.getOrThrow(), historyRevision, canUseRemote)
+            if (!canUseRemote()) return null
+            Result.success(entries)
+        } else remoteResult
+        return reconcileRemoteHistory(result, remoteEnabled, historyRevision, onPlaybackHistoryUpdated)
     }
+
+    suspend fun reconcilePending(
+        profileId: Long,
+        entries: List<PlaybackProgress>,
+        revision: Long,
+        active: () -> Boolean,
+    ): List<PlaybackProgress> = pendingSync?.reconcile(profileId, entries, revision, active) ?: entries
 
     suspend fun readLatestLocalProgress(): List<PlaybackProgress> {
         return progressSync.readLatestLocalProgress()
@@ -508,7 +523,7 @@ internal class PlaybackHistoryStateRuntime(
     private val playbackProgressOperations: KeyedLatestStateOperationCoordinator<Long>,
     private val playbackHistoryOperations: LatestStateOperationCoordinator,
     private val profilePlaybackHistoryCache: ProfilePlaybackHistoryCache,
-    private val saveProgressToSite: suspend (PlaybackProgress) -> Boolean,
+    private val saveProgressToSite: suspend (Long, PlaybackProgress) -> Boolean,
     private val requestCaptchaRetry: (Throwable, suspend () -> Unit) -> Boolean,
     private val isActiveProfile: (Long) -> Boolean,
 ) {
@@ -543,7 +558,7 @@ internal class PlaybackHistoryStateRuntime(
         // the first frame with a request to the site. Network refresh runs after publication.
         while (lease.isCurrent && uiState.value.auth.profile?.id == profileId) {
             val revision = playbackProgressStorage.readHistoryRevision()
-            val entries = withContext(Dispatchers.IO) { playbackProgressStorage.readAll() }
+            val entries = withContext(Dispatchers.IO) { playbackProgressStorage.readForProfile(profileId) }
             val animes = watchHistoryCoordinator.readCachedAnimeSummaries(entries.latestHistoryByAnime())
             var accepted = false
             if (playbackProgressStorage.withHistoryRevision(revision) {
@@ -613,7 +628,12 @@ internal class PlaybackHistoryStateRuntime(
         lease: StateOperationLease,
     ) {
         val historyRevision = playbackProgressStorage.readHistoryRevision()
-        val localEntries = request.mergeCandidates ?: withContext(Dispatchers.IO) { playbackProgressStorage.readAll() }
+        val localEntries = request.mergeCandidates ?: if (request.allowLocalHistoryMergePrompt || request.mergeLocalHistory) {
+            withContext(Dispatchers.IO) {
+                val owned = playbackProgressStorage.pendingChanges().mapNotNullTo(mutableSetOf()) { it.progress }
+                playbackProgressStorage.readAll().filterNot { it in owned }
+            }
+        } else emptyList()
         val remoteHistoryResult = watchHistoryCoordinator.fetchRemoteHistory()
         if (!lease.acceptsProfile(profileId)) return
         if (handleRemoteHistoryFailure(remoteHistoryResult, profileId, request, lease)) return
@@ -622,7 +642,14 @@ internal class PlaybackHistoryStateRuntime(
             return
         }
 
-        val remoteEntries = remoteHistoryResult.getOrThrow()
+        val remoteEntries = watchHistoryCoordinator.reconcilePending(
+            profileId, remoteHistoryResult.getOrThrow(), historyRevision,
+        ) { lease.acceptsProfile(profileId) }
+        if (!lease.acceptsProfile(profileId)) return
+        if (playbackProgressStorage.readHistoryRevision() != historyRevision) {
+            refreshPlaybackHistoryFromLocalFallback(profileId, lease)
+            return
+        }
         val supplementalEntries = supplementalLocalHistoryEntries(localEntries, remoteEntries)
         requestLocalWatchHistoryMergeIfAllowed(request, profileId, supplementalEntries)
         val uploadSucceeded = uploadSupplementalHistoryIfNeeded(
@@ -752,7 +779,7 @@ internal class PlaybackHistoryStateRuntime(
     ) {
         while (lease.acceptsProfile(profileId)) {
             val revision = playbackProgressStorage.readHistoryRevision()
-            val entries = withContext(Dispatchers.IO) { playbackProgressStorage.readAll() }
+            val entries = withContext(Dispatchers.IO) { playbackProgressStorage.readForProfile(profileId) }
             if (!playbackProgressStorage.withHistoryRevision(revision) {
                     if (lease.acceptsProfile(profileId)) {
                         profilePlaybackHistoryCache.replace(profileId, entries)
@@ -861,12 +888,12 @@ internal class PlaybackHistoryStateRuntime(
         profileId: Long,
         lease: StateOperationLease,
     ): Boolean {
-        val result = runCatching { saveProgressToSite(progress) }
+        val result = runCatching { saveProgressToSite(profileId, progress) }
         val failure = result.exceptionOrNull()
         if (failure == null && result.getOrDefault(false)) return true
         if (failure is CancellationException) throw failure
         if (lease.acceptsProfile(profileId)) {
-            handlePlaybackProgressUploadFailure(failure, progressEntries)
+            handlePlaybackProgressUploadFailure(failure, progressEntries, profileId)
         }
         return false
     }
@@ -874,9 +901,12 @@ internal class PlaybackHistoryStateRuntime(
     private fun handlePlaybackProgressUploadFailure(
         failure: Throwable?,
         progressEntries: List<PlaybackProgress>,
+        profileId: Long,
     ) {
         if (failure != null) {
-            requestCaptchaRetry(failure) { syncPlaybackProgressToSite(progressEntries) }
+            requestCaptchaRetry(failure) {
+                if (isActiveProfile(profileId)) syncPlaybackProgressToSite(progressEntries)
+            }
         } else {
             AppLog.w("YummyDroidHistory", "Failed to save anime watch progress on site")
         }

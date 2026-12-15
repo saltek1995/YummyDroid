@@ -141,7 +141,7 @@ internal class YummyDroidRuntime(
         playbackProgressOperations = playbackProgressOperations,
         playbackHistoryOperations = playbackHistoryOperations,
         profilePlaybackHistoryCache = profilePlaybackHistoryCache,
-        saveProgressToSite = repository::saveWatchProgress,
+        saveProgressToSite = repository::saveProfileProgress,
         requestCaptchaRetry = { throwable, action -> requestCaptchaRetry(throwable, action) },
         isActiveProfile = ::isActiveProfile,
     )
@@ -319,6 +319,12 @@ internal class YummyDroidRuntime(
         networkChanges = observeNetworkChanges(application),
         appForeground = appForeground,
         onOffline = ::enterOfflineMode,
+        onReconnect = {
+            val state = currentUiState()
+            if (state.route != AppRoute.Home || state.homeSection != BrowseSection.History) {
+                playbackHistoryStateRuntime.syncPlaybackHistoryFromSite()
+            }
+        },
         reloadCurrentRoute = { route ->
             when (route) {
                 AppRoute.Home -> browseContentCoordinator.reload()
@@ -1084,6 +1090,9 @@ internal fun createWatchHistoryCoordinator(
         saveCachedAnime = historyAnimeCacheStorage::save,
         fetchHistoryPage = repository::getWatchHistory,
         uploadProgress = repository::saveWatchProgress,
+        pendingSync = PendingHistorySync(
+            playbackProgressStorage, repository::saveProfileProgress, repository::deleteProfileProgress,
+        ),
         fetchAnimeSummary = { animeId -> repository.getAnime(animeId).toAnimeSummary() },
         monotonicClockMs = SystemClock::elapsedRealtime,
     )
@@ -1114,6 +1123,7 @@ internal class AppContentRefreshRuntime(
     private val reloadCurrentRoute: (AppRoute) -> Unit,
     private val networkChanges: Flow<Unit> = emptyFlow(),
     private val onOffline: () -> Unit = {},
+    private val onReconnect: () -> Unit = {},
     private val appForeground: StateFlow<Boolean>,
     private val awaitOfflineConfirmation: suspend () -> Unit = { delay(1_500L) },
     private val checkReachableSiteBaseUrl: suspend () -> String? = repository::checkReachableSiteBaseUrl,
@@ -1182,6 +1192,7 @@ internal class AppContentRefreshRuntime(
                             siteBaseUrl = reachableBaseUrl,
                         )
                     }
+                    onReconnect()
                     reloadCurrentRoute(currentState().route)
                 } finally {
                     if (checking) updateState { it.copy(checkingConnection = false, networkUnavailable = !repository.isNetworkAvailable()) }

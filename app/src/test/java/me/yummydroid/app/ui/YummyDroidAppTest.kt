@@ -126,7 +126,7 @@ class YummyDroidAppTest {
             resolveRootHomeBackSection(false, false, BrowseSection.Catalog, BrowseSection.History),
         )
         assertEquals(
-            BrowseSection.Catalog,
+            BrowseSection.Downloads,
             resolveRootHomeBackSection(false, false, BrowseSection.Catalog, BrowseSection.Downloads),
         )
     }

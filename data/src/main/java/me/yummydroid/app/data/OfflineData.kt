@@ -1013,8 +1013,7 @@ private fun VideoVariant.matchesDownloadedPlayback(
     playbackVideo: VideoVariant,
     preferredQuality: PreferredQuality,
 ): Boolean {
-    val matchesVoice = id == playbackVideo.id ||
-        downloadVoiceSlotKey == playbackVideo.downloadVoiceSlotKey
+    val matchesVoice = downloadVoiceSlotKey == playbackVideo.downloadVoiceSlotKey
     return matchesVoice && offlineFiles.any { file ->
         file.matchesPreferredQuality(preferredQuality) && file.bytes > 0L
     }
@@ -1026,16 +1025,11 @@ fun List<VideoVariant>.withOfflineDownloads(
 ): List<VideoVariant> {
     val availableOfflineVideos = offlineVideos.filter { it.isOfflineAvailable }
     if (availableOfflineVideos.isEmpty()) return map { it.withoutOfflinePlayback() }
-    val offlineById = availableOfflineVideos.groupBy { it.id }
-    val offlineBySlot = availableOfflineVideos.groupBy { it.sourceSlotKey }
     val offlineByVoiceSlot = availableOfflineVideos.groupBy { it.downloadVoiceSlotKey }
 
     return map { video ->
-        val offlineMatches = buildList {
-            addAll(offlineById[video.id].orEmpty())
-            addAll(offlineBySlot[video.sourceSlotKey].orEmpty())
-            addAll(offlineByVoiceSlot[video.downloadVoiceSlotKey].orEmpty())
-        }.distinctBy { it.id to it.localPlaybackUrl }
+        val offlineMatches = offlineByVoiceSlot[video.downloadVoiceSlotKey].orEmpty()
+            .sortedBy { if (it.id == video.id) 0 else if (it.sourceSlotKey == video.sourceSlotKey) 1 else 2 }
 
         if (offlineMatches.isNotEmpty()) {
             val offlineFiles = offlineMatches

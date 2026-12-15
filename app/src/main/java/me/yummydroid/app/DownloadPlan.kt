@@ -119,12 +119,11 @@ fun validateDownloadEpisodeSelection(
 
 fun DownloadPlanItem.resolveVideo(videos: List<VideoVariant>): VideoVariant? {
     val quality = preferredQuality
-    val allowed = sourceCandidates(videos)
-    return allowed.firstOrNull { it.id == videoId }
-        ?.takeIf { it.canMaybeProvideDownloadQuality(quality) }
-        ?: allowed
-            .filter { it.matchingEpisodeKey == episodeKey && it.downloadPlanVoiceKey == voiceKey }
-            .selectDownloadPlanCandidate(quality)
+    val allowed = sourceCandidates(videos).filter {
+        it.matchingEpisodeKey == episodeKey && it.downloadPlanVoiceKey == voiceKey
+    }
+    return allowed.firstOrNull { it.id == videoId && it.canMaybeProvideDownloadQuality(quality) }
+        ?: allowed.selectDownloadPlanCandidate(quality)
 }
 
 internal fun DownloadPlanItem.sourceCandidates(videos: List<VideoVariant>): List<VideoVariant> =
@@ -141,11 +140,9 @@ fun downloadPlanSelectedVideos(
         episodesByVoice[video.downloadPlanVoiceKey]?.allows(video.episodeOrderValue()) != false
 }
 
-fun List<VideoVariant>.hasDownloadedEpisodeForPlan(
-    episodeKey: String,
-    preferredQuality: PreferredQuality,
-): Boolean {
-    return any { it.matchingEpisodeKey == episodeKey && it.hasDownloadedQuality(preferredQuality) }
+private fun List<VideoVariant>.hasDownloadedEpisodeForPlan(item: DownloadPlanItem): Boolean = any {
+    it.matchingEpisodeKey == item.episodeKey && it.downloadPlanVoiceKey == item.voiceKey &&
+        it.hasDownloadedQuality(item.preferredQuality)
 }
 
 private fun String.toDownloadEpisodeNumberOrNull(): Int? {
@@ -312,9 +309,6 @@ private fun planDownloadEpisode(
     episodeVideos: List<VideoVariant>,
     context: DownloadPlanBuildContext,
 ): DownloadEpisodePlanDecision {
-    if (context.onlyMissing && episodeVideos.hasDownloadedPlanQuality(context.qualityOrder)) {
-        return DownloadEpisodePlanDecision.AlreadyDownloaded
-    }
     if (context.orderedVoices.isEmpty()) {
         return DownloadEpisodePlanDecision.MissingVoice
     }
@@ -324,6 +318,10 @@ private fun planDownloadEpisode(
     }
     if (allowedVoices.isEmpty()) {
         return DownloadEpisodePlanDecision.ExcludedBySelection
+    }
+
+    if (context.onlyMissing && episodeVideos.hasDownloadedPlanQuality(context.qualityOrder, allowedVoices)) {
+        return DownloadEpisodePlanDecision.AlreadyDownloaded
     }
 
     val candidatesByVoice = episodeVideos
@@ -385,8 +383,9 @@ private fun VideoVariant.toDownloadPlanItem(
 
 private fun List<VideoVariant>.hasDownloadedPlanQuality(
     qualityOrder: List<PreferredQuality>,
+    allowedVoices: List<String>,
 ): Boolean {
-    return any { video -> qualityOrder.any { video.hasDownloadedQuality(it) } }
+    return any { video -> video.downloadPlanVoiceKey in allowedVoices && qualityOrder.any { video.hasDownloadedQuality(it) } }
 }
 
 private fun createDownloadPlan(
@@ -421,7 +420,7 @@ internal fun DownloadPlan.resolveExecution(videos: List<VideoVariant>): Download
     val targets = mutableListOf<ResolvedDownloadPlanItem>()
     val unavailable = mutableListOf<DownloadPlanItem>()
     items.distinctBy { it.episodeKey }.forEach { item ->
-        if (onlyMissing && videos.hasDownloadedEpisodeForPlan(item.episodeKey, item.preferredQuality)) return@forEach
+        if (onlyMissing && videos.hasDownloadedEpisodeForPlan(item)) return@forEach
         val video = item.resolveVideo(videos)
         if (video == null) unavailable += item else targets += ResolvedDownloadPlanItem(item, video)
     }

@@ -94,6 +94,7 @@ class AppOfflineRecoveryTest {
             assertFalse(fixture.state.forcedOfflineMode)
             assertEquals("https://example.invalid", fixture.state.siteBaseUrl)
             assertEquals(1, fixture.reloads)
+            assertEquals(1, fixture.reconnections)
         } finally {
             fixture.close()
         }
@@ -156,6 +157,7 @@ class AppOfflineRecoveryTest {
         var offlineCalls = 0
         var probes = 0
         var reloads = 0
+        var reconnections = 0
         private val runtime = AppContentRefreshRuntime(
             scope = scope,
             repository = YummyAnimeRepository(isNetworkAvailable = { connected }),
@@ -163,6 +165,7 @@ class AppOfflineRecoveryTest {
             updateState = { state = it(state) },
             reloadCurrentRoute = { reloads++; routeReloaded.complete(Unit) },
             networkChanges = networkEvents.receiveAsFlow(),
+            onReconnect = { reconnections++ },
             onOffline = {
                 offlineCalls++
                 state = state.copy(forcedOfflineMode = true)

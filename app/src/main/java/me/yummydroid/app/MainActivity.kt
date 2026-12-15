@@ -152,7 +152,8 @@ abstract class MainActivityRuntime : FragmentActivity() {
 
     @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        inputRouter.interceptKeyEvent(event)?.let { return it }
+        val playerActive = isPlayerRoute && !isPlayerPictureInPicture
+        inputRouter.interceptKeyEvent(event, playerActive)?.let { return it }
         return inputRouter.finishSystemDispatch(event, super.dispatchKeyEvent(event))
     }
 
@@ -672,16 +673,15 @@ internal class MainActivityInputRouter(
     private var lastMotionNavigationAt = 0L
     private var hadPointerInputSinceNavigation = false
     private var handledBackKeyDown = false
+    private var playerBackPending = false
     private val consumedKeyDowns = mutableSetOf<Int>()
 
     fun setHandler(updatedHandler: ((InputActionEvent) -> Boolean)?) {
         handler = updatedHandler
     }
 
-    fun interceptKeyEvent(event: KeyEvent): Boolean? {
-        // Android can forward BACK down and also invoke OnBackPressedDispatcher on up.
-        // Leave native Back to that dispatcher. Escape and gamepad aliases still use the router.
-        if (event.keyCode == KeyEvent.KEYCODE_BACK) return null
+    fun interceptKeyEvent(event: KeyEvent, playerActive: Boolean = false): Boolean? {
+        if (event.keyCode == KeyEvent.KEYCODE_BACK) return interceptPlayerBack(event, playerActive)
         val action = inputActionForKeyCode(event.keyCode)
         if (event.action == KeyEvent.ACTION_UP && consumedKeyDowns.remove(event.keyCode)) return true
         if (event.isSuppressedRepeat(action)) return true
@@ -690,6 +690,20 @@ internal class MainActivityInputRouter(
             event.action == KeyEvent.ACTION_DOWN && action != null -> interceptActionEvent(event, action)
             else -> null
         }
+    }
+
+    // Compose interprets Back down as focus exit from the embedded PlayerView.
+    // Keep the pair out of focus traversal and commit on release, like system Back.
+    private fun interceptPlayerBack(event: KeyEvent, playerActive: Boolean): Boolean? {
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            playerBackPending = playerActive && handler != null
+        }
+        if (!playerBackPending) return null
+        if (event.action == KeyEvent.ACTION_UP) {
+            playerBackPending = false
+            if (playerActive && !event.isCanceled) handleBackPressed()
+        }
+        return true
     }
 
     private fun KeyEvent.isSuppressedRepeat(actionType: InputAction?): Boolean =
@@ -718,8 +732,8 @@ internal class MainActivityInputRouter(
     }
 
     fun handleBackPressed() {
-        // A system Back callback is independent of physical key bookkeeping. A
-        // consumed key down may never receive its key up after a window change.
+        // Android may deliver the system callback instead of, or before, key up.
+        playerBackPending = false
         handler?.invoke(InputActionEvent(InputAction.Back, followsPointerInput = hadPointerInputSinceNavigation))
     }
 

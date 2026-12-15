@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -234,14 +235,15 @@ private fun AnimeGridBackToTopRegistrationEffect(
     layout: AnimeGridLayout,
     actions: AnimeGridActions,
 ) {
+    val latestActions by rememberUpdatedState(actions)
     DisposableEffect(animes.size, layout.columnsCount, params.onRegisterBackToTopHandler) {
         val register = params.onRegisterBackToTopHandler
         if (register != null && animes.isNotEmpty() && layout.columnsCount > 0) {
             register(
                 HomeBackToTopHandler(
                     section = params.backToTopSection,
-                    canHandle = actions::canHandleBackToTop,
-                    handle = actions::handleBackToTop,
+                    canHandle = { latestActions.canHandleBackToTop() },
+                    handle = { latestActions.handleBackToTop(it) },
                 ),
             )
         } else {
@@ -804,12 +806,9 @@ internal class AnimeGridActions(
     fun handleBackToTop(withFocus: Boolean): Boolean {
         if (!canHandleBackToTop()) return false
         focusController.cancelPendingRequest()
-        if (withFocus && animes.isNotEmpty()) {
-            uiControls.cancel(UiControlOperation.NavigationLatest)
-            return focusController.moveFocusTo(0)
-        }
         uiControls.launch(focusScope, this, UiControlOperation.NavigationLatest) {
-            params.gridState.animateScrollToItem(0, 0)
+            if (withFocus) focusController.returnToFirstItem()
+            else params.gridState.animateScrollToItem(0, 0)
         }
         return true
     }
@@ -901,6 +900,18 @@ internal class BrowseGridFocusController(
 
     fun cancelPendingRequest() {
         focusRequestJob.cancel()
+    }
+
+    suspend fun returnToFirstItem() {
+        if (itemCount == 0) return
+        // Back can cross many rows. Commit the new viewport before requesting focus.
+        gridState.scrollToItem(0)
+        val firstCard = gridIndex(0)
+        if (firstCard > 0 && gridState.layoutInfo.visibleItemsInfo.none { it.index == firstCard }) {
+            gridState.scrollToItem(firstCard)
+        }
+        updateFocusedIndex(0)
+        if (!requestItemFocus(0)) focusItemAfterLayout(0)
     }
 
     suspend fun focusItemAfterLayout(index: Int) {

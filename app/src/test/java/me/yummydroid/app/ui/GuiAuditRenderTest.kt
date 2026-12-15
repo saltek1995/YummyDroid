@@ -250,6 +250,112 @@ class GuiAuditRenderTest {
         compose.runOnIdle { assertEquals(List(4) { 9L }, opened) }
     }
 
+    @Test @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun dpadBackCatalog() = checkBack(BrowseSection.Catalog)
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun dpadBackWithShelf() = checkBack(BrowseSection.Catalog, shelf = true)
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun dpadBackAsNextPageArrives() = checkBack(BrowseSection.Catalog, appendPage = true)
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun dpadBackHistory() = checkBack(BrowseSection.History)
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun dpadBackSchedule() = checkBack(BrowseSection.Schedule)
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun dpadBackDownloads() = checkBack(BrowseSection.Downloads)
+
+    @Test @Config(qualifiers = "w640dp-h360dp-land-television-xxhdpi")
+    fun dpadBackDownloadsAtLargeTvScale() = checkBack(BrowseSection.Downloads)
+
+    @Test fun touchBackCatalog() = checkBack(BrowseSection.Catalog, shelf = true, touch = true)
+    @Test fun touchBackHistory() = checkBack(BrowseSection.History, touch = true)
+    @Test fun touchBackSchedule() = checkBack(BrowseSection.Schedule, touch = true)
+    @Test fun touchBackDownloads() = checkBack(BrowseSection.Downloads, touch = true)
+    @Test fun touchBackOfflineDownloads() = checkBack(BrowseSection.Downloads, touch = true, offline = true)
+
+    private fun longSection(section: BrowseSection, shelf: Boolean, offline: Boolean): YummyDroidUiState {
+        val cards = (1L..96L).map(::anime)
+        val root = catalog().copy(homeSection = section, featured = LoadState.Ready(emptyList()))
+        return when (section) {
+            BrowseSection.Catalog -> root.copy(
+                featured = LoadState.Ready(cards),
+                shelfResume = if (shelf) watchHistoryProgress(99, 2, updatedAtMs = 10) else null,
+            )
+            BrowseSection.History -> root.copy(historyAnime = LoadState.Ready(cards))
+            BrowseSection.Schedule -> {
+                val noon = java.time.LocalDate.now().atTime(12, 0).atZone(java.time.ZoneId.systemDefault()).toEpochSecond()
+                root.copy(schedule = LoadState.Ready(cards.map {
+                    me.yummydroid.app.data.ScheduleAnime(it, 3, 12, noon - 60, noon + it.id)
+                }))
+            }
+            BrowseSection.Downloads -> root.copy(
+                forcedOfflineMode = offline,
+                offlineEntries = LoadState.Ready(emptyList()),
+                downloadQueue = DownloadQueueSnapshot(cards.map {
+                    downloadTask().copy(id = it.id, animeId = it.id, videoId = it.id, title = it.title)
+                }),
+            )
+        }
+    }
+
+    private fun checkBack(
+        section: BrowseSection,
+        shelf: Boolean = false,
+        touch: Boolean = false,
+        offline: Boolean = false,
+        appendPage: Boolean = false,
+    ) {
+        val state = mutableStateOf(longSection(section, shelf, offline))
+        var handler: ((InputActionEvent) -> Boolean)? = null
+        var exits = 0
+        var navigations = 0
+        val actions = noOpActions(register = { handler = it }, exit = { exits++ }, back = { navigations++ })
+        compose.setContent {
+            val mode = LocalInputModeManager.current
+            LaunchedEffect(Unit) { if (!touch) mode.requestInputMode(InputMode.Keyboard) }
+            YummyDroidTheme { YummyDroidApp(state.value, false, false, 0, actions) }
+        }
+        compose.mainClock.advanceTimeBy(600)
+        val first = compose.onNodeWithText("Fixture Anime 1")
+        val initial = first.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        if (touch) {
+            compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("Fixture Anime 1")) and
+                SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange))
+                .performScrollToIndex(48)
+        } else {
+            repeat(if (section == BrowseSection.Downloads) 14 else 8) {
+                compose.onNode(isFocused()).performKeyInput { pressKey(Key.DirectionDown) }
+            }
+        }
+        first.assertIsNotDisplayed()
+        val back = InputActionEvent(InputAction.Back, followsPointerInput = touch)
+        compose.runOnIdle {
+            assertTrue(checkNotNull(handler)(back))
+            if (appendPage) state.value = state.value.copy(featured = LoadState.Ready((1L..128L).map(::anime)))
+        }
+        compose.mainClock.advanceTimeBy(800)
+        assertEquals(0, exits + navigations)
+        assertEquals(initial, first.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 1f)
+        if (shelf) compose.onNodeWithText("Anime 99").assertIsDisplayed()
+        if (touch) {
+            first.assertIsNotFocused()
+        } else {
+            first.assertIsFocused()
+            first.performKeyInput { pressKey(Key.DirectionDown) }
+            compose.onNode(isFocused()).assertIsDisplayed()
+            first.assertIsNotFocused()
+            return
+        }
+        compose.runOnIdle { checkNotNull(handler)(back) }
+        val shouldExit = section == BrowseSection.Catalog || offline
+        assertEquals(if (shouldExit) 1 else 0, exits)
+        assertEquals(if (shouldExit) 0 else 1, navigations)
+    }
+
     private fun catalogGrid() = compose.onNode(
         hasScrollToIndexAction() and
             SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange),
@@ -454,6 +560,7 @@ class GuiAuditRenderTest {
         resume: (Long) -> Unit = {},
         register: (((InputActionEvent) -> Boolean)?) -> Unit = {},
         exit: () -> Unit = {},
+        back: () -> Unit = {},
     ) = YummyDroidAppActions(
         onQueryChange = {}, onSearchSubmitted = {}, onSearchHistorySelected = {}, onRefresh = refresh, onResumeFromShelf = resume, onRefreshFilterCatalog = {}, onLoadMoreAnime = {},
         onBrowseSectionChange = {}, onFiltersChange = {}, onResetFilters = {}, onSettingsChange = {}, onOpenAnime = {}, onOpenAnimeTarget = {},
@@ -469,6 +576,6 @@ class GuiAuditRenderTest {
         onResolveSampledDownloadQualities = { _, _ -> emptyMap() }, onDownloadAllVideos = {}, onDeleteOfflineVideo = { _, _, _ -> },
         onDeleteOfflineAnime = {}, onClearAppContentCache = {}, onRefreshAppContentCacheSize = {}, onRefreshOfflineDownloads = {},
         onClearDownloadHistory = {}, onCancelDownload = {}, onPauseDownload = {}, onResumeDownload = {}, onCheckForUpdates = {},
-        onConsumePlayerNotice = {}, onBack = {}, onExitApp = exit, onProfileNotificationsRequestConsumed = {}, registerInputActionHandler = register,
+        onConsumePlayerNotice = {}, onBack = back, onExitApp = exit, onProfileNotificationsRequestConsumed = {}, registerInputActionHandler = register,
     )
 }

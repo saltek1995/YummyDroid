@@ -1,5 +1,8 @@
 package me.yummydroid.app.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -29,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -486,6 +490,8 @@ private fun Modifier.downloadFocusTarget(
     focusBinding: DownloadFocusBinding,
 ): Modifier {
     return then(
+        if (focusKey == focusBinding.firstKey) Modifier.focusRequester(focusBinding.firstRequester) else Modifier
+    ).then(
         if (focusKey == focusBinding.activeKey) {
             Modifier.focusRequester(focusBinding.requester)
         } else {
@@ -500,6 +506,8 @@ private fun Modifier.downloadFocusTarget(
 
 // DownloadScreenFocus
 internal data class DownloadFocusBinding(
+    val firstKey: String?,
+    val firstRequester: FocusRequester,
     val requester: FocusRequester,
     val activeKey: String?,
     val onFocused: (String) -> Unit,
@@ -541,6 +549,8 @@ internal fun rememberDownloadFocusBinding(
     }
 
     return DownloadFocusBinding(
+        firstKey = model.focusKeys.firstOrNull(),
+        firstRequester = remember { FocusRequester() },
         requester = focusRequester,
         activeKey = activeKey,
         onFocused = { key -> focusedKey = key },
@@ -695,8 +705,17 @@ internal fun DownloadTaskUi.downloadTransferStatus(): DownloadTransferStatus? {
 
 internal val LocalGoToCatalog = androidx.compose.runtime.staticCompositionLocalOf<() -> Unit> { {} }
 
+// Use minimal scrolling for nested row actions. A fractional TV pivot can oscillate
+// between adjacent pixels indefinitely, even when the action is already visible.
+@OptIn(ExperimentalFoundationApi::class)
+private object DownloadBringIntoViewSpec : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float =
+        super.calculateScrollDistance(offset, size, containerSize).roundToInt().toFloat()
+}
+
 // DownloadScreensRuntime
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 internal fun DownloadsSection(
     state: YummyDroidUiState,
     focusCurrentRequestNonce: Long,
@@ -755,20 +774,22 @@ internal fun DownloadsSection(
         if (state.forcedOfflineMode) {
             OfflineDownloadsBanner(state, onRetry)
         }
-        DownloadsList(
-            model = model,
-            offlineEntries = offlineEntries,
-            listState = listState,
-            focusBinding = focusBinding,
-            contentBottomPadding = contentBottomPadding,
-            offlineEntriesError = (state.offlineEntries as? LoadState.Error)?.message,
-            onRetry = onRetry,
-            onClearHistory = onClearHistory,
-            onCancelDownload = onCancelDownload,
-            onPauseDownload = onPauseDownload,
-            onResumeDownload = onResumeDownload,
-            onOpenAnime = onOpenAnime,
-        )
+        CompositionLocalProvider(LocalBringIntoViewSpec provides DownloadBringIntoViewSpec) {
+            DownloadsList(
+                model = model,
+                offlineEntries = offlineEntries,
+                listState = listState,
+                focusBinding = focusBinding,
+                contentBottomPadding = contentBottomPadding,
+                offlineEntriesError = (state.offlineEntries as? LoadState.Error)?.message,
+                onRetry = onRetry,
+                onClearHistory = onClearHistory,
+                onCancelDownload = onCancelDownload,
+                onPauseDownload = onPauseDownload,
+                onResumeDownload = onResumeDownload,
+                onOpenAnime = onOpenAnime,
+            )
+        }
     }
 }
 
@@ -794,10 +815,12 @@ private fun RegisterDownloadBackToTop(
                 if (!canScrollToTop()) false else {
                     uiControls.launch(scope, owner, UiControlOperation.NavigationLatest) {
                         if (withFocus) {
-                            val firstKey = model.focusKeys.firstOrNull()
-                            firstKey?.let(latestFocus.onFocused)
                             listState.scrollToItem(0, 0)
-                            listState.focusItemWhenVisible(model.listIndexesByFocusKey[firstKey], latestFocus.requester)
+                            // The shared requester can still be attached to the old, pinned row.
+                            listState.focusItemWhenVisible(
+                                model.listIndexesByFocusKey[latestFocus.firstKey],
+                                latestFocus.firstRequester,
+                            )
                         } else {
                             listState.animateScrollToItem(0, 0)
                         }

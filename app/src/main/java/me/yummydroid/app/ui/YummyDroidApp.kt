@@ -386,6 +386,10 @@ internal class AppNavigationBinding(
         val backSection = rootHomeBackSection(treatAsTouchBack)
         val handler = inputState.homeBackToTopHandlers[backSection]
         val shouldMoveFocus = !treatAsTouchBack && inputModeManager.inputMode != InputMode.Touch
+        // A pending arrow scroll or bringIntoView for the old row must not pull the list back.
+        inputState.cancel(UiControlOperation.ContentScrollLatest)
+        inputState.cancel(UiControlOperation.RelocationLatest)
+        if (shouldMoveFocus && handler != null) focusManager.clearFocus(force = true)
         if (handler?.handleBackToTop(withFocus = shouldMoveFocus) == true) return true
         if (!canScrollRootHomeToTop(treatAsTouchBack)) return false
         if (treatAsTouchBack) {
@@ -414,7 +418,7 @@ internal class AppNavigationBinding(
     }
 
     private fun canReturnRootHomeToCatalogFromBack(treatAsTouchBack: Boolean): Boolean {
-        if (state.route != AppRoute.Home || state.canNavigateBack) return false
+        if (state.route != AppRoute.Home || state.canNavigateBack || state.forcedOfflineMode) return false
         return canReturnRootHomeToCatalog(
             isRootHome = true,
             homeSection = state.homeSection,

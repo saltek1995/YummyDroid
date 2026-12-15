@@ -55,6 +55,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -1645,14 +1646,15 @@ private fun ScheduleBackToTopRegistrationEffect(
     data: ScheduleReadyData,
     actions: ScheduleReadyActions,
 ) {
+    val latestActions by rememberUpdatedState(actions)
     DisposableEffect(data.visibleItems.size, params.onRegisterBackToTopHandler) {
         val register = params.onRegisterBackToTopHandler
         if (register != null && data.visibleItems.isNotEmpty()) {
             register(
                 HomeBackToTopHandler(
                     section = BrowseSection.Schedule,
-                    canHandle = actions::canHandleBackToTop,
-                    handle = actions::handleBackToTop,
+                    canHandle = { latestActions.canHandleBackToTop() },
+                    handle = { latestActions.handleBackToTop(it) },
                 ),
             )
         } else {
@@ -2139,11 +2141,10 @@ internal class ScheduleReadyActions(
             }
             return true
         }
-        updateFocusedIndex(0)
         setSuppressCalendarFocusAfterBackToTop(true)
         uiControls.launch(focusScope, this, UiControlOperation.NavigationLatest) {
             try {
-                focusController.focusItemWhenVisible(0)
+                focusController.returnToFirstItem()
             } finally {
                 setSuppressCalendarFocusAfterBackToTop(false)
             }

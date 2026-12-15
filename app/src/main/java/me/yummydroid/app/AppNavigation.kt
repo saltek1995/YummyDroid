@@ -485,13 +485,7 @@ internal fun canReturnRootHomeToCatalog(
     homeSection: BrowseSection,
     visualHomeSection: BrowseSection = homeSection,
 ): Boolean {
-    return isRootHome &&
-        (
-            homeSection == BrowseSection.Schedule ||
-                homeSection == BrowseSection.History ||
-                visualHomeSection == BrowseSection.Schedule ||
-                visualHomeSection == BrowseSection.History
-        )
+    return isRootHome && (homeSection != BrowseSection.Catalog || visualHomeSection != BrowseSection.Catalog)
 }
 
 // SiteNotificationNavigation

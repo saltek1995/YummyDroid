@@ -1138,7 +1138,7 @@ internal fun browseTopBarVisibilityProgress(
 }
 
 internal fun LazyGridState.canHandleBrowseRootBackToTop(section: BrowseSection): Boolean {
-    return canScrollBackward ||
+    return isScrollInProgress || canScrollBackward ||
         canHandleRootHomeBackToTop(
             isRootHome = true,
             homeSection = section,

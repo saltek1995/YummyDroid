@@ -328,6 +328,7 @@ private fun rememberPlayerShellRetryFocus(message: String?): FocusRequester {
     UiControlEffect(
         message,
         inputModeManager.inputMode,
+        operation = UiControlOperation.RestoreFocus,
         enabled = message != null && inputModeManager.inputMode != InputMode.Touch,
     ) {
         repeat(4) {
@@ -688,19 +689,6 @@ internal fun PlayerResumeChoiceDialog(
     onDismiss: () -> Unit,
 ) {
     val resumeTime = formatPlaybackTime(positionMs)
-    val resumeFocusRequester = remember { FocusRequester() }
-    val inputModeManager = LocalInputModeManager.current
-
-    UiControlEffect(
-        video.id,
-        positionMs,
-        inputModeManager.inputMode,
-        enabled = inputModeManager.inputMode != InputMode.Touch,
-    ) {
-        withFrameNanos { }
-        resumeFocusRequester.requestFocusSafely()
-    }
-
     ShelfDialog(
         icon = Icons.Default.PlayArrow,
         maxPanelWidth = 440.dp,
@@ -726,7 +714,7 @@ internal fun PlayerResumeChoiceDialog(
             DialogActionButton(
                 text = "${uiText(UiStringKey.Continue)} $resumeTime",
                 primary = true,
-                modifier = Modifier.focusRequester(resumeFocusRequester),
+                modifier = Modifier.navigationEntryFocus(preferred = true, key = video.id),
                 onClick = onResume,
             )
         },
@@ -1108,12 +1096,6 @@ internal fun PlayerView.clearActiveSkipPrompt(markDismissed: Boolean) {
 
 @Composable
 internal fun PlayerNextTitleDialog(suggestion: NextTitleSuggestion, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    val focus = remember(suggestion.requestId) { FocusRequester() }
-    val inputMode = LocalInputModeManager.current
-    UiControlEffect(suggestion.requestId, inputMode.inputMode, enabled = inputMode.inputMode != InputMode.Touch) {
-        withFrameNanos { }
-        focus.requestFocusSafely()
-    }
     ShelfDialog(
         icon = Icons.Default.SkipNext,
         maxPanelWidth = 440.dp,
@@ -1122,7 +1104,12 @@ internal fun PlayerNextTitleDialog(suggestion: NextTitleSuggestion, onConfirm: (
         title = { Text(uiText(R.string.ui_next_title_prompt)) },
         text = { Text(suggestion.title, style = MaterialTheme.typography.titleMedium) },
         confirmButton = {
-            DialogActionButton(uiText(R.string.ui_next_title_watch), primary = true, modifier = Modifier.focusRequester(focus), onClick = onConfirm)
+            DialogActionButton(
+                uiText(R.string.ui_next_title_watch),
+                primary = true,
+                modifier = Modifier.navigationEntryFocus(preferred = true, key = suggestion.requestId),
+                onClick = onConfirm,
+            )
         },
         dismissButton = { DialogActionButton(uiText(R.string.ui_next_title_later), onClick = onDismiss) },
     )

@@ -636,6 +636,7 @@ internal fun rememberDetailsHeroActionFocus(
         resumeVideoId,
         policy.showReset,
         inputModeManager.inputMode,
+        operation = UiControlOperation.RestoreFocus,
         enabled = focusRequestNonce > 0L && inputModeManager.inputMode != InputMode.Touch,
     ) {
         repeat(4) {
@@ -1191,20 +1192,6 @@ internal fun DetailsHeroRatingDialog(
     onSelected: (Int?) -> Unit,
 ) {
     if (!open || ratingSummary == null) return
-    val inputModeManager = LocalInputModeManager.current
-    val dialogFocusGridState = rememberVisualFocusGridState(
-        size = 10,
-        key = detailsId to ratingSummary.userRating,
-    )
-    UiControlEffect(
-        dialogFocusGridState,
-        inputModeManager.inputMode,
-        enabled = inputModeManager.inputMode != InputMode.Touch,
-    ) {
-        withFrameNanos { }
-        val focusIndex = ((ratingSummary.userRating ?: 1).coerceIn(1, 10) - 1)
-        dialogFocusGridState.requester(focusIndex)?.requestFocusSafely()
-    }
     ShelfDialog(
         icon = Icons.Default.Star,
         maxPanelWidth = 580.dp,
@@ -1212,6 +1199,16 @@ internal fun DetailsHeroRatingDialog(
         onDismissRequest = onDismiss,
         title = { Text(uiText(UiStringKey.RateAnime)) },
         text = {
+            val dialogFocusGridState = rememberVisualFocusGridState(size = 10, key = detailsId to ratingSummary.userRating)
+            val input = LocalInputModeManager.current
+            UiControlEffect(
+                dialogFocusGridState, operation = UiControlOperation.RestoreFocus,
+                enabled = input.inputMode != InputMode.Touch,
+            ) {
+                withFrameNanos { }
+                val focusIndex = (ratingSummary.userRating ?: 1).coerceIn(1, 10) - 1
+                dialogFocusGridState.requester(focusIndex)?.requestFocusSafely()
+            }
             RatingScale(
                 selected = ratingSummary.userRating,
                 onSelected = onSelected,

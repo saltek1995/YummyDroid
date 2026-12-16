@@ -85,6 +85,7 @@ internal enum class UiControlOperation(
     internal val mode: Mode,
 ) {
     NavigationLatest(Channel.Navigation, Mode.Latest),
+    RestoreFocus(Channel.Navigation, Mode.Latest),
     NavigationSerial(Channel.Navigation, Mode.Serial),
     PageTransitionLatest(Channel.PageTransition, Mode.Latest),
     ContentScrollLatest(Channel.ContentScroll, Mode.Latest),
@@ -181,6 +182,35 @@ internal class AppNavigationController(initialHomeSection: BrowseSection = Brows
     var focusContextRevision: Long = 0L
         private set
     private var observedInputContext: InputContext? = null
+    private val dialogWindows = mutableListOf<Any>()
+
+    fun enterDialog(window: Any) {
+        dialogWindows.add(window)
+        invalidateFocus()
+    }
+
+    fun leaveDialog(window: Any) {
+        val active = dialogWindows.lastOrNull() === window
+        dialogWindows.remove(window)
+        if (active) invalidateFocus()
+    }
+
+    fun ownsFocus(window: Any): Boolean = dialogWindows.isEmpty() || dialogWindows.last() === window
+
+    private fun invalidateFocus() {
+        focusContextRevision++
+        cancel(UiControlOperation.NavigationLatest)
+        cancel(UiControlOperation.RelocationLatest)
+        cancel(UiControlOperation.ContentScrollLatest)
+    }
+
+    @Synchronized
+    fun beginDirectionalInput() {
+        activeLayerHadPointerInput = false
+        focusContextRevision++
+        val restore = UiControlOperation.RestoreFocus
+        if (runningOperations[restore.channel]?.operation == restore) cancel(restore)
+    }
 
     fun registerModalInputActionHandler(owner: Any, handler: ((InputAction) -> Boolean)?, registration: Any = owner) {
         if (handler != null) {
@@ -245,6 +275,7 @@ internal class AppNavigationController(initialHomeSection: BrowseSection = Brows
         }
         val homeSectionChanged = next.activeLayerKey == AppScreenKey.Home &&
             previous.homeSection != next.homeSection
+        if (homeSectionChanged) invalidateFocus()
         val modalClosed = previous.topAppModal != null && next.topAppModal == null
         if (homeSectionChanged || modalClosed) activeLayerFocusNonce += 1L
     }
@@ -309,7 +340,7 @@ internal class AppNavigationController(initialHomeSection: BrowseSection = Brows
 
     fun openDownloadsSection() { inputBinding?.openDownloadsSection() }
 
-    private data class RunningOperation(val owner: Any, val job: Job)
+    private data class RunningOperation(val owner: Any, val operation: UiControlOperation, val job: Job)
 
     private val runningOperations = mutableMapOf<UiControlOperation.Channel, RunningOperation>()
     private val channelLocks = UiControlOperation.Channel.entries.associateWith { Mutex() }
@@ -340,7 +371,7 @@ internal class AppNavigationController(initialHomeSection: BrowseSection = Brows
         launched = scope.launch(start = CoroutineStart.LAZY) {
             channelLocks.getValue(operation.channel).withLock { block() }
         }
-        runningOperations[operation.channel] = RunningOperation(owner, launched)
+        runningOperations[operation.channel] = RunningOperation(owner, operation, launched)
         launched.invokeOnCompletion {
             synchronized(this) {
                 if (runningOperations[operation.channel]?.job === launched) {
@@ -565,23 +596,31 @@ internal fun Modifier.navigationFocusBoundary(enabled: Boolean = true): Modifier
     val scope = remember(window) { Any() }
     val inputMode = LocalInputModeManager.current
     modifierLocalProvider(LocalNavigationFocusScope) { scope }
-        .modifierLocalProvider(LocalNavigationScrollRegion) { null }.onKeyEvent { event ->
-        val direction = event.key.toVisualGridDirectionOrNull()
-        if (direction == null || event.type != KeyEventType.KeyDown) return@onKeyEvent false
-        if (enabled && !controller.editorOwnsKey(event.key)) {
-            controller.activeLayerHadPointerInput = false
-            inputMode.requestInputMode(InputMode.Keyboard)
-            controller.moveWindowFocus(scope, direction)
+        .modifierLocalProvider(LocalNavigationScrollRegion) { null }
+        .onPreviewKeyEvent { event ->
+            if (enabled && event.type == KeyEventType.KeyDown && event.key.toVisualGridDirectionOrNull() != null &&
+                controller.ownsFocus(window) && !controller.editorOwnsKey(event.key)
+            ) controller.beginDirectionalInput()
+            false
+        }.onKeyEvent { event ->
+            val direction = event.key.toVisualGridDirectionOrNull()
+            if (direction == null || event.type != KeyEventType.KeyDown) return@onKeyEvent false
+            if (enabled && controller.ownsFocus(window) && !controller.editorOwnsKey(event.key)) {
+                inputMode.requestInputMode(InputMode.Keyboard)
+                controller.moveWindowFocus(scope, direction)
+            }
+            true
         }
-        true
-    }
 }
 
 // Selection dialogs declare their entry; retries and cancellation belong to the controller.
 internal fun Modifier.navigationEntryFocus(preferred: Boolean, key: Any? = Unit): Modifier = composed {
     val requester = remember { FocusRequester() }
     val inputMode = LocalInputModeManager.current
-    UiControlEffect(preferred, key, enabled = preferred && inputMode.inputMode != InputMode.Touch) {
+    UiControlEffect(
+        preferred, key, operation = UiControlOperation.RestoreFocus,
+        enabled = preferred && inputMode.inputMode != InputMode.Touch,
+    ) {
         repeat(8) {
             withFrameNanos { }
             if (inputMode.inputMode == InputMode.Touch || requester.requestFocusSafely()) return@UiControlEffect
@@ -605,12 +644,13 @@ internal fun UiControlEffect(
     val uiControls = LocalAppNavigationController.current
     val layerEnabled = LocalUiControlEffectsEnabled.current
     val shouldRun = shouldRunUiControlEffect(layerEnabled, enabled)
+    val window = LocalView.current
     val scope = rememberCoroutineScope()
     val owner = remember { Any() }
     val currentBlock by rememberUpdatedState(block)
 
     LaunchedEffect(uiControls, operation, shouldRun, *keys) {
-        if (shouldRun) {
+        if (shouldRun && (operation.channel != UiControlOperation.Channel.Navigation || uiControls.ownsFocus(window))) {
             uiControls.launch(scope, owner, operation) { currentBlock() }
         } else {
             uiControls.cancel(owner, operation)

@@ -381,7 +381,7 @@ internal fun SearchDialogLifecycleEffects(
     onFocusInput: () -> Unit,
     onHideKeyboard: () -> Unit,
 ) {
-    UiControlEffect(Unit) {
+    UiControlEffect(Unit, operation = UiControlOperation.RestoreFocus) {
         delay(80)
         onFocusInput()
     }

@@ -31,17 +31,13 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -65,8 +61,6 @@ internal fun ScreenshotViewerDialog(
         initialPage = initialIndex.coerceIn(0, screenshots.lastIndex),
         pageCount = { screenshots.size },
     )
-    val focusRequester = remember { FocusRequester() }
-    val inputModeManager = LocalInputModeManager.current
     val scope = rememberCoroutineScope()
     val uiControls = LocalAppNavigationController.current
     val controlOwner = remember { Any() }
@@ -112,17 +106,9 @@ internal fun ScreenshotViewerDialog(
         }
     }
 
-    UiControlEffect(
-        inputModeManager.inputMode,
-        enabled = inputModeManager.inputMode != InputMode.Touch,
-    ) {
-        focusRequester.requestFocusSafely()
-    }
-
     ScreenshotViewerSurface(
         screenshots = screenshots,
         pagerState = pagerState,
-        focusRequester = focusRequester,
         onCommand = ::performCommand,
     )
 }
@@ -131,7 +117,6 @@ internal fun ScreenshotViewerDialog(
 private fun ScreenshotViewerSurface(
     screenshots: List<String>,
     pagerState: PagerState,
-    focusRequester: FocusRequester,
     onCommand: (ScreenshotViewerCommand) -> Boolean,
 ) {
     val currentOnCommand by rememberUpdatedState(onCommand)
@@ -162,9 +147,10 @@ private fun ScreenshotViewerSurface(
                         verticalDrag += dragAmount
                     }
                 }
+                .dialogNavigation { currentOnCommand(ScreenshotViewerCommand.Close) }
                 .navigationFocusBoundary()
                 .navigationFocusTarget()
-                .focusRequester(focusRequester)
+                .navigationEntryFocus(preferred = true)
                 .focusable()
                 .navigationKeyPolicy { event ->
                     event.type == KeyEventType.KeyDown &&

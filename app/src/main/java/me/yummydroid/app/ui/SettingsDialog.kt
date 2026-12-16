@@ -77,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import me.yummydroid.app.BuildConfig
 import me.yummydroid.app.InputAction
+import me.yummydroid.app.isTelevisionDevice
 import me.yummydroid.app.LoadState
 import me.yummydroid.app.R
 import me.yummydroid.app.UpdateDownloadService
@@ -773,11 +774,13 @@ internal fun <T> SettingsPickerDialog(
     onSelected: (T) -> Unit,
     onDismiss: () -> Unit,
     optionIcon: (@Composable (T) -> Unit)? = null,
+    compact: Boolean = false,
 ) {
+    val rowHeight = if (compact && LocalContext.current.isTelevisionDevice()) 40.dp else YummySizes.tabHeight
     val listState = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = options.indexOf(selected).coerceAtLeast(0))
     ShelfDialog(
         icon = Icons.Default.Tune,
-        maxPanelWidth = 480.dp,
+        maxPanelWidth = if (compact) 288.dp else 480.dp,
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
@@ -786,16 +789,21 @@ internal fun <T> SettingsPickerDialog(
                 modifier = Modifier.navigationScrollRegion(listState)
                     .fillMaxWidth()
                     .heightIn(max = 420.dp),
-                verticalArrangement = Arrangement.spacedBy(YummySpacing.xs),
+                verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else YummySpacing.xs),
             ) {
                 items(options, key = { it.toString() }) { option ->
                     val shape = YummyRadii.smallShape
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = YummySizes.tabHeight)
+                            .heightIn(min = rowHeight)
                             .semantics { role = Role.RadioButton; this.selected = option == selected }
                             .navigationEntryFocus(option == selected, option)
+                            .then(
+                                if (compact && option == selected) Modifier.background(
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.12f), shape,
+                                ) else Modifier,
+                            )
                             .dpadClickable(shape) {
                                 selectSettingsPickerOption(option, onSelected, onDismiss)
                             }
@@ -810,17 +818,17 @@ internal fun <T> SettingsPickerDialog(
                         }
                         Text(
                             text = optionTitle(option),
-                            style = MaterialTheme.typography.bodyLarge,
+                            style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
                             modifier = Modifier.weight(1f),
                         )
                         if (optionIcon != null && option == selected) {
-                            Icon(Icons.Default.Check, null, tint = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.Default.Check, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
             }
         },
-        confirmButton = {
+        confirmButton = if (compact) null else ({
             DialogActionRow {
                 DialogActionButton(
                     text = uiText(UiStringKey.Close),
@@ -828,7 +836,7 @@ internal fun <T> SettingsPickerDialog(
                     onClick = onDismiss,
                 )
             }
-        },
+        }),
     )
 }
 

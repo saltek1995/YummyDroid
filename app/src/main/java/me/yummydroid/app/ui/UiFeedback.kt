@@ -173,6 +173,7 @@ internal fun ErrorPane(
         message,
         inputModeManager.inputMode,
         focusRequestNonce,
+        operation = UiControlOperation.RestoreFocus,
         enabled = focusEnabled && inputModeManager.inputMode != InputMode.Touch,
     ) {
         repeat(4) {

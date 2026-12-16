@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.runtime.LaunchedEffect
 import me.yummydroid.app.InputAction
 import me.yummydroid.app.InputActionEvent
+import me.yummydroid.app.MainActivityInputRouter
 import me.yummydroid.app.watchHistoryProgress
 import androidx.compose.ui.unit.dp
 import java.io.File
@@ -378,7 +379,15 @@ class GuiAuditRenderTest {
         first.assertIsNotDisplayed()
         val back = InputActionEvent(InputAction.Back, followsPointerInput = touch)
         compose.runOnIdle {
-            assertTrue(checkNotNull(handler)(back))
+            if (touch) {
+                assertTrue(checkNotNull(handler)(back))
+            } else {
+                val router = MainActivityInputRouter().apply { setHandler(checkNotNull(handler)) }
+                val down = android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_BACK)
+                val up = android.view.KeyEvent.changeAction(down, android.view.KeyEvent.ACTION_UP)
+                assertEquals(true, router.interceptKeyEvent(down, tvNavigation = true))
+                assertEquals(true, router.interceptKeyEvent(up, tvNavigation = true))
+            }
             if (appendPage) state.value = state.value.copy(featured = LoadState.Ready((1L..128L).map(::anime)))
         }
         compose.mainClock.advanceTimeBy(800)

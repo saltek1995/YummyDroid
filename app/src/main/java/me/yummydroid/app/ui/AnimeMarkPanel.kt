@@ -191,7 +191,8 @@ internal fun AnimeMarkSegmentedControl(
             options = listOf(null) + listMarks,
             selected = mark.list,
             optionTitle = { it?.localizedTitle() ?: uiText(R.string.ux_no_status) },
-            optionIcon = { StatusIcon(it) },
+            optionIcon = { StatusIcon(it, size = 20.dp) },
+            compact = true,
             onSelected = { choice ->
                 // The repository toggles a selected mark off on a repeated selection.
                 if (choice != mark.list) (choice ?: mark.list)?.let(onSelectListMark)

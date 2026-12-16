@@ -153,7 +153,8 @@ abstract class MainActivityRuntime : FragmentActivity() {
     @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val playerActive = isPlayerRoute && !isPlayerPictureInPicture
-        inputRouter.interceptKeyEvent(event, playerActive)?.let { return it }
+        val tvNavigation = !isPlayerPictureInPicture && event.isTvBack(window.decorView)
+        inputRouter.interceptKeyEvent(event, playerActive, tvNavigation)?.let { return it }
         return inputRouter.finishSystemDispatch(event, super.dispatchKeyEvent(event))
     }
 
@@ -229,6 +230,7 @@ abstract class MainActivityRuntime : FragmentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) inputRouter.cancelPendingKeys()
         if (hasFocus) {
             window.decorView.post(::applyCurrentWindowMode)
         }
@@ -672,42 +674,30 @@ internal class MainActivityInputRouter(
     private var handler: ((InputActionEvent) -> Boolean)? = null
     private var lastMotionNavigationAt = 0L
     private var hadPointerInputSinceNavigation = false
-    private var handledBackKeyDown = false
-    private var playerBackPending = false
-    private val consumedKeyDowns = mutableSetOf<Int>()
+    private val keys = NavigationKeys()
 
     fun setHandler(updatedHandler: ((InputActionEvent) -> Boolean)?) {
+        if (handler !== updatedHandler) cancelPendingKeys()
         handler = updatedHandler
     }
 
-    fun interceptKeyEvent(event: KeyEvent, playerActive: Boolean = false): Boolean? {
-        if (event.keyCode == KeyEvent.KEYCODE_BACK) return interceptPlayerBack(event, playerActive)
-        val action = inputActionForKeyCode(event.keyCode)
-        if (event.action == KeyEvent.ACTION_UP && consumedKeyDowns.remove(event.keyCode)) return true
-        if (event.isSuppressedRepeat(action)) return true
-        return when {
-            action == InputAction.Back -> interceptBackEvent(event)
-            event.action == KeyEvent.ACTION_DOWN && action != null -> interceptActionEvent(event, action)
+    fun cancelPendingKeys() = keys.cancelPending()
+
+    fun interceptKeyEvent(event: KeyEvent, playerActive: Boolean = false, tvNavigation: Boolean = false): Boolean? {
+        val target = when {
+            handler == null -> null
+            playerActive -> NavigationKeys.BackTarget.Player
+            tvNavigation -> NavigationKeys.BackTarget.Television
             else -> null
         }
-    }
-
-    // Compose interprets Back down as focus exit from the embedded PlayerView.
-    // Keep the pair out of focus traversal and commit on release, like system Back.
-    private fun interceptPlayerBack(event: KeyEvent, playerActive: Boolean): Boolean? {
-        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-            playerBackPending = playerActive && handler != null
+        return keys.intercept(event, target) { action ->
+            val handled = dispatchAction(event, action)
+            if (MainActivityInputPolicy.resetsPointerInputNavigation(action)) {
+                hadPointerInputSinceNavigation = false
+            }
+            handled
         }
-        if (!playerBackPending) return null
-        if (event.action == KeyEvent.ACTION_UP) {
-            playerBackPending = false
-            if (playerActive && !event.isCanceled) handleBackPressed()
-        }
-        return true
     }
-
-    private fun KeyEvent.isSuppressedRepeat(actionType: InputAction?): Boolean =
-        action == KeyEvent.ACTION_DOWN && repeatCount > 0 && actionType?.allowsInputRepeat == false
 
     fun finishSystemDispatch(event: KeyEvent, handledBySystem: Boolean): Boolean {
         // An edge is not lost focus. Never replay an unhandled arrow as a restore command.
@@ -717,6 +707,7 @@ internal class MainActivityInputRouter(
 
     fun recordTouchEvent(event: MotionEvent) {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            cancelPendingKeys()
             hadPointerInputSinceNavigation = true
         }
     }
@@ -732,29 +723,8 @@ internal class MainActivityInputRouter(
     }
 
     fun handleBackPressed() {
-        // Android may deliver the system callback instead of, or before, key up.
-        playerBackPending = false
+        cancelPendingKeys()
         handler?.invoke(InputActionEvent(InputAction.Back, followsPointerInput = hadPointerInputSinceNavigation))
-    }
-
-    private fun interceptBackEvent(event: KeyEvent): Boolean? {
-        if (event.action == KeyEvent.ACTION_UP && handledBackKeyDown) {
-            handledBackKeyDown = false
-            return true
-        }
-        if (event.action != KeyEvent.ACTION_DOWN) return null
-        val handled = dispatchAction(event, InputAction.Back)
-        handledBackKeyDown = handled
-        return true.takeIf { handled }
-    }
-
-    private fun interceptActionEvent(event: KeyEvent, action: InputAction): Boolean? {
-        val handled = dispatchAction(event, action)
-        if (handled) consumedKeyDowns.add(event.keyCode)
-        if (MainActivityInputPolicy.resetsPointerInputNavigation(action)) {
-            hadPointerInputSinceNavigation = false
-        }
-        return true.takeIf { handled }
     }
 
     private fun dispatchAction(event: KeyEvent, action: InputAction): Boolean {

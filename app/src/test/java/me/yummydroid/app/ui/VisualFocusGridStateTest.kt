@@ -6,6 +6,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
+import me.yummydroid.app.BrowseSection
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -14,6 +15,51 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class VisualFocusGridStateTest {
+    @Test
+    fun directionCancelsDelayedEntryButKeepsAnExplicitNavigationRequest() = runBlocking {
+        val controller = AppNavigationController()
+        try {
+            controller.launch(this, Any(), UiControlOperation.RestoreFocus) { awaitCancellation() }
+            controller.beginDirectionalInput()
+            assertFalse(controller.isActive(UiControlOperation.RestoreFocus))
+            controller.launch(this, Any(), UiControlOperation.NavigationLatest) { awaitCancellation() }
+            controller.beginDirectionalInput()
+            assertTrue(controller.isActive(UiControlOperation.NavigationLatest))
+        } finally {
+            controller.cancelAll()
+        }
+    }
+
+    @Test
+    fun sectionAndDialogChangesInvalidateOnlyTheOldWindowsFocusWork() = runBlocking {
+        val controller = AppNavigationController()
+        controller.synchronizeInputContext(AppScreenKey.Home, BrowseSection.Catalog, null)
+        val local = listOf(UiControlOperation.RestoreFocus, UiControlOperation.RelocationLatest, UiControlOperation.ContentScrollLatest)
+        val ongoing = listOf(UiControlOperation.PlaybackLatest, UiControlOperation.PageTransitionLatest)
+        val parent = Any()
+        val child = Any()
+        try {
+            (local + ongoing).forEach { controller.launch(this, Any(), it) { awaitCancellation() } }
+            controller.synchronizeInputContext(AppScreenKey.Home, BrowseSection.History, null)
+            local.forEach { assertFalse(controller.isActive(it)) }
+            controller.enterDialog(parent)
+            controller.launch(this, parent, UiControlOperation.RestoreFocus) { awaitCancellation() }
+            controller.enterDialog(child)
+            assertFalse(controller.isActive(UiControlOperation.RestoreFocus))
+            assertFalse(controller.ownsFocus(parent))
+            assertTrue(controller.ownsFocus(child))
+            controller.launch(this, child, UiControlOperation.RestoreFocus) { awaitCancellation() }
+            controller.leaveDialog(parent)
+            assertTrue(controller.isActive(UiControlOperation.RestoreFocus))
+            controller.leaveDialog(child)
+            assertFalse(controller.isActive(UiControlOperation.RestoreFocus))
+            assertTrue(controller.ownsFocus(parent))
+            ongoing.forEach { assertTrue(controller.isActive(it)) }
+        } finally {
+            controller.cancelAll()
+        }
+    }
+
     @Test
     fun disposingLoadingPlayerCannotUnregisterTheReadyPlayer() {
         val controller = AppNavigationController()

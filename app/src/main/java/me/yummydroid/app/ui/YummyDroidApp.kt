@@ -460,8 +460,12 @@ internal fun canExitOfflineDownloadsFromBack(state: YummyDroidUiState, canScroll
 internal fun RegisterYummyDroidAppInputHandler(
     actions: YummyDroidAppActions,
     inputController: AppNavigationController,
+    activeLayerKey: AppScreenKey?,
+    section: BrowseSection,
+    modal: AppModalBackTarget?,
 ) {
-    DisposableEffect(actions.registerInputActionHandler) {
+    // Re-register at input boundaries so an unfinished press cannot reach the new screen.
+    DisposableEffect(actions.registerInputActionHandler, inputController, activeLayerKey, section, modal) {
         actions.registerInputActionHandler(inputController::handleInput)
         onDispose { actions.registerInputActionHandler(null) }
     }
@@ -501,7 +505,9 @@ internal fun YummyDroidAppRuntime(
         onCanceled = actions.onCaptchaCanceled,
     )
     YummyDroidAppNoticeEffect(core.context, state, actions)
-    RegisterYummyDroidAppInputHandler(actions, core.inputState)
+    RegisterYummyDroidAppInputHandler(
+        actions, core.inputState, core.layerSnapshot.activeLayerKey, displayState.homeSection, core.topAppModal,
+    )
     val cardRatings = rememberAnimeCardRatings(state)
     CompositionLocalProvider(
         LocalImageNetworkPolicy provides if (state.forcedOfflineMode) coil.request.CachePolicy.DISABLED else coil.request.CachePolicy.ENABLED,

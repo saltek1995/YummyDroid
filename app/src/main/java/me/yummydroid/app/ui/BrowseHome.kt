@@ -1035,10 +1035,11 @@ internal class FocusRequestJobRef(
     private val uiControls: AppNavigationController,
     private val awaitFrame: suspend () -> Unit = { withFrameNanos { } },
 ) {
-    private var pendingIndex: Int? = null
+    private class Request(val index: Int, val focus: (Int) -> Boolean)
+    private var pending: Request? = null
 
     fun cancel() {
-        pendingIndex = null
+        pending = null
         uiControls.cancel(this, UiControlOperation.NavigationSerial)
     }
 
@@ -1047,27 +1048,21 @@ internal class FocusRequestJobRef(
         focusScope: CoroutineScope,
         requestItemFocus: (Int) -> Boolean,
     ) {
-        pendingIndex = index
+        pending = Request(index, requestItemFocus)
         uiControls.launch(focusScope, this, UiControlOperation.NavigationSerial) {
-            while (pendingIndex != null) {
-                val target = pendingIndex ?: break
-                if (focusTargetWhilePending(target, requestItemFocus) && pendingIndex == target) {
-                    pendingIndex = null
-                }
+            while (true) {
+                val request = pending ?: break
+                focusTargetWhilePending(request)
+                if (pending === request) pending = null
             }
         }
     }
 
-    private suspend fun focusTargetWhilePending(
-        target: Int,
-        requestItemFocus: (Int) -> Boolean,
-    ): Boolean {
+    private suspend fun focusTargetWhilePending(request: Request) {
         repeat(8) {
             awaitFrame()
-            if (pendingIndex != target) return false
-            if (requestItemFocus(target)) return true
+            if (pending !== request || request.focus(request.index)) return
         }
-        return true
     }
 }
 

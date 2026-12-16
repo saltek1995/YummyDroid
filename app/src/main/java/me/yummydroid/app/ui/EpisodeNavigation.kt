@@ -20,7 +20,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -70,7 +69,7 @@ internal fun EpisodeJumpDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                         .onFocusChanged { if (it.hasFocus) focusRange = false }
-                        .onPreviewKeyEvent { event ->
+                        .navigationKeyPolicy { event ->
                             if (event.key != Key.Enter && event.key != Key.NumPadEnter) false else {
                                 if (event.type == KeyEventType.KeyDown) choose()
                                 true

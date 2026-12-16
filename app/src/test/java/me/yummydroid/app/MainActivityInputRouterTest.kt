@@ -14,6 +14,55 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], application = Application::class)
 class MainActivityInputRouterTest {
     @Test
+    fun heldDirectionRepeatsUntilBackAndCannotUndoIt() {
+        val events = mutableListOf<InputAction>()
+        val router = MainActivityInputRouter().apply { setHandler { events += it.action; false } }
+        val arrow = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN)
+        val back = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)
+        assertNull(router.interceptKeyEvent(arrow))
+        assertNull(router.interceptKeyEvent(KeyEvent.changeTimeRepeat(arrow, 10L, 1)))
+        assertEquals(true, router.interceptKeyEvent(back, tvNavigation = true))
+        assertEquals(true, router.interceptKeyEvent(KeyEvent.changeAction(back, KeyEvent.ACTION_UP), tvNavigation = true))
+        assertEquals(true, router.interceptKeyEvent(KeyEvent.changeTimeRepeat(arrow, 20L, 2)))
+        assertEquals(true, router.interceptKeyEvent(KeyEvent.changeAction(arrow, KeyEvent.ACTION_UP)))
+        assertNull(router.interceptKeyEvent(arrow))
+        assertEquals(listOf(InputAction.Down, InputAction.Down, InputAction.Back, InputAction.Down), events)
+    }
+
+    @Test
+    fun newHandlerCannotInheritConfirmOrBackFromPreviousScreen() {
+        for (code in listOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_BACK)) {
+            val down = KeyEvent(KeyEvent.ACTION_DOWN, code)
+            val up = KeyEvent.changeAction(down, KeyEvent.ACTION_UP)
+            val router = MainActivityInputRouter()
+            router.setHandler { false }
+            router.interceptKeyEvent(down, tvNavigation = true)
+            var actions = 0
+            router.setHandler { actions++; true }
+            assertEquals(true, router.interceptKeyEvent(KeyEvent.changeTimeRepeat(down, 10L, 1), tvNavigation = true))
+            assertEquals(true, router.interceptKeyEvent(up, tvNavigation = true))
+            assertEquals(0, actions)
+            repeat(2) { count ->
+                assertEquals(true, router.interceptKeyEvent(down, tvNavigation = true))
+                assertEquals(true, router.interceptKeyEvent(KeyEvent.changeTimeRepeat(down, 20L, 1), tvNavigation = true))
+                assertEquals(true, router.interceptKeyEvent(up, tvNavigation = true))
+                assertEquals(count + 1, actions)
+            }
+        }
+    }
+
+    @Test
+    fun dialogIgnoresInheritedRepeatsButLetsTheEditorTypeSpaces() {
+        val keys = NavigationKeys()
+        val confirm = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)
+        val space = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SPACE)
+        assertEquals(true, keys.intercept(KeyEvent.changeTimeRepeat(confirm, 10L, 1), null) { error("orphan") })
+        assertNull(keys.intercept(space, null) { false })
+        assertNull(keys.intercept(KeyEvent.changeTimeRepeat(space, 20L, 1), null) { error("typing") })
+        assertNull(keys.intercept(KeyEvent.changeAction(space, KeyEvent.ACTION_UP), null) { error("typing") })
+    }
+
+    @Test
     fun lostPhysicalKeyUpCannotBlockTheNextSystemBack() {
         for (key in listOf(KeyEvent.KEYCODE_ESCAPE, KeyEvent.KEYCODE_NAVIGATE_OUT,
             KeyEvent.KEYCODE_BUTTON_B)) {
@@ -28,7 +77,7 @@ class MainActivityInputRouterTest {
     }
 
     @Test
-    fun outsidePlayerNativeBackIsLeftToTheSystemDispatcher() {
+    fun nativeBackOutsideTvNavigationAndPlayerIsLeftToTheSystemDispatcher() {
         val events = mutableListOf<InputActionEvent>()
         val router = MainActivityInputRouter().apply { setHandler { events += it; true } }
         repeat(2) {
@@ -38,6 +87,39 @@ class MainActivityInputRouterTest {
             assertEquals(it + 1, events.size)
         }
         assertEquals(2, events.size)
+    }
+
+    @Test
+    fun tvBackKeepsBothKeyEventsOutOfFocusTraversalAndIgnoresRepeats() {
+        val events = mutableListOf<InputActionEvent>()
+        val router = MainActivityInputRouter().apply { setHandler { events += it; true } }
+        val down = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)
+        val up = KeyEvent.changeAction(down, KeyEvent.ACTION_UP)
+        repeat(2) { count ->
+            assertEquals(true, router.interceptKeyEvent(down, tvNavigation = true))
+            assertEquals(true, router.interceptKeyEvent(KeyEvent.changeTimeRepeat(down, 10L, 1), tvNavigation = true))
+            assertEquals(count, events.size)
+            assertEquals(true, router.interceptKeyEvent(up, tvNavigation = true))
+            assertEquals(count + 1, events.size)
+            assertEquals(InputAction.Back, events.last().action)
+        }
+    }
+
+    @Test
+    fun tvBackCannotEscapeToAnotherScreenOrFireTwiceWithSystemCallback() {
+        var actions = 0
+        val router = MainActivityInputRouter().apply { setHandler { actions++; true } }
+        val down = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)
+        val up = KeyEvent.changeAction(down, KeyEvent.ACTION_UP)
+        router.interceptKeyEvent(down, tvNavigation = true)
+        router.interceptKeyEvent(KeyEvent.changeFlags(up, KeyEvent.FLAG_CANCELED), tvNavigation = true)
+        router.interceptKeyEvent(down, tvNavigation = true)
+        router.interceptKeyEvent(up, playerActive = true, tvNavigation = true)
+        assertEquals(0, actions)
+        router.interceptKeyEvent(down, tvNavigation = true)
+        router.handleBackPressed()
+        router.interceptKeyEvent(up, tvNavigation = true)
+        assertEquals(1, actions)
     }
 
     @Test

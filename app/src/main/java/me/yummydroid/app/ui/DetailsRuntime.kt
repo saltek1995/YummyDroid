@@ -432,6 +432,7 @@ private fun RequestDetailsFocusEffect(
         model.retainedFocusRequestNonce,
         detailsId,
         focusLayoutSize,
+        operation = UiControlOperation.RestoreFocus,
         enabled = shouldRestore,
     ) {
         repeat(8) {

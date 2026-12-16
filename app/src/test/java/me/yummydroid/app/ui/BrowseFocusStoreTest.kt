@@ -58,9 +58,8 @@ class BrowseFocusStoreTest {
         val focusRequest = FocusRequestJobRef(AppNavigationController(), awaitFrame = { frames.receive() })
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
 
-        focusRequest.requestFocusWhenReady(index = 1, focusScope = scope) { index ->
-            attempts += index
-            true
+        focusRequest.requestFocusWhenReady(index = 1, focusScope = scope) {
+            error("The previous requester's list has been detached")
         }
         focusRequest.requestFocusWhenReady(index = 2, focusScope = scope) { index ->
             attempts += index

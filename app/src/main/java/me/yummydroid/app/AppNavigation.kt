@@ -404,7 +404,7 @@ internal val InputAction.directionalKeyCode: Int?
     }
 
 internal val InputAction.allowsInputRepeat: Boolean
-    get() = directionalKeyCode != null || this == InputAction.Back || this == InputAction.Confirm
+    get() = directionalKeyCode != null
 
 data class InputActionEvent(
     val action: InputAction,

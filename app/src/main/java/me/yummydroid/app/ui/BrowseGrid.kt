@@ -978,6 +978,7 @@ internal class BrowseGridFocusController(
     }
 }
 
+@Composable
 internal fun browseGridFocusController(
     gridState: LazyGridState,
     itemFocusRequesters: List<FocusRequester>,
@@ -991,6 +992,8 @@ internal fun browseGridFocusController(
     focusScope: CoroutineScope,
     focusRequestJob: FocusRequestJobRef,
 ): BrowseGridFocusController {
+    // A page append replaces the requester list while a pending move waits for layout.
+    val currentRequesters by rememberUpdatedState(itemFocusRequesters)
     return BrowseGridFocusController(
         gridState = gridState,
         itemCount = itemFocusRequesters.size,
@@ -998,7 +1001,7 @@ internal fun browseGridFocusController(
         leadingGridItemCount = leadingGridItemCount,
         currentFocusedIndex = currentFocusedIndex,
         updateFocusedIndex = updateFocusedIndex,
-        requestItemFocus = itemFocusRequesters::requestBrowseGridItemFocus,
+        requestItemFocus = { currentRequesters.requestBrowseGridItemFocus(it) },
         protectedTopPx = protectedTopPx,
         protectedBottomPx = protectedBottomPx,
         focusedItemHeightPx = focusedItemHeightPx,

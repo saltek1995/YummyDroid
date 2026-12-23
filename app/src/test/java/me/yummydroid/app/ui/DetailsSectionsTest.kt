@@ -10,6 +10,19 @@ import me.yummydroid.app.data.VideoVariant
 
 class DetailsSectionsTest {
     @Test
+    fun subscriptionGroupsKeepUnnamedSubtitlesAndSeparateDubbedTracks() {
+        val groups = listOf(
+            video(1L, "Kodik", "Субтитры "),
+            video(2L, "Kodik", "Субтитры Studio", subscribed = true),
+            video(3L, "Kodik", "Озвучка Studio"),
+            video(4L, "Kodik", "Субтитры Studio"),
+        ).detailsSubscriptionSourceGroups()
+
+        assertEquals(setOf("Субтитры", "Субтитры Studio", "Studio"), groups.map { it.subscriptionVoiceTitle }.toSet())
+        assertEquals(listOf(2L), groups.filter { it.subscribed }.map { it.id })
+    }
+
+    @Test
     fun animeListMarksUseStableLocalizationKeys() {
         assertEquals(UiStringKey.Watching, UserAnimeListMark.Watching.localizedTitleKey())
         assertEquals(UiStringKey.Planned, UserAnimeListMark.Planned.localizedTitleKey())

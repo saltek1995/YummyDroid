@@ -294,6 +294,10 @@
     <string name="ui_subscription">Підписка</string>
     <string name="ui_subscription_enabled">Підписку увімкнено</string>
     <string name="ui_subscription_disabled">Підписку вимкнено</string>
+    <string name="ui_subscription_bad_response">Не вдалося прочитати відповідь сервера. Оновіть список підписок.</string>
+    <string name="ui_subscription_enable_failed">Не вдалося підписатися. Оновіть список і спробуйте ще раз.</string>
+    <string name="ui_subscription_disable_failed">Не вдалося відписатися. Оновіть список і спробуйте ще раз.</string>
+    <string name="ui_subscription_target_missing">Не вдалося визначити озвучення для скасування підписки.</string>
     <string name="ui_subscriptions">Підписки</string>
     <string name="ui_subtitles">Субтитри</string>
     <string name="ui_supplement_profile">Додати</string>

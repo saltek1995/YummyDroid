@@ -11,6 +11,103 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 
 class RepositoryMutationPagingTest {
     @Test
+    fun malformedProfileListCannotClearTheLastConfirmedOfflineState() = runBlocking {
+        val auth = AuthStorage(InMemoryPlaybackPreferences()).apply { saveSession("a", UserProfile(1, "A", "")) }
+        val storage = AccountVideoSubscriptionStorage(InMemoryPlaybackPreferences())
+        val video = VideoVariant(1, 10, "Kodik", 4, "Studio", "1", "", 0, null, 0, subscribed = true)
+        storage.rememberVideos(1, listOf(video))
+        var body = """{"response":[{"anime_id":10,"unexpected":true}]}"""
+        val repository = YummyAnimeRepository(authStorage = auth, subscriptionState = storage, api = api { 200 to body })
+        assertFailsWith<kotlinx.serialization.SerializationException> { repository.getVideoSubscriptions(1) }
+        assertTrue(storage.overlay(1, listOf(video)).single().subscribed)
+        body = """{"response":[]}"""
+        assertEquals(emptyList(), repository.getVideoSubscriptions(1))
+        assertFalse(storage.overlay(1, listOf(video)).single().subscribed)
+    }
+
+    @Test
+    fun profileSubscriptionRemovalUsesTheExactIdAndCommitsBeforeRefresh() = runBlocking {
+        val auth = AuthStorage(InMemoryPlaybackPreferences()).apply { saveSession("a", UserProfile(1, "A", "")) }
+        val storage = AccountVideoSubscriptionStorage(InMemoryPlaybackPreferences())
+        val requests = mutableListOf<String>()
+        var deleted = 0
+        val repository = YummyAnimeRepository(authStorage = auth, subscriptionState = storage, api = api { request ->
+            requests += "${request.method} ${request.url.encodedPath}"
+            assertEquals("Bearer a", request.header("Authorization"))
+            when (request.url.encodedPath) {
+                "/users/1/lists/6" -> 200 to """{"response":[{"anime_id":10,"subs":[
+                    {"subscription_id":91,"player":"Kodik","player_id":4,"dubbing":"Субтитры"},
+                    {"subscription_id":92,"player":"Kodik","player_id":4,"dubbing":"Озвучка Studio"}
+                ]}]}"""
+                "/anime/10/subscriptions/91" -> 200 to """{"response":{"deleted":$deleted}}"""
+                else -> error("Unexpected endpoint")
+            }
+        })
+        val subscriptions = repository.getVideoSubscriptions(1)
+        val videos = subscriptions.mapIndexed { index, item ->
+            VideoVariant(11L + index, 10, "Плеер Kodik", 4, item.dubbing, "1", "", 0, null, 0)
+        }
+        assertEquals(listOf(true, true), storage.overlay(1, videos).map { it.subscribed })
+        assertFalse(repository.deleteVideoSubscription(subscriptions.first()))
+        assertEquals(listOf(true, true), storage.overlay(1, videos).map { it.subscribed })
+        deleted = 1
+        assertTrue(repository.deleteVideoSubscription(subscriptions.first()))
+        assertEquals(listOf(false, true), storage.overlay(1, videos).map { it.subscribed })
+        assertEquals(listOf("GET /users/1/lists/6", "DELETE /anime/10/subscriptions/91", "DELETE /anime/10/subscriptions/91"), requests)
+    }
+
+    @Test
+    fun titleSubscriptionFlagIsResolvedOnceForAllEpisodesAndKeepsSubtitlesSeparate() = runBlocking {
+        val requests = mutableListOf<String>()
+        val client = api { request ->
+            requests += request.url.encodedPath
+            assertEquals("Bearer a", request.header("Authorization"))
+            when (request.url.encodedPath) {
+                "/anime/title" -> 200 to """{"response":{"anime_id":10,"user":{"list":{"is_sub":true}},"videos":[
+                    {"video_id":1,"index":1,"data":{"player":"Плеер Kodik","player_id":4,"dubbing":"Субтитры Studio"}},
+                    {"video_id":2,"index":2,"data":{"player":"Плеер Kodik","player_id":4,"dubbing":"Озвучка Studio"}},
+                    {"video_id":3,"index":3,"data":{"player":"Плеер Kodik","player_id":4,"dubbing":"Субтитры Studio"}}
+                ]}}"""
+                "/anime/10/subscriptions" -> 200 to """{"response":[
+                    {"subscription_id":91,"player":"Kodik","player_id":4,"dubbing":"Субтитры Studio"}
+                ]}"""
+                else -> error("Unexpected endpoint")
+            }
+        }
+        val videos = client.getAnimeWithVideos("title", "a").second
+        assertEquals(mapOf(1L to true, 2L to false, 3L to true), videos.associate { it.id to it.subscribed })
+        assertEquals(listOf("/anime/title", "/anime/10/subscriptions"), requests)
+    }
+
+    @Test
+    fun contradictoryOrMissingSubscriptionStateNeverConfirmsTheWrite() = runBlocking {
+        for (flag in listOf("true", "false", "null", "\"false\"")) {
+            val client = api { 200 to """{"response":{"subscribed":$flag}}""" }
+            assertEquals(flag == "true", client.subscribeVideo(10, "a"))
+            assertEquals(flag == "false", client.unsubscribeVideo(10, "a"))
+        }
+        assertFalse(api { 200 to """{"response":{}}""" }.unsubscribeVideo(10, "a"))
+    }
+
+    @Test
+    fun collectionLoadsBeyondFirstPageAndDeduplicatesOverlappingItems() = runBlocking {
+        val offsets = mutableListOf<Int>()
+        val client = api { request ->
+            assertEquals("/collection/17", request.url.encodedPath)
+            assertEquals("100", request.url.queryParameter("limit"))
+            val offset = request.url.queryParameter("offset")!!.toInt()
+            offsets += offset
+            val ids = if (offset == 0) 1..100 else 100..102
+            val rows = ids.joinToString(",") { """{"anime_id":$it}""" }
+            200 to """{"response":{"id":17,"animes":[$rows]}}"""
+        }
+        val result = client.getCollection(17)
+        assertEquals(listOf(0, 100), offsets)
+        assertEquals((1L..102L).toList(), result.animes.map { it.id })
+        assertEquals(102, result.animeCount)
+    }
+
+    @Test
     fun allAnimeMarksComeFromOneAccountListRequest() = runBlocking {
         val auth = AuthStorage(InMemoryPlaybackPreferences()).apply { saveSession("a", UserProfile(1, "A", "")) }
         var calls = 0

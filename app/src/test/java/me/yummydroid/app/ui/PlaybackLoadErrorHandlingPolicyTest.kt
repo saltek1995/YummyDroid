@@ -26,6 +26,21 @@ import org.robolectric.annotation.Config
 @Config(sdk = [28], manifest = Config.NONE)
 class PlaybackLoadErrorHandlingPolicyTest {
     @Test
+    fun explicitInvalidStreamTokenEndsOnlyTheRejectedSession() {
+        fun rejection(reason: String) = IOException(androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException(
+            403, "Forbidden", null, mapOf("x-vd" to listOf(reason)),
+            DataSpec(Uri.parse("https://fixture.invalid/media")), byteArrayOf(),
+        ))
+        val policy = PlaybackLoadErrorHandlingPolicy(PlaybackProvider.Alloha)
+        val invalid = rejection("stream_token_invalid")
+        assertTrue(invalid.isTerminalPlaybackSessionFailure())
+        assertEquals(403, invalid.playbackHttpDetails()?.statusCode)
+        assertEquals(C.TIME_UNSET, policy.getRetryDelayMsFor(errorInfo(invalid, 1)))
+        assertNull(policy.getFallbackSelectionFor(alternatives, errorInfo(invalid, 1)))
+        assertEquals(2_000L, policy.getRetryDelayMsFor(errorInfo(rejection("other"), 1)))
+    }
+
+    @Test
     fun allohaCountsConsecutiveForbiddenResponsesAfterResumeIoFailureOnlyOnce() {
         val policy = PlaybackLoadErrorHandlingPolicy(PlaybackProvider.Alloha)
         policy.getRetryDelayMsFor(taskError(IOException("EOF before resume"), 1, 101))

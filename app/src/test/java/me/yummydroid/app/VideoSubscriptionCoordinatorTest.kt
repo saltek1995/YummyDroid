@@ -10,6 +10,33 @@ import me.yummydroid.app.data.VideoVariant
 
 class VideoSubscriptionCoordinatorTest {
     @Test
+    fun profileRemovalUsesServerSubscriptionIdWithoutGuessingAnEpisode() = runBlocking {
+        val target = subscription(10, "Alloha", 7).copy(subscriptionId = 456)
+        val deleted = mutableListOf<VideoSubscription>()
+        val coordinator = coordinator(
+            fetchVideos = { error("No episode lookup needed") },
+            unsubscribeVideo = { error("Wrong endpoint") },
+            deleteSubscription = { deleted.add(it) },
+        )
+        coordinator.removeSubscription(target, emptyList())
+        assertEquals(listOf(target), deleted)
+    }
+
+    @Test
+    fun legacyRemovalRejectsAmbiguousVoicesAndConflictingPlayerIds() = runBlocking {
+        val videos = listOf("Voice A", "Voice B").mapIndexed { index, voice ->
+            video(10L + index, "Alloha", 7, voice).copy(subscribed = true)
+        }
+        val coordinator = coordinator(fetchVideos = { videos }, unsubscribeVideo = { error("Wrong target") })
+        for (target in listOf(subscription(10, "Alloha", 7), subscription(10, "Alloha", 8).copy(dubbing = "Voice A"))) {
+            val failure = assertFailsWith<IllegalStateException> {
+                coordinator.removeSubscription(target, videos)
+            }
+            assertEquals(SUBSCRIPTION_TARGET_NOT_FOUND_KEY, failure.message)
+        }
+    }
+
+    @Test
     fun subscriptionLoadingUsesActiveProfileId() = runBlocking {
         var requestedProfileId: Long? = null
         val coordinator = coordinator(
@@ -135,15 +162,14 @@ class VideoSubscriptionCoordinatorTest {
             },
         )
 
-        val subscriptions = coordinator.removeSubscription(
-            profileId = 42,
+        val removedVideoId = coordinator.removeSubscription(
             subscription = subscription(10, "Alloha", 7).copy(dubbing = "Voice"),
             fallbackVideos = emptyList(),
         )
 
         assertEquals(listOf(10L), fetchedAnimeIds)
         assertEquals(listOf(42L), unsubscribedIds)
-        assertEquals(emptyList(), subscriptions)
+        assertEquals(42L, removedVideoId)
     }
 
     @Test
@@ -162,7 +188,6 @@ class VideoSubscriptionCoordinatorTest {
         )
 
         coordinator.removeSubscription(
-            profileId = 42,
             subscription = subscription(10, "Alloha", 7).copy(dubbing = "Voice"),
             fallbackVideos = listOf(video(id = 41, player = "Alloha", playerId = 7, voice = "Voice")),
         )
@@ -186,7 +211,6 @@ class VideoSubscriptionCoordinatorTest {
 
         assertFailsWith<IllegalStateException> {
             coordinator.removeSubscription(
-                profileId = 42,
                 subscription = subscription(10, "Alloha", 7).copy(dubbing = "Voice"),
                 fallbackVideos = emptyList(),
             )
@@ -211,12 +235,14 @@ class VideoSubscriptionCoordinatorTest {
         fetchVideos: suspend (Long) -> List<VideoVariant> = { emptyList() },
         subscribeVideo: suspend (Long) -> Boolean = { true },
         unsubscribeVideo: suspend (Long) -> Boolean = { true },
+        deleteSubscription: suspend (VideoSubscription) -> Boolean = { error("Unexpected subscription deletion") },
     ): VideoSubscriptionCoordinator {
         return VideoSubscriptionCoordinator(
             fetchSubscriptions = fetchSubscriptions,
             fetchVideos = fetchVideos,
             subscribeVideo = subscribeVideo,
             unsubscribeVideo = unsubscribeVideo,
+            deleteSubscription = deleteSubscription,
         )
     }
 

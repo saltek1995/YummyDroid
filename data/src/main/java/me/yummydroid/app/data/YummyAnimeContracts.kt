@@ -177,12 +177,16 @@ internal data class ViewingOrderDataDto(
 @Serializable
 internal data class AnimeUserDto(
     val list: AnimeUserListWrapperDto? = null,
-    val rating: Int? = null,
-)
+    val rating: Double? = null,
+) {
+    // Only whole ratings can be selected in the account's 1–10 picker.
+    val personalRating: Int? get() = rating?.takeIf { it in 1.0..10.0 && it % 1.0 == 0.0 }?.toInt()
+}
 
 @Serializable
 internal data class AnimeUserListWrapperDto(
     @SerialName("is_fav") val isFavorite: Boolean = false,
+    @SerialName("is_sub") val isSubscribed: Boolean = false,
     val list: AnimeUserListDto? = null,
 )
 
@@ -323,12 +327,14 @@ internal data class CollectionDto(
     val description: String = "",
     val owner: CollectionOwnerDto? = null,
     val poster: PosterDto? = null,
+    @SerialName("poster_previews") val posterPreviews: List<PosterDto> = emptyList(),
     val likes: CollectionLikesDto? = null,
     val animes: List<AnimeDto> = emptyList(),
     val views: Long = 0,
     val count: Int = 0,
     @SerialName("created_at") val createdAt: Long = 0,
     @SerialName("date_create") val dateCreate: Long = 0,
+    @SerialName("create_date") val createDate: Long = 0,
 )
 
 @Serializable
@@ -410,14 +416,19 @@ internal data class SubscriptionDto(
     val title: String = "",
     val poster: PosterDto? = null,
     val sub: SubscriptionDataDto? = null,
+    val subs: List<SubscriptionDataDto>? = null,
 )
 
 @Serializable
 internal data class SubscriptionDataDto(
+    @SerialName("subscription_id") val subscriptionId: Long = 0,
     val player: String = "",
     @SerialName("player_id") val playerId: Long = 0,
     val dubbing: String = "",
 )
+
+@Serializable
+internal data class DeletedSubscriptionDto(val deleted: Int)
 
 @Serializable
 internal data class NotificationDto(
@@ -441,7 +452,7 @@ internal fun AnimeDto.toAnime(): Anime {
         animeUrl = animeUrl,
         year = year.takeIf { it > 0 },
         rating = rating.ratingValue(),
-        userRating = user?.rating?.takeIf { it in 1..10 },
+        userRating = user?.personalRating,
         views = views,
         status = animeStatus?.title.orEmpty(),
         type = type?.name ?: type?.title ?: type?.shortname.orEmpty(),
@@ -478,7 +489,7 @@ internal fun AnimeDto.toDetails(locale: Locale): AnimeDetails {
         backdropUrl = null,
         year = year.takeIf { it > 0 },
         rating = rating.ratingValue(),
-        userRating = user?.rating?.takeIf { it in 1..10 },
+        userRating = user?.personalRating,
         views = views,
         status = animeStatus?.title.orEmpty(),
         type = type?.name ?: type?.title ?: type?.shortname.orEmpty(),
@@ -501,10 +512,6 @@ internal fun AnimeDto.toDetails(locale: Locale): AnimeDetails {
         screenshots = screenshots,
         blockedIn = blockedIn.filter { it.isNotBlank() },
     )
-}
-
-internal fun AnimeDto.toDetailsWithVideos(locale: Locale): Pair<AnimeDetails, List<VideoVariant>> {
-    return toDetails(locale) to toVideoVariants()
 }
 
 internal fun AnimeDto.toVideoVariants(): List<VideoVariant> {
@@ -729,12 +736,14 @@ internal fun CollectionDto.toAnimeCollectionSummary(): AnimeCollectionSummary {
         description = description.cleanApiText(),
         ownerName = owner?.nickname?.takeIf(String::isNotBlank)
             ?: owner?.login.orEmpty(),
-        posterUrl = poster.bestPosterUrl().ifBlank { animeItems.firstOrNull()?.posterUrl.orEmpty() },
+        posterUrl = poster.bestPosterUrl()
+            .ifBlank { posterPreviews.firstOrNull().bestPosterUrl() }
+            .ifBlank { animeItems.firstOrNull()?.posterUrl.orEmpty() },
         animeCount = count.takeIf { it > 0 } ?: animeItems.size,
         views = views,
         likes = likes?.likes ?: 0L,
         dislikes = likes?.dislikes ?: 0L,
-        createdAtSeconds = createdAt.takeIf { it > 0L } ?: dateCreate,
+        createdAtSeconds = createDate.takeIf { it > 0L } ?: createdAt.takeIf { it > 0L } ?: dateCreate,
         animes = animeItems,
     )
 }
@@ -826,8 +835,10 @@ internal fun RatingBucketDto.toAnimeRatingBucket(): AnimeRatingBucket? {
     )
 }
 
-internal fun SubscriptionDto.toVideoSubscription(): VideoSubscription? {
-    val subscription = sub ?: return null
+internal fun SubscriptionDto.toVideoSubscriptions(): List<VideoSubscription> =
+    (subs ?: listOfNotNull(sub)).mapNotNull { toVideoSubscription(it) }
+
+private fun SubscriptionDto.toVideoSubscription(subscription: SubscriptionDataDto): VideoSubscription? {
     if (subscription.player.isBlank() && subscription.dubbing.isBlank() && subscription.playerId <= 0L) {
         return null
     }
@@ -838,6 +849,7 @@ internal fun SubscriptionDto.toVideoSubscription(): VideoSubscription? {
         player = subscription.player,
         dubbing = subscription.dubbing,
         playerId = subscription.playerId,
+        subscriptionId = subscription.subscriptionId,
     )
 }
 

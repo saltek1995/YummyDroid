@@ -8,6 +8,16 @@ import kotlin.test.assertTrue
 
 class AnimeSummaryMappingTest {
     @Test
+    fun currentCollectionFieldsAndFractionalRatingsDoNotBreakTheList() {
+        val body = """{"create_date":1710000000,"poster_previews":[{"medium":"//example.test/cover.webp"}],
+            "animes":[{"anime_id":1,"user":{"rating":9.23}},{"anime_id":2,"user":{"rating":8}}]}"""
+        val summary = YUMMY_ANIME_API_JSON.decodeFromString<CollectionDto>(body).toAnimeCollectionSummary()
+        assertEquals(1710000000L, summary.createdAtSeconds)
+        assertEquals("https://example.test/cover.webp", summary.posterUrl)
+        assertEquals(listOf(null, 8), summary.animes.map { it.userRating })
+    }
+
+    @Test
     fun mapsDetailsToAnimeSummaryWithoutChangingEpisodeFields() {
         val details = AnimeDetails(
             id = 42,

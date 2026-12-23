@@ -4,10 +4,10 @@ import android.content.Intent
 import java.net.URI
 import java.util.Locale
 import me.yummydroid.app.data.DEFAULT_SITE_BASE_URL
-import me.yummydroid.app.data.DEFAULT_YUMMY_SITE_DOMAINS
+import me.yummydroid.app.data.KNOWN_YUMMY_SITE_DOMAINS
 
 private const val ANIME_PAGE_PATH = "/catalog/item/"
-private val animeSiteHosts = DEFAULT_YUMMY_SITE_DOMAINS.map { URI(it).host }.toSet()
+private val animeSiteHosts = KNOWN_YUMMY_SITE_DOMAINS.map { URI(it).host }.toSet()
 private val animePagePath = Regex("$ANIME_PAGE_PATH([\\p{L}\\p{M}\\p{N}._~-]+)/?")
 
 internal fun String.yummyAnimeOpenTarget(): AnimeOpenTarget? {

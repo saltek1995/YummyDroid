@@ -71,10 +71,14 @@ internal class AllohaPlaybackSession(
         Thread(task, "alloha-playback").apply { isDaemon = true }
     }
     private var state = PlaybackRuntimeState()
-    private var token = descriptor.initialToken?.takeIf { it.isNotBlank() }
+    // A handoff continues an already started session. Sending init again triggers a
+    // second configuration update and invalidates media loads on the new connection.
+    // Wait for this socket's own configuration before starting the first HLS request.
+    private val handedOff = "playback_start" in descriptor.observedStartupEvents
+    private var token = descriptor.initialToken?.takeIf { !handedOff && it.isNotBlank() }
     private var socket: WebSocket? = null
     private var connected = false
-    private var initialized = "init" in descriptor.observedStartupEvents
+    private var initialized = handedOff || "init" in descriptor.observedStartupEvents
     private var pendingPlaybackIntent: Boolean? = null
     private var generation = 0L
     private var closed = false

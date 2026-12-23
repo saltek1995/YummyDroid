@@ -8,6 +8,37 @@ import me.yummydroid.app.data.PosterCardSize
 
 class AdaptiveCatalogTest {
     @Test
+    fun floatingControlsReserveOnlyVisibleRowsAtTheEndsOfTheList() {
+        val phone = shelfInsets(topTabs = false, showSections = true, hasQuery = false)
+        assertEquals(56.dp, phone.calculateTopPadding())
+        assertEquals(68.dp, phone.calculateBottomPadding())
+        val search = shelfInsets(topTabs = true, showSections = true, hasQuery = true)
+        assertEquals(112.dp, search.calculateTopPadding())
+        assertEquals(0.dp, search.calculateBottomPadding())
+        assertEquals(0.dp, shelfInsets(false, false, false).calculateBottomPadding())
+    }
+
+    @Test
+    fun liquidSplitsSymmetricallyAndMergesAtEveryTab() {
+        for (page in 0..3) {
+            val settled = sectionLiquid(page.toFloat(), 4)
+            assertEquals(page.toFloat(), settled.left)
+            assertEquals(settled.left, settled.right)
+            assertEquals(1f, settled.leftRadius)
+            assertEquals(0f, settled.rightRadius)
+        }
+        val mid = sectionLiquid(1.5f, 4)
+        assertTrue(mid.left < 1.1f && mid.right > 1.9f)
+        assertEquals(mid.leftRadius, mid.rightRadius)
+        val forward = sectionLiquid(1.25f, 4)
+        val reverse = sectionLiquid(1.75f, 4)
+        assertEquals(forward.leftRadius, reverse.rightRadius)
+        assertEquals(3f - forward.left, reverse.right)
+        assertEquals(sectionLiquid(0f, 4), sectionLiquid(-0.02f, 4))
+        assertEquals(sectionLiquid(3f, 4), sectionLiquid(3.02f, 4))
+    }
+
+    @Test
     fun foldAndRotationKeepTheRequestedEpisodeVisible() {
         for (anchor in listOf(0, 7, 8, 39, 130, 1180)) {
             for (width in listOf(384, 784, 584, 384, 1888)) {

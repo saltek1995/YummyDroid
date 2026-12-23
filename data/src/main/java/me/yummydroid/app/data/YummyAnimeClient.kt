@@ -318,6 +318,9 @@ open class YummyAnimeApiRuntime(
     suspend fun unsubscribeVideo(videoId: Long, token: String): Boolean =
         notifications.unsubscribeVideo(videoId, token)
 
+    suspend fun deleteVideoSubscription(animeId: Long, subscriptionId: Long, token: String): Boolean =
+        notifications.deleteVideoSubscription(animeId, subscriptionId, token)
+
     suspend fun getVideoSubscriptions(userId: Long, token: String): List<VideoSubscription> =
         notifications.getVideoSubscriptions(userId, token)
 

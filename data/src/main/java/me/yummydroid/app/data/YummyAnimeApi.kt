@@ -11,6 +11,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -353,19 +356,46 @@ internal class YummyAnimeCatalogApi(
         animeId: Long,
         token: String?,
     ): Pair<AnimeDetails, List<VideoVariant>> {
-        return loadAnimeWithVideos(animeId.toString(), token).toDetailsWithVideos(transport.locale)
+        return getAnimeWithVideos(animeId.toString(), token)
     }
 
     suspend fun getAnimeWithVideos(
         animeAlias: String,
         token: String?,
     ): Pair<AnimeDetails, List<VideoVariant>> {
-        return loadAnimeWithVideos(animeAlias, token).toDetailsWithVideos(transport.locale)
+        val anime = loadAnimeWithVideos(animeAlias, token)
+        return anime.toDetails(transport.locale) to anime.videosWithSubscriptions(token)
     }
 
     suspend fun getVideos(animeId: Long, token: String?): List<VideoVariant> {
         return loadAnimeWithVideos(animeId.toString(), token)
-            .toVideoVariants()
+            .videosWithSubscriptions(token)
+    }
+
+    private suspend fun AnimeDto.videosWithSubscriptions(token: String?): List<VideoVariant> {
+        val variants = toVideoVariants()
+        if (token.isNullOrBlank() || animeId <= 0 || variants.isEmpty() ||
+            user?.list?.isSubscribed != true || variants.any { it.subscribed }
+        ) return variants
+
+        // Some responses only flag the title. Resolve its voices once, never once per episode.
+        val subscriptions = try {
+            val entries = transport.get<List<SubscriptionDataDto>>(
+                path = "/anime/$animeId/subscriptions",
+                authToken = token,
+            )
+            SubscriptionDto(animeId = animeId, subs = entries).toVideoSubscriptions()
+        } catch (failure: Exception) {
+            failure.throwIfCancellation()
+            if (failure.isUnauthorizedApiError() || failure is CaptchaRequiredException) throw failure
+            // A failed optional lookup must not block opening the title.
+            return variants
+        }
+        val active = mutableMapOf<Pair<String, String>, Boolean>()
+        return variants.map { video ->
+            val subscribed = active.getOrPut(video.subscriptionSourceKey) { subscriptions.any { it.matchesVideo(video) } }
+            if (subscribed) video.copy(subscribed = true) else video
+        }
     }
 
     suspend fun getSchedule(): List<ScheduleAnime> {
@@ -402,7 +432,24 @@ internal class YummyAnimeCommunityApi(
     }
 
     suspend fun getCollection(id: Long): AnimeCollectionSummary {
-        return transport.get<CollectionDto>(path = "/collection/$id").toAnimeCollectionSummary()
+        val pageSize = 100
+        suspend fun page(offset: Int) = transport.get<CollectionDto>(
+            path = "/collection/$id",
+            params = listOf("limit" to pageSize.toString(), "offset" to offset.toString()),
+        )
+        val first = page(0)
+        if (first.animes.size < pageSize) return first.toAnimeCollectionSummary()
+        val items = first.animes.associateByTo(linkedMapOf(), AnimeDto::animeId)
+        var offset = first.animes.size
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val next = page(offset).animes
+            val before = items.size
+            next.associateByTo(items, AnimeDto::animeId)
+            if (next.size < pageSize || items.size == before) break
+            offset += next.size
+        }
+        return first.copy(animes = items.values.toList()).toAnimeCollectionSummary()
     }
 
     suspend fun getAnimeCollections(animeId: Long, offset: Int, limit: Int): List<AnimeCollectionSummary> {
@@ -484,24 +531,45 @@ internal class YummyAnimeNotificationApi(
     private val transport: YummyAnimeApiTransport,
 ) {
     suspend fun subscribeVideo(videoId: Long, token: String): Boolean {
-        return transport.putEmpty<Boolean>(
+        return transport.putEmpty<JsonElement>(
             path = "/video/$videoId/subscribe",
             authToken = token,
-        )
+        ).confirmsSubscription(expected = true)
     }
 
     suspend fun unsubscribeVideo(videoId: Long, token: String): Boolean {
-        return transport.delete<Boolean>(
+        return transport.delete<JsonElement>(
             path = "/video/$videoId/subscribe",
             authToken = token,
-        )
+        ).confirmsSubscription(expected = false)
+    }
+
+    // Current responses report the resulting state. Legacy booleans reported success.
+    private fun JsonElement.confirmsSubscription(expected: Boolean): Boolean {
+        val flag = if (this is JsonObject) this["subscribed"] else this
+        if (flag !is JsonPrimitive || flag.isString) return false
+        val value = flag.booleanOrNull ?: return false
+        return if (this is JsonObject) value == expected else value
+    }
+
+    suspend fun deleteVideoSubscription(animeId: Long, subscriptionId: Long, token: String): Boolean {
+        require(animeId > 0 && subscriptionId > 0)
+        return transport.delete<DeletedSubscriptionDto>(
+            path = "/anime/$animeId/subscriptions/$subscriptionId",
+            authToken = token,
+        ).deleted == 1
     }
 
     suspend fun getVideoSubscriptions(userId: Long, token: String): List<VideoSubscription> {
         return transport.get<List<SubscriptionDto>>(
-            path = "/users/$userId/lists/subs",
+            path = "/users/$userId/lists/6",
             authToken = token,
-        ).mapNotNull(SubscriptionDto::toVideoSubscription)
+        ).flatMap { item ->
+            if (item.sub == null && item.subs == null) {
+                throw kotlinx.serialization.SerializationException("Missing subscription data")
+            }
+            item.toVideoSubscriptions()
+        }
     }
 
     suspend fun getProfileNotifications(

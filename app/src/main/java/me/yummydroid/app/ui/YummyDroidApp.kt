@@ -686,9 +686,9 @@ private fun YummyDroidAppContent(
 private fun Modifier.appChromeModifier(route: AppRoute): Modifier {
     if (route is AppRoute.Player) return this
     return this
+        .background(MaterialTheme.colorScheme.background)
         .statusBarsPadding()
         .navigationBarsPadding()
-        .background(MaterialTheme.colorScheme.background)
 }
 
 private fun buildYummyDroidAppLayerRuntime(

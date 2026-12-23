@@ -26,6 +26,34 @@ import me.yummydroid.app.data.VideoVariant
 
 class PlaybackSessionCoordinatorTest {
     @Test
+    fun subscriptionChangeDuringResolutionPreservesTheNewFlagAndAcceptsSuccessOrFailure() = runBlocking {
+        for (fail in listOf(false, true)) {
+            val selected = video(1, 10, "CVH")
+            val release = CompletableDeferred<Unit>()
+            val harness = harness(
+                initialState = YummyDroidUiState(videos = LoadState.Ready(listOf(selected))),
+                resolveBestPlayback = { _, _, _, _ ->
+                    release.await()
+                    if (fail) error("resolution failed")
+                    ResolvedPlayback(selected, stream("https://stream.test/master.m3u8"))
+                },
+            )
+            try {
+                harness.coordinator.play(request(selected, lockPlaybackSource = true))
+                assertIs<LoadState.Loading>(harness.state.playerStream)
+                harness.update { it.withConfirmedVideoSubscription(selected, true) }
+                release.complete(Unit)
+                yield()
+                if (fail) assertIs<LoadState.Error>(harness.state.playerStream)
+                else assertIs<LoadState.Ready<*>>(harness.state.playerStream)
+                assertTrue(assertIs<AppRoute.Player>(harness.state.route).video.subscribed)
+            } finally {
+                harness.close()
+            }
+        }
+    }
+
+    @Test
     fun rapidSourceAndVoiceChangesCancelEveryPreviousSwitchAndMetadataLoad() = runBlocking {
         val original = video(1, 10, "CVH")
         val slowSource = video(2, 10, "Kodik")

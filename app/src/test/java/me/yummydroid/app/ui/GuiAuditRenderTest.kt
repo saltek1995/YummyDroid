@@ -242,8 +242,19 @@ class GuiAuditRenderTest {
         compose.runOnIdle { state.value = state.value.copy(shelfResume = progress) }
         val shelf = compose.onNodeWithText(progress.animeTitle)
         if (scrollToIndex != null) {
-            shelf.assertIsNotDisplayed()
             assertEquals(before, card.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 1f)
+            if (scrollToIndex == 0) {
+                // The grid now extends behind the floating toolbar. A late shelf can
+                // peek through that region but must not enter the unobstructed area.
+                val gridTop = catalogGrid().fetchSemanticsNode().boundsInRoot.top
+                val toolbar = shelfInsets(topTabs = false, showSections = true, hasQuery = false)
+                val toolbarHeight = with(compose.density) { toolbar.calculateTopPadding().toPx() }
+                compose.onAllNodesWithText(progress.animeTitle).fetchSemanticsNodes().forEach {
+                    assertTrue(it.boundsInRoot.bottom <= gridTop + toolbarHeight)
+                }
+                catalogGrid().performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, toolbarHeight) }
+            }
+            shelf.assertIsNotDisplayed()
         } else {
             shelf.assertIsDisplayed()
             assertTrue(card.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top > before)

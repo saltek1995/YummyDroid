@@ -291,6 +291,10 @@
     <string name="ui_subscription">Subscription</string>
     <string name="ui_subscription_enabled">Subscription enabled</string>
     <string name="ui_subscription_disabled">Subscription disabled</string>
+    <string name="ui_subscription_bad_response">Could not read the server response. Refresh your subscriptions.</string>
+    <string name="ui_subscription_enable_failed">Could not subscribe. Refresh the list and try again.</string>
+    <string name="ui_subscription_disable_failed">Could not unsubscribe. Refresh the list and try again.</string>
+    <string name="ui_subscription_target_missing">Could not identify the track to unsubscribe from.</string>
     <string name="ui_subscriptions">Subscriptions</string>
     <string name="ui_subtitles">Subtitles</string>
     <string name="ui_supplement_profile">Add</string>

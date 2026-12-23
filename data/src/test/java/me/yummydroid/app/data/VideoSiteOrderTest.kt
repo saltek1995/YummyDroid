@@ -5,6 +5,16 @@ import kotlin.test.assertEquals
 
 class VideoSiteOrderTest {
     @Test
+    fun vkPlayerAliasesAreRecognizedAndNotTreatedAsDubNames() {
+        for (alias in listOf("VK", "ВК", "VKVideo")) {
+            val variant = video(1L, alias, "1", 0).copy(player = "Плеер $alias")
+            assertEquals(PlaybackProvider.Vk, variant.playbackProvider())
+            assertEquals(sourceProviderRank("VK"), variant.providerRank)
+            assertEquals("", variant.subscriptionVoiceKey)
+        }
+    }
+
+    @Test
     fun defaultProviderFollowsPriorityAndFallsThroughMissingProviders() {
         val providers = listOf("CVH", "Askor", "Kodik", "VK", "Alloha", "Sibnet", "Other")
         val videos = providers.mapIndexed { index, player ->

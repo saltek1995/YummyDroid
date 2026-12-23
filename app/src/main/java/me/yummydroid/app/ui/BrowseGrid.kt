@@ -1067,7 +1067,7 @@ internal fun browseGridFocusedCardTopInset(
 ): Dp {
     if (contentTopPadding <= 0.dp) return 0.dp
     return if (maxWidth >= 720.dp) {
-        56.dp + BrowseFocusedCardBottomGap
+        maxOf(contentTopPadding, 56.dp + BrowseFocusedCardBottomGap)
     } else {
         contentTopPadding
     }

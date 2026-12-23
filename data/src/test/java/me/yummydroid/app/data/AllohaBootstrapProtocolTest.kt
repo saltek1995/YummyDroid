@@ -9,6 +9,24 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.jsonObject
 
 class AllohaBootstrapProtocolTest {
+    @Test fun lineCommentsInsidePlayerOptionsDoNotHideLaterFieldsOrBreakQuotedUrls() {
+        val html = """
+            <meta name="viewporti" content="example"><script src="/build/app.a.js"></script>
+            <script>
+              const userParam = {
+                token: "fixture", domain: "https://example.org",
+                // Player load identifier for this session. Ignore } and ' inside this line.
+                loadId: "123", autoplay: 0,
+              };
+              const movie = {type: "movie"};
+              const fileList = JSON.parse('{"active":{"id":"1"}}');
+            </script>
+        """
+        val page = parseAllohaBootstrapPage(html, "https://example.org/")
+        assertEquals("https://example.org", page.userParam["domain"]?.jsonPrimitive?.content)
+        assertEquals("123", page.userParam["loadId"]?.jsonPrimitive?.content)
+    }
+
     @Test fun choosesDeclaredDefaultTranslationAheadOfArrayOrder() {
         val body = VIDEO_RESOLVER_JSON.parseToJsonElement("""{"hlsSource":[
             {"audioId":"first","quality":{"1080":"https://media.example/first.m3u8"}},

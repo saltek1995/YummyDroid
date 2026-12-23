@@ -1129,6 +1129,7 @@ internal class AnimeDetailsStateRuntime(
         val context = currentState().contentContext()
         val pendingTarget = pendingOpenTarget.current
         detailsLoadOperations.launchLatest(scope) { lease ->
+            val subscriptionRevision = videoSubscriptionStateCoordinator.revision
             try {
                 val loaded = animeDetailsLoadCoordinator.load(animeId, animeAlias, context.offline) {
                     context.profileId != null && currentState().contentContext() == context
@@ -1138,6 +1139,7 @@ internal class AnimeDetailsStateRuntime(
                 playbackSnapshotLoader.publish(
                     canonicalAnimeId,
                     isCurrent = { lease.acceptsContext(context) &&
+                        subscriptionRevision == videoSubscriptionStateCoordinator.revision &&
                         currentState().route == AppRoute.Details(animeId) },
                 ) { snapshot ->
                     updateState { state ->
@@ -1145,6 +1147,11 @@ internal class AnimeDetailsStateRuntime(
                             .withLoadedAnimeDetails(animeId, loaded)
                             .copy(playbackHistoryLoading = false)
                     }
+                }
+                if (subscriptionRevision != videoSubscriptionStateCoordinator.revision && lease.acceptsDetailsResult(context, animeId)) {
+                    // A subscription changed while this response or its history snapshot was in flight.
+                    loadAnimeDetails(animeId, animeAlias)
+                    return@launchLatest
                 }
                 if ((currentState().route as? AppRoute.Details)?.animeId != canonicalAnimeId) {
                     return@launchLatest

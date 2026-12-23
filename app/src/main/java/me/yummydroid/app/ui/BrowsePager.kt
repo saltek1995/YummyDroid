@@ -1,10 +1,11 @@
 package me.yummydroid.app.ui
 
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -17,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.distinctUntilChanged
 import me.yummydroid.app.BrowseSection
 
@@ -66,7 +68,7 @@ internal fun rememberBrowsePagerBinding(
         usePager = usePager,
         dpadFocusEnabled = dpadFocusEnabled,
         runtime = runtime,
-        pagerPosition = presentation.pagerPosition,
+        pagerPosition = presentation.visiblePage.toFloat(),
         onBrowseSectionChange = onBrowseSectionChange,
         onHomeBrowseBackStateChange = onHomeBrowseBackStateChange,
         onRequestSectionTabsFocus = onRequestSectionTabsFocus,
@@ -273,7 +275,7 @@ private fun BrowsePagerRuntime.prepareSectionTransition(
 
 // BrowsePagerPresentation
 internal data class BrowsePagerPresentation(
-    val pagerPosition: Float,
+    val visiblePage: Int,
     val pagerSettledAtTarget: Boolean,
 )
 
@@ -285,24 +287,20 @@ internal fun rememberBrowsePagerPresentation(
     usePager: Boolean,
     runtime: BrowsePagerRuntime,
 ): BrowsePagerPresentation {
-    val pagerPositionState = rememberBrowsePagerPosition(runtime)
-    return BrowsePagerPresentation(
-        pagerPosition = pagerPositionState.value,
-        pagerSettledAtTarget = isBrowsePagerSettledAtTarget(
-            effectiveSection = effectiveSection,
-            pagerSections = pagerSections,
-            pagerPage = pagerPage,
-            usePager = usePager,
-            alignment = runtime.alignment(),
-        ),
-    )
-}
-
-@Composable
-private fun rememberBrowsePagerPosition(runtime: BrowsePagerRuntime): State<Float> {
-    return remember(runtime.pagerState) {
-        derivedStateOf { runtime.pagerState.currentPage + runtime.pagerState.currentPageOffsetFraction }
+    // Only the indicator needs sub-page motion. Rebuilding the catalog for every
+    // fraction of a swipe can skip the entire transition on a busy first load.
+    val presentation by remember(runtime, effectiveSection, pagerSections, pagerPage, usePager) {
+        derivedStateOf {
+            val alignment = runtime.alignment()
+            BrowsePagerPresentation(
+                visiblePage = (alignment.currentPage + alignment.offset).roundToInt(),
+                pagerSettledAtTarget = isBrowsePagerSettledAtTarget(
+                    effectiveSection, pagerSections, pagerPage, usePager, alignment,
+                ),
+            )
+        }
     }
+    return presentation
 }
 
 internal fun isBrowsePagerSettledAtTarget(
@@ -609,7 +607,14 @@ private suspend fun alignTargetPage(
             runtime.programmaticScrollTarget = pagerPage
         }
         try {
-            runtime.pagerState.animateScrollToPage(pagerPage)
+            val distance = abs(pagerPage - runtime.pagerState.currentPage)
+            runtime.pagerState.animateScrollToPage(
+                pagerPage,
+                animationSpec = tween(
+                    durationMillis = 400 + 100 * (distance - 1).coerceAtLeast(0),
+                    easing = CubicBezierEasing(0.25f, 0f, 0.45f, 1f),
+                ),
+            )
         } finally {
             runtime.finishProgrammaticTarget(pagerPage, pagerPage)
         }

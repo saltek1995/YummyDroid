@@ -4,7 +4,7 @@ import android.app.Application
 import android.content.Intent
 import android.net.Uri
 import java.net.URI
-import me.yummydroid.app.data.DEFAULT_YUMMY_SITE_DOMAINS
+import me.yummydroid.app.data.KNOWN_YUMMY_SITE_DOMAINS
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -67,7 +67,7 @@ class AnimeLinksTest {
     @Test
     fun manifestRegistersAnimePagesOnKnownDomains() {
         val context = RuntimeEnvironment.getApplication()
-        for (baseUrl in DEFAULT_YUMMY_SITE_DOMAINS) {
+        for (baseUrl in KNOWN_YUMMY_SITE_DOMAINS) {
             val host = URI(baseUrl).host
             for (scheme in listOf("http", "https")) {
                 val intent = viewIntent("$scheme://$host/catalog/item/test-anime").setPackage(context.packageName)

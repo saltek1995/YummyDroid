@@ -24,17 +24,30 @@ data class VideoSubscription(
     val dubbing: String,
     val playerId: Long = 0L,
     val videoId: Long = 0L,
+    val subscriptionId: Long = 0L,
 )
 
 // VideoSubscriptionMatching
+// The API can list both subtitles and a dub from the same studio, or just "Субтитры".
+private fun String.isSubtitleLabel(): Boolean =
+    trim().startsWith("Субтитры", ignoreCase = true) || trim().startsWith("Subtitles", ignoreCase = true)
+
+internal fun String.subscriptionVoiceKey(): String {
+    val label = cleanVideoSourceLabel()
+    if (isSubtitleLabel()) return "subtitles:" + label.normalizedVoiceKey()
+    if (label.isKnownPlayerLabel()) return ""
+    return label.normalizedVoiceKey().ifBlank { trim().lowercase(Locale.ROOT) }
+}
+
+internal fun String.subscriptionVoiceTitle(): String =
+    if (isSubtitleLabel()) trim() else cleanVideoSourceLabel().ifBlank { trim() }
+
 val VideoSubscription.matchingVoiceKey: String
-    get() = dubbing.cleanVideoSourceLabel()
-        .takeUnless { it.isKnownPlayerLabel() }
-        .orEmpty()
-        .normalizedVoiceKey()
+    get() = dubbing.subscriptionVoiceKey()
 
 val VideoSubscription.profileDisplayKey: String
     get() {
+        if (subscriptionId > 0) return "$animeId|subscription:$subscriptionId"
         val playerKey = playerId.takeIf { it > 0L }?.let { "id:$it" }
             ?: player.cleanVideoSourceLabel()
             .lowercase(Locale.ROOT)
@@ -54,7 +67,7 @@ val VideoSubscription.profileDisplayKey: String
     }
 
 val VideoSubscription.profileVoiceTitle: String
-    get() = dubbing.cleanVideoSourceLabel().ifBlank { dubbing.trim() }
+    get() = dubbing.subscriptionVoiceTitle()
 
 val VideoSubscription.profilePlayerTitle: String
     get() = player.cleanVideoSourceLabel().ifBlank { player.trim() }
@@ -62,7 +75,7 @@ val VideoSubscription.profilePlayerTitle: String
 fun List<VideoSubscription>.withResolvedSubscriptionVoices(
     videosByAnime: Map<Long, List<VideoVariant>>,
 ): List<VideoSubscription> = flatMap { subscription ->
-    if (subscription.matchingVoiceKey.isNotBlank()) {
+    if (subscription.subscriptionId > 0L || subscription.matchingVoiceKey.isNotBlank()) {
         listOf(subscription)
     } else {
         subscription.resolveSubscribedVoices(videosByAnime[subscription.animeId].orEmpty())
@@ -76,9 +89,9 @@ private fun VideoSubscription.resolveSubscribedVoices(
     .asSequence()
     .filter(VideoVariant::subscribed)
     .filter(::matchesVideoPlayer)
-    .filter { video -> video.matchingVoiceKey.isNotBlank() }
+    .filter { video -> video.subscriptionVoiceKey.isNotBlank() }
     .sortedWith(compareBy<VideoVariant> { it.index }.thenBy(VideoVariant::id))
-    .distinctBy(VideoVariant::matchingSourceKey)
+    .distinctBy(VideoVariant::subscriptionSourceKey)
     .map { video ->
         copy(
             player = video.player.cleanVideoSourceLabel().ifBlank { player },
@@ -91,11 +104,14 @@ private fun VideoSubscription.resolveSubscribedVoices(
 
 fun VideoSubscription.matchesVideoPlayer(video: VideoVariant): Boolean {
     if (animeId != video.animeId) return false
-    if (playerId > 0L && video.playerId == playerId) return true
+    if (playerId > 0L && video.playerId > 0L) return video.playerId == playerId
     val subscriptionPlayer = player.cleanVideoSourceLabel()
     return subscriptionPlayer.isNotBlank() &&
         subscriptionPlayer.equals(video.player.cleanVideoSourceLabel(), ignoreCase = true)
 }
+
+fun VideoSubscription.matchesVideo(video: VideoVariant): Boolean =
+    matchesVideoPlayer(video) && matchingVoiceKey.isNotBlank() && matchingVoiceKey == video.subscriptionVoiceKey
 
 val VideoSubscription.matchingPlayerKey: String
     get() = player.cleanVideoSourceLabel().normalizedVoiceKey()

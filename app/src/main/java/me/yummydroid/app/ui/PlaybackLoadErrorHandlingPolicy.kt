@@ -49,10 +49,17 @@ internal fun Throwable.playbackHttpDetails(nowEpochMs: Long = System.currentTime
     return found
 }
 
+@OptIn(UnstableApi::class)
 internal fun Throwable.isTerminalPlaybackSessionFailure(): Boolean =
     generateSequence(this) { it.cause }.take(16).any {
         it is PlaybackSessionExpiredException || it is PlaybackSessionRestrictedException ||
-            it is me.yummydroid.app.data.CvhMediaAccessException
+            it is me.yummydroid.app.data.CvhMediaAccessException ||
+            // Alloha explicitly rejected this playback session. Pass it to session recovery
+            // without retrying the same segment or a mirror with the same credentials.
+            (it is HttpDataSource.InvalidResponseCodeException && it.responseCode == 403 &&
+                it.headerFields.any { (name, values) ->
+                    name.equals("X-VD", ignoreCase = true) && values.any { value -> value.trim() == "stream_token_invalid" }
+                })
     }
 
 /** Keep buffered loads recoverable with spaced retries; never retry an explicit rate limit. */

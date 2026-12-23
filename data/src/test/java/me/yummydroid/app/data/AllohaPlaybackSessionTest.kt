@@ -58,6 +58,34 @@ class AllohaPlaybackSessionTest {
             token, "guard", expiry, setOf("media.example"), observedStartupEvents,
         )
 
+    @Test fun handoffContinuesStartedSessionAndUsesTheNewSocketConfiguration() {
+        MockWebServer().use { server ->
+            val peer = Peer()
+            server.enqueue(MockResponse().withWebSocketUpgrade(peer))
+            val handoff = descriptor(server, observedStartupEvents = setOf("playback_start", "resumed"))
+            AllohaPlaybackSession(handoff, OkHttpClient()).use { session ->
+                session.update(PlaybackRuntimeState(playWhenReady = true))
+                val socket = requireNotNull(peer.sockets.poll(3, TimeUnit.SECONDS))
+                assertEquals("playback_start", peer.message()["type"]?.jsonPrimitive?.content)
+                assertEquals("resumed", peer.message()["type"]?.jsonPrimitive?.content)
+                assertEquals(null, peer.messages.poll(100, TimeUnit.MILLISECONDS))
+                socket.send("""{"type":"config_update","edge_hash":"native"}""")
+                assertEquals("native", session.requestHeaders("https://media.example/playlist")["Accepts-Controls"])
+            }
+        }
+    }
+
+    @Test fun handoffCannotLoadMediaWithThePreviousConnectionToken() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().withWebSocketUpgrade(Peer()))
+            val handoff = descriptor(server, observedStartupEvents = setOf("playback_start"))
+            AllohaPlaybackSession(handoff, OkHttpClient(), initialTokenWaitMs = 50).use { session ->
+                assertTrue(session.requestHeaders("https://other.example/playlist").isEmpty())
+                assertFailsWith<IOException> { session.requestHeaders("https://media.example/playlist") }
+            }
+        }
+    }
+
     @Test fun initiallyPausedPlaybackOverridesCapturedBrowserPlayingState() {
         MockWebServer().use { server ->
             val peer = Peer()

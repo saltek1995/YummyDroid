@@ -16,7 +16,7 @@ import kotlin.test.assertTrue
 
 class VideoSubscriptionApiMappingTest {
     @Test
-    fun decodesDocumentedSubscriptionResponse() {
+    fun decodesLegacySingleSubscriptionResponse() {
         val body = """
             {
               "response": [
@@ -33,7 +33,7 @@ class VideoSubscriptionApiMappingTest {
         val response = YUMMY_ANIME_API_JSON
             .decodeFromString<ApiEnvelope<List<SubscriptionDto>>>(body)
             .response
-            .mapNotNull(SubscriptionDto::toVideoSubscription)
+            .flatMap(SubscriptionDto::toVideoSubscriptions)
 
         assertEquals(1, response.size)
         assertEquals(12L, response.single().animeId)
@@ -41,7 +41,7 @@ class VideoSubscriptionApiMappingTest {
     }
 
     @Test
-    fun mapsOfficialServerSubscriptionContract() {
+    fun mapsLegacyServerSubscriptionContract() {
         val dto = SubscriptionDto(
             animeId = 10,
             title = "Anime",
@@ -52,13 +52,13 @@ class VideoSubscriptionApiMappingTest {
             ),
         )
 
-        val subscription = dto.toVideoSubscription()
+        val subscription = dto.toVideoSubscriptions().single()
 
-        assertEquals(10L, subscription?.animeId)
-        assertEquals("Kodik", subscription?.player)
-        assertEquals(9L, subscription?.playerId)
-        assertEquals("AniLibria", subscription?.dubbing)
-        assertEquals(0L, subscription?.videoId)
+        assertEquals(10L, subscription.animeId)
+        assertEquals("Kodik", subscription.player)
+        assertEquals(9L, subscription.playerId)
+        assertEquals("AniLibria", subscription.dubbing)
+        assertEquals(0L, subscription.videoId)
     }
 
     @Test
@@ -68,19 +68,19 @@ class VideoSubscriptionApiMappingTest {
                 animeId = 10,
                 title = "Anime",
                 sub = SubscriptionDataDto(),
-            ).toVideoSubscription(),
+            ).toVideoSubscriptions().singleOrNull(),
         )
     }
 
     @Test
     fun subscriptionRequestUsesDocumentedEndpointAndBearerToken() {
         val request = YummyAnimeApiRequestFactory(ContentLanguage.Russian).get(
-            path = "/users/42/lists/subs",
+            path = "/users/42/lists/6",
             params = emptyList(),
             authToken = "profile-token",
         )
 
-        assertEquals("https://api.yani.tv/users/42/lists/subs", request.url.toString())
+        assertEquals("https://api.yani.tv/users/42/lists/6", request.url.toString())
         assertEquals("Bearer profile-token", request.header("Authorization"))
     }
 
@@ -94,7 +94,10 @@ class VideoSubscriptionApiMappingTest {
                   "anime_id": 12,
                   "title": "Anime title",
                   "poster": {"medium": "https://example.test/poster.webp"},
-                  "sub": {"player": "Kodik", "player_id": 123, "dubbing": "AniLibria"}
+                  "subs": [
+                    {"subscription_id": 456, "player": "Kodik", "player_id": 123, "dubbing": "AniLibria"},
+                    {"subscription_id": 789, "player": "Kodik", "player_id": 123, "dubbing": "AniDub"}
+                  ]
                 }
               ]
             }
@@ -117,9 +120,11 @@ class VideoSubscriptionApiMappingTest {
         val subscriptions = YummyAnimeApiRuntime(client)
             .getVideoSubscriptions(userId = 42, token = "profile-token")
 
-        assertEquals("/users/42/lists/subs", capturedRequest?.url?.encodedPath)
+        assertEquals("/users/42/lists/6", capturedRequest?.url?.encodedPath)
         assertEquals("Bearer profile-token", capturedRequest?.header("Authorization"))
-        assertEquals("AniLibria", subscriptions.single().dubbing)
+        assertEquals(listOf("AniLibria", "AniDub"), subscriptions.map { it.dubbing })
+        assertEquals(listOf(456L, 789L), subscriptions.map { it.subscriptionId })
+        assertTrue(subscriptions.all { it.animeId == 12L && it.videoId == 0L })
     }
 
     @Test
@@ -134,7 +139,7 @@ class VideoSubscriptionApiMappingTest {
                         .protocol(Protocol.HTTP_1_1)
                         .code(200)
                         .message("OK")
-                        .body("{\"response\":true}".toResponseBody("application/json".toMediaType()))
+                        .body("""{"response":{"subscribed":${chain.request().method == "PUT"}}}""".toResponseBody())
                         .build()
                 },
             )

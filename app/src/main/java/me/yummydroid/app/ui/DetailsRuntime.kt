@@ -619,7 +619,7 @@ internal fun resolveDetailsFocusLayout(
             isAuthorized = true,
             videoCount = readyVideos.size,
             voiceGroupCount = if (subscriptionsExpanded) readyVideos.detailsSubscriptionSourceGroups().size
-                else if (readyVideos.any { it.matchingVoiceKey.isNotBlank() }) 1 else 0,
+                else if (readyVideos.any { it.subscriptionVoiceKey.isNotBlank() }) 1 else 0,
             allowSubscriptions = details.canShowVideoSubscriptions(),
             expanded = subscriptionsExpanded,
         )

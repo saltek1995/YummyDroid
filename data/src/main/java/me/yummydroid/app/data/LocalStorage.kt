@@ -20,7 +20,7 @@ class AccountVideoSubscriptionStorage internal constructor(private val prefs: Sh
     fun rememberVideos(userId: Long, videos: List<VideoVariant>) = update(userId) { state ->
         val records = state.records.toMutableList()
         val pending = state.pending.toMutableMap()
-        videos.filter { it.animeId > 0 && it.id > 0 }.groupBy { Triple(it.animeId, it.player, it.dubbing) }.values.forEach { group ->
+        videos.filter { it.animeId > 0 && it.id > 0 }.groupBy { it.animeId to it.subscriptionSourceKey }.values.forEach { group ->
             val video = group.first()
             val ids = records.filter { it.matches(video) }.flatMap { it.videoIds }.toSet() + group.map { it.id }
             records.removeAll { it.matches(video) }
@@ -59,6 +59,12 @@ class AccountVideoSubscriptionStorage internal constructor(private val prefs: Sh
         }
     }
 
+    fun removeSubscription(userId: Long, subscription: VideoSubscription) = update(userId) { state ->
+        state.copy(records = state.records.map { record ->
+            if (record.matches(subscription)) record.copy(subscribed = false) else record
+        })
+    }
+
     fun overlay(userId: Long?, videos: List<VideoVariant>): List<VideoVariant> =
         overlayAll(userId, listOf(videos)).single()
 
@@ -93,12 +99,15 @@ private data class AccountVideoSubscriptionRecord(
     private fun asSubscription() = VideoSubscription(animeId, "", "", player, dubbing, playerId)
     fun matches(video: VideoVariant): Boolean {
         if (animeId != video.animeId) return false
+        if (playerId > 0 && video.playerId > 0 && playerId != video.playerId) return false
         if (player == video.player && dubbing == video.dubbing) return true
-        val subscription = asSubscription()
-        return subscription.matchingVoiceKey.isNotBlank() && subscription.matchingVoiceKey == video.matchingVoiceKey && subscription.matchesVideoPlayer(video)
+        return asSubscription().matchesVideo(video)
     }
-    fun samePlayer(subscription: VideoSubscription): Boolean = animeId == subscription.animeId &&
-        ((playerId > 0 && playerId == subscription.playerId) || (player.isNotBlank() && player.cleanVideoSourceLabel().equals(subscription.player.cleanVideoSourceLabel(), true)))
+    fun samePlayer(subscription: VideoSubscription): Boolean {
+        if (animeId != subscription.animeId) return false
+        if (playerId > 0 && subscription.playerId > 0) return playerId == subscription.playerId
+        return player.isNotBlank() && player.cleanVideoSourceLabel().equals(subscription.player.cleanVideoSourceLabel(), true)
+    }
     fun matches(subscription: VideoSubscription): Boolean = asSubscription().matchingVoiceKey.let { voice ->
         voice.isNotBlank() && voice == subscription.matchingVoiceKey && samePlayer(subscription)
     }

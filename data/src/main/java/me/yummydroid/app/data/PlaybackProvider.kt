@@ -10,7 +10,7 @@ fun VideoVariant.playbackProvider(): PlaybackProvider {
         "kodik" in name -> PlaybackProvider.Kodik
         "aksor" in name || "askor" in name -> PlaybackProvider.Aksor
         "sibnet" in name -> PlaybackProvider.Sibnet
-        name == "vk" || name == "вк" -> PlaybackProvider.Vk
+        name == "vk" || name == "вк" || "vkvideo" in name -> PlaybackProvider.Vk
         else -> PlaybackProvider.Unknown
     }
 }

@@ -317,6 +317,7 @@ internal fun DownloadsList(
     listState: LazyListState,
     focusBinding: DownloadFocusBinding,
     contentBottomPadding: Dp,
+    contentTopPadding: Dp,
     offlineEntriesError: String?,
     onRetry: () -> Unit,
     onClearHistory: () -> Unit,
@@ -332,7 +333,7 @@ internal fun DownloadsList(
     LazyColumn(
         state = listState,
         modifier = Modifier.navigationScrollRegion(listState).fillMaxSize(),
-        contentPadding = downloadListContentPadding(contentBottomPadding),
+        contentPadding = downloadListContentPadding(contentTopPadding, contentBottomPadding),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         offlineEntriesError?.let { message ->
@@ -383,9 +384,9 @@ internal fun DownloadsList(
     }
 }
 
-private fun downloadListContentPadding(contentBottomPadding: Dp): PaddingValues = PaddingValues(
+private fun downloadListContentPadding(contentTopPadding: Dp, contentBottomPadding: Dp): PaddingValues = PaddingValues(
     start = 16.dp,
-    top = 16.dp,
+    top = 16.dp + contentTopPadding,
     end = 16.dp,
     bottom = 16.dp + contentBottomPadding,
 )
@@ -708,9 +709,10 @@ internal val LocalGoToCatalog = androidx.compose.runtime.staticCompositionLocalO
 // Use minimal scrolling for nested row actions. A fractional TV pivot can oscillate
 // between adjacent pixels indefinitely, even when the action is already visible.
 @OptIn(ExperimentalFoundationApi::class)
-private object DownloadBringIntoViewSpec : BringIntoViewSpec {
+private class DownloadBringIntoViewSpec(val top: Float, val bottom: Float) : BringIntoViewSpec {
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float =
-        super.calculateScrollDistance(offset, size, containerSize).roundToInt().toFloat()
+        super.calculateScrollDistance(offset - top, size, (containerSize - top - bottom).coerceAtLeast(0f))
+            .roundToInt().toFloat()
 }
 
 // DownloadScreensRuntime
@@ -770,16 +772,25 @@ internal fun DownloadsSection(
         focusCurrentRequestNonce = focusCurrentRequestNonce,
     )
     RegisterDownloadBackToTop(listState, model, focusBinding, onRegisterBackToTopHandler)
-    Column(Modifier.fillMaxSize()) {
+    val toolbar = LocalShelfInsets.current.calculateTopPadding()
+    // In offline mode the fixed banner above the list occupies the toolbar inset.
+    val bannerTop = if (state.forcedOfflineMode) toolbar else 0.dp
+    val listTop = toolbar - bannerTop
+    val density = LocalDensity.current
+    val scrollSpec = remember(density, listTop, contentBottomPadding) {
+        with(density) { DownloadBringIntoViewSpec(listTop.toPx(), contentBottomPadding.toPx()) }
+    }
+    Column(Modifier.fillMaxSize().padding(top = bannerTop)) {
         if (state.forcedOfflineMode) {
             OfflineDownloadsBanner(state, onRetry)
         }
-        CompositionLocalProvider(LocalBringIntoViewSpec provides DownloadBringIntoViewSpec) {
+        CompositionLocalProvider(LocalBringIntoViewSpec provides scrollSpec) {
             DownloadsList(
                 model = model,
                 offlineEntries = offlineEntries,
                 listState = listState,
                 focusBinding = focusBinding,
+                contentTopPadding = listTop,
                 contentBottomPadding = contentBottomPadding,
                 offlineEntriesError = (state.offlineEntries as? LoadState.Error)?.message,
                 onRetry = onRetry,

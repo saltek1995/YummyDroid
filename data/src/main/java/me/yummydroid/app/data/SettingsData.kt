@@ -171,7 +171,9 @@ private fun Map<String, *>.readSiteDomains(): List<String> {
     val custom = getString(KEY_CUSTOM_SITE_DOMAINS, null)
     val stored = custom ?: getString(KEY_SITE_DOMAINS, null) ?: return SiteDomainResolver.DEFAULT_SITE_DOMAINS
     val domains = stored.lines().normalizedSiteBaseUrls()
-    return if (custom == null && domains == legacyDefaultSiteDomains) SiteDomainResolver.DEFAULT_SITE_DOMAINS else domains
+    return if (custom == null && (domains == legacyDefaultSiteDomains || domains == KNOWN_YUMMY_SITE_DOMAINS)) {
+        SiteDomainResolver.DEFAULT_SITE_DOMAINS
+    } else domains
 }
 
 private fun Map<String, *>.readBrowseFilters(): BrowseFilters {

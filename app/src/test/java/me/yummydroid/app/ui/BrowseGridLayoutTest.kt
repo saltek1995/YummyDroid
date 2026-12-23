@@ -86,7 +86,8 @@ class BrowseGridLayoutTest {
     fun focusedCardTopInsetPreservesPhonePaddingAndTvChromeProtection() {
         assertEquals(0.dp, browseGridFocusedCardTopInset(contentTopPadding = 0.dp, maxWidth = 1920.dp))
         assertEquals(100.dp, browseGridFocusedCardTopInset(contentTopPadding = 100.dp, maxWidth = 360.dp))
-        assertEquals(76.dp, browseGridFocusedCardTopInset(contentTopPadding = 100.dp, maxWidth = 1920.dp))
+        assertEquals(76.dp, browseGridFocusedCardTopInset(contentTopPadding = 64.dp, maxWidth = 1920.dp))
+        assertEquals(112.dp, browseGridFocusedCardTopInset(contentTopPadding = 112.dp, maxWidth = 1920.dp))
     }
 
     @Test

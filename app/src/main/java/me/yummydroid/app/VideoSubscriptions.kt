@@ -8,6 +8,7 @@ import me.yummydroid.app.data.CaptchaRequiredException
 import me.yummydroid.app.data.VideoSubscription
 import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.data.isSameSubscriptionTargetAs
+import me.yummydroid.app.data.matchesVideo
 import me.yummydroid.app.data.matchesVideoPlayer
 import me.yummydroid.app.data.matchingVoiceKey
 
@@ -17,6 +18,7 @@ internal class VideoSubscriptionCoordinator(
     private val fetchVideos: suspend (Long) -> List<VideoVariant>,
     private val subscribeVideo: suspend (Long) -> Boolean,
     private val unsubscribeVideo: suspend (Long) -> Boolean,
+    private val deleteSubscription: suspend (VideoSubscription) -> Boolean,
 ) {
     private val operationMutex = Mutex()
 
@@ -28,23 +30,21 @@ internal class VideoSubscriptionCoordinator(
     }
 
     suspend fun loadSubscriptions(profileId: Long): List<VideoSubscription> = operationMutex.withLock {
-        loadSubscriptionsUnlocked(profileId)
+        fetchSubscriptions(profileId)
     }
 
     suspend fun removeSubscription(
-        profileId: Long,
         subscription: VideoSubscription,
         fallbackVideos: List<VideoVariant>,
-        onRemoved: (Long) -> Unit = {},
-    ): List<VideoSubscription> = operationMutex.withLock {
-        val videoId = resolveRemovalVideoId(subscription, fallbackVideos)
-        applySubscriptionState(videoId, subscribed = false)
-        onRemoved(videoId)
-        loadSubscriptionsUnlocked(profileId)
-    }
-
-    private suspend fun loadSubscriptionsUnlocked(profileId: Long): List<VideoSubscription> {
-        return fetchSubscriptions(profileId)
+    ): Long = operationMutex.withLock {
+        if (subscription.subscriptionId > 0) {
+            if (!deleteSubscription(subscription)) throw IllegalStateException(SUBSCRIPTION_DISABLE_FAILED_KEY)
+            subscription.videoId
+        } else {
+            val videoId = resolveRemovalVideoId(subscription, fallbackVideos)
+            applySubscriptionState(videoId, subscribed = false)
+            videoId
+        }
     }
 
     private suspend fun resolveRemovalVideoId(
@@ -74,14 +74,15 @@ internal class VideoSubscriptionCoordinator(
 
 private fun VideoSubscription.matchingVideoId(videos: List<VideoVariant>): Long? {
     if (animeId <= 0L) return null
-    val voiceKey = matchingVoiceKey
-    return videos
+    val candidates = videos
         .filter { video -> video.animeId == animeId && video.id > 0L }
         .filter(::matchesVideoPlayer)
-        .filter { video -> voiceKey.isBlank() || video.matchingVoiceKey == voiceKey }
-        .sortedWith(compareBy<VideoVariant> { it.index }.thenBy(VideoVariant::id))
-        .firstOrNull()
-        ?.id
+    val voice = matchingVoiceKey.ifBlank {
+        candidates.filter { it.subscribed }.map { it.subscriptionVoiceKey }.distinct().singleOrNull() ?: return null
+    }
+    if (voice.isBlank()) return null
+    return candidates.filter { it.subscriptionVoiceKey == voice }
+        .minWithOrNull(compareBy<VideoVariant> { it.index }.thenBy(VideoVariant::id))?.id
 }
 
 // VideoSubscriptionPublishedState
@@ -125,6 +126,7 @@ internal class VideoSubscriptionStateCoordinator(
     cacheCurrentDetailsRouteState: () -> Unit,
     showToggleNotice: (subscribed: Boolean) -> Unit,
     showErrorNotice: (String) -> Unit,
+    errorMessage: (Throwable) -> String = { it.userMessage() },
     invalidateDetailsRouteState: (Long) -> Unit = {},
 ) {
     private val store = VideoSubscriptionStateStore(
@@ -136,9 +138,11 @@ internal class VideoSubscriptionStateCoordinator(
         cacheCurrentDetailsRouteState = cacheCurrentDetailsRouteState,
         showToggleNotice = showToggleNotice,
         showErrorNotice = showErrorNotice,
+        errorMessage = errorMessage,
         invalidateDetailsRouteState = invalidateDetailsRouteState,
     )
     private val mutationRunner = VideoSubscriptionMutationRunner(scope)
+    val revision: Long get() = store.revision
     private val synchronization = VideoSubscriptionSynchronization(scope, store)
     private val toggle = VideoSubscriptionToggle(
         store = store,
@@ -187,9 +191,13 @@ internal class VideoSubscriptionStateStore(
     private val cacheCurrentDetailsRouteState: () -> Unit,
     private val showToggleNotice: (subscribed: Boolean) -> Unit,
     private val showErrorNotice: (String) -> Unit,
+    val errorMessage: (Throwable) -> String,
     private val invalidateDetailsRouteState: (Long) -> Unit = {},
 ) {
     fun current(): YummyDroidUiState = currentState()
+
+    var revision = 0L
+        private set
 
     fun update(transform: (YummyDroidUiState) -> YummyDroidUiState) {
         updateState(transform)
@@ -203,18 +211,17 @@ internal class VideoSubscriptionStateStore(
     }
 
     fun confirmVideoSubscription(video: VideoVariant, subscribed: Boolean) {
+        revision++
         updateState { state -> state.withConfirmedVideoSubscription(video, subscribed) }
     }
 
     fun confirmRemovedSubscription(subscription: VideoSubscription, videoId: Long) {
+        revision++
         invalidateDetailsRouteState(subscription.animeId)
         updateState { state ->
             val candidates = state.videos.readyListOrEmpty() + listOfNotNull((state.route as? AppRoute.Player)?.video)
-            val target = candidates.firstOrNull { it.id == videoId && it.animeId == subscription.animeId }
-                ?: candidates.firstOrNull {
-                    subscription.matchesVideoPlayer(it) && subscription.matchingVoiceKey.isNotBlank() &&
-                        subscription.matchingVoiceKey == it.matchingVoiceKey
-                }
+            val target = candidates.firstOrNull { videoId > 0 && it.id == videoId && it.animeId == subscription.animeId }
+                ?: candidates.firstOrNull(subscription::matchesVideo)
             if (target != null) state.withConfirmedVideoSubscription(target, false) else state
         }
         cacheDetailsRouteState(subscription.animeId)
@@ -276,9 +283,9 @@ internal class VideoSubscriptionSynchronization(
             if (throwable is CancellationException) throw throwable
             if (!lease.isCurrent || !store.isActiveProfile(profileId)) return
             store.update {
-                it.copy(globalSubscriptions = LoadState.Error(throwable.userMessage()))
+                it.copy(globalSubscriptions = LoadState.Error(store.errorMessage(throwable)))
             }
-            store.requestRetry(throwable) { synchronize() }
+            store.requestRetry(throwable) { if (store.isActiveProfile(profileId)) synchronize() }
         }
     }
 }
@@ -361,10 +368,12 @@ internal class VideoSubscriptionToggle(
         if (throwable is CancellationException) throw throwable
         if (!store.isActiveProfile(request.profileId)) return
         if (throwable is CaptchaRequiredException) {
-            store.requestRetry(throwable) { toggle(request.video, request.showNotice) }
+            store.requestRetry(throwable) {
+                if (store.isActiveProfile(request.profileId)) toggle(request.video, request.showNotice)
+            }
             return
         }
-        store.showError(throwable.userMessage())
+        store.showError(store.errorMessage(throwable))
     }
 }
 
@@ -386,19 +395,20 @@ internal class VideoSubscriptionUnsubscriber(
         if (state.forcedOfflineMode || profileId == null) return
 
         mutationRunner.launch {
-            try {
-                val resolved = store.subscriptions.removeSubscription(
-                    profileId = profileId,
+            if (!store.isActiveProfile(profileId)) return@launch
+            val videoId = try {
+                store.subscriptions.removeSubscription(
                     subscription = subscription,
                     fallbackVideos = store.current().videos.readyListOrEmpty(),
-                    onRemoved = { videoId ->
-                        if (store.isActiveProfile(profileId)) store.confirmRemovedSubscription(subscription, videoId)
-                    },
                 )
-                if (store.isActiveProfile(profileId)) store.publish(resolved)
             } catch (throwable: Throwable) {
                 handleFailure(subscription, profileId, throwable)
+                return@launch
             }
+            if (!store.isActiveProfile(profileId)) return@launch
+            store.confirmRemovedSubscription(subscription, videoId)
+            // A captcha or error refreshing the list must only retry the GET.
+            synchronize()
         }
     }
 
@@ -411,9 +421,9 @@ internal class VideoSubscriptionUnsubscriber(
         if (!store.isActiveProfile(profileId)) return
         synchronize()
         if (throwable is CaptchaRequiredException) {
-            store.requestRetry(throwable) { unsubscribe(subscription) }
+            store.requestRetry(throwable) { if (store.isActiveProfile(profileId)) unsubscribe(subscription) }
         } else {
-            store.showError(throwable.userMessage())
+            store.showError(store.errorMessage(throwable))
         }
     }
 }

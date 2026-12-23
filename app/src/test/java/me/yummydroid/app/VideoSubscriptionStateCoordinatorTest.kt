@@ -22,6 +22,30 @@ import me.yummydroid.app.data.VideoVariant
 
 class VideoSubscriptionStateCoordinatorTest {
     @Test
+    fun profileDeleteCommitsOnceEvenIfRefreshRequiresCaptcha() = runBlocking {
+        val target = video(1, subscribed = true)
+        val removed = subscription(0).copy(subscriptionId = 91, playerId = target.playerId)
+        val deleted = mutableListOf<Long>()
+        var refreshes = 0
+        val harness = harness(
+            initialState = detailsState(listOf(target), listOf(removed)),
+            deleteSubscription = { deleted.add(it.subscriptionId) },
+            fetchSubscriptions = {
+                if (++refreshes == 1) throw CaptchaRequiredException("captcha")
+                emptyList()
+            },
+        )
+        harness.coordinator.unsubscribe(removed)
+        assertIs<LoadState.Error>(harness.state.globalSubscriptions)
+        assertEquals(false, harness.state.videos.readyListOrEmpty().single().subscribed)
+        assertNotNull(harness.captchaRetry).invoke()
+        assertEquals(listOf(91L), deleted)
+        assertEquals(2, refreshes)
+        assertEquals(LoadState.Ready(emptyList<VideoSubscription>()), harness.state.globalSubscriptions)
+        harness.close()
+    }
+
+    @Test
     fun offlineSynchronizationPublishesEmptyReadyStateWithoutRequest() {
         var requests = 0
         val harness = harness(
@@ -263,7 +287,7 @@ class VideoSubscriptionStateCoordinatorTest {
             fetchSubscriptions = { emptyList() },
             fetchVideos = { animeId ->
                 fetchedAnimeIds += animeId
-                listOf(video(id = 31))
+                listOf(video(id = 31, playerId = removed.playerId))
             },
             unsubscribeVideo = { videoId ->
                 unsubscribedIds += videoId
@@ -376,6 +400,7 @@ class VideoSubscriptionStateCoordinatorTest {
         fetchVideos: suspend (Long) -> List<VideoVariant> = { emptyList() },
         subscribeVideo: suspend (Long) -> Boolean = { true },
         unsubscribeVideo: suspend (Long) -> Boolean = { true },
+        deleteSubscription: suspend (VideoSubscription) -> Boolean = { error("Unexpected subscription deletion") },
     ): Harness {
         return Harness(
             initialState = initialState,
@@ -383,6 +408,7 @@ class VideoSubscriptionStateCoordinatorTest {
             fetchVideos = fetchVideos,
             subscribeVideo = subscribeVideo,
             unsubscribeVideo = unsubscribeVideo,
+            deleteSubscription = deleteSubscription,
         )
     }
 
@@ -392,6 +418,7 @@ class VideoSubscriptionStateCoordinatorTest {
         fetchVideos: suspend (Long) -> List<VideoVariant>,
         subscribeVideo: suspend (Long) -> Boolean,
         unsubscribeVideo: suspend (Long) -> Boolean,
+        deleteSubscription: suspend (VideoSubscription) -> Boolean,
     ) {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         var state = initialState
@@ -408,6 +435,7 @@ class VideoSubscriptionStateCoordinatorTest {
             fetchVideos = fetchVideos,
             subscribeVideo = subscribeVideo,
             unsubscribeVideo = unsubscribeVideo,
+            deleteSubscription = deleteSubscription,
         )
         val coordinator = VideoSubscriptionStateCoordinator(
             scope = scope,

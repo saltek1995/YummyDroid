@@ -305,8 +305,8 @@ private fun createLayoutActions(
                 page = page,
                 canReceiveFocus = canReceiveFocus,
                 focusRequestNonce = focusRequestNonce,
-                catalogContentBottomPadding = 0.dp,
-                scheduleContentBottomPadding = 0.dp,
+                catalogContentBottomPadding = LocalShelfInsets.current.calculateBottomPadding(),
+                scheduleContentBottomPadding = LocalShelfInsets.current.calculateBottomPadding(),
             )
         },
     )
@@ -1615,7 +1615,7 @@ private fun BrowseScheduleSectionPage(
         onSelectedEpochDayChange = actions.onScheduleSelectedEpochDayChange,
         currentFocusedIndex = { browseCoordinator.focusedIndex(BrowseSection.Schedule) },
         onFocusedIndexChange = { browseCoordinator.setFocusedIndex(BrowseSection.Schedule, it) },
-        pinnedTopPadding = if (model.chromePolicy.pinTopChrome) BrowseTvScheduleBlockGap else 0.dp,
+        pinnedTopPadding = LocalShelfInsets.current.calculateTopPadding() + BrowseTvScheduleBlockGap,
         contentBottomPadding = contentBottomPadding,
         onRegisterBackToTopHandler = { model.focusActions.updateHomeBackToTopHandler(BrowseSection.Schedule, it) },
         onRetry = actions.onRefresh,
@@ -1707,7 +1707,7 @@ private fun BrowseAnimeGridPage(
         pagingState = pagingState,
         gridState = gridState,
         cardSize = cardSize,
-        contentTopPadding = 0.dp,
+        contentTopPadding = LocalShelfInsets.current.calculateTopPadding(),
         contentBottomPadding = contentBottomPadding,
         focusFirstRequest = focusFirstRequest,
         focusCurrentRequestNonce = pageFocusCurrentRequestNonce,

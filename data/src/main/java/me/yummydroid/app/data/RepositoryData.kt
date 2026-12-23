@@ -708,6 +708,12 @@ internal suspend fun YummyAnimeRepository.repositoryUnsubscribeVideo(
     if (success && session != null) subscriptionState?.setSubscribed(session.profile.id, videoId, false)
 }) { token -> api.unsubscribeVideo(videoId, token) }
 
+internal suspend fun YummyAnimeRepository.repositoryDeleteVideoSubscription(
+    subscription: VideoSubscription,
+): Boolean = mutateAccountContent(onSuccess = { session, success ->
+    if (success && session != null) subscriptionState?.removeSubscription(session.profile.id, subscription)
+}) { token -> api.deleteVideoSubscription(subscription.animeId, subscription.subscriptionId, token) }
+
 internal suspend fun YummyAnimeRepository.repositoryGetVideoSubscriptions(
     userId: Long,
 ): List<VideoSubscription> = withContext(Dispatchers.IO) {
@@ -716,7 +722,7 @@ internal suspend fun YummyAnimeRepository.repositoryGetVideoSubscriptions(
     val subscriptions = api.getVideoSubscriptions(userId, token)
     val unresolvedAnimeIds = subscriptions
         .asSequence()
-        .filter { subscription -> subscription.matchingVoiceKey.isBlank() }
+        .filter { it.subscriptionId <= 0L && it.matchingVoiceKey.isBlank() }
         .map(VideoSubscription::animeId)
         .filter { animeId -> animeId > 0L }
         .distinct()
@@ -1401,6 +1407,9 @@ class YummyAnimeRepository(
     suspend fun subscribeVideo(videoId: Long): Boolean = repositorySubscribeVideo(videoId)
 
     suspend fun unsubscribeVideo(videoId: Long): Boolean = repositoryUnsubscribeVideo(videoId)
+
+    suspend fun deleteVideoSubscription(subscription: VideoSubscription): Boolean =
+        repositoryDeleteVideoSubscription(subscription)
 
     suspend fun getVideoSubscriptions(userId: Long): List<VideoSubscription> =
         repositoryGetVideoSubscriptions(userId)

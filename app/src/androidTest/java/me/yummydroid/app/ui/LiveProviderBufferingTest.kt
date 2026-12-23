@@ -384,7 +384,9 @@ class LiveProviderBufferingTest {
         val minimumPlaybackMs = requestedMinutes?.times(60_000L) ?: MIN_PLAYBACK_MS
         val fullEpisode = InstrumentationRegistry.getArguments().getString("liveFullEpisode") == "true"
         val startupOnly = InstrumentationRegistry.getArguments().getString("liveStartupOnly") == "true"
-        val deadline = started + if (startupOnly) 60_000L else if (fullEpisode) 40 * 60_000L else
+        val startupPlaybackMs = (InstrumentationRegistry.getArguments().getString("liveStartupSeconds")
+            ?.toLongOrNull()?.coerceIn(15L, 120L) ?: 15L) * 1_000L
+        val deadline = started + if (startupOnly) startupPlaybackMs + 45_000L else if (fullEpisode) 40 * 60_000L else
             (requestedMinutes?.plus(3L)?.times(60_000L) ?: MAX_PLAYBACK_MS)
         var previousPosition = 0L
         var previousObservation = started
@@ -418,7 +420,7 @@ class LiveProviderBufferingTest {
                 onMain { player.stop() }
                 return
             }
-            if (startupOnly && snapshot.state == Player.STATE_READY && playedMs >= 15_000L) {
+            if (startupOnly && snapshot.state == Player.STATE_READY && playedMs >= startupPlaybackMs) {
                 android.util.Log.i(LOG_TAG, "startupPlaybackVerified=true playedMs=$playedMs")
                 return
             }

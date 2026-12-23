@@ -11,6 +11,18 @@ class AppSettingsStorageRoundTripTest {
     ).map { "https://$it/" }
 
     @Test
+    fun obsoleteBuiltInPlayerMirrorsAreMigratedWithoutDroppingCustomDomains() {
+        val preferences = InMemoryAppSettingsPreferences().apply {
+            values["site_domains"] = KNOWN_YUMMY_SITE_DOMAINS.joinToString("\n")
+        }
+        val storage = AppSettingsStorage(preferences)
+        assertEquals(DEFAULT_YUMMY_SITE_DOMAINS, storage.read().siteDomains)
+        assertFalse("https://old.yummyani.me/" in storage.read().siteDomains)
+        storage.save(storage.read().copy(siteDomains = KNOWN_YUMMY_SITE_DOMAINS))
+        assertEquals(KNOWN_YUMMY_SITE_DOMAINS, storage.read().siteDomains)
+    }
+
+    @Test
     fun previouslySavedDefaultsFollowCurrentMirrorsUntilExplicitlyEdited() {
         val preferences = InMemoryAppSettingsPreferences().apply {
             values["site_domains"] = previousDefaults.joinToString("\n")

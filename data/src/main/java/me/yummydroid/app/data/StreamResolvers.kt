@@ -189,7 +189,7 @@ class SiteDomainResolver(
             }
             val reachable = snapshot.candidates.firstOrNull { isReachable(it) }
             val selected = reachable ?: snapshot.candidates.first().takeIf { allowFallback }
-            val updated = if (selected == null) snapshot else snapshot.copy(cachedBaseUrl = selected, checkedAtMs = now)
+            val updated = snapshot.copy(cachedBaseUrl = reachable, checkedAtMs = if (reachable != null) now else 0L)
             if (state.compareAndSet(snapshot, updated)) {
                 if (reachable != null) lastVerified.value = reachable to System.currentTimeMillis()
                 return selected
@@ -198,10 +198,13 @@ class SiteDomainResolver(
     }
 
     private suspend fun isReachable(baseUrl: String): Boolean {
-        return request(baseUrl, "HEAD") || request(baseUrl, "GET")
+        val status = request(baseUrl, "HEAD")
+        if (status in 200..299) return true
+        if (status == 403 || status == 404 || status == 429) return false
+        return request(baseUrl, "GET") in 200..299
     }
 
-    private suspend fun request(baseUrl: String, method: String): Boolean {
+    private suspend fun request(baseUrl: String, method: String): Int {
         val request = Request.Builder()
             .url(baseUrl)
             .method(method, null)
@@ -210,8 +213,8 @@ class SiteDomainResolver(
             .build()
 
         return runCatching {
-            client.withCancellableResponse(request) { response -> response.code in 200..499 }
-        }.onFailure { it.throwIfResolutionStopped() }.getOrDefault(false)
+            client.withCancellableResponse(request) { response -> response.code }
+        }.onFailure { it.throwIfResolutionStopped() }.getOrDefault(0)
     }
 
     private fun String.isSiteRelativeOrKnownHost(): Boolean {
@@ -254,7 +257,7 @@ fun Iterable<String>.normalizedSiteBaseUrls(): List<String> {
 }
 
 private fun Iterable<String>.knownSiteHosts(): Set<String> {
-    return (this + SiteDomainResolver.DEFAULT_SITE_DOMAINS)
+    return (this + KNOWN_YUMMY_SITE_DOMAINS)
         .mapNotNull { runCatching { it.toHttpUrl().host.lowercase() }.getOrNull() }
         .toSet()
 }
@@ -265,7 +268,8 @@ const val APP_USER_AGENT = "YummyDroid Android TV"
 const val BROWSER_USER_AGENT =
     "Mozilla/5.0 (Linux; Android 10; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36"
 
-val DEFAULT_YUMMY_SITE_DOMAINS: List<String> = listOf(
+// Old links remain valid inputs even when the mirror no longer serves the player pages.
+val KNOWN_YUMMY_SITE_DOMAINS: List<String> = listOf(
     DEFAULT_SITE_BASE_URL,
     "https://ru.yummy-ani.me/",
     "https://old.yummyani.me/",
@@ -282,6 +286,10 @@ val DEFAULT_YUMMY_SITE_DOMAINS: List<String> = listOf(
     "https://uk.yummy-ani.me/",
     "https://yummy-anime.ru/",
 )
+
+val DEFAULT_YUMMY_SITE_DOMAINS: List<String> = KNOWN_YUMMY_SITE_DOMAINS.filter {
+    it.startsWith("https://ru.") || it.startsWith("https://en.") || it.startsWith("https://uk.")
+}
 
 fun String.urlOrigin(): String? {
     val url = toHttpUrlOrNull() ?: return null

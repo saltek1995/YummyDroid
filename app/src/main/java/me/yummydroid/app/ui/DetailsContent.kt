@@ -75,7 +75,6 @@ import me.yummydroid.app.data.canShowVideoSubscriptions
 import me.yummydroid.app.data.downloadPlanVoiceKey
 import me.yummydroid.app.data.matchingDubbingTitle
 import me.yummydroid.app.data.matchingEpisodeKey
-import me.yummydroid.app.data.matchingSourceKey
 import me.yummydroid.app.data.matchingVoiceKey
 import me.yummydroid.app.data.siteVoiceOrderIndex
 import me.yummydroid.app.formatRating
@@ -1243,7 +1242,7 @@ private fun DetailsSubscriptionOption(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = "${video.matchingDubbingTitle} \u00b7 ${video.player}",
+                text = "${video.subscriptionVoiceTitle} \u00b7 ${video.player}",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -1255,8 +1254,8 @@ private fun DetailsSubscriptionOption(
 
 internal fun List<VideoVariant>.detailsSubscriptionSourceGroups(): List<VideoVariant> {
     val siteVoiceOrder = siteVoiceOrderIndex()
-    return filter { it.matchingVoiceKey.isNotBlank() }
-        .groupBy { it.matchingSourceKey }
+    return filter { it.subscriptionVoiceKey.isNotBlank() }
+        .groupBy(VideoVariant::subscriptionSourceKey)
         .values
         .mapNotNull { group ->
             group.minByOrNull { it.index }?.copy(

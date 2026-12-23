@@ -154,7 +154,23 @@ private fun skipValue(source: String, index: Int): Int? {
     return source.length - 1
 }
 
-private fun skipSpaceAndComma(source: String, initial: Int): Int { var i = initial; while (source.getOrNull(i)?.let { it.isWhitespace() || it == ',' } == true) i++; return i }
+private fun skipLineComment(source: String, start: Int): Int {
+    var i = start + 2
+    while (i < source.length && source[i] != '\r' && source[i] != '\n') i++
+    return i
+}
+
+private fun skipSpaceAndComma(source: String, initial: Int): Int {
+    var i = initial
+    while (i < source.length) {
+        when {
+            source[i].isWhitespace() || source[i] == ',' -> i++
+            source.startsWith("//", i) -> i = skipLineComment(source, i)
+            else -> break
+        }
+    }
+    return i
+}
 
 private fun readQuoted(source: String, start: Int): Pair<String, Int>? {
     val quote = source.getOrNull(start) ?: return null
@@ -191,6 +207,7 @@ private fun balanced(source: String, start: Int, open: Char, close: Char): Strin
     var depth = 0; var i = start
     while (i < source.length) {
         when (source[i]) {
+            '/' -> if (source.startsWith("//", i)) { i = skipLineComment(source, i); continue }
             '\'', '"' -> { val quote = readQuoted(source, i) ?: return null; i = quote.second; continue }
             open -> depth++
             close -> if (--depth == 0) return source.substring(start, i + 1)

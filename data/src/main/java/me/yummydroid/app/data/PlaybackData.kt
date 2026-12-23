@@ -792,6 +792,9 @@ internal val whitespaceRegex = Regex("""\s+""")
 private val voiceKeySeparatorRegex = Regex("""(?:[\s./|\u2022:_-]+|\u0432\u0452\u045e)""")
 
 private val knownVideoPlayerLabelKeys = setOf(
+    "vk",
+    "\u0432\u043a",
+    "vkvideo",
     "alloha",
     "kodik",
     "cvh",
@@ -870,6 +873,8 @@ private class SourceLabels(player: String, dubbing: String) {
         .filter { it.isNotBlank() }.joinToString(" \u2022 ")
     val voice = dubbing.cleanVideoSourceLabel().takeUnless { it.isKnownPlayerLabel() }.orEmpty()
     val key = voice.normalizedVoiceKey()
+    val subscriptionVoice = dubbing.subscriptionVoiceKey()
+    val subscriptionTitle = dubbing.subscriptionVoiceTitle()
     val rank = sourceProviderRank(player)
     val source = listOf(player.cleanVideoSourceLabel(), key).joinToString("|").normalizedVoiceKey()
 }
@@ -913,6 +918,10 @@ data class VideoVariant(
     internal val voiceKey: String get() = labels.key
     internal val voiceTitle: String get() = labels.voice
     internal val sourceKey: String get() = labels.source
+    val subscriptionVoiceKey: String get() = labels.subscriptionVoice
+    val subscriptionVoiceTitle: String get() = labels.subscriptionTitle
+    val subscriptionSourceKey: Pair<String, String>
+        get() = (if (playerId > 0) "id:$playerId" else matchingPlayerKey) to subscriptionVoiceKey
     @Transient internal val episodeKey = episode.normalizedEpisodeKey()
         ?: index.takeIf { it > 0 }?.let { "index:$it" } ?: "video:$id"
     @Transient internal val episodeOrder = episode.trim().replace(',', '.').toDoubleOrNull()
@@ -1450,7 +1459,8 @@ fun VideoVariant.hasSameVoiceAs(other: VideoVariant): Boolean {
 }
 
 fun VideoVariant.isSameSubscriptionTargetAs(other: VideoVariant): Boolean {
-    return animeId == other.animeId && player == other.player && dubbing == other.dubbing
+    if (animeId != other.animeId || subscriptionVoiceKey != other.subscriptionVoiceKey) return false
+    return if (playerId > 0L && other.playerId > 0L) playerId == other.playerId else matchingPlayerKey == other.matchingPlayerKey
 }
 
 fun VideoVariant.episodeOrderValue(): Double? = episodeOrder

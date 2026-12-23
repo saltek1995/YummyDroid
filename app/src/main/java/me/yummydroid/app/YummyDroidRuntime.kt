@@ -172,6 +172,15 @@ internal class YummyDroidRuntime(
         requestCaptchaRetry = { throwable, action -> requestCaptchaRetry(throwable, action) },
         cacheDetailsRouteState = ::cacheDetailsRouteState,
         cacheCurrentDetailsRouteState = ::cacheCurrentDetailsRouteState,
+        errorMessage = { failure ->
+            when {
+                failure is kotlinx.serialization.SerializationException -> uiString(R.string.ui_subscription_bad_response)
+                failure.message == SUBSCRIPTION_ENABLE_FAILED_KEY -> uiString(R.string.ui_subscription_enable_failed)
+                failure.message == SUBSCRIPTION_DISABLE_FAILED_KEY -> uiString(R.string.ui_subscription_disable_failed)
+                failure.message == SUBSCRIPTION_TARGET_NOT_FOUND_KEY -> uiString(R.string.ui_subscription_target_missing)
+                else -> failure.userMessage()
+            }
+        },
         showToggleNotice = { subscribed ->
             playerNoticeRuntime.showTransientNotice(
                 uiString(
@@ -1041,6 +1050,7 @@ internal fun createVideoSubscriptionCoordinator(
         fetchVideos = repository::getVideos,
         subscribeVideo = repository::subscribeVideo,
         unsubscribeVideo = repository::unsubscribeVideo,
+        deleteSubscription = repository::deleteVideoSubscription,
     )
 }
 

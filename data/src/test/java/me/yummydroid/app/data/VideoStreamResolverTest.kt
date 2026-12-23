@@ -4,6 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.assertFailsWith
 import kotlin.test.assertSame
@@ -18,6 +19,26 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 
 class VideoStreamResolverTest {
+    @Test
+    fun unavailableSiteRootsAreNotAdvertisedAsVerifiedMirrors() = runBlocking {
+        val requests = mutableListOf<String>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            requests += request.url.host
+            val status = when (request.url.host) {
+                "blocked.test" -> 403
+                "missing.test" -> 404
+                else -> 200
+            }
+            response(request, "", "text/html", status)
+        }.build()
+        val resolver = SiteDomainResolver(client, listOf("https://blocked.test", "https://missing.test", "https://ok.test"))
+        assertEquals("https://ok.test/", resolver.checkReachableBaseUrl())
+        assertEquals(listOf("blocked.test", "missing.test", "ok.test"), requests)
+        resolver.updateCandidates(listOf("https://blocked.test"))
+        assertNull(resolver.checkReachableBaseUrl())
+    }
+
     @Test
     fun allohaAudioIdsFollowSelectedStreamMirrorsAndDifferentAudioAlternatives() {
         val body = """{

@@ -31,6 +31,7 @@ import me.yummydroid.app.data.offlinePlayback
 import me.yummydroid.app.data.episodeOrderValue
 import me.yummydroid.app.data.hasSameVoiceAs
 import me.yummydroid.app.data.isSameEpisodeAs
+import me.yummydroid.app.data.isSameSubscriptionTargetAs
 import me.yummydroid.app.data.matchingEpisodeKey
 import me.yummydroid.app.data.matchingVoiceKey
 import me.yummydroid.app.data.matchingVoiceTitle
@@ -315,7 +316,7 @@ internal class PlaybackSessionCoordinator(
     fun updatePendingPlaybackIntent(video: VideoVariant, playWhenReady: Boolean) {
         updateState { state ->
             val route = state.route as? AppRoute.Player ?: return@updateState state
-            if (state.playerStream is LoadState.Ready || route.video != video || route.playWhenReady == playWhenReady) return@updateState state
+            if (state.playerStream is LoadState.Ready || !route.video.matchesPendingVideo(video) || route.playWhenReady == playWhenReady) return@updateState state
             if (pendingRecoveryTarget?.let { !route.matches(it) } == true) return@updateState state
             state.copy(route = route.copy(playWhenReady = playWhenReady))
         }
@@ -324,7 +325,7 @@ internal class PlaybackSessionCoordinator(
     fun updatePendingPlaybackPosition(video: VideoVariant, positionMs: Long) {
         updateState { state ->
             val route = state.route as? AppRoute.Player ?: return@updateState state
-            if (state.playerStream is LoadState.Ready || route.video != video) return@updateState state
+            if (state.playerStream is LoadState.Ready || !route.video.matchesPendingVideo(video)) return@updateState state
             if (pendingRecoveryTarget?.let { !route.matches(it) } == true) return@updateState state
             state.copy(route = route.copy(startPositionMs = positionMs.coerceAtLeast(0L)))
         }
@@ -634,7 +635,7 @@ private fun YummyDroidUiState.withPlaybackRouteVideo(
     routeVideo: VideoVariant,
 ): YummyDroidUiState {
     val playerRoute = route as? AppRoute.Player ?: return this
-    return if (playerRoute.video == request.video && playerRoute.animeTitle == request.title) {
+    return if (playerRoute.video.matchesPendingVideo(request.video) && playerRoute.animeTitle == request.title) {
         copy(route = playerRoute.copy(video = routeVideo))
     } else {
         this
@@ -648,9 +649,12 @@ private fun YummyDroidUiState.withResolvedPlayback(
 ): PlaybackStateUpdate {
     val playerRoute = route as? AppRoute.Player
     if (playerRoute?.matches(target) != true) return PlaybackStateUpdate(this, accepted = false)
+    val resolvedVideo = if (playback.video.isSameSubscriptionTargetAs(playerRoute.video) &&
+        playback.video.subscribed != playerRoute.video.subscribed
+    ) playback.video.copy(subscribed = playerRoute.video.subscribed) else playback.video
     return PlaybackStateUpdate(
         state = copy(
-            route = playerRoute.copy(video = playback.video),
+            route = playerRoute.copy(video = resolvedVideo),
             siteBaseUrl = cachedSiteBaseUrl(),
             selectedVideoGroup = playback.video.groupKey,
             playerStream = LoadState.Ready(playback.stream),
@@ -677,8 +681,12 @@ private fun YummyDroidUiState.withPlaybackFailure(
     }
 }
 
+// Confirming a subscription while the stream loads does not change the playback request.
+private fun VideoVariant.matchesPendingVideo(other: VideoVariant): Boolean =
+    this == other || (subscribed != other.subscribed && copy(subscribed = other.subscribed) == other)
+
 private fun AppRoute.Player.matches(target: PlaybackRouteTarget): Boolean {
-    return video == target.video &&
+    return video.matchesPendingVideo(target.video) &&
         animeTitle == target.title &&
         preferredQuality == target.preferredQuality
 }

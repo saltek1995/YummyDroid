@@ -2,11 +2,13 @@ package me.yummydroid.app.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -17,6 +19,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
@@ -28,10 +31,12 @@ import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import me.yummydroid.app.BrowseSection
 import me.yummydroid.app.R
 import me.yummydroid.app.readyListOrEmpty
@@ -63,6 +68,21 @@ internal class ShelfHeader(
 )
 
 internal val LocalShelfHeader = compositionLocalOf<ShelfHeader?> { null }
+
+private val ToolbarTarget = 48.dp
+private val SectionPadding = 10.dp
+private val EdgeFade = 28.dp
+private fun toolbarPadding(topTabs: Boolean) = if (topTabs) 8.dp else 4.dp
+
+// Keep the full viewport scrollable. Only the start and end of the list reserve
+// space for controls, including when a search adds a second row.
+internal val LocalShelfInsets = compositionLocalOf { PaddingValues(0.dp) }
+
+internal fun shelfInsets(topTabs: Boolean, showSections: Boolean, hasQuery: Boolean): PaddingValues =
+    PaddingValues(
+        top = ToolbarTarget + toolbarPadding(topTabs) * 2 + if (hasQuery) ToolbarTarget else 0.dp,
+        bottom = if (showSections && !topTabs) ToolbarTarget + SectionPadding * 2 else 0.dp,
+    )
 
 @Composable
 internal fun AdaptiveBrowseHome(
@@ -98,12 +118,20 @@ internal fun AdaptiveBrowseHome(
                 )
             }
         } else null
-        Column(Modifier.fillMaxSize()) {
-            val query = when (state.effectiveSection) {
-                BrowseSection.Catalog -> model.state.searchQuery
-                BrowseSection.History -> model.state.historySearchQuery
-                else -> ""
-            }
+        val query = when (state.effectiveSection) {
+            BrowseSection.Catalog -> model.state.searchQuery
+            BrowseSection.History -> model.state.historySearchQuery
+            else -> ""
+        }
+        val insets = shelfInsets(topTabs, showSections, query.isNotBlank())
+        val backdrop = colors.background
+        Column(
+            Modifier.fillMaxWidth().zIndex(1f)
+                .background(Brush.verticalGradient(
+                    0f to backdrop, 0.45f to backdrop.copy(alpha = 0.78f), 1f to Color.Transparent,
+                ))
+                .padding(bottom = EdgeFade),
+        ) {
             val editFocus = remember { FocusRequester() }
             ShelfToolbar(state, actions, topTabs) {
                 val resumeVisible = state.effectiveSection == BrowseSection.Catalog && header != null &&
@@ -114,7 +142,8 @@ internal fun AdaptiveBrowseHome(
             }
             if (query.isNotBlank()) {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp)
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(ToolbarTarget)
+                        .background(colors.surface.copy(alpha = 0.94f), RoundedCornerShape(20.dp)).padding(start = 16.dp)
                         .browseTopBarExitDown(actions.onRequestContentFocus),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -129,16 +158,23 @@ internal fun AdaptiveBrowseHome(
                     }
                 }
             }
-            Box(Modifier.weight(1f)) {
-                CompositionLocalProvider(LocalShelfHeader provides header) { BrowsePageHost(state, actions) }
-            }
-            if (showSections && !topTabs) {
-                Row(Modifier.fillMaxWidth().background(colors.surface).padding(6.dp)
+        }
+        CompositionLocalProvider(LocalShelfHeader provides header, LocalShelfInsets provides insets) {
+            BrowsePageHost(state, actions)
+        }
+        if (showSections && !topTabs) {
+            Box(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .background(Brush.verticalGradient(
+                        0f to Color.Transparent, 0.64f to backdrop.copy(alpha = 0.62f), 1f to backdrop,
+                    ))
+                    .padding(top = EdgeFade + SectionPadding, bottom = SectionPadding)
                     .navigationKeyPolicy { event ->
                         event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp && actions.onRequestContentFocus()
-                    }, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    SectionActions(state, actions, Modifier.weight(1f))
-                }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                SectionActions(state, actions, Modifier.fillMaxWidth(0.9f))
             }
         }
     }
@@ -156,7 +192,7 @@ private fun ShelfToolbar(
 ) {
     val chrome = state.homeChromeState
     val loggedIn = chrome.auth.profile != null
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = if (topTabs) 16.dp else 12.dp, vertical = if (topTabs) 8.dp else 4.dp)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = if (topTabs) 16.dp else 12.dp, vertical = toolbarPadding(topTabs))) {
         val width = maxWidth
         val focusLabel = remember { mutableStateOf<String?>(null) }
         val roomy = topTabs && width >= 740.dp
@@ -172,9 +208,12 @@ private fun ShelfToolbar(
                             .height(32.dp).padding(end = 4.dp), alignment = Alignment.CenterStart)
                 }
                 val tools: @Composable RowScope.() -> Unit = {
-                    val slot = Modifier.width(if (roomy) 52.dp else 48.dp)
+                    val slotWidth = if (roomy) 52.dp else ToolbarTarget
+                    val slot = Modifier.width(slotWidth)
                     if (topTabs) {
-                        if (state.pagerSections.size > 1) SectionActions(state, actions, slot)
+                        if (state.pagerSections.size > 1) {
+                            SectionActions(state, actions, Modifier.width((slotWidth + spacing) * state.pagerSections.size))
+                        }
                         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                             focusLabel.value?.let {
                                 Text(it, color = MaterialTheme.colorScheme.primary, maxLines = 1,
@@ -186,7 +225,7 @@ private fun ShelfToolbar(
                         ToolbarButton(Icons.Default.Search, uiText(UiStringKey.Search), slot,
                             chrome.activeSearch, chrome.catalogActionsEnabled, onClick = actions.onOpenSearch)
                         ToolbarButton(Icons.Default.FilterList, uiText(UiStringKey.Filters), slot,
-                            chrome.activeFilters > 0, chrome.catalogActionsEnabled, chrome.activeFilters, actions.onOpenFilters)
+                            chrome.activeFilters > 0, chrome.catalogActionsEnabled, chrome.activeFilters, onClick = actions.onOpenFilters)
                     }
                     ToolbarButton(Icons.Default.Settings, uiText(UiStringKey.Settings),
                         slot.focusRequester(state.topActionsFocusRequester), onClick = actions.onOpenSettings)
@@ -211,9 +250,11 @@ private fun ShelfToolbar(
 
 @Composable
 private fun SectionActions(state: BrowseHomeLayoutState, actions: BrowseHomeLayoutActions, modifier: Modifier) {
+    val pager = state.pagerState
     ShelfSectionActions(
         state.pagerSections, state.effectiveSection, state.sectionTabFocusRequesters, state.homeChromeState.activeDownloadCount,
         modifier, { actions.onRequestContentFocus() }, actions.onSectionSelected,
+        position = { if (state.usePager) pager.currentPage + pager.currentPageOffsetFraction else state.pagerPage.toFloat() },
     )
 }
 
@@ -226,24 +267,45 @@ internal fun ShelfSectionActions(
     modifier: Modifier,
     onEnterContent: () -> Unit,
     onSelect: (BrowseSection) -> Unit,
+    position: () -> Float = { sections.indexOf(activeSection).toFloat() },
 ) {
-    for (section in sections) {
-        val (icon, text) = when (section) {
-            BrowseSection.Catalog -> Icons.Default.GridView to R.string.preview_catalog
-            BrowseSection.History -> Icons.Default.History to R.string.preview_history
-            BrowseSection.Schedule -> Icons.Default.CalendarMonth to R.string.preview_schedule
-            BrowseSection.Downloads -> Icons.Default.FileDownload to R.string.ui_downloads
+    if (sections.isEmpty()) return
+    Box(modifier.height(ToolbarTarget)) {
+        Row(Modifier.matchParentSize().sectionBackdrop(position, sections.size, MaterialTheme.colorScheme)) {
+            sections.forEach { section ->
+                val (icon, text) = when (section) {
+                    BrowseSection.Catalog -> Icons.Default.GridView to R.string.preview_catalog
+                    BrowseSection.History -> Icons.Default.History to R.string.preview_history
+                    BrowseSection.Schedule -> Icons.Default.CalendarMonth to R.string.preview_schedule
+                    BrowseSection.Downloads -> Icons.Default.FileDownload to R.string.ui_downloads
+                }
+                val isCurrent = section == activeSection
+                val requester = requesters[section]
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    val target = Modifier.width(ToolbarTarget).semantics { selected = isCurrent }
+                    ToolbarButton(
+                        icon, uiText(text),
+                        if (requester != null) target.focusRequester(requester) else target,
+                        sectionButton = true,
+                    ) {
+                        if (isCurrent) onEnterContent() else onSelect(section)
+                    }
+                }
+            }
         }
-        val selected = section == activeSection
-        val requester = requesters[section]
-        ToolbarButton(
-            icon, uiText(text),
-            if (requester != null) modifier.focusRequester(requester) else modifier,
-            selected = selected,
-            count = if (section == BrowseSection.Downloads) downloadCount else 0,
-        ) {
-            if (selected) onEnterContent()
-            else onSelect(section)
+        // Keep the notification outside the indicator's icon tint layer.
+        downloadCount.notificationBadgeText()?.let { text ->
+            Row(Modifier.matchParentSize()) {
+                sections.forEach { section ->
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
+                        if (section == BrowseSection.Downloads) {
+                            Box(Modifier.width(ToolbarTarget)) {
+                                Badge(Modifier.align(Alignment.TopEnd)) { Text(text) }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -253,7 +315,8 @@ private val LocalToolbarFocusLabel = staticCompositionLocalOf<MutableState<Strin
 @Composable
 private fun ToolbarButton(
     icon: ImageVector, label: String, modifier: Modifier,
-    selected: Boolean = false, enabled: Boolean = true, count: Int = 0, onClick: () -> Unit,
+    selected: Boolean = false, enabled: Boolean = true, count: Int = 0,
+    sectionButton: Boolean = false, onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
     val focusVisible = focused && LocalInputModeManager.current.inputMode != InputMode.Touch
@@ -263,27 +326,31 @@ private fun ToolbarButton(
         onDispose { if (focusVisible && current?.value == label) current.value = null }
     }
     val colors = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(12.dp)
-    Surface(
-        onClick = onClick, enabled = enabled, shape = shape,
-        modifier = modifier.height(48.dp)
-            .onFocusChanged { focused = it.hasFocus }.focusRing(shape, enabled),
-        color = when {
-            focusVisible -> colors.primary
-            selected -> colors.primary.copy(alpha = 0.18f)
-            else -> Color.Transparent
-        },
-        contentColor = when {
-            !enabled -> colors.onSurfaceVariant.copy(alpha = 0.4f)
-            focusVisible -> colors.onPrimary
-            selected -> colors.primary
-            else -> colors.onSurface
-        },
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            BadgedBox(badge = { if (count > 0) Badge { Text(count.notificationBadgeText() ?: "") } }) {
+    val shape = CircleShape
+    Box(modifier.height(ToolbarTarget).onFocusChanged { focused = it.hasFocus }) {
+        Surface(
+            onClick = onClick, enabled = enabled, shape = shape,
+            modifier = Modifier.matchParentSize().focusRing(shape, enabled),
+            color = Color.Transparent,
+            contentColor = when {
+                !enabled -> colors.onSurfaceVariant.copy(alpha = 0.4f)
+                sectionButton -> colors.onSurface
+                selected || focusVisible -> colors.onPrimary
+                else -> colors.onSurface
+            },
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                if (!sectionButton) {
+                    Box(Modifier.size(SectionDiscSize)
+                        .background(if (selected || focusVisible) colors.primary else colors.surface.copy(alpha = 0.87f), shape)
+                        .border(1.dp, colors.onSurface.copy(alpha = 0.1f), shape))
+                }
+                if (focusVisible) Box(Modifier.matchParentSize().border(2.dp, colors.onSurface, shape))
                 Icon(icon, label, Modifier.size(24.dp))
             }
+        }
+        count.notificationBadgeText()?.let { text ->
+            Badge(Modifier.align(Alignment.TopEnd)) { Text(text) }
         }
     }
 }

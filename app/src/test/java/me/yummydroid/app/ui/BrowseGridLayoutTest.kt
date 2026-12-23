@@ -59,7 +59,7 @@ class BrowseGridLayoutTest {
     @Test
     fun itemHeightUsesAvailableWidthAndPosterAspectRatio() {
         assertEquals(
-            232.5.dp,
+            237.dp,
             browseGridItemHeight(
                 maxWidth = 360.dp,
                 columns = 2,
@@ -67,12 +67,13 @@ class BrowseGridLayoutTest {
             ),
         )
         assertEquals(
-            540.dp,
+            547.2f,
             browseGridItemHeight(
                 maxWidth = 1920.dp,
                 columns = 5,
                 horizontalPadding = 24.dp,
-            ),
+            ).value,
+            absoluteTolerance = 0.001f,
         )
     }
 
@@ -93,7 +94,7 @@ class BrowseGridLayoutTest {
     @Test
     fun bottomPaddingCentersLastCardInsideProtectedViewport() {
         assertEquals(
-            213.75.dp,
+            211.5.dp,
             browseGridFocusedCardBottomPadding(
                 maxWidth = 360.dp,
                 maxHeight = 640.dp,

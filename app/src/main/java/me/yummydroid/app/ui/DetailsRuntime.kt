@@ -484,8 +484,8 @@ internal fun buildDetailsFocusLayout(counts: DetailsFocusCounts): DetailsFocusLa
     }
 
     allocate(DetailsFocusBlock.Screenshots, counts.screenshots)
-    allocate(DetailsFocusBlock.RelatedAnime, counts.relatedAnime)
     allocate(DetailsFocusBlock.Episodes, counts.episodes)
+    allocate(DetailsFocusBlock.RelatedAnime, counts.relatedAnime)
     allocate(DetailsFocusBlock.Subscriptions, counts.subscriptions)
     allocate(DetailsFocusBlock.Recommendations, counts.recommendations)
     allocate(DetailsFocusBlock.Comments, counts.comments)
@@ -562,8 +562,8 @@ private val DetailsBothHorizontalEdgeDirections = setOf(VisualGridDirection.Left
 // DetailsFocusModels
 internal enum class DetailsFocusBlock {
     Screenshots,
-    RelatedAnime,
     Episodes,
+    RelatedAnime,
     Subscriptions,
     Recommendations,
     Comments,

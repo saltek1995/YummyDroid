@@ -886,6 +886,7 @@ internal fun PlayerView.bindPlayerMetadata(binding: PlayerControllerBinding) {
 }
 
 internal fun PlayerView.bindPlayerEpisodeControls(binding: PlayerControllerBinding) {
+    findViewById<View>(R.id.yummy_player_timeline_row)?.visibility = View.VISIBLE
     findViewById<View>(R.id.yummy_player_episode_controls)?.visibility = View.VISIBLE
     findViewById<View>(R.id.yummy_episode_previous)?.apply {
         visibility = if (binding.previousVideo != null) View.VISIBLE else View.GONE

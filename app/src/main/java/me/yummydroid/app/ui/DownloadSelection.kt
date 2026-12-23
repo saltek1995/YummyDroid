@@ -14,7 +14,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed as lazyItemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -502,22 +501,13 @@ internal fun OfflineDownloadsDialog(
                 }
             }
         },
-        confirmButton = {
+        confirmButton = if (entriesState is LoadState.Error) ({
             DialogActionRow {
-                if (entriesState is LoadState.Error) {
-                    DialogActionButton(
-                        text = uiText(UiStringKey.Retry),
-                        primary = true,
-                        onClick = onRetry,
-                    )
-                }
-                DialogActionButton(
-                    text = uiText(UiStringKey.Close),
-                    primary = entriesState !is LoadState.Error,
-                    onClick = onDismiss,
-                )
+                DialogActionButton(text = uiText(UiStringKey.Close), onClick = onDismiss)
+                DialogActionButton(text = uiText(UiStringKey.Retry), primary = true, onClick = onRetry)
             }
-        },
+        }) else null,
+        focusClose = entriesState is LoadState.Ready && entriesState.data.isEmpty(),
     )
 }
 
@@ -590,7 +580,8 @@ internal fun OfflineAnimeCacheCard(
                 )
                 IconButton(
                     onClick = { removing = true },
-                    modifier = Modifier.focusRing(RoundedCornerShape(8.dp)),
+                    shape = YummyRadii.actionShape,
+                    modifier = Modifier.focusRing(YummyRadii.actionShape),
                 ) {
                     Icon(Icons.Default.Delete, contentDescription = uiText(UiStringKey.DeleteAnime))
                 }
@@ -661,7 +652,8 @@ internal fun OfflineDownloadFileRow(
         )
         IconButton(
             onClick = { removing = true },
-            modifier = Modifier.focusRing(RoundedCornerShape(8.dp)),
+            shape = YummyRadii.actionShape,
+            modifier = Modifier.focusRing(YummyRadii.actionShape),
         ) {
             Icon(Icons.Default.Close, contentDescription = uiText(UiStringKey.DeleteEpisode))
         }

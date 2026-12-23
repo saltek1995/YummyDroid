@@ -4,6 +4,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,11 +14,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -75,6 +78,7 @@ import me.yummydroid.app.readyListOrEmpty
 import me.yummydroid.app.ui.components.dpadClickable
 import me.yummydroid.app.ui.components.focusRing
 import me.yummydroid.app.ui.theme.YummyRadii
+import me.yummydroid.app.ui.theme.YummySpacing
 import me.yummydroid.app.ui.theme.YummySurfaceRole
 import me.yummydroid.app.ui.theme.yummySurfaceBorder
 import me.yummydroid.app.ui.theme.yummySurfaceColor
@@ -90,7 +94,7 @@ internal fun DownloadTaskCard(
     onResumeDownload: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = YummyRadii.smallShape
+    val shape = YummyRadii.mediumShape
     val actions = task.downloadTaskActions()
     Surface(
         modifier = modifier
@@ -100,30 +104,51 @@ internal fun DownloadTaskCard(
         contentColor = yummySurfaceContentColor(YummySurfaceRole.Row),
         shape = shape,
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            DownloadTaskHeader(task)
-            DownloadTaskDetails(task)
-            val transferText = task.transferStatusText()
-            if (actions.hasAny || transferText.isNotBlank()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    DownloadTaskSecondaryText(
-                        text = transferText,
-                        maxLines = 2,
-                        modifier = Modifier.weight(1f),
-                    )
-                    DownloadTaskActionButtons(
-                        actions = actions,
-                        onCancelDownload = onCancelDownload,
-                        onPauseDownload = onPauseDownload,
-                        onResumeDownload = onResumeDownload,
-                    )
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+            val transfer = task.downloadTransferStatus()
+            val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+            val percent = transfer?.let { "${it.percent}%" }
+            val size = transfer?.sizeText()
+            val speed = transfer?.bytesPerSecond?.let {
+                "${localizedByteSize(it)}/\u2060${uiText(UiStringKey.S)}".replace(' ', '\u00a0')
+            }
+            val summary = listOfNotNull(percent, size, speed).joinToString(" \u2022 ")
+            val episode = listOf(task.episodeTitle, task.qualityTitle).joinToString(" \u2022 ")
+            val spacing = Arrangement.spacedBy(YummySpacing.xs)
+            if (maxWidth >= 128.dp + 380.dp * scale) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YummySpacing.lg)) {
+                    Column(Modifier.weight(1f), verticalArrangement = spacing) {
+                        DownloadTaskTitle(task.title)
+                        DownloadTaskSecondaryText(episode, maxLines = 2)
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = spacing) {
+                        DownloadTaskStatus(task.state.localizedTitle(), task.state)
+                        DownloadTaskDetails(task)
+                        if (summary.isNotEmpty()) DownloadTaskSecondaryText(summary, maxLines = 2)
+                    }
+                    Box(Modifier.width(96.dp), contentAlignment = Alignment.CenterEnd) {
+                        DownloadTaskActionButtons(actions, onCancelDownload, onPauseDownload, onResumeDownload)
+                    }
+                }
+            } else Column(verticalArrangement = spacing) {
+                DownloadTaskHeader(task)
+                DownloadTaskSecondaryText(episode, maxLines = 2)
+                DownloadTaskDetails(task)
+                if (actions.hasAny || transfer != null) {
+                    val split = actions.hasAny && this@BoxWithConstraints.maxWidth < 104.dp + 144.dp * scale
+                    if (split) {
+                        val above = listOfNotNull(percent.takeIf { speed != null }, size)
+                        if (above.isNotEmpty()) DownloadTaskSecondaryText(above.joinToString(" \u2022 "), maxLines = 3)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm),
+                    ) {
+                        val beside = if (split) speed ?: percent.orEmpty() else summary
+                        DownloadTaskSecondaryText(beside, maxLines = 2, modifier = Modifier.weight(1f))
+                        DownloadTaskActionButtons(actions, onCancelDownload, onPauseDownload, onResumeDownload)
+                    }
                 }
             }
         }
@@ -163,11 +188,7 @@ private fun DownloadTaskStatus(status: String, state: DownloadTaskState) {
 
 @Composable
 private fun DownloadTaskDetails(task: DownloadTaskUi) {
-    DownloadTaskSecondaryText(
-        text = listOf(task.episodeTitle, task.qualityTitle).joinToString(" \u2022 "),
-        maxLines = 2,
-    )
-    if (task.isActive || task.state == DownloadTaskState.Completed) {
+    if (task.isActive || task.state == DownloadTaskState.Completed || task.progress > 0f) {
         LinearProgressIndicator(
             progress = { task.progress.coerceIn(0f, 1f) },
             modifier = Modifier.fillMaxWidth(),
@@ -209,24 +230,27 @@ private fun DownloadTaskActionButtons(
     ) {
         if (actions.showPause) {
             IconButton(
+                shape = YummyRadii.actionShape,
                 onClick = onPauseDownload,
-                modifier = Modifier.focusRing(RoundedCornerShape(8.dp)),
+                modifier = Modifier.focusRing(YummyRadii.actionShape),
             ) {
                 Icon(Icons.Default.Pause, contentDescription = uiText(UiStringKey.Pause))
             }
         }
         if (actions.showResume) {
             IconButton(
+                shape = YummyRadii.actionShape,
                 onClick = onResumeDownload,
-                modifier = Modifier.focusRing(RoundedCornerShape(8.dp)),
+                modifier = Modifier.focusRing(YummyRadii.actionShape),
             ) {
                 Icon(Icons.Default.PlayArrow, contentDescription = uiText(UiStringKey.ResumeDownload))
             }
         }
         if (actions.showCancel) {
             IconButton(
+                shape = YummyRadii.actionShape,
                 onClick = onCancelDownload,
-                modifier = Modifier.focusRing(RoundedCornerShape(8.dp)),
+                modifier = Modifier.focusRing(YummyRadii.actionShape),
             ) {
                 Icon(Icons.Default.Close, contentDescription = uiText(UiStringKey.CancelDownload))
             }
@@ -235,22 +259,10 @@ private fun DownloadTaskActionButtons(
 }
 
 @Composable
-internal fun DownloadTaskUi.transferStatusText(): String {
-    val status = downloadTransferStatus() ?: return ""
-    val percent = "${status.percent}%"
-    val size = when {
-        status.totalBytes != null && status.downloadedBytes != null -> {
-            "${localizedByteSize(status.downloadedBytes)} / ${localizedByteSize(status.totalBytes)}"
-        }
-        status.downloadedBytes != null -> localizedByteSize(status.downloadedBytes)
-        else -> ""
-    }
-    val speed = status.bytesPerSecond
-        ?.let { bytesPerSecond -> "${localizedByteSize(bytesPerSecond)}/${uiText(UiStringKey.S)}" }
-        .orEmpty()
-    return listOf(percent, size, speed)
-        .filter { it.isNotBlank() }
-        .joinToString(" \u2022 ")
+private fun DownloadTransferStatus.sizeText(): String? {
+    val downloaded = downloadedBytes?.let { localizedByteSize(it).replace(' ', '\u00a0') } ?: return null
+    val total = totalBytes?.let { localizedByteSize(it).replace(' ', '\u00a0') } ?: return downloaded
+    return "$downloaded / $total"
 }
 
 @Composable
@@ -259,7 +271,7 @@ internal fun OfflineAnimeRow(
     onOpenAnime: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = YummyRadii.smallShape
+    val shape = YummyRadii.mediumShape
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -314,7 +326,7 @@ internal fun DownloadTaskState.localizedTitle(): String = uiText(titleRes)
 internal fun DownloadsList(
     model: DownloadScreenModel,
     offlineEntries: List<OfflineAnimeEntry>,
-    listState: LazyListState,
+    listState: LazyGridState,
     focusBinding: DownloadFocusBinding,
     contentBottomPadding: Dp,
     contentTopPadding: Dp,
@@ -330,14 +342,19 @@ internal fun DownloadsList(
     val downloadPlansTitle = uiText(UiStringKey.DownloadPlans)
     val downloadQueueTitle = uiText(UiStringKey.DownloadQueue)
     val availableOfflineTitle = uiText(UiStringKey.AvailableOffline)
-    LazyColumn(
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(360.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)),
+        horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm),
         state = listState,
         modifier = Modifier.navigationScrollRegion(listState).fillMaxSize(),
-        contentPadding = downloadListContentPadding(contentTopPadding, contentBottomPadding),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(
+            top = BrowseGridTopContentPadding + contentTopPadding,
+            bottom = BrowseFocusedCardBottomGap + contentBottomPadding,
+        ),
+        verticalArrangement = Arrangement.spacedBy(YummySpacing.sm),
     ) {
         offlineEntriesError?.let { message ->
-            item(key = "offline-entries-error") {
+            item(key = "offline-entries-error", span = { GridItemSpan(maxLineSpan) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     InlineErrorMessage(message = message)
                     DialogActionButton(
@@ -384,14 +401,7 @@ internal fun DownloadsList(
     }
 }
 
-private fun downloadListContentPadding(contentTopPadding: Dp, contentBottomPadding: Dp): PaddingValues = PaddingValues(
-    start = 16.dp,
-    top = 16.dp + contentTopPadding,
-    end = 16.dp,
-    bottom = 16.dp + contentBottomPadding,
-)
-
-private fun LazyListScope.offlineAnimeSection(
+private fun LazyGridScope.offlineAnimeSection(
     title: String,
     entries: List<OfflineAnimeEntry>,
     topPadding: Dp,
@@ -399,7 +409,7 @@ private fun LazyListScope.offlineAnimeSection(
     onOpenAnime: (Long) -> Unit,
 ) {
     if (entries.isEmpty()) return
-    item {
+    item(span = { GridItemSpan(maxLineSpan) }) {
         Text(
             text = title,
             style = MaterialTheme.typography.titleLarge,
@@ -410,6 +420,7 @@ private fun LazyListScope.offlineAnimeSection(
     itemsIndexed(
         entries,
         key = { index, entry -> "offline-entry:$index:${entry.anime.id}:${entry.anime.title}" },
+        span = { index, _ -> GridItemSpan(if (index == entries.lastIndex) maxCurrentLineSpan else 1) },
     ) { _, entry ->
         val focusKey = downloadOfflineFocusKey(entry.anime.id)
         OfflineAnimeRow(
@@ -420,7 +431,7 @@ private fun LazyListScope.offlineAnimeSection(
     }
 }
 
-private fun LazyListScope.downloadTaskSection(
+private fun LazyGridScope.downloadTaskSection(
     title: String,
     tasks: List<DownloadTaskUi>,
     topPadding: Dp,
@@ -434,7 +445,7 @@ private fun LazyListScope.downloadTaskSection(
     onOpenAnime: (Long) -> Unit,
 ) {
     if (tasks.isEmpty()) return
-    item {
+    item(span = { GridItemSpan(maxLineSpan) }) {
         DownloadSectionHeader(
             title = title,
             topPadding = topPadding,
@@ -443,7 +454,11 @@ private fun LazyListScope.downloadTaskSection(
             onClearHistory = onClearHistory,
         )
     }
-    items(tasks, key = DownloadTaskUi::id) { task ->
+    itemsIndexed(
+        tasks,
+        key = { _, task -> task.id },
+        span = { index, _ -> GridItemSpan(if (index == tasks.lastIndex) maxCurrentLineSpan else 1) },
+    ) { _, task ->
         val focusKey = downloadTaskFocusKey(task.id)
         DownloadTaskCard(
             task = task,
@@ -464,24 +479,25 @@ private fun DownloadSectionHeader(
     clearText: String,
     onClearHistory: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = topPadding),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Black,
-            modifier = Modifier.weight(1f),
-        )
-        if (showClearAction) {
-            DialogActionButton(
-                text = clearText,
-                onClick = onClearHistory,
-            )
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = topPadding)) {
+        val heading: @Composable (Modifier) -> Unit = { modifier ->
+            Text(title, modifier, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
+        }
+        when {
+            !showClearAction -> heading(Modifier)
+            maxWidth < 320.dp * LocalDensity.current.fontScale -> Column(
+                verticalArrangement = Arrangement.spacedBy(YummySpacing.sm),
+            ) {
+                heading(Modifier)
+                DialogActionButton(clearText, onClearHistory)
+            }
+            else -> Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(YummySpacing.md),
+            ) {
+                heading(Modifier.weight(1f))
+                DialogActionButton(clearText, onClearHistory)
+            }
         }
     }
 }
@@ -517,7 +533,7 @@ internal data class DownloadFocusBinding(
 @Composable
 internal fun rememberDownloadFocusBinding(
     model: DownloadScreenModel,
-    listState: LazyListState,
+    listState: LazyGridState,
     focusCurrentRequestNonce: Long,
 ): DownloadFocusBinding {
     val focusRequester = remember { FocusRequester() }
@@ -558,7 +574,7 @@ internal fun rememberDownloadFocusBinding(
     )
 }
 
-private suspend fun LazyListState.focusItemWhenVisible(
+private suspend fun LazyGridState.focusItemWhenVisible(
     listIndex: Int?,
     focusRequester: FocusRequester,
 ) {
@@ -740,10 +756,12 @@ internal fun DownloadsSection(
             offlineAnimeIds = offlineEntries.map { entry -> entry.anime.id },
         )
     }
+    val toolbar = LocalShelfInsets.current.calculateTopPadding()
     if (model.visibleTasks.isEmpty()) {
+        val viewport = Modifier.fillMaxSize().padding(top = toolbar, bottom = contentBottomPadding)
         when (val entries = state.offlineEntries) {
             LoadState.Loading -> {
-                LoadingPane(Modifier.fillMaxSize())
+                LoadingPane(viewport)
                 return
             }
             is LoadState.Error -> {
@@ -753,7 +771,7 @@ internal fun DownloadsSection(
                     focusEnabled = contentFocusEnabled,
                     onExitUp = onRequestSectionTabsFocus,
                     onRetry = onRetry,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = viewport,
                 )
                 return
             }
@@ -765,14 +783,13 @@ internal fun DownloadsSection(
         return
     }
 
-    val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val listState = rememberLazyGridState()
     val focusBinding = rememberDownloadFocusBinding(
         model = model,
         listState = listState,
         focusCurrentRequestNonce = focusCurrentRequestNonce,
     )
     RegisterDownloadBackToTop(listState, model, focusBinding, onRegisterBackToTopHandler)
-    val toolbar = LocalShelfInsets.current.calculateTopPadding()
     // In offline mode the fixed banner above the list occupies the toolbar inset.
     val bannerTop = if (state.forcedOfflineMode) toolbar else 0.dp
     val listTop = toolbar - bannerTop
@@ -780,33 +797,35 @@ internal fun DownloadsSection(
     val scrollSpec = remember(density, listTop, contentBottomPadding) {
         with(density) { DownloadBringIntoViewSpec(listTop.toPx(), contentBottomPadding.toPx()) }
     }
-    Column(Modifier.fillMaxSize().padding(top = bannerTop)) {
-        if (state.forcedOfflineMode) {
-            OfflineDownloadsBanner(state, onRetry)
-        }
-        CompositionLocalProvider(LocalBringIntoViewSpec provides scrollSpec) {
-            DownloadsList(
-                model = model,
-                offlineEntries = offlineEntries,
-                listState = listState,
-                focusBinding = focusBinding,
-                contentTopPadding = listTop,
-                contentBottomPadding = contentBottomPadding,
-                offlineEntriesError = (state.offlineEntries as? LoadState.Error)?.message,
-                onRetry = onRetry,
-                onClearHistory = onClearHistory,
-                onCancelDownload = onCancelDownload,
-                onPauseDownload = onPauseDownload,
-                onResumeDownload = onResumeDownload,
-                onOpenAnime = onOpenAnime,
-            )
+    BoxWithConstraints(Modifier.fillMaxSize().padding(top = bannerTop)) {
+        Column(Modifier.fillMaxSize().padding(horizontal = shelfHorizontalPadding(maxWidth))) {
+            if (state.forcedOfflineMode) {
+                OfflineDownloadsBanner(state, onRetry)
+            }
+            CompositionLocalProvider(LocalBringIntoViewSpec provides scrollSpec) {
+                DownloadsList(
+                    model = model,
+                    offlineEntries = offlineEntries,
+                    listState = listState,
+                    focusBinding = focusBinding,
+                    contentTopPadding = listTop,
+                    contentBottomPadding = contentBottomPadding,
+                    offlineEntriesError = (state.offlineEntries as? LoadState.Error)?.message,
+                    onRetry = onRetry,
+                    onClearHistory = onClearHistory,
+                    onCancelDownload = onCancelDownload,
+                    onPauseDownload = onPauseDownload,
+                    onResumeDownload = onResumeDownload,
+                    onOpenAnime = onOpenAnime,
+                )
+            }
         }
     }
 }
 
 @Composable
 private fun RegisterDownloadBackToTop(
-    listState: LazyListState,
+    listState: LazyGridState,
     model: DownloadScreenModel,
     focusBinding: DownloadFocusBinding,
     register: ((HomeBackToTopHandler?) -> Unit)?,
@@ -865,7 +884,8 @@ private fun EmptyDownloads(
     val offline = state.forcedOfflineMode
     val goToCatalog = LocalGoToCatalog.current
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            .padding(LocalShelfInsets.current).padding(YummySpacing.lg),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
     ) {
@@ -891,7 +911,7 @@ private fun EmptyDownloads(
 
 @Composable
 private fun OfflineDownloadsBanner(state: YummyDroidUiState, onRetry: () -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = YummySpacing.xs)) {
         val title = uiText(if (state.networkUnavailable) R.string.ux_offline_title else R.string.ux_site_unavailable)
         val retry: @Composable () -> Unit = {
             DialogActionButton(

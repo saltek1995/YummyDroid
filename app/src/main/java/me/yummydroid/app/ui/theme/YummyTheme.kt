@@ -148,6 +148,8 @@ internal fun yummyDroidColorScheme() = YummyDarkColors
 internal object YummyRadii {
     val small = 8.dp
     val medium = 12.dp
+    val action = 14.dp
+    val actionShape = RoundedCornerShape(action)
     val pill = 50.dp
 
     val smallShape
@@ -162,7 +164,8 @@ internal object YummyRadii {
 
 // YummySizes
 internal object YummySizes {
-    val tabHeight = 48.dp
+    val actionSize = 48.dp
+    val tabHeight = actionSize
     val dialogButtonHeight = 40.dp
     val episodeHeight = 86.dp
     val badgeIcon = 15.dp

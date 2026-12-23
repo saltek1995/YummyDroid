@@ -24,7 +24,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -216,7 +216,7 @@ internal fun SearchDialogInputRow(
     onLaunchVoiceSearch: () -> Unit,
 ) {
     Row(
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (currentWindowSizeDp().width < 340.dp) 2.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         SearchDialogMicButton(
@@ -244,15 +244,16 @@ private fun SearchDialogMicButton(
 ) {
     IconButton(
         onClick = onClick,
+        shape = YummyRadii.actionShape,
         modifier = Modifier
-            .size(56.dp)
+            .size(if (currentWindowSizeDp().width < 340.dp) 48.dp else 56.dp)
             .focusRequester(focusState.micFocusRequester)
             .focusProperties {
                 right = focusState.inputFocusRequester
                 down = firstHistoryFocusRequester
             }
             .onFocusChanged { focusState.updateMicFocus(it.hasFocus) }
-            .focusRing(RoundedCornerShape(8.dp)),
+            .focusRing(YummyRadii.actionShape),
     ) {
         Icon(Icons.Default.Mic, contentDescription = uiText(UiStringKey.VoiceSearch))
     }
@@ -270,13 +271,14 @@ private fun RowScope.SearchDialogQueryField(
         value = query,
         onValueChange = onQueryChange,
         shape = RoundedCornerShape(14.dp),
-        leadingIcon = if (query.isNotEmpty()) null else {
+        leadingIcon = if (query.isNotEmpty() || currentWindowSizeDp().width < 340.dp) null else {
             { Icon(Icons.Default.Search, contentDescription = null) }
         },
         trailingIcon = if (query.isNotEmpty()) {
             {
                 IconButton(
                     onClick = actions::clearQuery,
+                    shape = YummyRadii.actionShape,
                     modifier = Modifier
                         .focusRequester(focusState.clearFocusRequester)
                         .focusProperties {
@@ -284,13 +286,13 @@ private fun RowScope.SearchDialogQueryField(
                             down = firstHistoryFocusRequester
                         }
                         .onFocusChanged { focusState.updateClearFocus(it.hasFocus) }
-                        .focusRing(RoundedCornerShape(8.dp)),
+                        .focusRing(YummyRadii.actionShape),
                 ) {
                     Icon(Icons.Default.Clear, contentDescription = uiText(UiStringKey.Clear))
                 }
             }
         } else null,
-        placeholder = { Text(uiText(UiStringKey.FindAnime)) },
+        placeholder = { Text(uiText(UiStringKey.FindAnime), maxLines = 1, overflow = TextOverflow.Ellipsis) },
         singleLine = true,
         supportingText = if (actions.catalogSearch && !isValidCatalogQuery(query)) {
             { Text(uiText(UiStringKey.SearchMinimumLength)) }
@@ -409,15 +411,17 @@ internal fun SearchDialogPanel(
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
         SearchDialogBackdrop(actions::dismissSearch)
+        val window = currentWindowSizeDp()
+        val short = window.height < 360.dp
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .statusBarsPadding()
+                .safeDrawingPadding()
                 .padding(
-                    horizontal = if (isTelevision) 40.dp else 16.dp,
-                    vertical = 12.dp,
+                    horizontal = if (isTelevision) 40.dp else if (window.width < 320.dp) 6.dp else 16.dp,
+                    vertical = if (short) 0.dp else 12.dp,
                 )
-                .padding(bottom = 10.dp),
+                .padding(bottom = if (short) 0.dp else 10.dp),
             contentAlignment = Alignment.TopCenter,
         ) {
             Surface(
@@ -472,7 +476,8 @@ internal fun SearchDialogPanelContent(
 ) {
     val firstHistoryFocusRequester = historyFocusRequesters.firstOrNull() ?: FocusRequester.Default
     Column(
-        modifier = Modifier.verticalScroll(rememberScrollState()).padding(YummySpacing.sm),
+        modifier = Modifier.verticalScroll(rememberScrollState())
+            .padding(if (currentWindowSizeDp().height < 360.dp) 2.dp else YummySpacing.sm),
         verticalArrangement = Arrangement.spacedBy(YummySpacing.xs),
     ) {
         SearchDialogInputRow(
@@ -679,7 +684,7 @@ private fun SearchHistoryRow(
                         removeRequester.requestFocusSafely()
                 }
                 .searchHistoryFocus(index, focusRequesters, inputFocusRequester, onFocusedIndexChange, onFocusInput, onExitDown)
-                .dpadClickable(YummyRadii.smallShape) { onSelect(query) }
+                .dpadClickable(YummyRadii.actionShape) { onSelect(query) }
                 .padding(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm),
             verticalAlignment = Alignment.CenterVertically,
@@ -689,6 +694,7 @@ private fun SearchHistoryRow(
         }
         IconButton(
             onClick = { onRemove(query) },
+            shape = YummyRadii.actionShape,
             modifier = Modifier.focusRequester(removeRequester)
                 .focusProperties { left = focusRequesters[index] }
                 .navigationKeyPolicy { event ->
@@ -696,7 +702,7 @@ private fun SearchHistoryRow(
                         focusRequesters[index].requestFocusSafely()
                 }
                 .onFocusChanged { onAuxiliaryFocus(it.isFocused) }
-                .focusRing(YummyRadii.smallShape),
+                .focusRing(YummyRadii.actionShape),
         ) {
             Icon(Icons.Default.Clear, uiText(R.string.ux_remove_query, query), Modifier.size(18.dp))
         }

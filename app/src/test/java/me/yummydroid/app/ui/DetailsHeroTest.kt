@@ -8,6 +8,17 @@ import kotlin.test.assertTrue
 
 class DetailsHeroTest {
     @Test
+    fun shortLandscapeReservesRoomBelowThePosterForBothActions() {
+        for (scale in listOf(1f, 1.2f, 1.65f, 2f)) {
+            val layout = resolveDetailsHeroLayoutGeometry(640.dp, 300.dp, fontScale = scale)
+            assertTrue(layout.expanded && layout.compact)
+            assertTrue(layout.posterWidth >= 104.dp)
+            val posterAndActions = layout.posterWidth * 1.5f + 8.dp + 48.dp
+            assertTrue(layout.verticalPadding + posterAndActions <= 300.dp - 48.dp)
+        }
+    }
+
+    @Test
     fun wideLayoutKeepsDesktopSpacingAndCappedPoster() {
         val geometry = resolveDetailsHeroLayoutGeometry(
             maxWidth = 1200.dp,
@@ -19,7 +30,7 @@ class DetailsHeroTest {
         assertEquals(16.dp, geometry.horizontalPadding)
         assertEquals(16.dp, geometry.verticalPadding)
         assertEquals(216.dp, geometry.posterWidth)
-        assertEquals(geometry.posterWidth, geometry.markMaxWidth)
+        assertEquals(1168.dp, geometry.contentWidth)
     }
 
     @Test
@@ -35,7 +46,7 @@ class DetailsHeroTest {
     }
 
     @Test
-    fun phoneLayoutKeepsThumbnailBesideHeadingAndFullWidthMarks() {
+    fun phoneLayoutKeepsThumbnailBesideHeading() {
         val geometry = resolveDetailsHeroLayoutGeometry(
             maxWidth = 480.dp,
             windowHeight = 900.dp,
@@ -46,7 +57,7 @@ class DetailsHeroTest {
         assertEquals(16.dp, geometry.horizontalPadding)
         assertEquals(16.dp, geometry.verticalPadding)
         assertEquals(480.dp * 0.26f, geometry.posterWidth)
-        assertEquals(448.dp, geometry.markMaxWidth)
+        assertEquals(448.dp, geometry.contentWidth)
     }
 
     @Test

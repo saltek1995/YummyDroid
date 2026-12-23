@@ -12,9 +12,11 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.CoroutineScope
@@ -25,6 +27,8 @@ import me.yummydroid.app.YummyDroidUiState
 import me.yummydroid.app.data.Anime
 import me.yummydroid.app.data.AnimeDetails
 import me.yummydroid.app.data.RatingDetails
+import me.yummydroid.app.data.RelatedAnime
+import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.ui.theme.YummyDroidTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -37,15 +41,31 @@ class DetailsRecommendationsFocusTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
-    fun backThroughLoadingRestoresScrolledRecommendationAndDpadNavigation() {
+    fun backThroughLoadingRestoresScrolledRecommendationAndDpadNavigation() = checkReturnToList(false)
+
+    @Test
+    fun watchOrderFollowsEpisodesAndRestoresSelectedRowOnReturn() = checkReturnToList(true)
+
+    private fun checkReturnToList(watchOrder: Boolean) {
         val firstScreen = DetailsScreenUiState()
         val secondScreen = DetailsScreenUiState()
         val recommendations = (1..20).map { recommendation(it) }
-        val ready = YummyDroidUiState(
-            details = LoadState.Ready(details(1)),
-            detailsExtras = LoadState.Ready(AnimeDetailsExtras(recommendations = recommendations)),
-            videos = LoadState.Ready(emptyList()),
+        val related = if (watchOrder) listOf(
+            RelatedAnime(11, "Season two", "", 2025, null, "TV", "", "Sequel", false),
+            RelatedAnime(12, "Season three", "", 2026, null, "TV", "", "Sequel", false),
+        ) else emptyList()
+        val episode = VideoVariant(
+            id = 1, animeId = 1, player = "Local", dubbing = "Voice", episode = "1",
+            url = "", index = 1, durationSeconds = 1440, views = 0,
         )
+        val ready = YummyDroidUiState(
+            details = LoadState.Ready(details(1).copy(relatedAnime = related)),
+            detailsExtras = LoadState.Ready(AnimeDetailsExtras(recommendations = recommendations)),
+            videos = LoadState.Ready(if (watchOrder) listOf(episode) else emptyList()),
+            selectedVideoGroup = episode.groupKey,
+        )
+        lateinit var orderTitle: String
+        lateinit var episodeTitle: String
         val current = mutableStateOf(ready)
         val screen = mutableStateOf(firstScreen)
         val restoreNonce = mutableLongStateOf(0L)
@@ -57,6 +77,8 @@ class DetailsRecommendationsFocusTest {
             scope = rememberCoroutineScope()
             CompositionLocalProvider(LocalAppNavigationController provides remember { AppNavigationController() }) {
                 YummyDroidTheme {
+                    orderTitle = uiText(UiStringKey.AnimeReleaseOrder)
+                    episodeTitle = episode.localizedEpisodeTitle()
                     DetailsScreenModern(
                         state = current.value,
                         screenUiState = screen.value,
@@ -96,25 +118,37 @@ class DetailsRecommendationsFocusTest {
             }
         }
 
-        compose.runOnIdle {
-            firstScreen.recommendationsScrollState.requestScrollToItem(10, 31)
-            scope.launch { firstScreen.scrollState.scrollTo(firstScreen.scrollState.maxValue) }
+        if (watchOrder) {
+            val header = compose.onNodeWithText(orderTitle).performScrollTo()
+            val episodeBounds = compose.onNodeWithText(episodeTitle).getUnclippedBoundsInRoot()
+            assertTrue(episodeBounds.bottom <= header.getUnclippedBoundsInRoot().top)
+            header.performSemanticsAction(SemanticsActions.RequestFocus)
+            header.performKeyInput { keyDown(Key.Enter); keyUp(Key.Enter) }
+            header.performKeyInput { keyDown(Key.DirectionDown); keyUp(Key.DirectionDown) }
+            compose.onNodeWithText("Season two").assertIsFocused()
+        } else {
+            compose.runOnIdle {
+                firstScreen.recommendationsScrollState.requestScrollToItem(10, 31)
+                scope.launch { firstScreen.scrollState.scrollTo(firstScreen.scrollState.maxValue) }
+            }
         }
-        val selected = compose.onNodeWithText("Recommendation 11")
-        selected.performSemanticsAction(SemanticsActions.RequestFocus)
+        val selected = compose.onNodeWithText(if (watchOrder) "Season two" else "Recommendation 11")
+        if (!watchOrder) selected.performSemanticsAction(SemanticsActions.RequestFocus)
         selected.assertIsDisplayed().assertIsFocused()
         var savedIndex = 0
         var savedOffset = 0
         compose.runOnIdle {
             savedIndex = firstScreen.recommendationsScrollState.firstVisibleItemIndex
             savedOffset = firstScreen.recommendationsScrollState.firstVisibleItemScrollOffset
-            assertTrue(savedIndex > 0)
+            if (!watchOrder) assertTrue(savedIndex > 0)
         }
         selected.performKeyInput { keyDown(Key.Enter); keyUp(Key.Enter) }
         compose.runOnIdle {
             assertEquals(11L, openedAnimeId)
             assertEquals(0, secondScreen.recommendationsScrollState.firstVisibleItemIndex)
-            assertEquals(detailsAnimeRowFocusKey(DetailsFocusBlockKey.Recommendations, 11L), firstScreen.retainedFocusKey)
+            val key = if (watchOrder) detailsRelatedAnimeFocusKey(DetailsFocusBlockKey.RelatedAnime, 11L)
+                else detailsAnimeRowFocusKey(DetailsFocusBlockKey.Recommendations, 11L)
+            assertEquals(key, firstScreen.retainedFocusKey)
             screen.value = firstScreen
             current.value = ready.copy(details = LoadState.Loading, detailsExtras = LoadState.Loading)
         }
@@ -125,6 +159,11 @@ class DetailsRecommendationsFocusTest {
             restoreNonce.longValue++
         }
         selected.assertIsDisplayed().assertIsFocused()
+        if (watchOrder) {
+            selected.performKeyInput { keyDown(Key.DirectionDown); keyUp(Key.DirectionDown) }
+            compose.onNodeWithText("Season three").assertIsDisplayed().assertIsFocused()
+            return
+        }
         compose.runOnIdle {
             assertEquals(savedIndex, firstScreen.recommendationsScrollState.firstVisibleItemIndex)
             assertEquals(savedOffset, firstScreen.recommendationsScrollState.firstVisibleItemScrollOffset)

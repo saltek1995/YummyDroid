@@ -26,16 +26,33 @@ class AdaptiveCatalogTest {
             assertEquals(settled.left, settled.right)
             assertEquals(1f, settled.leftRadius)
             assertEquals(0f, settled.rightRadius)
+            assertEquals(0f, settled.roundness)
         }
         val mid = sectionLiquid(1.5f, 4)
+        assertEquals(1f, mid.roundness)
         assertTrue(mid.left < 1.1f && mid.right > 1.9f)
         assertEquals(mid.leftRadius, mid.rightRadius)
         val forward = sectionLiquid(1.25f, 4)
         val reverse = sectionLiquid(1.75f, 4)
         assertEquals(forward.leftRadius, reverse.rightRadius)
+        assertEquals(forward.roundness, reverse.roundness)
         assertEquals(3f - forward.left, reverse.right)
         assertEquals(sectionLiquid(0f, 4), sectionLiquid(-0.02f, 4))
         assertEquals(sectionLiquid(3f, 4), sectionLiquid(3.02f, 4))
+    }
+
+    @Test
+    fun shallowWindowsShareOneMeasuredRowHeightAcrossBrowseSections() {
+        val standard = PosterCardSize.Standard
+        val landscape = calculateAdaptiveGrid(640.dp, standard, 1.2f, 252.dp)
+        assertEquals(2, landscape.columns)
+        assertEquals(landscape.itemHeight, landscape.horizontalHeight)
+        assertTrue(landscape.itemHeight < 110.dp)
+        val larger = calculateAdaptiveGrid(640.dp, standard, 2f, 252.dp)
+        assertTrue(larger.itemHeight > landscape.itemHeight)
+        assertTrue(larger.columns < landscape.columns)
+        assertEquals(null, calculateAdaptiveGrid(360.dp, standard, 1f, 720.dp).horizontalHeight)
+        assertEquals(null, calculateAdaptiveGrid(900.dp, standard, 1f, 490.dp).horizontalHeight)
     }
 
     @Test

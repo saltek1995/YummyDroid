@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -134,6 +135,7 @@ private fun ScreenshotViewerSurface(
                 .yummyAppearMotion(scaleFrom = 1f)
                 .background(Color.Black)
                 .navigationBarsPadding()
+                .displayCutoutPadding()
                 .pointerInput(Unit) {
                     detectVerticalDragGestures(
                         onDragEnd = {

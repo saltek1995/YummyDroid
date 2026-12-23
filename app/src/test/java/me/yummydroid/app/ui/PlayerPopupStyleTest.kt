@@ -96,6 +96,15 @@ class PlayerPopupStyleTest {
             assertEquals(1f, checked.getChildAt(0).alpha, "Committed choice stays marked after focus moves")
             assertEquals(PLAYER_ACCENT_COLOR, markerPixel())
             assertEquals(0f, (list.getChildAt(1) as FrameLayout).getChildAt(0).alpha)
+            for (position in (2..12) + (11 downTo 1)) {
+                val direction = if (position > checkNotNull(popup.highlightedIndex)) InputAction.Down else InputAction.Up
+                assertTrue(player.handleRemoteInputAction(InputActionEvent(direction)))
+                layout()
+                assertEquals(position, popup.highlightedIndex)
+                val row = checkNotNull(list.getChildAt(position - list.firstVisiblePosition))
+                assertTrue(row.top >= list.paddingTop && row.bottom <= list.height - list.paddingBottom,
+                    "Row $position clipped at ${row.top}..${row.bottom} of ${list.height}, padding ${list.paddingTop}..${list.paddingBottom}, first=${list.firstVisiblePosition}")
+            }
             assertTrue(player.handleRemoteInputAction(InputActionEvent(InputAction.Confirm)))
             assertEquals(1, clicked)
         } finally {

@@ -18,8 +18,11 @@ class DetailsFocusLayoutPolicyTest {
         )
 
         assertEquals(DETAILS_HERO_FOCUS_GRAPH_SIZE, layout.offset(DetailsFocusBlock.Screenshots))
-        assertEquals(DETAILS_HERO_FOCUS_GRAPH_SIZE + 2, layout.offset(DetailsFocusBlock.RelatedAnime))
-        assertEquals(DETAILS_HERO_FOCUS_GRAPH_SIZE + 5, layout.offset(DetailsFocusBlock.Episodes))
+        assertEquals(DETAILS_HERO_FOCUS_GRAPH_SIZE + 2, layout.offset(DetailsFocusBlock.Episodes))
+        assertEquals(
+            DETAILS_HERO_FOCUS_GRAPH_SIZE + 2 + EpisodeGridFocusCapacity,
+            layout.offset(DetailsFocusBlock.RelatedAnime),
+        )
         assertEquals(
             DETAILS_HERO_FOCUS_GRAPH_SIZE + 5 + EpisodeGridFocusCapacity,
             layout.offset(DetailsFocusBlock.Subscriptions),

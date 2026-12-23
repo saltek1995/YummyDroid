@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.ExpandMore
@@ -38,14 +39,19 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import me.yummydroid.app.AuthUiState
 import me.yummydroid.app.LoadState
 import me.yummydroid.app.R
 import me.yummydroid.app.data.UserAnimeListMark
 import me.yummydroid.app.data.UserAnimeMark
 import me.yummydroid.app.readyDataOrNull
+import me.yummydroid.app.ui.theme.YummySizes
+import me.yummydroid.app.ui.theme.YummySpacing
 
 private data class AnimeListMarkVisual(
     val icon: ImageVector,
@@ -177,7 +183,7 @@ internal fun AnimeMarkSegmentedControl(
     focusGridState: VisualFocusGridState? = null,
     focusIndexOffset: Int = 0,
     focusBlockKey: Any? = null,
-    maxWidth: Dp = 392.dp,
+    maxWidth: Dp = 264.dp,
 ) {
     val listMarks = UserAnimeListMark.displayOrder
     val totalMarks = listMarks.size + 1
@@ -203,11 +209,12 @@ internal fun AnimeMarkSegmentedControl(
     Row(
         modifier = modifier.widthIn(max = maxWidth),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm),
     ) {
         val chooseStatus = uiText(R.string.ux_choose_status)
+        val status = mark.list?.localizedTitle() ?: uiText(R.string.ux_no_status)
         ShelfActionSurface(
-            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+            modifier = Modifier.weight(1f).heightIn(min = YummySizes.actionSize)
                 .visualFocusGridItem(
                     state = effectiveFocusGridState,
                     index = effectiveFocusIndexOffset,
@@ -216,12 +223,15 @@ internal fun AnimeMarkSegmentedControl(
                     blockKey = focusBlockKey,
                     blockEntryIndex = effectiveFocusIndexOffset,
                 )
-                .semantics { contentDescription = chooseStatus },
+                .semantics {
+                    contentDescription = chooseStatus
+                    stateDescription = status
+                },
             primary = false,
             enabled = true,
             loading = false,
             onClick = { choosing = true },
-        ) { _, focused -> StatusButtonContent(mark.list, focused) }
+        ) { _, focused -> StatusButtonContent(mark.list, status, focused) }
         DialogActionIconButton(
             icon = if (mark.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
             label = uiText(UiStringKey.Favorites),
@@ -251,23 +261,37 @@ private fun StatusIcon(status: UserAnimeListMark?, size: Dp = 22.dp, focused: Bo
 }
 
 @Composable
-private fun StatusButtonContent(status: UserAnimeListMark?, focused: Boolean) {
+private fun StatusButtonContent(status: UserAnimeListMark?, label: String, focused: Boolean) {
     BoxWithConstraints(contentAlignment = Alignment.CenterStart) {
         // Keep the status visible even in the narrow poster column and at larger font scales.
         val scale = LocalDensity.current.fontScale
-        val compact = maxWidth < 66.dp + 94.dp * scale
-        val showArrow = maxWidth >= 52.dp + 80.dp * scale
+        if (maxWidth < 42.dp + 70.dp * scale) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                StatusIcon(status, size = 22.dp, focused = focused)
+                Icon(Icons.Default.ExpandMore, contentDescription = null, modifier = Modifier.size(16.dp))
+            }
+            return@BoxWithConstraints
+        }
+        val compact = maxWidth < 60.dp + 84.dp * scale
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = if (compact) 6.dp else 10.dp, vertical = 6.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = if (compact) 3.dp else 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 5.dp),
         ) {
-            StatusIcon(status, size = if (compact) 18.dp else 22.dp, focused = focused)
+            StatusIcon(status, size = if (compact) 16.dp else 20.dp, focused = focused)
             Text(
-                text = status?.localizedTitle() ?: uiText(R.string.ux_no_status),
-                modifier = Modifier.weight(1f).padding(start = if (compact) 4.dp else 6.dp),
-                style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+                text = label,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.labelLarge,
+                autoSize = TextAutoSize.StepBased(10.sp, 14.sp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            if (showArrow) Icon(Icons.Default.ExpandMore, contentDescription = null, modifier = Modifier.size(18.dp))
+            Icon(Icons.Default.ExpandMore, contentDescription = null, modifier = Modifier.size(16.dp))
         }
     }
 }

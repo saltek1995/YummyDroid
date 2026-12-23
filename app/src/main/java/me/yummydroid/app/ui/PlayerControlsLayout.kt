@@ -6,6 +6,9 @@ import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
 import androidx.media3.ui.R as Media3R
@@ -17,28 +20,82 @@ internal class PlayerControlsViewport @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
 ) : FrameLayout(context, attrs) {
+    init {
+        // Keep video edge to edge. Only the interactive overlay needs the safe area.
+        ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
+            val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            insets
+        }
+    }
+
+    private val header by lazy { findViewById<View>(R.id.yummy_player_top_bar) }
+    private val footer by lazy { findViewById<View>(Media3R.id.exo_bottom_bar) }
+    private val prompt by lazy { findViewById<View>(R.id.yummy_skip_controls) }
+    private val title by lazy { findViewById<TextView>(R.id.yummy_player_title) }
+    private val subtitle by lazy { findViewById<TextView>(R.id.yummy_player_subtitle) }
+    private val timeline by lazy { findViewById<View>(R.id.yummy_player_timeline_row) }
+    private val footerTop by lazy { footer.paddingTop }
+    private val footerBottom by lazy { footer.paddingBottom }
+    private val headerTop by lazy { header.paddingTop }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val short = MeasureSpec.getSize(heightMeasureSpec) - paddingTop - paddingBottom < dp(272)
+        val compact = short && (prompt.isVisible || timeline.isGone)
+        val normalFooter = footerTop
+        val normalBottom = footerBottom
+        val normalHeader = headerTop
+        val headerInset = if (compact) dp(2) else normalHeader
+        val compactError = compact && timeline.isGone
+        val footerInset = when {
+            compactError -> 0
+            compact -> dp(4)
+            else -> normalFooter
+        }
+        val bottomInset = if (compactError) 0 else normalBottom
+        if (header.paddingTop != headerInset) {
+            header.setPaddingRelative(header.paddingStart, headerInset, header.paddingEnd, headerInset)
+        }
+        if (footer.paddingTop != footerInset || footer.paddingBottom != bottomInset) {
+            footer.setPaddingRelative(footer.paddingStart, footerInset, footer.paddingEnd, bottomInset)
+        }
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         // Keep the floating Watch slot stable when the ordinary panels are hidden.
-        for (id in intArrayOf(R.id.yummy_player_top_bar, Media3R.id.exo_bottom_bar)) {
-            findViewById<View>(id)?.takeIf { it.isGone }?.let {
-                measureChild(it, widthMeasureSpec, heightMeasureSpec)
+        if (footer.isGone) measureChild(footer, widthMeasureSpec, heightMeasureSpec)
+        val safeHeight = measuredHeight - paddingTop - paddingBottom
+        val reserved = when {
+            timeline.isGone -> dp(104) // Error text and Retry
+            prompt.isVisible -> prompt.measuredHeight + dp(8)
+            else -> 0
+        }
+        val available = safeHeight - footer.measuredHeight - reserved
+        val twoLines = (title.lineHeight + subtitle.lineHeight) * 2 + dp(18)
+        val lines = if (reserved > 0 && available < twoLines) 1 else 2
+        if (title.maxLines != lines || subtitle.maxLines != lines) {
+            title.maxLines = lines
+            subtitle.maxLines = lines
+        }
+        if (header.isGone || header.isLayoutRequested) measureChild(header, widthMeasureSpec, heightMeasureSpec)
+        if (!isFloating() && prompt.isVisible) {
+            val limit = safeHeight - footer.measuredHeight - prompt.measuredHeight
+            if (header.measuredHeight > limit) {
+                header.measure(
+                    MeasureSpec.makeMeasureSpec(header.measuredWidth, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(limit.coerceAtLeast(dp(48)), MeasureSpec.AT_MOST),
+                )
             }
         }
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
-        val prompt = findViewById<View>(R.id.yummy_skip_controls)
         if (prompt.isGone) return
-        val header = findViewById<View>(R.id.yummy_player_top_bar).measuredHeight
-        val footer = findViewById<View>(Media3R.id.exo_bottom_bar).measuredHeight
-        val y = (height - footer - dp(8) - prompt.measuredHeight)
-            .coerceAtLeast(if (isFloating()) 0 else header)
+        val y = (height - paddingBottom - footer.measuredHeight - dp(8) - prompt.measuredHeight)
+            .coerceAtLeast(paddingTop + if (isFloating()) 0 else header.measuredHeight)
         prompt.layout(prompt.left, y, prompt.right, y + prompt.measuredHeight)
     }
 
-    private fun isFloating() = findViewById<View>(Media3R.id.exo_bottom_bar).isGone
+    private fun isFloating() = footer.isGone
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
 }
 

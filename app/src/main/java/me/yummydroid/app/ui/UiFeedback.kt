@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
@@ -257,7 +256,8 @@ internal fun PagingGridFooter(
             paging.isLoadingMore -> LoadingIndicator()
             paging.error != null -> Button(
                 onClick = onRetry,
-                modifier = modifier.focusRing(RoundedCornerShape(8.dp)),
+                shape = YummyRadii.actionShape,
+                modifier = modifier.focusRing(YummyRadii.actionShape),
             ) {
                 Icon(Icons.Default.Refresh, contentDescription = null)
                 Spacer(Modifier.width(8.dp))

@@ -22,15 +22,18 @@ import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import me.yummydroid.app.NextTitleSuggestion
+import me.yummydroid.app.LoadState
 import me.yummydroid.app.R
 import me.yummydroid.app.data.AnimeRatingSummary
 import me.yummydroid.app.data.UserAnimeListMark
 import me.yummydroid.app.data.UserAnimeMark
+import me.yummydroid.app.data.VideoSubscription
 import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.ui.theme.YummyDroidTheme
 import org.junit.Assert.assertEquals
@@ -66,10 +69,98 @@ class DialogNavigationTest {
 
     @Test
     fun ratingFocusStartsOnSavedScore() {
-        show { DetailsHeroRatingDialog(true, 1L, AnimeRatingSummary(userRating = 7), {}, {}) }
-        compose.onNodeWithText("7").assertIsFocused()
+        var label = ""
+        val ratings = mutableListOf<Int?>()
+        show {
+            label = uiText(UiStringKey.Rating)
+            DetailsHeroRatingDialog(true, 1L, AnimeRatingSummary(userRating = 7), {}, { ratings += it })
+        }
+        val saved = compose.onNodeWithContentDescription("$label 7")
+        saved.assertIsSelected().assertIsFocused()
         press(KeyEvent.KEYCODE_DPAD_LEFT)
-        compose.onNodeWithText("6").assertIsFocused()
+        compose.onNodeWithContentDescription("$label 6").assertIsFocused()
+        compose.onNodeWithText("6/10").assertIsDisplayed()
+        saved.assertIsSelected()
+        assertTrue(ratings.isEmpty())
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(listOf(6), ratings)
+    }
+
+    @Test
+    fun ratingStarsFormOneRowAndAcceptTheLastScore() {
+        var label = ""
+        val ratings = mutableListOf<Int?>()
+        show {
+            label = uiText(UiStringKey.Rating)
+            DetailsHeroRatingDialog(true, 1L, AnimeRatingSummary(userRating = null), {}, { ratings += it })
+        }
+        val stars = (1..10).map { compose.onNodeWithContentDescription("$label $it").assertIsDisplayed() }
+        val bounds = stars.map { it.getUnclippedBoundsInRoot() }
+        assertTrue(bounds.zipWithNext().all { (left, right) -> left.top == right.top && left.left < right.left })
+        stars.last().performClick()
+        assertEquals(listOf(10), ratings)
+    }
+
+    @Test
+    fun dismissingRatingPreviewLeavesSavedScoreAlone() {
+        var close = ""
+        var dismissals = 0
+        show {
+            close = uiText(UiStringKey.Close)
+            DetailsHeroRatingDialog(
+                true, 1L, AnimeRatingSummary(userRating = 7),
+                onDismiss = { dismissals++ },
+                onSelected = { error("Unexpected rating change") },
+            )
+        }
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        compose.onNodeWithText("8/10").assertIsDisplayed()
+        press(KeyEvent.KEYCODE_BACK)
+        assertEquals(1, dismissals)
+        compose.onNodeWithContentDescription(close).performClick()
+        assertEquals(2, dismissals)
+    }
+
+    @Test
+    fun subscriptionsKeepCloseAndRefreshReachableWithAnEmptyList() {
+        var refresh = ""
+        var close = ""
+        var refreshes = 0
+        var dismissals = 0
+        show {
+            refresh = uiText(UiStringKey.Refresh)
+            close = uiText(UiStringKey.Close)
+            ProfileSubscriptionsDialog(
+                LoadState.Ready(emptyList()), {}, {}, { refreshes++ }, { dismissals++ },
+            )
+        }
+        compose.onNodeWithContentDescription(close).assertIsDisplayed().assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        compose.onNodeWithContentDescription(refresh).assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(1, refreshes)
+        press(KeyEvent.KEYCODE_BACK)
+        assertEquals(1, dismissals)
+    }
+
+    @Test
+    fun singleSubscriptionOpensSeparatelyFromUnsubscribe() {
+        val item = VideoSubscription(7L, "Fixture", "", "Player", "Voice")
+        var open: Long? = null
+        var remove = ""
+        var cancel = ""
+        show {
+            remove = uiText(R.string.ux_unsubscribe)
+            cancel = uiText(UiStringKey.Cancel)
+            ProfileSubscriptionsDialog(
+                LoadState.Ready(listOf(item)), { open = it }, { error("Unsubscribe requires confirmation") }, {}, {},
+            )
+        }
+        compose.onNodeWithContentDescription(remove).assertIsDisplayed().performClick()
+        compose.onNodeWithText(cancel).assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(null, open) }
+        compose.onNodeWithText(item.title).performClick()
+        compose.runOnIdle { assertEquals(item.animeId, open) }
     }
 
     @Test

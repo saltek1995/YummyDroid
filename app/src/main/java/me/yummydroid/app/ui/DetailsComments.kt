@@ -264,7 +264,7 @@ internal fun DetailsCommentsContent(
         modifier = Modifier
             .fillMaxWidth()
             .focusEntryGroup(state.entryFocusRequester)
-            .padding(horizontal = 24.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         DetailsCommentsHeader(
@@ -345,7 +345,7 @@ private fun DetailsCommentsHeader(
         expanded = expanded,
         active = false,
         onClick = { onExpandedChange(!expanded) },
-        centerTitle = true,
+        sectionHeader = true,
         modifier = focusModifier,
     )
 }

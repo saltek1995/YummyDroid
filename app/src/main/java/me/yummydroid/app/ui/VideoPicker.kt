@@ -8,22 +8,24 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -38,6 +40,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -48,12 +51,16 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
+import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -67,6 +74,7 @@ import me.yummydroid.app.data.downloadPlanVoiceKey
 import me.yummydroid.app.data.matchingEpisodeKey
 import me.yummydroid.app.data.siteDefaultVoiceKey
 import me.yummydroid.app.ui.theme.YummyRadii
+import me.yummydroid.app.ui.theme.YummySizes
 
 // VideoPickerGridFocus
 internal class EpisodeGridNavigator(
@@ -90,7 +98,7 @@ internal class EpisodeGridNavigator(
                 VisualGridDirection.Up -> episodeCardFocusSlotAbovePagerControl(
                     focusSlot = focusSlot,
                     visibleItemCount = visibleItemCount,
-                    columns = layout.columns,
+                    columns = layout.activeColumns,
                 )?.let(::requestFocus)
                 VisualGridDirection.Down -> focusGridState?.requestFocusTarget(
                     index = focusIndexOffset + focusSlot,
@@ -113,7 +121,7 @@ internal class EpisodeGridNavigator(
             val target = visualGridMoveTarget(
                 index = localIndex,
                 total = visibleItemCount,
-                columns = layout.columns,
+                columns = layout.activeColumns,
                 direction = direction,
             )
             when {
@@ -124,7 +132,7 @@ internal class EpisodeGridNavigator(
                 direction == VisualGridDirection.Down && layout.pageCount > 1 -> {
                     episodePagerControlFocusSlotForCard(
                         localIndex = localIndex,
-                        columns = layout.columns,
+                        columns = layout.activeColumns,
                         page = layout.normalizedPage,
                         pageCount = layout.pageCount,
                     )?.let(::requestFocus)
@@ -144,10 +152,12 @@ internal class EpisodeGridNavigator(
     ): Boolean {
         val targetPage = layout.normalizedPage + if (direction == VisualGridDirection.Right) 1 else -1
         if (targetPage !in 0 until layout.pageCount) return false
-        val targetLocalIndex = VisualGridPage(visibleItemCount, layout.columns).horizontalTarget(
+        val targetCount = layout.itemCount(targetPage, totalItemCount)
+        val targetLocalIndex = VisualGridPage(visibleItemCount, layout.activeColumns).horizontalTarget(
             sourceIndex = localIndex,
-            targetCount = layout.itemCount(targetPage, total = totalItemCount),
+            targetCount = targetCount,
             direction = direction,
+            targetColumns = balancedEpisodeColumns(targetCount, layout.columns),
         )
         return onChangePage(targetPage, targetLocalIndex)
     }
@@ -663,7 +673,7 @@ internal fun EpisodeGrid(
                     focusBlockKey = focusBlockKey,
                     requesterAt = ::focusRequesterAt,
                     onDirection = { slot, key ->
-                        navigator.routeEpisodeDirection(slot, key, if (canChoose) voiceFocus else null, layout.columns)
+                        navigator.routeEpisodeDirection(slot, key, if (canChoose) voiceFocus else null, layout.activeColumns)
                     },
                     onPagerControlDirection = navigator::handlePagerControlDirection,
                     onJump = { jumpOpen = true },
@@ -763,7 +773,7 @@ internal fun EpisodeGridPager(
             verticalAlignment = Alignment.Top,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(layout.pageContentHeight)
+                .episodePagerHeight(layout, displayVideos.size, pagerState)
                 .episodePagerPointerInput(onPointerDown),
         ) { page ->
             EpisodeGridPage(
@@ -791,6 +801,20 @@ internal fun EpisodeGridPager(
     }
 }
 
+// Keep page contents at their natural size while the viewport follows the swipe into the last page.
+private fun Modifier.episodePagerHeight(grid: EpisodeGridLayout, total: Int, pager: PagerState): Modifier {
+    if (grid.pageCount == 1) return height(grid.pageContentHeight)
+    val full = grid.heightFor(grid.pageSize)
+    val last = grid.heightFor(grid.itemCount(grid.pageCount - 1, total))
+    if (last == full) return height(full)
+    return clipToBounds().layout { measurable, constraints ->
+        val content = measurable.measure(constraints)
+        val distance = (grid.pageCount - 1 - pager.currentPage - pager.currentPageOffsetFraction).coerceIn(0f, 1f)
+        val height = lerp(last, full, distance).roundToPx().coerceIn(constraints.minHeight, content.height)
+        layout(content.width, height) { content.placeRelative(0, 0) }
+    }.height(full)
+}
+
 @Composable
 private fun EpisodeGridPage(
     page: Int,
@@ -805,7 +829,8 @@ private fun EpisodeGridPage(
     val pageStart = visualGridPageStart(page, layout.pageSize, displayVideos.size)
     val pageEnd = (pageStart + layout.pageSize).coerceAtMost(displayVideos.size)
     val pageVideos = displayVideos.subList(pageStart, pageEnd)
-    val pageRows = remember(pageVideos, layout.columns) { pageVideos.chunked(layout.columns) }
+    val columns = balancedEpisodeColumns(pageVideos.size, layout.columns)
+    val pageRows = remember(pageVideos, columns) { pageVideos.chunked(columns) }
     val activePage = page == layout.normalizedPage
     val activeItemCount = layout.pageEnd - layout.pageStart
 
@@ -822,7 +847,7 @@ private fun EpisodeGridPage(
                 horizontalArrangement = Arrangement.spacedBy(EpisodeGridGap),
             ) {
                 rowVideos.forEachIndexed { columnIndex, video ->
-                    val localIndex = rowIndex * layout.columns + columnIndex
+                    val localIndex = rowIndex * columns + columnIndex
                     key("episode-grid:$page:$rowIndex:$columnIndex:${video.id}:${video.groupKey}:${video.episode}") {
                         EpisodeGridCard(
                             video = video,
@@ -839,7 +864,7 @@ private fun EpisodeGridPage(
                         )
                     }
                 }
-                repeat(layout.columns - rowVideos.size) {
+                repeat(columns - rowVideos.size) {
                     Spacer(modifier = Modifier.weight(1f))
                 }
             }
@@ -947,11 +972,11 @@ private fun EpisodePagerControls(
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(EpisodeGridGap),
+        horizontalArrangement = Arrangement.spacedBy(EpisodeGridGap, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         EpisodePagerControlButton(
-            visible = page > 0,
+            enabled = page > 0,
             text = uiText(UiStringKey.Previous),
             focusSlot = EpisodePreviousPageFocusSlot,
             targetPage = page - 1,
@@ -960,18 +985,38 @@ private fun EpisodePagerControls(
             onPageSelected = onPageSelected,
         )
         val jumpLabel = uiText(R.string.ux_jump_episode)
-        TextButton(
-            onClick = focusBinding.onJump,
-            modifier = Modifier.weight(1f)
+        ShelfActionSurface(
+            modifier = Modifier.weight(1f, fill = false)
+                .widthIn(min = 132.dp)
+                .heightIn(min = YummySizes.actionSize)
                 .episodePagerControlFocus(focusBinding, EpisodeJumpFocusSlot)
-                .semantics { contentDescription = jumpLabel },
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(2.dp),
-        ) {
-            Text("$start-$end ${uiText(UiStringKey.Of)} $total", style = MaterialTheme.typography.labelLarge,
-                textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                .semantics {
+                    role = Role.Button
+                    contentDescription = jumpLabel
+                },
+            primary = false,
+            enabled = true,
+            loading = false,
+            onClick = focusBinding.onJump,
+        ) { _, _ ->
+            Row(
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "$start-$end ${uiText(UiStringKey.Of)} $total",
+                    modifier = Modifier.weight(1f, fill = false),
+                    style = MaterialTheme.typography.labelLarge,
+                    textAlign = TextAlign.Center,
+                    autoSize = TextAutoSize.StepBased(10.sp, MaterialTheme.typography.labelLarge.fontSize),
+                    maxLines = 2,
+                )
+                Icon(Icons.Default.ExpandMore, contentDescription = null, modifier = Modifier.size(20.dp))
+            }
         }
         EpisodePagerControlButton(
-            visible = page < pageCount - 1,
+            enabled = page < pageCount - 1,
             text = uiText(UiStringKey.Next6ff11d),
             focusSlot = EpisodeNextPageFocusSlot,
             targetPage = page + 1,
@@ -983,8 +1028,8 @@ private fun EpisodePagerControls(
 }
 
 @Composable
-private fun RowScope.EpisodePagerControlButton(
-    visible: Boolean,
+private fun EpisodePagerControlButton(
+    enabled: Boolean,
     text: String,
     focusSlot: Int,
     targetPage: Int,
@@ -992,11 +1037,8 @@ private fun RowScope.EpisodePagerControlButton(
     focusBinding: EpisodeGridFocusBinding,
     onPageSelected: (page: Int, focusSlot: Int?) -> Unit,
 ) {
-    if (!visible) {
-        Spacer(modifier = Modifier.width(48.dp))
-        return
-    }
     DialogActionIconButton(
+        enabled = enabled,
         icon = if (focusSlot == EpisodePreviousPageFocusSlot) Icons.Default.ChevronLeft else Icons.Default.ChevronRight,
         label = text,
         onClick = {
@@ -1009,8 +1051,7 @@ private fun RowScope.EpisodePagerControlButton(
                 ),
             )
         },
-        modifier = Modifier
-            .episodePagerControlFocus(focusBinding, focusSlot),
+        modifier = if (enabled) Modifier.episodePagerControlFocus(focusBinding, focusSlot) else Modifier,
     )
 }
 
@@ -1089,8 +1130,15 @@ internal data class EpisodeGridLayout(
     val normalizedPage: Int,
     val pageStart: Int,
     val pageEnd: Int,
-    val pageContentHeight: Dp,
 ) {
+    val activeColumns: Int get() = balancedEpisodeColumns(pageEnd - pageStart, columns)
+    val pageContentHeight: Dp get() = heightFor(pageEnd - pageStart)
+
+    fun heightFor(count: Int): Dp {
+        val rows = ((count + columns - 1) / columns).coerceAtLeast(1)
+        return cardHeight * rows + EpisodeGridGap * (rows - 1)
+    }
+
     fun itemCount(page: Int, total: Int): Int {
         val start = visualGridPageStart(page, pageSize, total)
         return (total - start).coerceIn(0, pageSize)
@@ -1115,7 +1163,11 @@ internal fun episodeGridLayout(
     requestedPage: Int,
     fontScale: Float = 1f,
 ): EpisodeGridLayout {
-    val columns = episodeGridColumns(width, EpisodeCardMinWidth * fontScale)
+    val capacity = episodeGridColumns(width, EpisodeCardMinWidth * fontScale)
+    // Keep page boundaries stable. Only the arrangement within a short page changes.
+    val columns = if (itemCount <= capacity * EpisodeGridCollapsedRows) {
+        balancedEpisodeColumns(itemCount, capacity)
+    } else capacity
     val estimatedCardWidth = (width - EpisodeGridGap * (columns - 1).coerceAtLeast(0).toFloat()) /
         columns.toFloat()
     val compactCards = estimatedCardWidth < 190.dp
@@ -1125,10 +1177,6 @@ internal fun episodeGridLayout(
     val normalizedPage = requestedPage.coerceIn(0, pageCount - 1)
     val pageStart = visualGridPageStart(normalizedPage, pageSize, itemCount)
     val pageEnd = (pageStart + pageSize).coerceAtMost(itemCount)
-    val totalRows = ((itemCount + columns - 1) / columns).coerceAtLeast(1)
-    val pageRows = if (pageCount > 1) EpisodeGridCollapsedRows else totalRows
-    val pageContentHeight = cardHeight * pageRows.toFloat() +
-        EpisodeGridGap * (pageRows - 1).coerceAtLeast(0).toFloat()
 
     return EpisodeGridLayout(
         columns = columns,
@@ -1139,8 +1187,13 @@ internal fun episodeGridLayout(
         normalizedPage = normalizedPage,
         pageStart = pageStart,
         pageEnd = pageEnd,
-        pageContentHeight = pageContentHeight,
     )
+}
+
+private fun balancedEpisodeColumns(count: Int, capacity: Int): Int {
+    if (count == 0) return capacity
+    val rows = (count + capacity - 1) / capacity
+    return (count + rows - 1) / rows
 }
 
 internal fun episodeGridColumns(width: Dp, minWidth: Dp = EpisodeCardMinWidth): Int {

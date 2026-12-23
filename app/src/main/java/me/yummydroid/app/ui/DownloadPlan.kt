@@ -34,11 +34,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -344,10 +347,12 @@ private fun DownloadPlanDialogActions(
     state: DownloadPlanDialogUiState,
     actions: DownloadPlanDialogUiActions,
 ) {
-    Row(
+    val narrow = currentWindowSizeDp().width < 64.dp + 280.dp * LocalDensity.current.fontScale
+    FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(YummySpacing.sm),
+        maxItemsInEachRow = if (narrow) 2 else 3,
     ) {
         DialogActionButton(
             text = uiText(UiStringKey.Cancel),
@@ -712,7 +717,7 @@ internal fun DownloadMissingOnlyRow(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val shape = YummyRadii.smallShape
+    val shape = YummyRadii.actionShape
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -725,8 +730,12 @@ internal fun DownloadMissingOnlyRow(
                     Modifier
                 },
             )
+            .semantics {
+                role = Role.Checkbox
+                toggleableState = ToggleableState(selected)
+            }
             .dpadClickable(shape, onClick)
-            .padding(horizontal = 10.dp, vertical = 10.dp),
+            .padding(horizontal = YummySpacing.md, vertical = YummySpacing.sm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm),
     ) {
@@ -752,7 +761,7 @@ internal fun DownloadPlanQualityChip(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val shape = YummyRadii.pillShape
+    val shape = YummyRadii.actionShape
     Surface(
         modifier = Modifier.semantics { role = Role.RadioButton; this.selected = selected }.dpadClickable(shape, onClick),
         color = yummyActionSurfaceColor(selected = selected),
@@ -851,7 +860,7 @@ private fun DownloadPlanChoiceRow(
     onClick: () -> Unit,
     subtitle: String? = null,
 ) {
-    val shape = YummyRadii.smallShape
+    val shape = YummyRadii.actionShape
     Row(
         modifier = Modifier.fillMaxWidth()
             .background(yummyActionSurfaceColor(selected = selected), shape)

@@ -50,6 +50,11 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,6 +89,7 @@ import me.yummydroid.app.ui.components.HorizontalScrollEdgeFrame
 import me.yummydroid.app.ui.components.dpadClickable
 import me.yummydroid.app.ui.theme.YummyColors
 import me.yummydroid.app.ui.theme.YummyRadii
+import me.yummydroid.app.ui.theme.YummySizes
 import me.yummydroid.app.ui.theme.YummySpacing
 import me.yummydroid.app.ui.theme.YummySurfaceRole
 import me.yummydroid.app.ui.theme.yummyActionBorder
@@ -102,9 +108,7 @@ internal fun DetailsDescriptionSection(description: String) {
         text = normalizedDescription,
         style = MaterialTheme.typography.bodyLarge,
         color = MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+        modifier = Modifier.fillMaxWidth(),
     )
 }
 
@@ -323,6 +327,15 @@ internal fun DetailsContentSections(
     Box(Modifier.fillMaxWidth().onGloballyPositioned { episodes.intValue = it.positionInParent().y.toInt() }) {
         DetailsVideoSection(model, actions, presentation, focusGridState)
     }
+    DetailsRelatedAnimeSection(
+        relatedAnime = model.details.relatedAnime,
+        expanded = model.screenUiState.relatedExpanded,
+        onExpandedChange = { model.screenUiState.relatedExpanded = it },
+        onOpenAnime = { animeId, focusKey -> model.openAnime(actions, animeId, focusKey) },
+        focusGridState = focusGridState,
+        focusIndexOffset = presentation.focusLayout.offset(DetailsFocusBlock.RelatedAnime),
+        focusBlockKey = DetailsFocusBlockKey.RelatedAnime,
+    )
     if (!model.forcedOfflineMode) {
         DetailsOnlineSections(model, actions, presentation, focusGridState)
     }
@@ -343,7 +356,6 @@ private fun DetailsOverviewSections(
         focusGridState = focusGridState,
         modifier = Modifier.fillMaxWidth(),
     )
-    DetailsDescriptionSection(description = details.description)
     DetailsScreenshotsSection(
         screenshots = details.screenshots,
         interactive = model.interactive,
@@ -351,15 +363,6 @@ private fun DetailsOverviewSections(
         focusGridState = focusGridState,
         focusIndexOffset = presentation.focusLayout.offset(DetailsFocusBlock.Screenshots),
         focusBlockKey = DetailsFocusBlockKey.Screenshots,
-    )
-    DetailsRelatedAnimeSection(
-        relatedAnime = details.relatedAnime,
-        expanded = model.screenUiState.relatedExpanded,
-        onExpandedChange = { model.screenUiState.relatedExpanded = it },
-        onOpenAnime = { animeId, focusKey -> model.openAnime(actions, animeId, focusKey) },
-        focusGridState = focusGridState,
-        focusIndexOffset = presentation.focusLayout.offset(DetailsFocusBlock.RelatedAnime),
-        focusBlockKey = DetailsFocusBlockKey.RelatedAnime,
     )
 }
 
@@ -640,7 +643,7 @@ private fun ScreenshotThumbnail(
     ) {
         PosterImage(
             url = screenshot,
-            contentDescription = null,
+            contentDescription = uiText(me.yummydroid.app.R.string.ui_screenshot_position, index + 1, screenshotCount),
             modifier = Modifier.fillMaxSize(),
         )
     }
@@ -661,7 +664,7 @@ internal fun DetailsRelatedAnimeSection(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = YummySpacing.xl, vertical = YummySpacing.sm),
+            .padding(horizontal = YummySpacing.lg, vertical = YummySpacing.xs),
         verticalArrangement = Arrangement.spacedBy(YummySpacing.sm),
     ) {
         AccordionHeader(
@@ -669,7 +672,7 @@ internal fun DetailsRelatedAnimeSection(
             expanded = expanded,
             active = false,
             onClick = { onExpandedChange(!expanded) },
-            centerTitle = true,
+            sectionHeader = true,
             modifier = Modifier.relatedAnimeHeaderFocusModifier(
                 focusGridState,
                 focusIndexOffset,
@@ -782,10 +785,10 @@ internal fun RelatedAnimeOrderRow(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .dpadClickable(YummyRadii.smallShape, onClick),
+            .dpadClickable(YummyRadii.actionShape, onClick),
         color = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface,
-        shape = YummyRadii.smallShape,
+        shape = YummyRadii.actionShape,
     ) {
         RelatedAnimeOrderRowContent(
             index = index,
@@ -808,7 +811,7 @@ private fun RelatedAnimeOrderRowContent(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = if (compact) 58.dp else 42.dp)
+            .heightIn(min = if (compact) 58.dp else 48.dp)
             .padding(horizontal = YummySpacing.sm, vertical = YummySpacing.xs),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(YummySpacing.xs),
@@ -1137,7 +1140,7 @@ internal fun DetailsSubscriptionsSection(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(horizontal = YummySpacing.lg, vertical = YummySpacing.xs),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         DetailsSubscriptionsHeader(
@@ -1172,7 +1175,7 @@ private fun DetailsSubscriptionsHeader(
         expanded = expanded,
         active = activeCount > 0,
         onClick = onClick,
-        centerTitle = true,
+        sectionHeader = true,
         modifier = Modifier.visualFocusGridItem(
             state = focus.state,
             index = focus.indexOffset,
@@ -1193,8 +1196,8 @@ private fun DetailsSubscriptionOptions(
     onToggleVideoSubscription: (VideoVariant) -> Unit,
 ) {
     FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(YummySpacing.sm),
     ) {
         groups.forEachIndexed { index, video ->
             DetailsSubscriptionOption(
@@ -1218,7 +1221,7 @@ private fun DetailsSubscriptionOption(
     verticalFocusEnabled: Boolean,
     onClick: () -> Unit,
 ) {
-    val itemShape = RoundedCornerShape(8.dp)
+    val itemShape = YummyRadii.actionShape
     var itemFocused by remember(video.id, video.matchingVoiceKey) { mutableStateOf(false) }
     Surface(
         modifier = Modifier
@@ -1231,6 +1234,11 @@ private fun DetailsSubscriptionOption(
                 blockEntryIndex = focus.contentEntryIndex,
             )
             .onFocusChanged { itemFocused = it.isFocused }
+            .heightIn(min = YummySizes.actionSize)
+            .semantics {
+                role = Role.Checkbox
+                toggleableState = ToggleableState(subscribed)
+            }
             .dpadClickable(itemShape, onClick = onClick),
         color = yummyActionSurfaceColor(selected = subscribed, focused = itemFocused),
         contentColor = yummyActionContentColor(selected = subscribed, focused = itemFocused),
@@ -1238,14 +1246,14 @@ private fun DetailsSubscriptionOption(
         shape = itemShape,
     ) {
         Box(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = YummySpacing.md, vertical = YummySpacing.sm),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = "${video.subscriptionVoiceTitle} \u00b7 ${video.player}",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }

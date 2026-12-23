@@ -200,8 +200,15 @@ class PlayerPopupRefreshTest {
         }
         popup.show()
         player.handleRemoteInputAction(InputActionEvent(InputAction.Down))
-        player.layout(0, 0, 1280, 720)
-        popup.prepare()
+        val original = checkNotNull(player.ensurePlayerPopupHost().popup)
+        player.measure(View.MeasureSpec.makeMeasureSpec(640, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY))
+        player.layout(0, 0, 640, 320)
+        shadowOf(Looper.getMainLooper()).idle()
+        val resized = checkNotNull(player.ensurePlayerPopupHost().popup)
+        assertTrue(original !== resized)
+        assertTrue(resized.left >= 0 && resized.right <= player.width)
+        assertTrue(resized.top >= 0 && resized.bottom <= player.height)
 
         assertTrue(player.hasPlayerPopupMenu())
         player.handleRemoteInputAction(InputActionEvent(InputAction.Confirm))

@@ -64,7 +64,7 @@ internal fun EpisodeCard(
 ) {
     val contentAlpha = if (enabled) 1f else 0.46f
     val progressFraction = watchProgress?.watchProgressFraction() ?: 0f
-    val shape = YummyRadii.smallShape
+    val shape = YummyRadii.actionShape
     val cardHeight = episodeCardHeight(compact, episodeTextScale())
     Surface(
         shape = shape,

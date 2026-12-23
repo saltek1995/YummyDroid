@@ -752,6 +752,7 @@ private fun PlayerView.bindShellTransport(
     findViewById<View>(Media3R.id.exo_settings)?.visibility = View.GONE
     setSkipControlsActive(false)
     findViewById<View>(Media3R.id.exo_play_pause)?.visibility = View.GONE
+    findViewById<View>(R.id.yummy_player_timeline_row)?.visibility = if (showCenterControls) View.VISIBLE else View.GONE
     findViewById<View>(R.id.yummy_player_back)?.setOnClickListener { onBack() }
     findViewById<View>(R.id.yummy_player_episode_controls)?.visibility = if (showCenterControls) {
         View.VISIBLE

@@ -73,6 +73,7 @@ internal fun AnimeCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     metaText: String? = null,
+    horizontalHeight: Dp? = null,
     topEndContent: (@Composable () -> Unit)? = null,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -85,7 +86,7 @@ internal fun AnimeCard(
             onClick = onClick,
         ),
     ) {
-        AdaptiveAnimeCard(anime, presentation.metaText, topEndContent, presentation.dpadFocused, presentation.expanded)
+        AdaptiveAnimeCard(anime, presentation.metaText, topEndContent, presentation.dpadFocused, presentation.expanded, horizontalHeight)
     }
 }
 

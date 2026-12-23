@@ -41,7 +41,6 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -638,6 +637,7 @@ internal fun ScheduleRow(
     timeFormatter: DateTimeFormatter,
     onOpenAnime: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    horizontalHeight: Dp? = null,
 ) {
     val metaText = uiText(UiStringKey.EpisodeIsAlreadyOut, item.airedEpisodes)
     val scheduleTime = remember(item.nextEpisodeAtSeconds, item.previousEpisodeAtSeconds, timeFormatter) {
@@ -645,6 +645,7 @@ internal fun ScheduleRow(
     }
     AnimeCard(
         anime = item.anime,
+        horizontalHeight = horizontalHeight,
         onClick = { onOpenAnime(item.anime.id) },
         metaText = metaText,
         topEndContent = {
@@ -801,7 +802,7 @@ internal fun ScheduleMonthInlineChip(
     }
 }
 
-private val ScheduleTileShape = RoundedCornerShape(10.dp)
+private val ScheduleTileShape = YummyRadii.actionShape
 internal val ScheduleDayTileHeight = 40.dp
 private val ScheduleDayGap = 6.dp
 internal val ScheduleMonthInlineLabelWidth = 84.dp
@@ -1402,14 +1403,14 @@ internal fun ScheduleSection(
     onOpenAnime: (Long) -> Unit,
 ) {
     when (state) {
-        LoadState.Loading -> LoadingPane(Modifier.fillMaxSize())
+        LoadState.Loading -> LoadingPane(Modifier.fillMaxSize().padding(top = pinnedTopPadding, bottom = contentBottomPadding))
         is LoadState.Error -> ErrorPane(
             message = state.message,
             focusRequestNonce = focusCurrentRequestNonce,
             focusEnabled = contentFocusEnabled,
             onExitUp = onExitUp,
             onRetry = onRetry,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().padding(top = pinnedTopPadding, bottom = contentBottomPadding),
         )
         is LoadState.Ready -> ScheduleReadySection(
             schedule = state.data,
@@ -1518,7 +1519,7 @@ private fun ScheduleReadyGrid(
                 bottom = layout.gridBottomContentPadding,
             ),
             horizontalArrangement = Arrangement.spacedBy(CatalogGridGap),
-            verticalArrangement = Arrangement.spacedBy(layout.gridVerticalGap),
+            verticalArrangement = Arrangement.spacedBy(BrowseGridVerticalGap),
         ) {
             scheduleCalendarItem(
                 params = params,
@@ -1572,6 +1573,7 @@ private fun LazyGridScope.scheduleCards(
     ) { index, item ->
         ScheduleRow(
             item = item,
+            horizontalHeight = layout.horizontalHeight,
             timeFormatter = data.timeFormatter,
             onOpenAnime = params.onOpenAnime,
             modifier = Modifier
@@ -1993,7 +1995,7 @@ internal data class ScheduleReadyLayout(
     val gridTopContentPadding: Dp,
     val gridBottomContentPadding: Dp,
     val gridHorizontalPadding: Dp,
-    val gridVerticalGap: Dp,
+    val horizontalHeight: Dp? = null,
 )
 
 @Composable
@@ -2029,7 +2031,7 @@ internal fun rememberScheduleReadyLayout(
     maxHeight: Dp,
 ): ScheduleReadyLayout {
     val responsiveWidth = currentResponsiveWindowSizeDp().width
-    val adaptive = adaptiveGrid(maxWidth, params.cardSize)
+    val adaptive = adaptiveGrid(maxWidth, maxHeight, params.cardSize)
     val horizontalPadding = adaptive.padding
     val columnsCount = adaptive.columns
     val density = LocalDensity.current
@@ -2044,6 +2046,7 @@ internal fun rememberScheduleReadyLayout(
         List(data.visibleItems.size) { FocusRequester() }
     }
     return ScheduleReadyLayout(
+        horizontalHeight = adaptive.horizontalHeight,
         columnsCount = columnsCount,
         touchOverscrollEnabled = LocalInputModeManager.current.inputMode == InputMode.Touch,
         itemFocusRequesters = itemFocusRequesters,
@@ -2069,7 +2072,6 @@ internal fun rememberScheduleReadyLayout(
             adaptiveHeight = adaptive.itemHeight,
         ),
         gridHorizontalPadding = horizontalPadding,
-        gridVerticalGap = if (params.showCalendarInGrid) BrowseTvScheduleBlockGap else BrowseChromeItemGap,
     )
 }
 

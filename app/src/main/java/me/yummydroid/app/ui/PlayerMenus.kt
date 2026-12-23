@@ -181,6 +181,7 @@ internal class PopupMenu(
             listView = listView,
             layout = layout,
             selectionController = selectionController,
+            refreshLayout = ::prepare,
             placementProvider = { playerPopupViewPlacement(playerView, layout) },
         )
         preparedPopup = PreparedPlayerPopup(items, adapter, listView, overlay, layoutKey).also {
@@ -336,10 +337,9 @@ internal class PopupMenu(
         val source = anchor.popupSource()
         source.getLocationOnScreen(anchorLocation)
         playerView.getLocationOnScreen(playerLocation)
-        val playerSize = IntSize(
-            playerView.width.takeIf { it > 0 } ?: layout.screenWidth,
-            playerView.height.takeIf { it > 0 } ?: layout.screenHeight,
-        )
+        val safe = playerView.controlsSafeBounds(layout.screenWidth, layout.screenHeight)
+        playerLocation[0] += safe.left
+        playerLocation[1] += safe.top
         val anchorBounds = IntRect(
             left = anchorLocation[0] - playerLocation[0],
             top = anchorLocation[1] - playerLocation[1],
@@ -347,13 +347,13 @@ internal class PopupMenu(
             bottom = anchorLocation[1] - playerLocation[1] + source.height,
         )
         val placement = playerPopupPlacement(
-            playerSize = playerSize,
+            playerSize = IntSize(safe.width, safe.height),
             anchorBounds = anchorBounds,
             popupSize = IntSize(layout.width, layout.height),
             margin = layout.margin,
             gap = context.playerMenuDp(10),
         )
-        return placement
+        return PlayerPopupPlacement(placement.x + safe.left, placement.y + safe.top)
     }
 
     private inner class PlayerPopupMenuAdapter(
@@ -454,6 +454,7 @@ private class PlayerPopupOverlay(
     private val listView: ListView,
     val layout: PlayerPopupLayout,
     private val selectionController: PlayerPopupSelectionController,
+    private val refreshLayout: () -> Unit,
     private val placementProvider: () -> PlayerPopupPlacement,
 ) {
     private var shown = false
@@ -464,6 +465,17 @@ private class PlayerPopupOverlay(
         if (updatePlacement()) stopWaitingForPlacement() else waitForPlacement()
     }
     private val clickListener = View.OnClickListener { dismiss() }
+    // Rebuild outside the layout pass, preserving the highlighted choice if the safe area changed.
+    private val refreshAfterLayout = Runnable {
+        if (shown) {
+            refreshLayout()
+            if (shown) updatePlacement()
+        }
+    }
+    private val layoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+        playerView.removeCallbacks(refreshAfterLayout)
+        playerView.post(refreshAfterLayout)
+    }
     private val placementPreDrawListener = android.view.ViewTreeObserver.OnPreDrawListener {
         if (updatePlacement()) stopWaitingForPlacement()
         true
@@ -489,6 +501,7 @@ private class PlayerPopupOverlay(
         updatePlacement()
         playerView.dismissPlayerPopupMenu(restoreControls = false)
         shown = true
+        playerView.addOnLayoutChangeListener(layoutListener)
         playerView.setTag(R.id.yummy_player_active_popup, this)
         playerView.removeTaggedRunnable(R.id.yummy_player_controls_auto_hide_runnable)
         controlFocusSnapshot = playerView.suspendPlayerControlFocus()
@@ -567,6 +580,8 @@ private class PlayerPopupOverlay(
     private fun finishDismiss(restoreControls: Boolean) {
         if (!shown) return
         shown = false
+        playerView.removeOnLayoutChangeListener(layoutListener)
+        playerView.removeCallbacks(refreshAfterLayout)
         host.setOnClickListener(null)
         host.popup = null
         host.clearFocus()
@@ -597,6 +612,14 @@ private fun ListView.selectPlayerPopupItem(selectedIndex: Int) {
     setItemChecked(selectedIndex, true)
     if (playerPopupSelectionRequiresScroll(selectedIndex, firstVisiblePosition, lastVisiblePosition)) {
         setSelection(selectedIndex)
+        return
+    }
+    // ListView includes even a sliver of a row in its visible range.
+    val row = getChildAt(selectedIndex - firstVisiblePosition) ?: return
+    when {
+        row.top < paddingTop -> setSelectionFromTop(selectedIndex, 0)
+        row.bottom > height - paddingBottom ->
+            setSelectionFromTop(selectedIndex, (height - paddingTop - paddingBottom - row.height).coerceAtLeast(0))
     }
 }
 
@@ -779,17 +802,28 @@ private fun Context.playerPopupLayout(
     return layout
 }
 
+private fun PlayerView.controlsSafeBounds(fallbackWidth: Int, fallbackHeight: Int): IntRect {
+    val viewport = findViewById<View>(R.id.yummy_player_controls_viewport)
+    return IntRect(
+        left = viewport.paddingLeft,
+        top = viewport.paddingTop,
+        right = (width.takeIf { it > 0 } ?: fallbackWidth) - viewport.paddingRight,
+        bottom = (height.takeIf { it > 0 } ?: fallbackHeight) - viewport.paddingBottom,
+    )
+}
+
 private fun Context.playerPopupLayoutCacheKey(
     items: List<PlayerPopupMenuItem>,
     playerView: PlayerView,
 ): PlayerPopupLayoutCacheKey {
     val metrics = resources.displayMetrics
+    val safe = playerView.controlsSafeBounds(metrics.widthPixels, metrics.heightPixels)
     return PlayerPopupLayoutCacheKey(
         labels = items.map { item -> item.title.toString() },
         densityDpi = metrics.densityDpi,
         textScaleBits = resources.playerPopupTextScale().toRawBits(),
-        screenWidth = playerView.width.takeIf { it > 0 } ?: metrics.widthPixels,
-        screenHeight = playerView.height.takeIf { it > 0 } ?: metrics.heightPixels,
+        screenWidth = safe.width,
+        screenHeight = safe.height,
     )
 }
 
@@ -1013,35 +1047,35 @@ private fun Context.playerMenuRowBackground(): StateListDrawable {
         addState(
             intArrayOf(android.R.attr.state_pressed),
             GradientDrawable().apply {
-                cornerRadius = playerMenuDp(12).toFloat()
+                cornerRadius = resources.getDimension(R.dimen.yummy_action_corner_radius)
                 setColor(PLAYER_ACCENT_COLOR)
             },
         )
         addState(
             intArrayOf(android.R.attr.state_focused),
             GradientDrawable().apply {
-                cornerRadius = playerMenuDp(12).toFloat()
+                cornerRadius = resources.getDimension(R.dimen.yummy_action_corner_radius)
                 setColor(PLAYER_ACCENT_COLOR)
             },
         )
         addState(
             intArrayOf(android.R.attr.state_activated),
             GradientDrawable().apply {
-                cornerRadius = playerMenuDp(12).toFloat()
+                cornerRadius = resources.getDimension(R.dimen.yummy_action_corner_radius)
                 setColor(PLAYER_ACCENT_COLOR)
             },
         )
         addState(
             intArrayOf(android.R.attr.state_selected),
             GradientDrawable().apply {
-                cornerRadius = playerMenuDp(12).toFloat()
+                cornerRadius = resources.getDimension(R.dimen.yummy_action_corner_radius)
                 setColor(PLAYER_POPUP_SELECTED_COLOR)
             },
         )
         addState(
             intArrayOf(),
             GradientDrawable().apply {
-                cornerRadius = playerMenuDp(12).toFloat()
+                cornerRadius = resources.getDimension(R.dimen.yummy_action_corner_radius)
                 setColor(android.graphics.Color.TRANSPARENT)
             },
         )

@@ -1,4 +1,5 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
+    <dimen name="yummy_action_corner_radius">14dp</dimen>
     <dimen name="yummy_player_top_bar_height">64dp</dimen>
     <dimen name="yummy_player_bottom_bar_height">108dp</dimen>
     <dimen name="yummy_player_progress_height">28dp</dimen>

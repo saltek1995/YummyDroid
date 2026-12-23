@@ -15,10 +15,9 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
+import androidx.compose.ui.layout.Layout
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -53,6 +52,14 @@ import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.collapse
+import androidx.compose.ui.semantics.expand
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -79,6 +86,7 @@ import me.yummydroid.app.readyDataOrNull
 import me.yummydroid.app.preservesHistoryOrder
 import me.yummydroid.app.ui.components.dpadClickable
 import me.yummydroid.app.ui.theme.YummyColors
+import me.yummydroid.app.ui.theme.YummyRadii
 import me.yummydroid.app.ui.theme.YummySpacing
 import me.yummydroid.app.ui.theme.YummySurfaceRole
 import me.yummydroid.app.ui.theme.yummyActionBorder
@@ -105,20 +113,29 @@ internal fun AccordionHeader(
     expanded: Boolean,
     active: Boolean,
     onClick: () -> Unit,
-    centerTitle: Boolean = false,
+    sectionHeader: Boolean = false,
 ) {
-    val shape = RoundedCornerShape(8.dp)
-    val contentColor = yummyActionContentColor(selected = active)
+    val shape = YummyRadii.actionShape
+    val contentColor = if (sectionHeader) MaterialTheme.colorScheme.primary else yummyActionContentColor(selected = active)
+    val surface = if (sectionHeader) {
+        Modifier.background(MaterialTheme.colorScheme.surface, shape)
+    } else {
+        Modifier.background(yummyActionSurfaceColor(selected = active), shape)
+            .border(yummyActionBorder(selected = active), shape)
+    }
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 58.dp)
-            .background(yummyActionSurfaceColor(selected = active), shape)
-            .border(yummyActionBorder(selected = active), shape)
+            .heightIn(min = if (sectionHeader) 48.dp else 58.dp)
+            .then(surface)
+            .semantics {
+                role = Role.Button
+                if (expanded) collapse { onClick(); true } else expand { onClick(); true }
+            }
             .dpadClickable(shape, onClick)
-            .padding(horizontal = 12.dp, vertical = 9.dp),
+            .padding(horizontal = 12.dp, vertical = if (sectionHeader) 6.dp else 9.dp),
     ) {
-        AccordionHeaderText(title, summary, active, centerTitle)
+        AccordionHeaderText(title, summary, active, sectionHeader)
         Icon(
             imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
             contentDescription = null,
@@ -133,33 +150,29 @@ private fun BoxScope.AccordionHeaderText(
     title: String,
     summary: String,
     active: Boolean,
-    centered: Boolean,
+    sectionHeader: Boolean,
 ) {
-    val alignment = if (centered) Alignment.CenterHorizontally else Alignment.Start
-    val textAlign = if (centered) TextAlign.Center else TextAlign.Start
-    val textPadding = if (centered) Modifier.padding(horizontal = 34.dp) else Modifier.padding(end = 34.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .align(Alignment.Center)
-            .then(textPadding),
-        horizontalAlignment = alignment,
+            .padding(start = if (sectionHeader) 32.dp else 0.dp, end = 32.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.titleSmall,
+            textAlign = if (sectionHeader) TextAlign.Center else TextAlign.Start,
+            style = if (sectionHeader) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
-            color = yummyActionContentColor(selected = active),
-            textAlign = textAlign,
+            color = if (sectionHeader) MaterialTheme.colorScheme.onSurface else yummyActionContentColor(selected = active),
             modifier = Modifier.fillMaxWidth(),
         )
         if (summary.isNotBlank()) {
             Text(
                 text = summary,
+                textAlign = if (sectionHeader) TextAlign.Center else TextAlign.Start,
                 style = MaterialTheme.typography.bodySmall,
                 color = accordionSummaryColor(active),
-                textAlign = textAlign,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth(),
@@ -186,9 +199,18 @@ internal fun SelectableFilterRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(48.dp)
+            .heightIn(min = 48.dp)
             .onHorizontalFilterExit(onSideExit)
-            .dpadClickable(RoundedCornerShape(8.dp), onClick)
+            .semantics {
+                if (singleChoice) {
+                    role = Role.RadioButton
+                    this.selected = selected
+                } else {
+                    role = Role.Checkbox
+                    toggleableState = ToggleableState(selected)
+                }
+            }
+            .dpadClickable(YummyRadii.actionShape, onClick)
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -198,9 +220,9 @@ internal fun SelectableFilterRow(
         Text(
             text = title,
             style = MaterialTheme.typography.bodyMedium,
-            maxLines = 1,
+            maxLines = 3,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).padding(vertical = YummySpacing.sm),
         )
     }
 }
@@ -853,7 +875,7 @@ private fun AdvancedFiltersButton(activeCount: Int, onClick: () -> Unit) {
     } else {
         uiText(UiStringKey.AdvancedMode)
     }
-    val shape = RoundedCornerShape(8.dp)
+    val shape = YummyRadii.actionShape
     val selected = activeCount > 0
     val contentColor = yummyActionContentColor(selected = selected)
     Row(
@@ -1175,31 +1197,43 @@ private fun RangeFilterFields(
     onEndValueChange: (String) -> Unit,
     onSideExit: () -> Boolean,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        RangeFilterField(
-            value = startValue,
-            onValueChange = { value -> onStartValueChange(sanitizeInput(value)) },
-            label = startLabel,
-            keyboardType = keyboardType,
-            onSideExit = onSideExit,
-        )
-        RangeFilterField(
-            value = endValue,
-            onValueChange = { value -> onEndValueChange(sanitizeInput(value)) },
-            label = endLabel,
-            keyboardType = keyboardType,
-            onSideExit = onSideExit,
-        )
+    Layout(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = YummySpacing.xs),
+        content = {
+            RangeFilterField(
+                value = startValue,
+                onValueChange = { value -> onStartValueChange(sanitizeInput(value)) },
+                label = startLabel,
+                keyboardType = keyboardType,
+                onSideExit = onSideExit,
+            )
+            RangeFilterField(
+                value = endValue,
+                onValueChange = { value -> onEndValueChange(sanitizeInput(value)) },
+                label = endLabel,
+                keyboardType = keyboardType,
+                onSideExit = onSideExit,
+            )
+        },
+    ) { (start, end), constraints ->
+        // Keep both fields mounted, including focus and cursor, when the window changes width.
+        val gap = YummySpacing.sm.roundToPx()
+        val width = constraints.maxWidth
+        val stacked = width < 248.dp.toPx() * fontScale.coerceAtLeast(1f)
+        val firstWidth = if (stacked) width else (width - gap) / 2
+        val secondX = if (stacked) 0 else firstWidth + gap
+        val from = start.measure(constraints.copy(minWidth = firstWidth, maxWidth = firstWidth))
+        val to = end.measure(constraints.copy(minWidth = width - secondX, maxWidth = width - secondX))
+        val secondY = if (stacked) from.height + gap else 0
+        layout(width, maxOf(from.height, secondY + to.height)) {
+            from.placeRelative(0, 0)
+            to.placeRelative(secondX, secondY)
+        }
     }
 }
 
 @Composable
-private fun RowScope.RangeFilterField(
+private fun RangeFilterField(
     value: String,
     onValueChange: (String) -> Unit,
     label: String,
@@ -1213,7 +1247,6 @@ private fun RowScope.RangeFilterField(
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
         modifier = Modifier.navigationFocusTarget(textInput = true, onHorizontalExit = onSideExit)
-            .weight(1f)
             .padding(2.dp)
             .defaultMinSize(minWidth = 0.dp),
     )

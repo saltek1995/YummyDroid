@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -47,6 +48,163 @@ class DetailsDownloadsFocusTest {
     @Test fun confirmedResetRestoresWatchAndDpadNavigation() = checkReset(hasVideo = true, confirm = true)
     @Test fun confirmedResetWithoutVideoRestoresRemainingHeroTarget() = checkReset(hasVideo = false, confirm = true)
     @Test fun cancelledResetKeepsResetActionFocused() = checkReset(hasVideo = true, confirm = false)
+
+    @Test fun markAndFavoriteStayAlignedWithPosterAtEveryBreakpoint() {
+        var width by mutableIntStateOf(390)
+        var status by mutableStateOf<UserAnimeListMark?>(null)
+        lateinit var choose: String
+        lateinit var favorite: String
+        lateinit var share: String
+        lateinit var selectedLabel: String
+        compose.setContent {
+            CompositionLocalProvider(LocalAppNavigationController provides remember { AppNavigationController() }) {
+                ShelfTheme {
+                    choose = uiText(me.yummydroid.app.R.string.ux_choose_status)
+                    favorite = uiText(UiStringKey.Favorites)
+                    share = uiText(UiStringKey.ShareAnimeLink)
+                    selectedLabel = status?.localizedTitle() ?: uiText(me.yummydroid.app.R.string.ux_no_status)
+                    val base = model(true, true)
+                    Box(Modifier.requiredWidth(width.dp)) {
+                        DetailsHeroLayout(
+                            model = base.copy(
+                                showMarkPanel = true,
+                                auth = AuthUiState(profile = UserProfile(1, "Local", "")),
+                                animeMark = LoadState.Ready(UserAnimeMark(list = status)),
+                                canDownload = true,
+                                downloadVideos = listOf(checkNotNull(base.watchVideo)),
+                            ),
+                            actions = actions {}.copy(onJumpEpisodes = {}),
+                            focusGridState = rememberVisualFocusGridState(DETAILS_HERO_FOCUS_GRAPH_SIZE),
+                            geometry = resolveDetailsHeroLayoutGeometry(width.dp, 760.dp),
+                        )
+                    }
+                }
+            }
+        }
+        val choices = listOf(null) + UserAnimeListMark.displayOrder
+        for (size in listOf(240, 280, 320, 359, 360, 390, 480, 599, 600, 840, 1200)) {
+            for (choice in if (size == 390) choices else listOf(UserAnimeListMark.Watched)) {
+                compose.runOnIdle {
+                    width = size
+                    status = choice
+                }
+                val poster = compose.onNodeWithContentDescription("Fixture").getUnclippedBoundsInRoot()
+                val mark = action(choose).getUnclippedBoundsInRoot()
+                val heart = action(favorite).getUnclippedBoundsInRoot()
+                action(choose).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, selectedLabel))
+                assertEquals(poster.left.value, mark.left.value, 0.6f)
+                assertEquals(poster.right.value, heart.right.value, 0.6f)
+                assertEquals(8f, (mark.top - poster.bottom).value, 0.6f)
+                assertEquals(8f, (heart.left - mark.right).value, 0.6f)
+                assertEquals(48f, (heart.right - heart.left).value, 0.6f)
+                org.junit.Assert.assertTrue(mark.right - mark.left >= 47.4.dp)
+                assertEquals(heart.top.value, mark.top.value, 0.6f)
+                val lastAction = action(share).getUnclippedBoundsInRoot()
+                org.junit.Assert.assertTrue(lastAction.right + 7.4.dp <= mark.left)
+                assertEquals(48f, (lastAction.right - lastAction.left).value, 0.6f)
+                assertEquals(48f, (lastAction.bottom - lastAction.top).value, 0.6f)
+            }
+        }
+    }
+
+    @Test fun wideOverviewGroupsStatsAndKeepsShortAndLongDescriptionsBelowActions() {
+        var description by mutableStateOf("Short synopsis")
+        lateinit var share: String
+        lateinit var views: String
+        compose.setContent {
+            CompositionLocalProvider(LocalAppNavigationController provides remember { AppNavigationController() }) {
+                ShelfTheme {
+                    val base = model(true, true)
+                    share = uiText(UiStringKey.ShareAnimeLink)
+                    views = localizedViews(17_000_000L)
+                    Box(Modifier.requiredWidth(900.dp)) {
+                        DetailsHeroLayout(
+                            model = base.copy(
+                                details = base.details.copy(
+                                    description = description, year = 2025, rating = 8.2, views = 17_000_000L,
+                                    otherTitles = listOf("Alternative title"),
+                                ),
+                                showMarkPanel = true, episodeSummary = "Вышло 3 из 12",
+                                episodeAvailabilitySummary = "Доступно 80",
+                            ),
+                            actions = actions {}.copy(onJumpEpisodes = {}),
+                            focusGridState = rememberVisualFocusGridState(DETAILS_HERO_FOCUS_GRAPH_SIZE),
+                            geometry = resolveDetailsHeroLayoutGeometry(900.dp, 540.dp),
+                        )
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        val line = listOf(views, "Вышло 3 из 12", "Доступно 80").map {
+            compose.onNodeWithText(it, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        }
+        org.junit.Assert.assertTrue(line.maxOf { it.top } < line.minOf { it.bottom })
+        val controls = action(share).getUnclippedBoundsInRoot()
+        val longText = (1..150).joinToString(" ") { "Word$it" } + "\n\nLast paragraph."
+        for (text in listOf(description, longText)) {
+            compose.runOnIdle { description = text }
+            val bounds = compose.onNodeWithText(text).getUnclippedBoundsInRoot()
+            val gap = bounds.top - controls.bottom
+            org.junit.Assert.assertTrue("Description gap = $gap", gap in 7.dp..13.dp)
+            assertEquals(controls, action(share).getUnclippedBoundsInRoot())
+        }
+        val fragments = compose.onAllNodes(
+            hasAnyAncestor(hasText(longText)) and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult),
+            useUnmergedTree = true,
+        ).assertCountEquals(2)
+        val beside = fragments[0].getUnclippedBoundsInRoot()
+        val below = fragments[1].getUnclippedBoundsInRoot()
+        val poster = compose.onNodeWithContentDescription("Fixture").getUnclippedBoundsInRoot()
+        org.junit.Assert.assertTrue(beside.right < poster.left)
+        org.junit.Assert.assertTrue(below.top >= poster.bottom + 56.dp)
+        assertEquals(beside.bottom.value, below.top.value, 0.5f)
+        assertEquals(poster.right.value, below.right.value, 0.5f)
+        val combined = fragments.fetchSemanticsNodes().joinToString("") {
+            it.config[SemanticsProperties.Text].single().text
+        }
+        assertEquals(longText, combined)
+    }
+
+    @Test fun resumeAndAllFourActionsStayGroupedAcrossWindowSizes() {
+        var width by mutableStateOf(380.dp)
+        lateinit var labels: List<String>
+        compose.setContent {
+            CompositionLocalProvider(LocalAppNavigationController provides remember { AppNavigationController() }) {
+                YummyDroidTheme {
+                    labels = listOf(
+                        UiStringKey.Continue, UiStringKey.Episodes, UiStringKey.Download,
+                        UiStringKey.ResetWatchProgress, UiStringKey.ShareAnimeLink,
+                    ).map { uiText(it) }
+                    val base = model(true, true)
+                    val video = checkNotNull(base.watchVideo)
+                    Box(Modifier.requiredWidth(width)) {
+                        DetailsHeroActionPanel(
+                            model = base.copy(
+                                resumeTarget = HeroResumeTarget(video, 12_000L),
+                                canDownload = true, downloadVideos = listOf(video),
+                            ),
+                            actions = actions {}.copy(onJumpEpisodes = {}),
+                        )
+                    }
+                }
+            }
+        }
+        for (size in listOf(216, 248, 271, 272, 296, 328, 372, 380, 420, 540, 800)) {
+            compose.runOnIdle { width = size.dp }
+            val bounds = labels.map { action(it).getUnclippedBoundsInRoot() }
+            val icons = bounds.drop(1)
+            icons.forEach {
+                assertEquals(icons.first().top.value, it.top.value, 0.5f)
+                assertEquals(48f, (it.right - it.left).value, 0.5f)
+            }
+            if (size >= 272) {
+                assertEquals(bounds.first().top.value, icons.first().top.value, 0.5f)
+            } else {
+                org.junit.Assert.assertTrue(bounds.first().bottom <= icons.first().top)
+            }
+        }
+    }
 
     @Test fun watchIsClickableBeforeHistoryArrivesAndContinueUsesArrivingProgress() {
         val resume = mutableStateOf<HeroResumeTarget?>(null)
@@ -392,6 +550,9 @@ class DetailsDownloadsFocusTest {
             org.junit.Assert.assertTrue("Missing leading status icon", brightPixels > 10)
         }
         checkIcon(false)
+        val unset = button.getUnclippedBoundsInRoot()
+        org.junit.Assert.assertTrue(unset.right - unset.left < 220.dp)
+        org.junit.Assert.assertTrue(unset.bottom - unset.top >= 47.5.dp)
         compose.runOnIdle {
             width.value = 168.dp
             status.value = UserAnimeListMark.Watching
@@ -418,7 +579,7 @@ class DetailsDownloadsFocusTest {
                         actions = actions {}.copy(onSelectListMark = { selected.value = it }),
                         focusGridState = rememberVisualFocusGridState(DETAILS_HERO_FOCUS_GRAPH_SIZE),
                         geometry = if (wide.value) {
-                            resolveDetailsHeroLayoutGeometry(760.dp, 600.dp).copy(posterWidth = 168.dp, markMaxWidth = 168.dp)
+                            resolveDetailsHeroLayoutGeometry(760.dp, 600.dp).copy(posterWidth = 168.dp)
                         } else resolveDetailsHeroLayoutGeometry(360.dp, 800.dp),
                     )
                 }
@@ -427,7 +588,7 @@ class DetailsDownloadsFocusTest {
         val poster = compose.onNodeWithContentDescription("Fixture").fetchSemanticsNode().boundsInRoot
         val button = compose.onNodeWithContentDescription(choose)
         val gap = button.fetchSemanticsNode().boundsInRoot.top - poster.bottom
-        assertEquals(with(compose.density) { 12.dp.toPx() }, gap, 2f)
+        assertEquals(with(compose.density) { 8.dp.toPx() }, gap, 2f)
         button.performClick()
         compose.onNodeWithText(watched).assertIsDisplayed()
         compose.runOnIdle { wide.value = false }

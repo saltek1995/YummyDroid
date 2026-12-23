@@ -58,6 +58,9 @@
                     android:maxLines="2"
                     android:lineSpacingExtra="0dp"
                     android:lineSpacingMultiplier="1"
+                    android:shadowColor="#CC000000"
+                    android:shadowDy="1"
+                    android:shadowRadius="3"
                     android:textColor="@color/player_control_content"
                     android:textSize="16sp"
                     android:textStyle="bold" />
@@ -70,8 +73,12 @@
                     android:includeFontPadding="false"
                     android:maxLines="2"
                     android:layout_marginTop="2dp"
-                    android:textColor="@color/shelf_secondary_text"
-                    android:textSize="12sp" />
+                    android:fontFamily="sans-serif-medium"
+                    android:shadowColor="#E6000000"
+                    android:shadowDy="1"
+                    android:shadowRadius="4"
+                    android:textColor="@android:color/white"
+                    android:textSize="13sp" />
             </LinearLayout>
         </LinearLayout>
 

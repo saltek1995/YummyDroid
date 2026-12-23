@@ -24,8 +24,11 @@ internal class PlayerShellFocusBridge(private val retryFocus: FocusRequester) {
         if (player == null || player.hasPlayerPopupMenu()) return false
         val direction = event.action.toVisualGridDirectionOrNull() ?: return false
         // Let Compose enter/scroll the message before crossing into the native controls.
-        if (retryFocused && messageScrollable && direction == PlayerFocusDirection.Up) return false
-        if (messageFocused && (canScroll(direction) || direction == PlayerFocusDirection.Down)) return false
+        val inline = (messageBounds?.right ?: Int.MAX_VALUE) <= (retryBounds?.left ?: Int.MIN_VALUE)
+        val toMessage = if (inline) PlayerFocusDirection.Left else PlayerFocusDirection.Up
+        val toRetry = if (inline) PlayerFocusDirection.Right else PlayerFocusDirection.Down
+        if (retryFocused && messageScrollable && direction == toMessage) return false
+        if (messageFocused && (canScroll(direction) || direction == toRetry)) return false
         val statusFocused = retryFocused || messageFocused
         if (!statusFocused && !player.hasFocus()) return false
         if (statusFocused && !player.hasVisiblePlayerControls()) {

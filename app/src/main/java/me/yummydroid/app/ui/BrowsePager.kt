@@ -1,6 +1,7 @@
 package me.yummydroid.app.ui
 
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
@@ -607,19 +608,41 @@ private suspend fun alignTargetPage(
             runtime.programmaticScrollTarget = pagerPage
         }
         try {
-            val distance = abs(pagerPage - runtime.pagerState.currentPage)
-            runtime.pagerState.animateScrollToPage(
-                pagerPage,
-                animationSpec = tween(
-                    durationMillis = 400 + 100 * (distance - 1).coerceAtLeast(0),
-                    easing = CubicBezierEasing(0.25f, 0f, 0.45f, 1f),
-                ),
-            )
+            runtime.pagerState.animateBrowseSection(pagerPage)
         } finally {
             runtime.finishProgrammaticTarget(pagerPage, pagerPage)
         }
     } else {
         runtime.pagerState.scrollToPage(pagerPage)
         runtime.finishProgrammaticTarget(pagerPage, pagerPage)
+    }
+}
+
+internal suspend fun PagerState.animateBrowseSection(target: Int) {
+    val distance = abs(target - currentPage)
+    val longMove = abs(getOffsetDistanceInPages(target)) > 2f
+    val spec = tween<Float>(
+        durationMillis = 400 + 100 * (distance - 1).coerceAtLeast(0),
+        easing = if (longMove) {
+            CubicBezierEasing(0.22f, 0f, 0.78f, 1f)
+        } else {
+            CubicBezierEasing(0.25f, 0f, 0.45f, 1f)
+        },
+    )
+    if (!longMove) {
+        animateScrollToPage(target, animationSpec = spec)
+        return
+    }
+
+    // animateScrollToPage skips the first pages on long moves. The liquid indicator
+    // follows the pager position, so it needs one continuous scroll across all tabs.
+    scroll {
+        updateTargetPage(target)
+        val pageStride = layoutInfo.pageSize + layoutInfo.pageSpacing
+        val distancePx = getOffsetDistanceInPages(target) * pageStride
+        var consumed = 0f
+        animate(0f, distancePx, animationSpec = spec) { value, _ ->
+            consumed += scrollBy(value - consumed)
+        }
     }
 }

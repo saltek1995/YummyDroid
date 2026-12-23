@@ -39,6 +39,7 @@ import org.junit.runner.RunWith
 class PlayerShellStatusLayoutTest {
     @get:Rule val compose = createComposeRule()
     @Test fun shortLandscape() = verifyLayout(DpSize(640.dp, 320.dp))
+    @Test fun shortLandscapeWithLargeText() = verifyLayout(DpSize(640.dp, 252.dp), fontScale = 1.5f)
     @Test fun landscapeAt130PercentInterfaceScale() = verifyLayout(DpSize((640f / 1.3f).dp, (320f / 1.3f).dp))
     @Test fun portraitPhone() = verifyLayout(DpSize(360.dp, 640.dp))
     @Test fun portraitTablet() = verifyLayout(DpSize(800.dp, 1280.dp))
@@ -112,7 +113,7 @@ class PlayerShellStatusLayoutTest {
         }
     }
 
-    private fun verifyLayout(size: DpSize, television: Boolean = false) {
+    private fun verifyLayout(size: DpSize, television: Boolean = false, fontScale: Float = 1f) {
         var clicks = 0
         var density = 1f
         lateinit var measuredContext: Context
@@ -125,7 +126,7 @@ class PlayerShellStatusLayoutTest {
                 val configuration = remember(config, size, currentDensity) {
                     Configuration(config).apply {
                         densityDpi = (currentDensity * 160).roundToInt()
-                        fontScale = 1f
+                        this.fontScale = fontScale
                         screenWidthDp = size.width.value.roundToInt()
                         screenHeightDp = size.height.value.roundToInt()
                         smallestScreenWidthDp = minOf(screenWidthDp, screenHeightDp)
@@ -144,6 +145,7 @@ class PlayerShellStatusLayoutTest {
                 SideEffect { measuredContext = context; density = currentDensity }
                 CompositionLocalProvider(
                     LocalContext provides context,
+                    LocalDensity provides androidx.compose.ui.unit.Density(currentDensity, fontScale),
                     LocalConfiguration provides context.resources.configuration,
                     LocalUiLanguage provides ContentLanguage.Russian,
                     LocalAppNavigationController provides navigation,
@@ -165,8 +167,8 @@ class PlayerShellStatusLayoutTest {
         val bars = compose.runOnIdle { nativeBars(measuredContext, root.width.roundToInt(), root.height.roundToInt()) }
         assertTrue("Retry minimum height: $before", before.height >= YummySizes.dialogButtonHeight.value * density - 2)
         assertTrue("Top clearance: $messageBounds, bars=$bars", messageBounds.top >= root.top + bars.first + 8 * density - 2)
-        assertTrue("Visible message viewport", messageBounds.height > 0)
-        assertTrue("Message and Retry separated", messageBounds.bottom <= before.top + 2)
+        assertTrue("One readable line of error text: $messageBounds", messageBounds.height >= 23f * fontScale * density - 2)
+        assertTrue("Message and Retry separated", messageBounds.bottom <= before.top + 2 || messageBounds.right <= before.left + 2)
         assertTrue("Bottom clearance: $before, bars=$bars", before.bottom <= root.bottom - bars.second - 8 * density + 2)
         assertTrue(before.left >= root.left - 2 && before.right <= root.right + 2)
         val scroller = compose.onNode(hasScrollAction())

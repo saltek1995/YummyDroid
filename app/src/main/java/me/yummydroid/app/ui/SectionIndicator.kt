@@ -4,6 +4,8 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.toRect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
@@ -16,8 +18,9 @@ import androidx.compose.ui.graphics.withSaveLayer
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.sqrt
+import me.yummydroid.app.ui.theme.YummyRadii
 
-internal val SectionDiscSize = 42.dp
+internal val SectionButtonSize = 42.dp
 
 // Coordinates are in pages, so reversing a swipe retraces exactly the same shape.
 internal data class SectionLiquid(val page: Int, val fraction: Float) {
@@ -25,6 +28,8 @@ internal data class SectionLiquid(val page: Int, val fraction: Float) {
     val right = page + 1f - trail(1f - fraction)
     val leftRadius = sqrt(1f - fraction)
     val rightRadius = sqrt(fraction)
+    // Round the moving ends into drops and settle into the same outline as every toolbar button.
+    val roundness = 4f * fraction * (1f - fraction)
 
     private fun trail(t: Float) = t * t * t * t
 }
@@ -37,7 +42,9 @@ internal fun sectionLiquid(position: Float, count: Int): SectionLiquid {
 internal fun Modifier.sectionBackdrop(position: () -> Float, count: Int, colors: ColorScheme) = drawWithCache {
     val liquid = sectionLiquid(position(), count)
     val step = size.width / count
-    val radius = SectionDiscSize.toPx() / 2f
+    val radius = SectionButtonSize.toPx() / 2f
+    val corner = YummyRadii.action.toPx()
+    val curve = (corner + (radius - corner) * liquid.roundness) / radius
     val y = size.height / 2f
     val border = Stroke(1.dp.toPx())
     val background = colors.surface.copy(alpha = 0.87f)
@@ -46,22 +53,29 @@ internal fun Modifier.sectionBackdrop(position: () -> Float, count: Int, colors:
     val b = (liquid.right + 0.5f) * step
     val r1 = radius * liquid.leftRadius
     val r2 = radius * liquid.rightRadius
-    val bridge = if (b - a > (r1 + r2) * 0.7071f) liquidBridge(a, b, y, r1, r2) else null
+    val tangent = 1f - curve * (1f - 0.7071f)
+    val bridge = if (b - a > (r1 + r2) * tangent) liquidBridge(a, b, y, r1, r2, tangent) else null
     val direction = if (layoutDirection == LayoutDirection.Rtl) -1f else 1f
     val layer = Paint()
+    fun DrawScope.drop(x: Float, r: Float, color: Color, mode: BlendMode) {
+        drawRoundRect(color, Offset(x - r, y - r), Size(r * 2, r * 2), CornerRadius(r * curve), blendMode = mode)
+    }
     fun DrawScope.drawLiquid(color: Color, mode: BlendMode) {
         scale(direction, 1f) {
-            drawCircle(color, r1, Offset(a, y), blendMode = mode)
-            if (r2 > 0f) drawCircle(color, r2, Offset(b, y), blendMode = mode)
+            drop(a, r1, color, mode)
+            if (r2 > 0f) drop(b, r2, color, mode)
             if (bridge != null) drawPath(bridge, color, blendMode = mode)
         }
     }
     onDrawWithContent {
         scale(direction, 1f) {
             repeat(count) { index ->
-                val center = Offset((index + 0.5f) * step, y)
-                drawCircle(background, radius, center)
-                drawCircle(outline, radius - border.width / 2f, center, style = border)
+                val origin = Offset((index + 0.5f) * step - radius, y - radius)
+                val side = 2 * radius
+                val inset = border.width / 2f
+                drawRoundRect(background, origin, Size(side, side), CornerRadius(corner))
+                drawRoundRect(outline, origin + Offset(inset, inset), Size(side - border.width, side - border.width),
+                    CornerRadius(corner - inset), style = border)
             }
         }
         drawLiquid(colors.primary, BlendMode.SrcOver)
@@ -73,11 +87,10 @@ internal fun Modifier.sectionBackdrop(position: () -> Float, count: Int, colors:
     }
 }
 
-// Join the two round ends along their tangents. The neck thins as the smaller
-// drop drains away, then disappears inside the remaining circle.
-private fun liquidBridge(a: Float, b: Float, y: Float, r1: Float, r2: Float): Path {
-    val start = r1 * 0.7071f
-    val end = r2 * 0.7071f
+// The 45-degree tangent moves with the corner radius during the transition.
+private fun liquidBridge(a: Float, b: Float, y: Float, r1: Float, r2: Float, tangent: Float): Path {
+    val start = r1 * tangent
+    val end = r2 * tangent
     val x1 = a + start
     val x2 = b - end
     val neck = minOf(r1, r2) * 0.32f

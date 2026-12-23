@@ -1217,8 +1217,13 @@ internal fun visualFocusCandidates(
         .filter { it.index != source.index }
         .filter { candidate -> candidate.isDirectionallyReachableFrom(source, direction) }
         .toList()
-    if (direction == VisualGridDirection.Up || direction == VisualGridDirection.Down) {
-        return directionalCandidates.nearestVerticalLayer(source, direction)
+    if (direction.isVertical()) {
+        // Padding below a nested button can make the neighbouring card look like the next row.
+        val card = bounds.asSequence().filter { it.encloses(source) }.minByOrNull { it.width * it.height }
+        val candidates = if (card == null) directionalCandidates else directionalCandidates.filter {
+            it.index == card.index || card.encloses(it) || !it.isSameVerticalLayerAs(card)
+        }
+        return candidates.nearestVerticalLayer(source, direction)
     }
     val overlappingCandidates = directionalCandidates
         .filter { candidate -> candidate.perpendicularOverlapWith(source, direction) > 0f }
@@ -1623,15 +1628,20 @@ internal fun visualGridMoveTarget(
 
 // VisualGridPaging
 internal class VisualGridPage(val itemCount: Int, val columns: Int) {
-    fun horizontalTarget(sourceIndex: Int, targetCount: Int, direction: VisualGridDirection): Int? {
-        if (sourceIndex !in 0 until itemCount || targetCount <= 0 || columns <= 0) return null
+    fun horizontalTarget(
+        sourceIndex: Int,
+        targetCount: Int,
+        direction: VisualGridDirection,
+        targetColumns: Int = columns,
+    ): Int? {
+        if (sourceIndex !in 0 until itemCount || targetCount <= 0 || columns <= 0 || targetColumns <= 0) return null
         val column = sourceIndex % columns
         val targetColumn = when (direction) {
-            VisualGridDirection.Left -> if (column == 0) columns - 1 else return null
+            VisualGridDirection.Left -> if (column == 0) targetColumns - 1 else return null
             VisualGridDirection.Right -> if (column == columns - 1 || sourceIndex == itemCount - 1) 0 else return null
             else -> return null
         }
-        return (sourceIndex - column + targetColumn).coerceAtMost(targetCount - 1)
+        return ((sourceIndex / columns) * targetColumns + targetColumn).coerceAtMost(targetCount - 1)
     }
 }
 

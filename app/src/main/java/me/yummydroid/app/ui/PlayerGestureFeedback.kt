@@ -60,6 +60,7 @@ internal class PlayerGestureFeedback(private val view: PlayerView) {
     private class GestureLabel(private val playerView: PlayerView) : AppCompatTextView(playerView.context) {
         private val bar = playerView.findViewById<View>(Media3R.id.exo_progress)
         private val header = playerView.findViewById<View>(R.id.yummy_player_top_bar)
+        private val viewport = playerView.findViewById<View>(R.id.yummy_player_controls_viewport)
         private val rect = Rect()
         private val density = resources.displayMetrics.density
         private var fraction: Float? = null
@@ -98,8 +99,10 @@ internal class PlayerGestureFeedback(private val view: PlayerView) {
             val center: Float
             val top: Float
             if (progress == null) {
-                center = playerView.width / 2f
-                top = if (header.isShown && playerView.hasVisiblePlayerControls()) header.height + 6 * density else 20 * density
+                center = (playerView.width + viewport.paddingLeft - viewport.paddingRight) / 2f
+                top = viewport.paddingTop + if (header.isShown && playerView.hasVisiblePlayerControls()) {
+                    header.height + 6 * density
+                } else 20 * density
             } else {
                 rect.set(0, 0, bar.width, bar.height)
                 playerView.offsetDescendantRectToMyCoords(bar, rect)
@@ -110,8 +113,11 @@ internal class PlayerGestureFeedback(private val view: PlayerView) {
                 top = rect.exactCenterY() - height - 14 * density
             }
             val margin = 8 * density
-            x = (center - width / 2f).coerceIn(margin, (playerView.width - width - margin).coerceAtLeast(margin))
-            y = top.coerceIn(0f, (playerView.height - height).coerceAtLeast(0).toFloat())
+            val left = viewport.paddingLeft + margin
+            val right = playerView.width - viewport.paddingRight - width - margin
+            x = (center - width / 2f).coerceIn(left, right.coerceAtLeast(left))
+            val bottom = playerView.height - viewport.paddingBottom - height
+            y = top.coerceIn(viewport.paddingTop.toFloat(), bottom.coerceAtLeast(viewport.paddingTop).toFloat())
         }
     }
 }

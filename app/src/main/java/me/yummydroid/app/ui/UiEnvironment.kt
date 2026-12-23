@@ -37,7 +37,7 @@ internal fun PosterCardSize.resolveCatalogColumns(screenWidthDp: Int, horizontal
         PosterCardSize.Standard -> 180
         PosterCardSize.Large -> 280
     }
-    val gap = BrowseGridHorizontalGap.value
+    val gap = CatalogGridGap.value
     val availableWidth = (screenWidthDp - 2 * horizontalPaddingDp).coerceAtLeast(0)
     val readableColumns = ((availableWidth + gap) / (minimumCardWidth + gap)).toInt().coerceAtLeast(1)
     return CatalogWidthTier.forScreenWidth(screenWidthDp).columns(this).coerceAtMost(readableColumns)

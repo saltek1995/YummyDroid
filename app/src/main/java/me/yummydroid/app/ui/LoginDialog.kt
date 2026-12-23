@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import me.yummydroid.app.AuthUiState
 import me.yummydroid.app.HCaptchaActivity
 import me.yummydroid.app.ui.components.focusRing
+import me.yummydroid.app.ui.theme.YummyRadii
 
 @Composable
 internal fun CaptchaChallengeEffect(
@@ -113,11 +114,12 @@ internal fun LoginDialog(
                 }
             }
 
-            val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+            val window = currentWindowSizeDp()
+            val showLeadingIcons = window.width >= 180.dp + 96.dp * LocalDensity.current.fontScale
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(
-                    if (windowHeight < 400.dp) 2.dp else 14.dp,
+                    if (window.height < 400.dp) 2.dp else 14.dp,
                 ),
             ) {
                 OutlinedTextField(
@@ -130,7 +132,7 @@ internal fun LoginDialog(
                         keyboardType = KeyboardType.Email,
                         imeAction = ImeAction.Next,
                     ),
-                    leadingIcon = { Icon(Icons.Default.AccountCircle, contentDescription = null) },
+                    leadingIcon = if (showLeadingIcons) ({ Icon(Icons.Default.AccountCircle, contentDescription = null) }) else null,
                     label = { Text(uiText(UiStringKey.Email)) },
                     modifier = Modifier.semantics { contentType = ContentType.Username + ContentType.EmailAddress }
                         .navigationFocusTarget(textInput = true)
@@ -139,13 +141,14 @@ internal fun LoginDialog(
                 )
                 OutlinedSecureTextField(
                     shape = RoundedCornerShape(14.dp),
-                    leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
+                    leadingIcon = if (showLeadingIcons) ({ Icon(Icons.Default.Lock, contentDescription = null) }) else null,
                     state = password,
                     textObfuscationMode = if (reveal && activeWindow) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
                     trailingIcon = {
                         IconButton(
                             onClick = { reveal = !reveal },
-                            modifier = Modifier.focusRing(RoundedCornerShape(8.dp)),
+                            shape = YummyRadii.actionShape,
+                            modifier = Modifier.focusRing(YummyRadii.actionShape),
                         ) {
                             Icon(if (reveal) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                 uiText(if (reveal) R.string.ux_hide_password else R.string.ux_show_password))
@@ -175,17 +178,19 @@ internal fun LoginDialog(
                         onClick = {
                             context.openUrl(sitePageUrl(siteBaseUrl, "register"))
                         },
-                        modifier = Modifier.focusRing(RoundedCornerShape(8.dp)),
+                        shape = YummyRadii.actionShape,
+                        modifier = Modifier.focusRing(YummyRadii.actionShape),
                     ) {
-                        Text(uiText(UiStringKey.SignUp), maxLines = 1, softWrap = false)
+                        Text(uiText(UiStringKey.SignUp))
                     }
                     TextButton(
                         onClick = {
                             context.openUrl(sitePageUrl(siteBaseUrl, "login/reset-password"))
                         },
-                        modifier = Modifier.focusRing(RoundedCornerShape(8.dp)),
+                        shape = YummyRadii.actionShape,
+                        modifier = Modifier.focusRing(YummyRadii.actionShape),
                     ) {
-                        Text(uiText(UiStringKey.ForgotPassword), maxLines = 1, softWrap = false)
+                        Text(uiText(UiStringKey.ForgotPassword))
                     }
                 }
             }

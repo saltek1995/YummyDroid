@@ -35,7 +35,7 @@ class WindowSizeTest {
     @Test
     fun catalogColumnsFollowEveryResponsiveWidthBoundary() {
         val cases = listOf(
-            1_200 to listOf(6, 5, 3),
+            1_200 to listOf(7, 5, 3),
             1_199 to listOf(6, 4, 2),
             900 to listOf(5, 4, 2),
             899 to listOf(5, 3, 2),

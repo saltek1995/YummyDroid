@@ -217,8 +217,30 @@ class VideoPickerTest {
         assertEquals(2, layout.normalizedPage)
         assertEquals(40, layout.pageStart)
         assertEquals(41, layout.pageEnd)
-        assertEquals(256.dp, layout.pageContentHeight)
+        assertEquals(58.dp, layout.pageContentHeight)
+        assertEquals(256.dp, layout.heightFor(layout.pageSize))
         assertEquals(1, layout.itemCount(page = 2, total = 41))
+    }
+
+    @Test
+    fun shortLastPageUsesOnlyItsRowsAndRetainsDpadRowAcrossPages() {
+        val first = episodeGridLayout(568.dp, 16, 0)
+        val last = episodeGridLayout(568.dp, 16, 1)
+        assertEquals(12, last.pageStart)
+        assertEquals(12, last.pageSize)
+        assertEquals(3, first.activeColumns)
+        assertEquals(2, last.activeColumns)
+        assertEquals(120.dp, last.pageContentHeight)
+        assertEquals(2, VisualGridPage(12, 3).horizontalTarget(5, 4, VisualGridDirection.Right, 2))
+        assertEquals(5, VisualGridPage(4, 2).horizontalTarget(2, 12, VisualGridDirection.Left, 3))
+    }
+
+    @Test
+    fun singlePageGridBalancesShortSeasonsWithoutLeavingAnOrphanRow() {
+        assertEquals(2, episodeGridLayout(568.dp, 4, 0).columns)
+        assertEquals(4, episodeGridLayout(868.dp, 4, 0).columns)
+        assertEquals(4, episodeGridLayout(868.dp, 8, 0).columns)
+        assertEquals(5, episodeGridLayout(868.dp, 21, 0).columns)
     }
 
     @Test

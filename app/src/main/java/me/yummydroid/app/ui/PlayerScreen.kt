@@ -9,12 +9,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
@@ -36,6 +40,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -284,9 +289,11 @@ internal fun rememberPlayerControlInsets(player: PlayerView?): Pair<Dp, Dp>? {
     DisposableEffect(player) {
         val header = player?.findViewById<View>(R.id.yummy_player_top_bar)
         val footer = player?.findViewById<View>(androidx.media3.ui.R.id.exo_bottom_bar)
+        val viewport = player?.findViewById<View>(R.id.yummy_player_controls_viewport)
         fun update() {
             if (header != null && footer != null && header.measuredHeight > 0 && footer.measuredHeight > 0) {
-                measured = header.measuredHeight to footer.measuredHeight
+                measured = (header.measuredHeight + (viewport?.paddingTop ?: 0)) to
+                    (footer.measuredHeight + (viewport?.paddingBottom ?: 0))
             }
         }
         val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> update() }
@@ -444,41 +451,67 @@ internal fun BoxScope.PlayerShellStatus(
             }
         }
     }
-    Column(
+    Layout(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 28.dp)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+            .padding(horizontal = YummySpacing.lg)
             .padding(
                 top = (controlInsets?.first ?: dimensionResource(R.dimen.yummy_player_top_bar_height)) + 8.dp,
                 bottom = (controlInsets?.second ?: dimensionResource(R.dimen.yummy_player_bottom_bar_height)) + 8.dp,
             ),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Box(
-            modifier = Modifier.weight(1f, fill = false).fillMaxWidth()
-                .shellStatusFocusTarget(statusFocus, message = true)
-                .navigationScrollRegion(messageScrollState)
-                .navigationFocusTarget(enabled = messageScrollable)
-                .focusable(enabled = messageScrollable)
-                .testTag(PLAYER_SHELL_ERROR_MESSAGE_TAG),
-        ) {
-            Text(
-                text = message,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.error,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().verticalScroll(messageScrollState),
+        content = {
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxWidth()
+                    .shellStatusFocusTarget(statusFocus, message = true)
+                    .navigationScrollRegion(messageScrollState)
+                    .navigationFocusTarget(enabled = messageScrollable)
+                    .focusable(enabled = messageScrollable)
+                    .testTag(PLAYER_SHELL_ERROR_MESSAGE_TAG),
+            ) {
+                val typography = MaterialTheme.typography
+                val twoLines = with(LocalDensity.current) { typography.titleMedium.lineHeight.toDp() * 2 }
+                Text(
+                    text = message,
+                    style = if (maxHeight < twoLines) typography.bodySmall else typography.titleMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().verticalScroll(messageScrollState),
+                )
+            }
+            DialogActionButton(
+                text = uiText(UiStringKey.Retry),
+                primary = true,
+                modifier = Modifier.shellStatusFocusTarget(statusFocus, message = false)
+                    .focusRequester(retryFocusRequester).testTag(PLAYER_SHELL_ERROR_RETRY_TAG),
+                onClick = onRetry,
             )
-        }
-        Spacer(Modifier.height(8.dp))
-        DialogActionButton(
-            text = uiText(UiStringKey.Retry),
-            primary = true,
-            modifier = Modifier.shellStatusFocusTarget(statusFocus, message = false)
-                .focusRequester(retryFocusRequester).testTag(PLAYER_SHELL_ERROR_RETRY_TAG),
-            onClick = onRetry,
+        },
+    ) { children, constraints ->
+        // Keep both focus targets mounted as the native controls and system bars resize.
+        val width = constraints.maxWidth
+        val height = constraints.maxHeight
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val retry = children[1].measure(loose)
+        val gap = YummySpacing.sm.roundToPx()
+        val messageSpace = height - retry.height - gap
+        val inline = messageSpace < 48.dp.toPx() * fontScale && width - retry.width >= 144.dp.roundToPx()
+        val body = children[0].measure(
+            loose.copy(
+                maxWidth = if (inline) width - retry.width - gap else width,
+                maxHeight = if (inline) height else messageSpace.coerceAtLeast(0),
+            ),
         )
+        layout(width, height) {
+            if (inline) {
+                body.placeRelative(0, (height - body.height) / 2)
+                retry.placeRelative(width - retry.width, (height - retry.height) / 2)
+            } else {
+                val y = ((messageSpace - body.height) / 2).coerceAtLeast(0)
+                body.placeRelative(0, y)
+                retry.placeRelative((width - retry.width) / 2, height - retry.height - y)
+            }
+        }
     }
 }
 

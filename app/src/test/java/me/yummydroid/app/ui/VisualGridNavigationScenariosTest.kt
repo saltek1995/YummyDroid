@@ -19,6 +19,25 @@ class VisualGridNavigationScenariosTest {
     }
 
     @Test
+    fun downFromDownloadActionLeavesItsRowInsteadOfCyclingBetweenColumns() {
+        for (height in listOf(120f, 144f)) {
+            val bounds = listOf(
+                focusBounds(0, 0f, 0f, 420f, 120f),
+                focusBounds(1, 360f, 64f, 408f, 112f),
+                focusBounds(2, 428f, 0f, 848f, height),
+                focusBounds(3, 788f, height - 56f, 836f, height - 8f),
+                focusBounds(4, 0f, height + 8f, 420f, height + 128f),
+                focusBounds(5, 428f, height + 8f, 848f, height + 128f),
+            )
+            assertEquals(1, visualFocusDirectionalTarget(bounds, 0, VisualGridDirection.Down))
+            assertEquals(0, visualFocusDirectionalTarget(bounds, 1, VisualGridDirection.Up))
+            assertEquals(4, visualFocusDirectionalTarget(bounds, 1, VisualGridDirection.Down))
+            assertEquals(5, visualFocusDirectionalTarget(bounds, 3, VisualGridDirection.Down))
+            assertNull(visualFocusDirectionalTarget(bounds.take(4), 1, VisualGridDirection.Down))
+        }
+    }
+
+    @Test
     fun visualHorizontalTargetUsesSameVisualRow() {
         val bounds = listOf(
             focusBounds(index = 0, left = 0f, top = 100f, right = 100f, bottom = 180f),

@@ -146,6 +146,7 @@ private fun LazyGridScope.animeGridCards(
     ) { index, anime ->
         AnimeCard(
             anime = anime,
+            horizontalHeight = layout.horizontalHeight,
             onClick = {
                 actions.updateFocusedIndex(index)
                 onRetainedFocusedIndexChange(index)
@@ -690,6 +691,7 @@ internal data class AnimeGridLayout(
     val focusedTopInsetPx: Float,
     val focusedBottomInsetPx: Float,
     val focusedItemHeightPx: Float,
+    val horizontalHeight: Dp? = null,
 )
 
 @Composable
@@ -700,7 +702,7 @@ internal fun rememberAnimeGridLayout(
     maxHeight: Dp,
 ): AnimeGridLayout {
     val responsiveWidth = currentResponsiveWindowSizeDp().width
-    val adaptive = adaptiveGrid(maxWidth, params.cardSize)
+    val adaptive = adaptiveGrid(maxWidth, maxHeight, params.cardSize)
     val horizontalPadding = adaptive.padding
     val columnsCount = adaptive.columns
     val density = LocalDensity.current
@@ -716,6 +718,7 @@ internal fun rememberAnimeGridLayout(
     }
     val pagingRetryFocusRequester = remember(params.backToTopSection) { FocusRequester() }
     return AnimeGridLayout(
+        horizontalHeight = adaptive.horizontalHeight,
         columnsCount = columnsCount,
         touchOverscrollEnabled = LocalInputModeManager.current.inputMode == InputMode.Touch,
         horizontalPadding = horizontalPadding,
@@ -1037,22 +1040,19 @@ private fun focusedGridScrollOffsetPx(
 }
 
 // BrowseGridLayout
-internal val BrowseChromeItemGap = 8.dp
 internal val BrowseTvScheduleBlockGap = 10.dp
 internal val BrowseGridTopContentPadding = 12.dp
 internal val BrowseFocusedCardBottomGap = 20.dp
 private const val BrowseTouchBounceOverscrollResistance = 0.48f
 
-internal val BrowseGridHorizontalGap = 18.dp
-internal val ShelfGridGap = 12.dp
-internal val CatalogGridGap = ShelfGridGap
+internal val CatalogGridGap = 12.dp
 internal val BrowseGridVerticalGap = 16.dp
 
 internal fun browseGridItemHeight(
     maxWidth: Dp,
     columns: Int,
     horizontalPadding: Dp,
-    gap: Dp = BrowseGridHorizontalGap,
+    gap: Dp = CatalogGridGap,
 ): Dp {
     if (columns <= 0 || maxWidth <= 0.dp) return 0.dp
     val horizontalGaps = gap * (columns - 1).coerceAtLeast(0).toFloat()

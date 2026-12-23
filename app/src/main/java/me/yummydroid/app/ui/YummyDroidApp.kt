@@ -6,8 +6,8 @@ import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -687,8 +687,8 @@ private fun Modifier.appChromeModifier(route: AppRoute): Modifier {
     if (route is AppRoute.Player) return this
     return this
         .background(MaterialTheme.colorScheme.background)
-        .statusBarsPadding()
-        .navigationBarsPadding()
+        .systemBarsPadding()
+        .displayCutoutPadding()
 }
 
 private fun buildYummyDroidAppLayerRuntime(

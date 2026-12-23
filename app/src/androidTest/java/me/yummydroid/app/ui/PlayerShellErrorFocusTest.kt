@@ -107,6 +107,18 @@ class PlayerShellErrorFocusTest {
         }
     }
 
+    @Test
+    fun timelineReturnsWhenRetryLeavesTheErrorState() {
+        val fixture = setErrorShell()
+        compose.runOnIdle {
+            assertTrue(fixture.player.findViewById<View>(R.id.yummy_player_timeline_row).visibility == View.GONE)
+            fixture.message.value = null
+        }
+        compose.runOnIdle {
+            assertTrue(fixture.player.findViewById<View>(R.id.yummy_player_timeline_row).visibility == View.VISIBLE)
+        }
+    }
+
     private fun setErrorShell(): ErrorShellFixture {
         val fixture = ErrorShellFixture()
         compose.setContent {
@@ -155,7 +167,7 @@ class PlayerShellErrorFocusTest {
 
     private class ErrorShellFixture {
         val navigation = AppNavigationController()
-        val message = mutableStateOf("The selected video source is temporarily unavailable.")
+        val message = mutableStateOf<String?>("The selected video source is temporarily unavailable.")
         var retryCount = 0
         lateinit var player: PlayerView
         lateinit var source: View

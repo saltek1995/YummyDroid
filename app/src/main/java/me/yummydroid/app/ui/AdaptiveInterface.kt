@@ -8,7 +8,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.shape.CircleShape
+import me.yummydroid.app.ui.theme.YummyRadii
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -27,6 +27,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -41,6 +42,7 @@ import me.yummydroid.app.BrowseSection
 import me.yummydroid.app.R
 import me.yummydroid.app.readyListOrEmpty
 import me.yummydroid.app.ui.components.focusRing
+import me.yummydroid.app.ui.theme.YummySizes
 
 @Composable
 internal fun ShelfTheme(content: @Composable () -> Unit) {
@@ -69,7 +71,7 @@ internal class ShelfHeader(
 
 internal val LocalShelfHeader = compositionLocalOf<ShelfHeader?> { null }
 
-private val ToolbarTarget = 48.dp
+private val ToolbarTarget = YummySizes.actionSize
 private val SectionPadding = 10.dp
 private val EdgeFade = 28.dp
 private fun toolbarPadding(topTabs: Boolean) = if (topTabs) 8.dp else 4.dp
@@ -98,6 +100,8 @@ internal fun AdaptiveBrowseHome(
             .onFocusChanged { actions.onLayerFocusChanged(it.hasFocus) }.focusGroup(),
     ) {
         val topTabs = useShelfTopTabs(maxWidth, maxHeight)
+        val gutter = shelfHorizontalPadding(maxWidth)
+        val shortLandscape = maxWidth > maxHeight && maxHeight < 420.dp
         val showSections = state.pagerSections.size > 1
         val progress = model.state.shelfResume
         val header = if (progress != null && !model.isSearching) {
@@ -107,7 +111,8 @@ internal fun AdaptiveBrowseHome(
                     poster = progress.posterUrl,
                     subtitle = uiText(R.string.preview_episode, progress.episode),
                     fraction = progress.takeIf { it.durationMs > 0 }?.let { it.positionMs.toFloat() / it.durationMs },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 104.dp).focusRequester(resumeFocus)
+                    compact = shortLandscape,
+                    modifier = Modifier.fillMaxWidth().focusRequester(resumeFocus)
                         .browseTopBarExitDown(actions.onRequestContentFocus)
                         .navigationKeyPolicy { event ->
                             event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp &&
@@ -130,7 +135,7 @@ internal fun AdaptiveBrowseHome(
                 .background(Brush.verticalGradient(
                     0f to backdrop, 0.45f to backdrop.copy(alpha = 0.78f), 1f to Color.Transparent,
                 ))
-                .padding(bottom = EdgeFade),
+                .padding(start = gutter, end = gutter, bottom = EdgeFade),
         ) {
             val editFocus = remember { FocusRequester() }
             ShelfToolbar(state, actions, topTabs) {
@@ -142,7 +147,7 @@ internal fun AdaptiveBrowseHome(
             }
             if (query.isNotBlank()) {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(ToolbarTarget)
+                    Modifier.fillMaxWidth().height(ToolbarTarget)
                         .background(colors.surface.copy(alpha = 0.94f), RoundedCornerShape(20.dp)).padding(start = 16.dp)
                         .browseTopBarExitDown(actions.onRequestContentFocus),
                     verticalAlignment = Alignment.CenterVertically,
@@ -150,10 +155,12 @@ internal fun AdaptiveBrowseHome(
                     val description = uiText(R.string.ux_search_results, query)
                     Text(query, Modifier.weight(1f).semantics { contentDescription = description },
                         maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                    IconButton(onClick = actions.onOpenSearch, modifier = Modifier.focusRequester(editFocus).focusRing(RoundedCornerShape(12.dp))) {
+                    IconButton(onClick = actions.onOpenSearch, shape = YummyRadii.actionShape,
+                        modifier = Modifier.focusRequester(editFocus).focusRing(YummyRadii.actionShape)) {
                         Icon(Icons.Default.Edit, uiText(R.string.ux_edit_query))
                     }
-                    IconButton(onClick = { callbacks.onQueryChange("") }, modifier = Modifier.focusRing(RoundedCornerShape(12.dp))) {
+                    IconButton(onClick = { callbacks.onQueryChange("") }, shape = YummyRadii.actionShape,
+                        modifier = Modifier.focusRing(YummyRadii.actionShape)) {
                         Icon(Icons.Default.Clear, uiText(R.string.ux_clear_query))
                     }
                 }
@@ -192,7 +199,7 @@ private fun ShelfToolbar(
 ) {
     val chrome = state.homeChromeState
     val loggedIn = chrome.auth.profile != null
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = if (topTabs) 16.dp else 12.dp, vertical = toolbarPadding(topTabs))) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = toolbarPadding(topTabs))) {
         val width = maxWidth
         val focusLabel = remember { mutableStateOf<String?>(null) }
         val roomy = topTabs && width >= 740.dp
@@ -203,23 +210,27 @@ private fun ShelfToolbar(
                 horizontalArrangement = Arrangement.spacedBy(spacing)) {
                 val showLogo = chrome.forcedOfflineMode || width >= (if (topTabs) 528.dp else 272.dp)
                 if (showLogo) {
-                    Image(painterResource(R.drawable.app_wordmark), null,
-                        (if (topTabs) Modifier.width((width * 0.165f).coerceAtMost(190.dp)) else Modifier.weight(1f))
-                            .height(32.dp).padding(end = 4.dp), alignment = Alignment.CenterStart)
+                    val space = if (topTabs) Modifier.width((width * 0.165f).coerceAtMost(190.dp)) else Modifier.weight(1f)
+                    Box(space.height(32.dp).padding(end = 4.dp), contentAlignment = Alignment.CenterStart) {
+                        val label = focusLabel.value
+                        if (topTabs && label != null) {
+                            Text(label, color = MaterialTheme.colorScheme.primary, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+                        } else {
+                            Image(painterResource(R.drawable.app_wordmark), null,
+                                Modifier.fillMaxSize(), alignment = Alignment.CenterStart)
+                        }
+                    }
                 }
                 val tools: @Composable RowScope.() -> Unit = {
                     val slotWidth = if (roomy) 52.dp else ToolbarTarget
                     val slot = Modifier.width(slotWidth)
                     if (topTabs) {
                         if (state.pagerSections.size > 1) {
-                            SectionActions(state, actions, Modifier.width((slotWidth + spacing) * state.pagerSections.size))
-                        }
-                        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                            focusLabel.value?.let {
-                                Text(it, color = MaterialTheme.colorScheme.primary, maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+                            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                SectionActions(state, actions, Modifier.widthIn(max = 400.dp).fillMaxWidth())
                             }
-                        }
+                        } else Spacer(Modifier.weight(1f))
                     }
                     if (!chrome.forcedOfflineMode) {
                         ToolbarButton(Icons.Default.Search, uiText(UiStringKey.Search), slot,
@@ -326,7 +337,7 @@ private fun ToolbarButton(
         onDispose { if (focusVisible && current?.value == label) current.value = null }
     }
     val colors = MaterialTheme.colorScheme
-    val shape = CircleShape
+    val shape = YummyRadii.actionShape
     Box(modifier.height(ToolbarTarget).onFocusChanged { focused = it.hasFocus }) {
         Surface(
             onClick = onClick, enabled = enabled, shape = shape,
@@ -341,7 +352,7 @@ private fun ToolbarButton(
         ) {
             Box(contentAlignment = Alignment.Center) {
                 if (!sectionButton) {
-                    Box(Modifier.size(SectionDiscSize)
+                    Box(Modifier.size(SectionButtonSize)
                         .background(if (selected || focusVisible) colors.primary else colors.surface.copy(alpha = 0.87f), shape)
                         .border(1.dp, colors.onSurface.copy(alpha = 0.1f), shape))
                 }
@@ -358,23 +369,35 @@ private fun ToolbarButton(
 @Composable
 private fun FeaturedTitle(
     title: String, poster: String, subtitle: String, fraction: Float?,
-    modifier: Modifier, onOpen: () -> Unit,
+    compact: Boolean, modifier: Modifier, onOpen: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(if (compact) 14.dp else 18.dp)
     Surface(onClick = onOpen, modifier = modifier.focusRing(shape), shape = shape, color = MaterialTheme.colorScheme.surface) {
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
+        BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            val narrow = maxWidth < 156.dp + 130.dp * LocalDensity.current.fontScale
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = if (compact) 6.dp else 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                PosterImage(poster, null, Modifier.size(60.dp, 80.dp), true, 10.dp)
+                if (!narrow) {
+                    val posterSize = if (compact) Modifier.size(39.dp, 52.dp) else Modifier.size(60.dp, 80.dp)
+                    PosterImage(poster, null, posterSize, true, if (compact) 6.dp else 10.dp)
+                }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(uiText(R.string.preview_continue), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    val label = uiText(R.string.preview_continue)
+                    Text(
+                        if (compact) "$label · $subtitle" else label,
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
                     Text(title, fontSize = 16.sp, lineHeight = 20.sp,
-                        fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(subtitle, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        fontWeight = FontWeight.Bold, maxLines = if (narrow && !compact) 2 else 1, overflow = TextOverflow.Ellipsis)
+                    if (!compact) {
+                        Text(subtitle, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                     if (fraction != null) LinearProgressIndicator(progress = { fraction.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
                 }
                 Icon(Icons.Default.PlayArrow, uiText(R.string.preview_resume_hint),
-                    Modifier.background(MaterialTheme.colorScheme.primary, RoundedCornerShape(50)).padding(8.dp),
+                    Modifier.background(MaterialTheme.colorScheme.primary, YummyRadii.actionShape).padding(8.dp),
                     tint = MaterialTheme.colorScheme.onPrimary)
             }
         }

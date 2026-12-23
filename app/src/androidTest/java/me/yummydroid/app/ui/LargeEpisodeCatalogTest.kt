@@ -6,7 +6,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import me.yummydroid.app.R
 import me.yummydroid.app.data.VideoVariant
@@ -30,6 +33,8 @@ class LargeEpisodeCatalogTest {
             }
         }
         var played: VideoVariant? = null
+        lateinit var previous: String
+        lateinit var next: String
         lateinit var jump: String
         lateinit var first: String
         lateinit var last: String
@@ -37,6 +42,8 @@ class LargeEpisodeCatalogTest {
             val controller = remember { AppNavigationController() }
             CompositionLocalProvider(LocalAppNavigationController provides controller) {
                 YummyDroidTheme {
+                    previous = uiText(UiStringKey.Previous)
+                    next = uiText(UiStringKey.Next6ff11d)
                     jump = uiText(R.string.ux_jump_episode)
                     first = videos.first().localizedEpisodeTitle()
                     last = videos.last().localizedEpisodeTitle()
@@ -54,11 +61,21 @@ class LargeEpisodeCatalogTest {
         compose.waitForIdle()
         compose.onNodeWithText(first).assertExists()
         compose.onNodeWithText(last).assertDoesNotExist()
-        compose.onNodeWithContentDescription(jump).performClick()
+        val back = compose.onNodeWithContentDescription(previous).assertIsNotEnabled()
+        val forward = compose.onNodeWithContentDescription(next).assertIsEnabled()
+        val control = compose.onNodeWithContentDescription(jump)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assertHasClickAction().assertHeightIsAtLeast(48.dp)
+        val center = control.getUnclippedBoundsInRoot()
+        assertEquals(8f, (center.left - back.getUnclippedBoundsInRoot().right).value, 0.6f)
+        assertEquals(8f, (forward.getUnclippedBoundsInRoot().left - center.right).value, 0.6f)
+        control.performClick()
         val input = compose.onNode(hasSetTextAction())
         input.performTextReplacement("1000")
         input.performImeAction()
         compose.waitForIdle()
+        back.assertIsEnabled()
+        forward.assertIsNotEnabled()
         compose.onNodeWithText(last).performClick()
         compose.runOnIdle { assertEquals(videos.last(), played) }
     }

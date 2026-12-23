@@ -61,6 +61,7 @@ import me.yummydroid.app.data.AppUpdateInfo
 import me.yummydroid.app.ui.components.clearFocusAfterTouch
 import me.yummydroid.app.ui.theme.YummyColors
 import me.yummydroid.app.ui.theme.YummySizes
+import me.yummydroid.app.ui.theme.YummyRadii
 import me.yummydroid.app.ui.theme.YummySpacing
 
 internal enum class AppModalInputOwner {
@@ -284,14 +285,16 @@ internal fun DialogActionIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     primary: Boolean = false,
+    enabled: Boolean = true,
 ) {
     ShelfActionSurface(
-        modifier = modifier.size(48.dp).semantics {
+        modifier = modifier.size(YummySizes.actionSize).semantics {
             role = Role.Button
             contentDescription = label
+            if (!enabled) disabled()
         },
         primary = primary,
-        enabled = true,
+        enabled = enabled,
         loading = false,
         onClick = onClick,
     ) { _, _ ->
@@ -310,7 +313,7 @@ internal fun ShelfActionSurface(
     onClick: () -> Unit,
     content: @Composable (DialogActionAvailability, Boolean) -> Unit,
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = YummyRadii.actionShape
     val availability = resolveDialogActionAvailability(enabled = enabled, loading = loading)
     val interaction = rememberDialogActionInteraction(
         focusable = availability.focusable,
@@ -358,7 +361,7 @@ internal fun resolveDialogActionAvailability(
 )
 
 private fun Modifier.dialogActionSize(compact: Boolean): Modifier =
-    defaultMinSize(minHeight = 48.dp, minWidth = if (compact) 48.dp else 92.dp)
+    defaultMinSize(minHeight = YummySizes.actionSize, minWidth = if (compact) YummySizes.actionSize else 92.dp)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable

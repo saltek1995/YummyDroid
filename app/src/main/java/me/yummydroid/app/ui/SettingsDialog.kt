@@ -136,8 +136,8 @@ internal fun SettingsGroup(
         SettingsSectionTitle(title)
         Column(
             modifier = Modifier.fillMaxWidth()
-                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.045f), RoundedCornerShape(14.dp)),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.035f), YummyRadii.mediumShape),
+            verticalArrangement = Arrangement.spacedBy(YummySpacing.xxs),
             content = content,
         )
     }
@@ -150,7 +150,7 @@ internal fun SettingsActionRow(
     onClick: () -> Unit,
     isPicker: Boolean = false,
 ) {
-    val shape = YummyRadii.smallShape
+    val shape = YummyRadii.actionShape
     Surface(
         onClick = onClick,
         modifier = Modifier
@@ -161,7 +161,7 @@ internal fun SettingsActionRow(
         shape = shape,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = YummySpacing.md, vertical = 10.dp),
+            modifier = Modifier.heightIn(min = YummySizes.actionSize).padding(horizontal = YummySpacing.md, vertical = YummySpacing.sm),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(YummySpacing.md),
         ) {
@@ -210,7 +210,7 @@ internal fun SettingsSwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    val shape = YummyRadii.smallShape
+    val shape = YummyRadii.actionShape
     Surface(
         onClick = { onCheckedChange(!checked) },
         modifier = Modifier.semantics(mergeDescendants = true) {
@@ -251,7 +251,7 @@ internal fun DialogRadioRow(
     subtitle: String? = null,
     downloadedCount: Int = 0,
 ) {
-    val shape = YummyRadii.smallShape
+    val shape = YummyRadii.actionShape
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -780,7 +780,7 @@ internal fun <T> SettingsPickerDialog(
     val listState = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = options.indexOf(selected).coerceAtLeast(0))
     ShelfDialog(
         icon = Icons.Default.Tune,
-        maxPanelWidth = if (compact) 288.dp else 480.dp,
+        maxPanelWidth = if (compact) 288.dp else 400.dp,
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
@@ -792,7 +792,7 @@ internal fun <T> SettingsPickerDialog(
                 verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else YummySpacing.xs),
             ) {
                 items(options, key = { it.toString() }) { option ->
-                    val shape = YummyRadii.smallShape
+                    val shape = YummyRadii.actionShape
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -800,7 +800,7 @@ internal fun <T> SettingsPickerDialog(
                             .semantics { role = Role.RadioButton; this.selected = option == selected }
                             .navigationEntryFocus(option == selected, option)
                             .then(
-                                if (compact && option == selected) Modifier.background(
+                                if (option == selected) Modifier.background(
                                     MaterialTheme.colorScheme.primary.copy(alpha = 0.12f), shape,
                                 ) else Modifier,
                             )
@@ -828,15 +828,7 @@ internal fun <T> SettingsPickerDialog(
                 }
             }
         },
-        confirmButton = if (compact) null else ({
-            DialogActionRow {
-                DialogActionButton(
-                    text = uiText(UiStringKey.Close),
-                    primary = true,
-                    onClick = onDismiss,
-                )
-            }
-        }),
+        confirmButton = null,
     )
 }
 
@@ -931,19 +923,13 @@ internal fun SettingsDialog(
                 onCheckForUpdates = onCheckForUpdates,
             )
         },
-        confirmButton = {
-            DialogActionRow {
-                DialogActionIconButton(
-                    icon = Icons.AutoMirrored.Filled.FormatListBulleted,
-                    label = uiText(R.string.ux_sections),
-                    onClick = { sectionsRequest++ },
-                )
-                DialogActionButton(
-                    text = uiText(UiStringKey.Done),
-                    primary = true,
-                    onClick = onDismiss,
-                )
-            }
+        confirmButton = null,
+        headerActions = {
+            DialogHeaderAction(
+                icon = Icons.AutoMirrored.Filled.FormatListBulleted,
+                label = uiText(R.string.ux_sections),
+                onClick = { sectionsRequest++ },
+            )
         },
     )
 
@@ -1037,7 +1023,7 @@ internal fun SettingsSliderRow(
 ) {
     val controller = LocalAppNavigationController.current
     val coercedValue = normalizeSliderValue(value, valueRange, valueStep)
-    val shape = YummyRadii.smallShape
+    val shape = YummyRadii.actionShape
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -1347,9 +1333,10 @@ private fun SettingsDomainRow(
             IconButton(
                 enabled = canRemove,
                 onClick = onRemove,
+                shape = YummyRadii.actionShape,
                 modifier = Modifier
                     .size(40.dp)
-                    .focusRing(RoundedCornerShape(8.dp), enabled = canRemove),
+                    .focusRing(YummyRadii.actionShape, enabled = canRemove),
             ) {
                 Icon(Icons.Default.Close, contentDescription = uiText(UiStringKey.RemoveDomain))
             }
@@ -1431,6 +1418,8 @@ internal fun UpdateCheckDialog(
     onRetry: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
+    val update = updateState.readyDataOrNull()?.takeIf { it.apkUrl.isNotBlank() && it.isNewerThanInstalled() }
+    val retry = onRetry.takeIf { updateState is LoadState.Error }
     ShelfDialog(
         icon = Icons.Default.SystemUpdate,
         maxPanelWidth = 480.dp,
@@ -1438,7 +1427,9 @@ internal fun UpdateCheckDialog(
         onDismissRequest = onDismiss,
         title = { Text(uiText(UiStringKey.Updates)) },
         text = { UpdateCheckContent(updateState) },
-        confirmButton = { UpdateCheckActions(updateState, onInstallUpdate, onRetry, onDismiss) },
+        confirmButton = if (update == null && retry == null) null else ({
+            UpdateCheckActions(update, onInstallUpdate, retry, onDismiss)
+        }),
     )
 }
 
@@ -1480,21 +1471,20 @@ private fun UpdateCheckReadyContent(info: AppUpdateInfo?) {
 
 @Composable
 private fun UpdateCheckActions(
-    updateState: LoadState<AppUpdateInfo?>,
+    info: AppUpdateInfo?,
     onInstallUpdate: (AppUpdateInfo) -> Unit,
     onRetry: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
-    val info = updateState.readyDataOrNull()
     DialogActionRow {
         DialogActionButton(text = uiText(UiStringKey.Close), onClick = onDismiss)
-        if (updateState is LoadState.Error && onRetry != null) {
+        if (onRetry != null) {
             DialogActionButton(
                 text = uiText(UiStringKey.Retry),
                 primary = true,
                 onClick = onRetry,
             )
-        } else if (info?.apkUrl?.isNotBlank() == true && info.isNewerThanInstalled()) {
+        } else if (info != null) {
             DialogActionButton(
                 text = uiText(UiStringKey.Download),
                 primary = true,

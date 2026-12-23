@@ -2,12 +2,19 @@ package me.yummydroid.app.ui
 
 import android.app.Activity
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Rect
 import android.os.Looper
 import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.TextView
+import androidx.core.graphics.Insets
+import androidx.core.graphics.ColorUtils
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
@@ -23,6 +30,7 @@ import me.yummydroid.app.InputAction
 import me.yummydroid.app.InputActionEvent
 import me.yummydroid.app.data.VideoSkipKind
 import me.yummydroid.app.data.VideoSkipSegment
+import me.yummydroid.app.ui.theme.YummyRadii
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
@@ -42,6 +50,60 @@ class PlayerControlsLayoutTest {
 
     @Test
     fun resizingKeepsControlSizesSpacingAndEdgeAnchors() = verifyGeometry()
+
+    @Test
+    fun nativeAndComposeActionsUseTheSameRadius() = withPlayer { player, _, _ ->
+        val radius = player.resources.getDimension(R.dimen.yummy_action_corner_radius)
+        assertEquals(YummyRadii.action.value * player.resources.displayMetrics.density, radius, 0.1f)
+    }
+
+    @Test
+    fun episodeMetadataStaysReadableOverWhiteVideo() = withPlayer { player, resize, _ ->
+        val header = player.findViewById<View>(R.id.yummy_player_top_bar)
+        val subtitle = player.findViewById<TextView>(R.id.yummy_player_subtitle)
+        subtitle.text = "Озвучка студии · Источник · Серия 123 из 125"
+        for (width in listOf(240, 360, 800)) {
+            resize(width, 420)
+            val bitmap = Bitmap.createBitmap(header.width, header.height, Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(Color.WHITE)
+            header.draw(Canvas(bitmap))
+            val bounds = player.bounds(subtitle)
+            // Sample the gradient outside the text, at the baseline of its final line.
+            val y = bounds.top - player.bounds(header).top + subtitle.layout.getLineBaseline(subtitle.lineCount - 1)
+            val contrast = ColorUtils.calculateContrast(subtitle.currentTextColor, bitmap.getPixel(header.width - 2, y))
+            assertTrue(contrast >= 4.5, "Subtitle contrast at ${width}dp: $contrast")
+        }
+    }
+
+    @Test
+    @Config(sdk = [35])
+    fun controlsFollowCutoutsAndTransientBarsWithoutShrinkingVideo() = withPlayer { player, resize, px ->
+        val viewport = player.findViewById<View>(R.id.yummy_player_controls_viewport)
+        for ((width, height, cutout) in listOf(
+            Triple(800, 360, Insets.of(48, 0, 0, 0)),
+            Triple(1280, 320, Insets.of(0, 0, 48, 0)),
+            Triple(360, 800, Insets.of(0, 32, 0, 0)),
+            Triple(600, 600, Insets.NONE),
+        )) {
+            for (bottom in listOf(24, 0)) {
+                val bars = Insets.of(0, 16, 0, bottom)
+                val insets = WindowInsetsCompat.Builder()
+                    .setInsets(WindowInsetsCompat.Type.displayCutout(), cutout)
+                    .setInsets(WindowInsetsCompat.Type.systemBars(), bars)
+                    .build()
+                ViewCompat.dispatchApplyWindowInsets(viewport, insets)
+                resize(width, height)
+                val header = player.bounds(player.findViewById(R.id.yummy_player_top_bar))
+                val footer = player.bounds(player.findViewById(Media3R.id.exo_bottom_bar))
+                assertEquals(px(width), viewport.width)
+                assertEquals(px(height), viewport.height)
+                assertEquals(cutout.left, header.left)
+                assertEquals(maxOf(bars.top, cutout.top), header.top)
+                assertEquals(px(width) - cutout.right, footer.right)
+                assertEquals(px(height) - bottom, footer.bottom)
+            }
+        }
+    }
 
     @Test
     @Config(qualifiers = "sw600dp-w800dp-h1280dp-port-xhdpi")
@@ -110,6 +172,30 @@ class PlayerControlsLayoutTest {
         val skip = player.bounds(player.findViewById(R.id.yummy_skip_skip))
         assertFalse(Rect.intersects(skip, player.bounds(player.findViewById(R.id.yummy_player_top_bar))))
         assertFalse(Rect.intersects(skip, player.bounds(player.findViewById(Media3R.id.exo_bottom_bar))))
+    }
+
+    @Test
+    fun largeMetadataLeavesRoomForSkipAndExpandsAgainAfterResize() = withPlayer { player, resize, px ->
+        val title = player.findViewById<TextView>(R.id.yummy_player_title)
+        val subtitle = player.findViewById<TextView>(R.id.yummy_player_subtitle)
+        subtitle.text = "Озвучка студии · Источник · Серия 123 из 125 ".repeat(3)
+        player.setSkipControlsActive(true)
+        player.setSkipOnlyControllerMode(false)
+        val viewport = player.findViewById<View>(R.id.yummy_player_controls_viewport)
+        viewport.setPadding(0, px(8), 0, px(8))
+        for (scale in listOf(1.3f, 2f)) {
+            title.textSize = 16f * scale
+            subtitle.textSize = 13f * scale
+            resize(492, 246)
+            val skip = player.bounds(player.findViewById(R.id.yummy_skip_skip))
+            val header = player.bounds(player.findViewById(R.id.yummy_player_top_bar))
+            assertTrue(header.bottom <= skip.top)
+            assertTrue(skip.bottom <= player.bounds(player.findViewById(Media3R.id.exo_bottom_bar)).top)
+            assertTrue(header.contains(player.bounds(subtitle)) && subtitle.height >= subtitle.lineHeight - px(2),
+                "At $scale: header=$header title=${player.bounds(title)} subtitle=${player.bounds(subtitle)} line=${subtitle.lineHeight} skip=$skip")
+            resize(492, 640)
+            assertEquals(2, title.lineCount)
+        }
     }
 
     private fun verifySkipPresentation() = withPlayer { player, resize, px ->

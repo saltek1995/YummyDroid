@@ -15,11 +15,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -414,6 +412,11 @@ private fun PlayerView.configureShellPlayerView() {
     showPlayerControls()
 }
 
+@Composable
+internal fun BoxScope.PlayerLoadingIndicator() {
+    LoadingIndicator(Modifier.align(Alignment.Center))
+}
+
 internal const val PLAYER_SHELL_ERROR_MESSAGE_TAG = "player-shell-error-message"
 internal const val PLAYER_SHELL_ERROR_RETRY_TAG = "player-shell-error-retry"
 
@@ -426,12 +429,7 @@ internal fun BoxScope.PlayerShellStatus(
     onRetry: () -> Unit,
 ) {
     if (message == null) {
-        CircularProgressIndicator(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .size(44.dp),
-            color = MaterialTheme.colorScheme.primary,
-        )
+        PlayerLoadingIndicator()
         return
     }
     val messageScrollState = rememberScrollState()

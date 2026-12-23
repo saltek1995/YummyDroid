@@ -199,10 +199,11 @@ private suspend fun YummyAnimeRepository.repositoryGetAnimeWithVideos(
     fetch: suspend (String?) -> Pair<AnimeDetails, List<VideoVariant>>,
 ): RepositoryContent<Pair<AnimeDetails, List<VideoVariant>>> = withContext(Dispatchers.IO) {
     val request = contentRequest()
-    var offline = cachedAnimeId?.let { offlineStorage?.read(it) }
     if (!isNetworkAvailable()) {
         return@withContext getOfflineAnimeWithVideos(cachedAnimeId ?: 0L)
     }
+    // Validate registered files, but leave directory cleanup to offline maintenance.
+    var offline = cachedAnimeId?.let { offlineStorage?.read(it, cleanup = false) }
     if (cachedAnimeId != null) {
         contentCache?.readAnimeWithVideos(
             language = request.language,
@@ -217,7 +218,7 @@ private suspend fun YummyAnimeRepository.repositoryGetAnimeWithVideos(
 
     try {
         val (details, videos) = fetch(request.token)
-        if (offline == null) offline = offlineStorage?.read(details.id)
+        if (cachedAnimeId != details.id) offline = offlineStorage?.read(details.id, cleanup = false)
         val mergedVideos = applyCachedSourceQualities(
             videos.withOfflineDownloads(offline?.videos.orEmpty()),
         )
@@ -1343,7 +1344,7 @@ class YummyAnimeRepository(
 
     suspend fun getOfflineAnimeWithVideos(animeId: Long): RepositoryContent<Pair<AnimeDetails, List<VideoVariant>>> =
         withContext(Dispatchers.IO) {
-            val entry = offlineStorage?.read(animeId) ?: throw IOException("Anime is not saved on this device")
+            val entry = offlineStorage?.read(animeId, cleanup = false) ?: throw IOException("Anime is not saved on this device")
             RepositoryContent(entry.details to overlayOfflineSubscriptions(entry.videos), offlineFallback = true)
         }
 

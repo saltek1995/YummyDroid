@@ -22,10 +22,6 @@ import androidx.annotation.OptIn
 import androidx.core.net.toUri
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -43,9 +39,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.DeviceInfo
@@ -1175,7 +1168,6 @@ internal fun NativeVideoPlayerRuntime(incomingBinding: NativeVideoPlayerRuntimeB
     val session = rememberNativeVideoPlayerRuntimeSession(binding.copy(statusFocus = statusFocus.takeIf { binding.playbackError != null }))
     val isRemotePlayback = session.castSession.isRemotePlayback.value
     val controllerBinding = rememberNativeVideoPlayerControllerBinding(binding, session)
-    val loadingIndicatorAnchor = rememberNativePlayerLoadingIndicatorAnchor(session.playerView.value)
     val loadingVisible = rememberNativePlayerLoadingVisible(
         player = session.playbackPlayer,
         resolving = binding.playbackSelectionResolving,
@@ -1207,10 +1199,10 @@ internal fun NativeVideoPlayerRuntime(incomingBinding: NativeVideoPlayerRuntimeB
                 onRetry = binding.onRetry,
             )
         }
-        NativePlayerBufferingOverlay(
-            visible = (loadingVisible && presentationToken == null) || session.displayModePlayer.preparingDisplay,
-            anchor = loadingIndicatorAnchor,
-        )
+        val preparing = session.displayModePlayer.preparingDisplay || (loadingVisible && presentationToken == null)
+        if (binding.playbackError == null && preparing) {
+            PlayerLoadingIndicator()
+        }
     }
 }
 
@@ -1271,82 +1263,6 @@ internal fun shouldShowNativePlayerLoading(
 
 private fun Player.shouldShowNativePlayerBuffering(): Boolean {
     return playbackState == Player.STATE_BUFFERING && !isPlaying
-}
-
-internal fun nativePlayerLoadingIndicatorSizePx(width: Int, height: Int): Int {
-    return maxOf(width, height).coerceAtLeast(0)
-}
-
-internal data class NativePlayerLoadingIndicatorAnchor(
-    val centerX: Int,
-    val centerY: Int,
-    val diameter: Int,
-)
-
-internal fun nativePlayerLoadingIndicatorAnchorPx(
-    playerOrigin: IntOffset,
-    buttonOrigin: IntOffset,
-    buttonSize: IntSize,
-): NativePlayerLoadingIndicatorAnchor? {
-    if (buttonSize.width <= 0 || buttonSize.height <= 0) return null
-    val relative = buttonOrigin - playerOrigin
-    return NativePlayerLoadingIndicatorAnchor(
-        centerX = relative.x + buttonSize.width / 2,
-        centerY = relative.y + buttonSize.height / 2,
-        diameter = nativePlayerLoadingIndicatorSizePx(buttonSize.width, buttonSize.height),
-    )
-}
-
-@Composable
-private fun rememberNativePlayerLoadingIndicatorAnchor(playerView: PlayerView?): NativePlayerLoadingIndicatorAnchor? {
-    var anchor by remember(playerView) { mutableStateOf<NativePlayerLoadingIndicatorAnchor?>(null) }
-    DisposableEffect(playerView) {
-        val playPause = playerView?.findViewById<View>(Media3R.id.exo_play_pause)
-        if (playPause == null) return@DisposableEffect onDispose { }
-        val playerLocation = IntArray(2)
-        val playPauseLocation = IntArray(2)
-        val updateAnchor = {
-            playerView.getLocationOnScreen(playerLocation)
-            playPause.getLocationOnScreen(playPauseLocation)
-            anchor = nativePlayerLoadingIndicatorAnchorPx(
-                playerOrigin = IntOffset(playerLocation[0], playerLocation[1]),
-                buttonOrigin = IntOffset(playPauseLocation[0], playPauseLocation[1]),
-                buttonSize = IntSize(playPause.width, playPause.height),
-            )
-        }
-        val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            updateAnchor()
-        }
-        updateAnchor()
-        playerView.addOnLayoutChangeListener(listener)
-        playPause.addOnLayoutChangeListener(listener)
-        playPause.post { updateAnchor() }
-        onDispose {
-            playerView.removeOnLayoutChangeListener(listener)
-            playPause.removeOnLayoutChangeListener(listener)
-        }
-    }
-    return anchor
-}
-
-@Composable
-private fun NativePlayerBufferingOverlay(visible: Boolean, anchor: NativePlayerLoadingIndicatorAnchor?) {
-    if (!visible || anchor == null) return
-    val density = LocalDensity.current
-    val diameter = with(density) { anchor.diameter.toDp() }
-    Box(modifier = Modifier.fillMaxSize()) {
-        CircularProgressIndicator(
-            modifier = Modifier
-                .offset {
-                    IntOffset(
-                        x = anchor.centerX - anchor.diameter / 2,
-                        y = anchor.centerY - anchor.diameter / 2,
-                    )
-                }
-                .size(diameter),
-            color = MaterialTheme.colorScheme.primary,
-        )
-    }
 }
 
 internal fun shouldUpdateCurrentMediaItemForResolvedSubtitles(

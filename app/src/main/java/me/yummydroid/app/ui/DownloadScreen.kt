@@ -738,7 +738,7 @@ internal fun DownloadsSection(
             offlineAnimeIds = offlineEntries.map { entry -> entry.anime.id },
         )
     }
-    if (tasks.isEmpty()) {
+    if (model.visibleTasks.isEmpty()) {
         when (val entries = state.offlineEntries) {
             LoadState.Loading -> {
                 LoadingPane(Modifier.fillMaxSize())

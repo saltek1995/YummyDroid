@@ -21,6 +21,10 @@ class ResumeVideoIndexTest {
             val expected = history.sortedByDescending { it.updatedAtMs }
                 .firstNotNullOfOrNull { it.resolveResumeTarget(videos) }
             assertEquals(expected, history.resolveLatestResumeTarget(videos))
+            val progressIndex = EpisodeProgressIndex(history)
+            videos.forEach { assertEquals(history.progressFor(it), progressIndex.progressFor(it)) }
+            val group = videos.first().groupKey
+            assertEquals(videos.sortedForPlayer(group).firstOrNull(), videos.heroStartVideo(group))
             val prepared = ResumeVideoIndex(videos)
             history.forEach { saved -> assertEquals(saved.resolveResumeTarget(videos), saved.resolveResumeTarget(prepared.candidates(saved))) }
         }

@@ -1181,7 +1181,7 @@ val VideoVariant.downloadPlanVoiceTitle: String
         .ifBlank { "Voice" }
 
 fun List<VideoVariant>.siteDefaultVideo(): VideoVariant? {
-    return minByOrNull { sourceProviderRank(it.player) }
+    return minByOrNull { it.providerRank }
 }
 
 fun Iterable<VideoVariant>.siteOrderedVoiceKeys(): List<String> {
@@ -1195,7 +1195,7 @@ fun Iterable<VideoVariant>.siteOrderedVoiceKeys(): List<String> {
 }
 
 fun Iterable<VideoVariant>.siteDefaultVoiceKey(): String? {
-    return minByOrNull { sourceProviderRank(it.player) }?.downloadPlanVoiceKey
+    return minByOrNull { it.providerRank }?.downloadPlanVoiceKey
 }
 
 fun Iterable<VideoVariant>.siteVoiceOrderIndex(): Map<String, Int> {
@@ -1211,7 +1211,7 @@ fun List<VideoVariant>.downloadVoiceOptions(selectedVideo: VideoVariant?): List<
         .mapNotNull { group ->
             group.minWithOrNull(
                 compareBy<VideoVariant> { if (selectedVideo != null && it.groupKey == selectedVideo.groupKey) 0 else 1 }
-                    .thenBy { sourceProviderRank(it.player) }
+                    .thenBy { it.providerRank }
                     .thenByDescending { it.isOfflineAvailable }
                     .thenBy { it.index }
                     .thenBy { it.id },

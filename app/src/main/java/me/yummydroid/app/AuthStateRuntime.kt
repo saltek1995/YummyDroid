@@ -166,7 +166,13 @@ internal class AuthStateRuntime(
     fun restoreProfile() {
         updateState { it.copy(auth = it.auth.copy(loading = true)) }
         authOperations.launchLatest(scope) { lease ->
-            val cachedProfile = withContext(Dispatchers.IO) { repository.cachedProfile() }
+            val cachedProfile = try {
+                withContext(Dispatchers.IO) { repository.cachedProfile() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null // A damaged local profile must not prevent the initial section from loading.
+            }
             if (!lease.isCurrent) return@launchLatest
             animeRatingCoordinator.restore(cachedProfile?.id)
             if (!lease.isCurrent) return@launchLatest

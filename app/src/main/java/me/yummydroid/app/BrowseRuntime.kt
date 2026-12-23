@@ -207,7 +207,8 @@ internal class BrowseContentCoordinator(
             loadActive = historyOperations.isActive,
         ) ?: return
 
-        if (plan.showCachedSnapshot) updateState { it.copy(historyAnime = LoadState.Loading) }
+        val showCache = plan.showCachedSnapshot && state.historyAnime !is LoadState.Ready
+        if (showCache) updateState { it.copy(historyAnime = LoadState.Loading) }
         historyOperations.launchLatest(scope) { lease ->
             val resolution = watchHistoryCoordinator.load(
                 plan = plan,
@@ -215,7 +216,7 @@ internal class BrowseContentCoordinator(
                 canUseRemote = {
                     lease.isCurrent && currentState().contentContext() == context && currentState().canUseRemoteAccountData()
                 },
-                onCachedSnapshot = { anime -> publishCachedHistorySnapshot(lease, anime) },
+                onCachedSnapshot = { anime -> if (showCache && anime.isNotEmpty()) publishCachedHistorySnapshot(lease, anime) },
                 shouldRetryRemoteFailure = { throwable -> retryHistoryRemoteFailure(lease, throwable) },
                 onPlaybackHistoryUpdated = { publishPlaybackHistoryUpdate(lease, context) },
             ) ?: return@launchLatest
@@ -435,7 +436,11 @@ internal class BrowseContentCoordinator(
 
     private fun retryHistoryRemoteFailure(lease: StateOperationLease, throwable: Throwable): Boolean {
         return lease.isCurrent && requestCaptchaRetry(throwable) { loadHistory(force = true) }.also { retrying ->
-            if (retrying) updateState { it.copy(historyAnime = LoadState.Loading) }
+            // The challenge can be dismissed. There is no active history request until retry.
+            if (retrying) updateState { state ->
+                if (state.historyAnime is LoadState.Ready) state
+                else state.copy(historyAnime = LoadState.Error(historyUnavailableMessage()))
+            }
         }
     }
 

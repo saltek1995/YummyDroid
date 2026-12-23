@@ -265,8 +265,8 @@ class OfflineAnimeStorage internal constructor(private val rootDir: File) {
             .toList()
     }
 
-    fun read(animeId: Long): OfflineAnimeEntry? = synchronized(OfflineStorageAccess) {
-        val filesBySlot = downloadRegistry.completedFilesBySlot(animeId)
+    fun read(animeId: Long, cleanup: Boolean = true): OfflineAnimeEntry? = synchronized(OfflineStorageAccess) {
+        val filesBySlot = downloadRegistry.completedFilesBySlot(animeId, cleanup)
         if (filesBySlot.isEmpty()) return@synchronized null
         return readIndex()[animeId]
             ?.withExistingOfflineFiles(filesBySlot)
@@ -1024,7 +1024,9 @@ fun List<VideoVariant>.withOfflineDownloads(
     offlineVideos: List<VideoVariant>,
 ): List<VideoVariant> {
     val availableOfflineVideos = offlineVideos.filter { it.isOfflineAvailable }
-    if (availableOfflineVideos.isEmpty()) return map { it.withoutOfflinePlayback() }
+    if (availableOfflineVideos.isEmpty()) {
+        return if (none { it.hasOfflineMetadata }) this else map { it.withoutOfflinePlayback() }
+    }
     val offlineByVoiceSlot = availableOfflineVideos.groupBy { it.downloadVoiceSlotKey }
 
     return map { video ->
@@ -1055,8 +1057,11 @@ internal data class UserMarkFilterIds(
     val excludedIds: Set<Long>,
 )
 
+private val VideoVariant.hasOfflineMetadata: Boolean
+    get() = localPlaybackUrl.isNotEmpty() || localMimeType != null || localBytes != 0L || localFiles.isNotEmpty()
+
 internal fun VideoVariant.withoutOfflinePlayback(): VideoVariant {
-    if (localPlaybackUrl.isEmpty() && localMimeType == null && localBytes == 0L && localFiles.isEmpty()) return this
+    if (!hasOfflineMetadata) return this
     return copy(
         localPlaybackUrl = "",
         localMimeType = null,

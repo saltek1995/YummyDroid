@@ -503,10 +503,10 @@ internal class YummyDroidRuntime(
         // The storage revision flow supplies both the initial inventory and later changes.
         offlineContentRuntime.observeDownloadQueue()
         browseActionRuntime.restoreSearchHistory()
+        // Profile restoration starts the visible section after reading the local identity.
+        // Other sections load on demand through ensureLoaded.
         restoreProfile()
-        if (!initiallyOffline) browseContentCoordinator.loadCatalog()
         appContentRefreshRuntime.loadFilterCatalog()
-        browseContentCoordinator.loadSchedule()
         appSettingsRuntime.refreshSiteBaseUrl()
         appContentRefreshRuntime.startOfflineRecoveryMonitor()
         if (!BuildConfig.UI_PREVIEW && initialSettings.autoCheckUpdates) {

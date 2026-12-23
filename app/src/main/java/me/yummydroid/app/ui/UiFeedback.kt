@@ -18,7 +18,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -117,7 +116,7 @@ internal fun DetailsStateContent(
 @Composable
 internal fun LoadingPane(modifier: Modifier = Modifier) {
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        CircularProgressIndicator()
+        LoadingIndicator()
     }
 }
 
@@ -255,7 +254,7 @@ internal fun PagingGridFooter(
         contentAlignment = Alignment.Center,
     ) {
         when {
-            paging.isLoadingMore -> CircularProgressIndicator(modifier = Modifier.size(28.dp))
+            paging.isLoadingMore -> LoadingIndicator()
             paging.error != null -> Button(
                 onClick = onRetry,
                 modifier = modifier.focusRing(RoundedCornerShape(8.dp)),

@@ -254,6 +254,6 @@ internal fun VideoVariant.localizedEpisodeTitle(): String {
 
 @Composable
 internal fun VideoVariant.downloadVoiceSubtitle(videos: List<VideoVariant>): String {
-    val count = downloadVoiceEpisodeCount(videos)
+    val count = remember(this, videos) { downloadVoiceEpisodeCount(videos) }
     return "$count ${localizedEpisodesWord(count)}"
 }

@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -91,14 +92,17 @@ internal class AnimeDetailsExtrasCoordinator(
     private val addComment: suspend (animeId: Long, text: String) -> AnimeComment?,
     private val commentsPageSize: Int = DEFAULT_COMMENTS_PAGE_SIZE,
 ) {
-    suspend fun load(request: AnimeDetailsExtrasLoadRequest): AnimeDetailsExtras {
-        val comments = bestEffort(emptyList<AnimeComment>()) {
-            fetchComments(request.animeId, 0, commentsPageSize)
+    suspend fun load(request: AnimeDetailsExtrasLoadRequest): AnimeDetailsExtras = coroutineScope {
+        // Independent, optional sections share the route's cancellation and publish once.
+        val comments = async {
+            bestEffort(emptyList<AnimeComment>()) { fetchComments(request.animeId, 0, commentsPageSize) }
         }
-        val recommendations = bestEffort(emptyList<Anime>()) {
-            fetchRecommendations(request.animeId)
+        val recommendations = async {
+            bestEffort(emptyList<Anime>()) { fetchRecommendations(request.animeId) }
         }
-        val summary = bestEffort(AnimeRatingSummary()) { fetchRatingSummary(request.animeId) }
+        val summary = async {
+            bestEffort(AnimeRatingSummary()) { fetchRatingSummary(request.animeId) }
+        }.await()
         val matchingDetails = request.details?.takeIf { it.id == request.animeId }
         val currentUserRating = matchingDetails
             ?.let { details ->
@@ -110,10 +114,10 @@ internal class AnimeDetailsExtrasCoordinator(
             }
             ?.takeIf { it in 1..10 }
         val rating = summary.copy(userRating = currentUserRating)
-        return AnimeDetailsExtras(
-            recommendations = recommendations,
+        AnimeDetailsExtras(
+            recommendations = recommendations.await(),
             rating = rating,
-        ).withLoadedAnimeComments(comments, commentsPageSize)
+        ).withLoadedAnimeComments(comments.await(), commentsPageSize)
     }
 
     suspend fun loadCommentsPage(animeId: Long, offset: Int): List<AnimeComment> {
@@ -1065,44 +1069,29 @@ internal class AnimeDetailsStateRuntime(
             ?.takeIf { it.context == currentState().contentContext() }
             .takeIf { target.animeAlias == null }
             .takeUnless { reload }
-        showLoadingDetails(animeId, pushCurrent)
+        showDetails(animeId, pushCurrent, cachedRoute)
         if (cachedRoute != null) {
-            val context = currentState().contentContext()
-            val pendingTarget = pendingOpenTarget.current
-            detailsLoadOperations.launchLatest(scope) { lease ->
-                playbackSnapshotLoader.publish(
-                    animeId,
-                    isCurrent = { lease.isCurrent && currentState().contentContext() == context &&
-                        currentState().route == AppRoute.Details(animeId) },
-                ) { snapshot ->
-                    updateState { state ->
-                        state.withDetailsRouteCache(
-                            cachedRoute = cachedRoute, navigationBackStack = state.navigationBackStack,
-                            route = AppRoute.Details(animeId),
-                        )
-                            .withRefreshedPlaybackHistory(
-                                animeId, snapshot.progress, snapshot.history, snapshot.selection,
-                                groupAtRefreshStart = cachedRoute.selectedVideoGroup,
-                            )
-                    }
-                    pendingOpenTarget.complete(pendingTarget)
-                }
-            }
+            pendingOpenTarget.complete(pendingOpenTarget.current)
+            refreshLocalPlaybackProgressSnapshot(animeId)
             return
         }
         loadAnimeDetails(animeId, target.animeAlias)
     }
 
-    private fun showLoadingDetails(animeId: Long, pushCurrent: Boolean) {
+    private fun showDetails(animeId: Long, pushCurrent: Boolean, cachedRoute: DetailsRouteCache?) {
         updateState { state ->
             val targetRoute = AppRoute.Details(animeId)
             val canReturnToCurrent = state.route != targetRoute && state.route != AppRoute.Details(0L)
+            val stack = state.navigationStackAfterOptionalPush(pushCurrent && canReturnToCurrent)
+            if (cachedRoute != null) {
+                return@updateState state.withDetailsRouteCache(targetRoute, stack, cachedRoute)
+            }
             val retainedProgress = state.playbackProgress?.takeIf { it.animeId == animeId }
             val retainedHistory = state.playbackHistory.takeIf { history ->
                 history.any { it.animeId == animeId }
             }.orEmpty()
             state.copy(
-                navigationBackStack = state.navigationStackAfterOptionalPush(pushCurrent && canReturnToCurrent),
+                navigationBackStack = stack,
                 route = targetRoute,
                 details = LoadState.Loading,
                 videos = LoadState.Loading,

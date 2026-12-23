@@ -127,6 +127,24 @@ class AnimeDetailsExtrasCoordinatorTest {
     }
 
     @Test
+    fun slowCommentsDoNotBlockRatingAndRecommendations() = runBlocking {
+        val recommendationsStarted = CompletableDeferred<Unit>()
+        val ratingStarted = CompletableDeferred<Unit>()
+        val coordinator = coordinator(
+            fetchComments = { _, _, _ ->
+                recommendationsStarted.await()
+                ratingStarted.await()
+                listOf(comment(1))
+            },
+            fetchRecommendations = { recommendationsStarted.complete(Unit); listOf(anime(20)) },
+            fetchRatingSummary = { ratingStarted.complete(Unit); AnimeRatingSummary() },
+        )
+        val result = withTimeout(2_000) { coordinator.load(request()) }
+        assertEquals(1L, result.comments.single().id)
+        assertEquals(20L, result.recommendations.single().id)
+    }
+
+    @Test
     fun loadPreservesOptionalSourceOrder() = runBlocking {
         val events = mutableListOf<String>()
         val coordinator = coordinator(

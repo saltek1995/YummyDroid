@@ -39,7 +39,6 @@ import me.yummydroid.app.data.matchingVoiceKey
 import me.yummydroid.app.data.playableOfflineFilesByQuality
 import me.yummydroid.app.data.qualityHeight
 import me.yummydroid.app.data.selectForPreferredQuality
-import me.yummydroid.app.data.sourceProviderRank
 import me.yummydroid.app.data.withoutLocalPlayback
 import me.yummydroid.app.hasSamePlaybackSourceAs
 import me.yummydroid.app.sourceSelectionKey
@@ -273,7 +272,7 @@ private fun List<VideoVariant>.sourceOptionVideosFor(
         }
         .sortedWith(
             compareBy<VideoVariant> { if (it.isOfflineAvailable) 0 else 1 }
-                .thenBy { sourceProviderRank(it.player) }
+                .thenBy { it.providerRank }
                 .thenBy { it.playbackSourceLabel(false).lowercase(Locale.ROOT) }
                 .thenBy { it.index }
                 .thenBy { it.id },
@@ -1058,17 +1057,14 @@ internal fun androidx.media3.common.Format.qualityLabel(): String {
 }
 
 // PlayerVideoSelection
-internal fun List<VideoVariant>.sortedForPlayer(): List<VideoVariant> {
-    // Parse episode numbers once, rather than on every comparator invocation.
-    return map { it to (it.episodeOrderValue() ?: Double.MAX_VALUE) }
-        .sortedWith(
-            compareBy<Pair<VideoVariant, Double>> { it.second }
-                .thenBy { it.first.index.takeIf { index -> index > 0 } ?: Int.MAX_VALUE }
-                .thenBy { if (it.first.isOfflineAvailable) 0 else 1 }
-                .thenBy { it.first.id },
-        )
-        .map { it.first }
-}
+internal val VideoVariant.playerOrder: Double get() = episodeOrderValue() ?: Double.MAX_VALUE
+
+internal val playerEpisodeOrder = compareBy<VideoVariant> { it.playerOrder }
+    .thenBy { it.index.takeIf { index -> index > 0 } ?: Int.MAX_VALUE }
+    .thenBy { if (it.isOfflineAvailable) 0 else 1 }
+    .thenBy { it.id }
+
+internal fun List<VideoVariant>.sortedForPlayer(): List<VideoVariant> = sortedWith(playerEpisodeOrder)
 
 internal fun List<VideoVariant>.preferredEpisodeVariant(
     preferredGroupKey: String?,
@@ -1080,7 +1076,7 @@ internal fun List<VideoVariant>.preferredEpisodeVariant(
     return scoped.minWithOrNull(
         compareBy<VideoVariant> { if (it.isOfflineAvailable) 0 else 1 }
             .thenBy { if (it.groupKey == preferredGroupKey) 0 else 1 }
-            .thenBy { sourceProviderRank(it.player) }
+            .thenBy { it.providerRank }
             .thenBy { it.index }
             .thenBy { it.id },
     )

@@ -13,6 +13,77 @@ import me.yummydroid.app.data.PlaybackProgress
 import me.yummydroid.app.data.VideoVariant
 
 class VideoPickerTest {
+    private fun buildVideoPickerPresentation(videos: List<VideoVariant>, selectedGroup: String?) =
+        EpisodeCatalog(videos).presentation(selectedGroup)
+
+    @Test
+    fun sortingNumberedEpisodesOnlyResolvesSourcesForReadPages() {
+        val reads = IntArray(1000)
+        val choices = (1000 downTo 1).map { number ->
+            val base = video(number.toLong(), "CVH", "A", number.toString())
+            val variants = object : AbstractList<VideoVariant>() {
+                override val size = 2
+                override fun get(index: Int): VideoVariant {
+                    reads[number - 1]++
+                    return if (index == 0) base else base.copy(player = "Kodik")
+                }
+            }
+            EpisodeChoice(variants, base.groupKey, base.downloadPlanVoiceKey)
+        }
+        reads.fill(0)
+        val ordered = choices.sortedWith(EpisodeChoice.ordering)
+        ordered.take(24).forEach { it.selected }
+        assertTrue(reads.take(24).all { it > 0 })
+        assertTrue(reads.drop(24).all { it == 0 })
+        val before = reads.toList()
+        ordered.take(24).forEach { it.selected }
+        assertEquals(before, reads.toList())
+        assertEquals("1000", ordered.last().selected.episode)
+        assertTrue(reads.last() > 0)
+    }
+
+    @Test
+    fun pageSelectionMatchesPlayerOrderForSpecialsTiesAndIncompleteVoices() {
+        val base = video(1, "CVH", "A", "1", views = 10)
+        val variants = listOf(
+            base, base.copy(id = 2, episode = "1.0", dubbing = "B"),
+            base.copy(id = 3, episode = "Special", index = 3),
+            base.copy(id = 4, episode = "Special", index = 5, dubbing = "B"),
+            base.copy(id = 5, episode = "3", index = 3),
+            base.copy(id = 6, episode = "2,5", index = 2, dubbing = "B"),
+            base.copy(id = 7, episode = "", index = 0),
+            base.copy(id = 8, episode = "2", index = 2, localPlaybackUrl = "file:///2.mp4"),
+            base,
+        )
+        val catalog = EpisodeCatalog(variants)
+        for (group in listOf(base.groupKey, variants[1].groupKey, null)) {
+            val result = catalog.presentation(group)
+            val reference = variants.groupBy(VideoVariant::matchingEpisodeKey).values.map {
+                it.preferredEpisodeVariant(result.selectedSourceKey, result.selectedVoiceKey)!!
+            }.sortedForPlayer()
+            assertEquals(reference, result.displayVideos)
+            assertEquals(20L, result.episodeViewsByKey["1"])
+            assertEquals(reference.indexOfFirst { it.episode == "2,5" }, episodeJumpIndex(result.displayVideos, "2.5"))
+        }
+    }
+
+    @Test
+    fun pageProgressMatchesFullScanForNumericAliasesAndConflictingSources() {
+        val saved = progress(1000, 10000)
+        val history = listOf(
+            saved.copy(videoId = 12L, groupKey = "Other|MiraiDub", episode = "1,0"),
+            saved.copy(videoId = 13L, episode = "01"),
+            saved.copy(videoId = 14L, groupKey = "", episode = "Special"),
+            saved.copy(videoId = 15L, episode = ""),
+        )
+        val index = EpisodeProgressIndex(history)
+        val base = video(100, "CVH", "MiraiDub", "1")
+        for (variant in listOf(base, base.copy(episode = "Series 1"), base.copy(episode = " Special "),
+            base.copy(id = 15, episode = "5"), base.copy(episode = "6"), base.copy(dubbing = "other"))) {
+            assertEquals(history.progressFor(variant), index.progressFor(variant))
+        }
+    }
+
     @Test
     fun largeTitleKeepsAllEpisodesPreferredVoiceAndViewTotals() {
         val videos = (1..1181).flatMap { episode ->

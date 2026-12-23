@@ -11,14 +11,11 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.FlowRowScope
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -26,7 +23,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.History
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -43,6 +39,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -274,7 +271,7 @@ internal fun DialogActionButton(
             loading = loading,
             compact = compact,
             buttonEnabled = availability.actionable,
-            focusVisible = focusVisible,
+            lightBackground = focusVisible || primary && enabled,
             badgeText = badgeText,
         )
     }
@@ -420,7 +417,7 @@ private fun DialogActionButtonContent(
     loading: Boolean,
     compact: Boolean,
     buttonEnabled: Boolean,
-    focusVisible: Boolean,
+    lightBackground: Boolean,
     badgeText: String?,
 ) {
     val contentPadding = if (compact) {
@@ -432,26 +429,16 @@ private fun DialogActionButtonContent(
         modifier = Modifier.defaultMinSize(minHeight = YummySizes.dialogButtonHeight),
         contentAlignment = Alignment.Center,
     ) {
-        Row(
-            modifier = Modifier.padding(contentPadding),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            if (loading) DialogActionLoadingIndicator(focusVisible)
+        // Retain the label's width and semantics while the spinner replaces it.
+        Box(Modifier.padding(contentPadding).drawWithContent { if (!loading) drawContent() }) {
             DialogActionLabel(text = text, compact = compact)
+        }
+        if (loading) {
+            val colors = MaterialTheme.colorScheme
+            LoadingIndicator(color = if (lightBackground) colors.onPrimary else colors.primary)
         }
         if (buttonEnabled && badgeText != null) DialogActionBadge(badgeText)
     }
-}
-
-@Composable
-private fun DialogActionLoadingIndicator(focusVisible: Boolean) {
-    CircularProgressIndicator(
-        strokeWidth = 2.dp,
-        color = if (focusVisible) YummyColors.onFocus else YummyColors.focus,
-        modifier = Modifier.size(16.dp),
-    )
-    Spacer(Modifier.width(6.dp))
 }
 
 @Composable

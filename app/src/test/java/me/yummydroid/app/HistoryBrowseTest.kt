@@ -22,6 +22,21 @@ import kotlin.test.assertNull
 
 class HistoryBrowseTest {
     @Test
+    fun refreshKeepsFilteredCardsButNeverDeletedTitlesOrAnotherAccountsHistory() {
+        val ready = LoadState.Ready(listOf(watchHistoryAnime(1), watchHistoryAnime(2)))
+        val state = YummyDroidUiState(historyAnime = ready, historySearchQuery = "anime")
+        val refreshing = state.copy(
+            historyBrowseResult = HistoryBrowseResult(state.historyBrowseRequest(), ready),
+            historyBrowseRevision = 1L,
+        )
+        assertEquals(listOf(1L, 2L), refreshing.visibleHistoryAnime.readyIds())
+        val changed = refreshing.copy(historyAnime = LoadState.Ready(listOf(watchHistoryAnime(2))))
+        assertEquals(listOf(2L), changed.visibleHistoryAnime.readyIds())
+        assertIs<LoadState.Loading>(changed.copy(historySearchQuery = "other").visibleHistoryAnime)
+        assertIs<LoadState.Loading>(changed.copy(auth = AuthUiState(profile = UserProfile(2L, "B", ""))).visibleHistoryAnime)
+    }
+
+    @Test
     fun filteringAndSearchingPreserveHistoryOrderUntilSortIsExplicit() = runBlocking {
         for (filters in listOf(BrowseFilters(), BrowseFilters(fromYear = 2020))) {
             val history = listOf(watchHistoryAnime(3), watchHistoryAnime(1), watchHistoryAnime(2))

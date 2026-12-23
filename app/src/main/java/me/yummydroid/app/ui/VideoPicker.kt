@@ -398,32 +398,64 @@ internal fun List<VideoVariant>.pickerVoiceKey(selectedGroup: String?): String? 
     return siteDefaultVoiceKey() ?: firstOrNull()?.downloadPlanVoiceKey
 }
 
-internal fun buildVideoPickerPresentation(
-    videos: List<VideoVariant>,
-    selectedGroup: String?,
-): VideoPickerPresentation {
-    require(videos.isNotEmpty())
+/** The API returns all sources together. Index once, even when switching voices. */
+internal class EpisodeCatalog(private val videos: List<VideoVariant>) {
+    private val episodes = linkedMapOf<String, MutableList<VideoVariant>>()
+    private val views = mutableMapOf<String, Long>()
 
-    val selectedSourceKey = selectedGroup
-        ?.takeIf { groupKey -> videos.any { video -> video.groupKey == groupKey } }
-    val selectedVoiceKey = checkNotNull(videos.pickerVoiceKey(selectedGroup))
-    // The details grid covers every available episode, even when the preferred voice is incomplete.
-    val displayVideos = videos.groupBy(VideoVariant::matchingEpisodeKey)
-        .values
-        .map { variants -> variants.preferredEpisodeVariant(selectedSourceKey, selectedVoiceKey)!! }
-        .sortedForPlayer()
-    val episodeViewsByKey = videos
-        .distinctBy(VideoVariant::id)
-        .groupBy(VideoVariant::matchingEpisodeKey)
-        .mapValues { (_, episodeVideos) -> episodeVideos.sumOf(VideoVariant::views) }
+    init {
+        require(videos.isNotEmpty())
+        val counted = hashSetOf<Long>()
+        for (video in videos) {
+            val key = video.matchingEpisodeKey
+            episodes.getOrPut(key) { mutableListOf() }.add(video)
+            if (counted.add(video.id)) views[key] = (views[key] ?: 0L) + video.views
+        }
+    }
 
-    return VideoPickerPresentation(
-        selectedSourceKey = selectedSourceKey,
-        selectedVoiceKey = selectedVoiceKey,
-        displayVideos = displayVideos,
-        episodeViewsByKey = episodeViewsByKey,
-    )
+    fun presentation(selectedGroup: String?): VideoPickerPresentation {
+        val source = selectedGroup?.takeIf { key -> videos.any { it.groupKey == key } }
+        val voice = checkNotNull(videos.pickerVoiceKey(selectedGroup))
+        return VideoPickerPresentation(source, voice, EpisodeList(episodes.values, source, voice), views)
+    }
 }
+
+/** Resolve sources only for pages being read. Ambiguous episode numbers and ties
+ * need the selected variant earlier to preserve the player's exact ordering. */
+internal class EpisodeChoice(private val variants: List<VideoVariant>, source: String?, voice: String?) {
+    val selected by lazy { checkNotNull(variants.preferredEpisodeVariant(source, voice)) }
+    private val order = variants.first().playerOrder.let { first ->
+        if (variants.all { it.playerOrder.compareTo(first) == 0 }) first else selected.playerOrder
+    }
+
+    fun numberLabel(): String {
+        val first = variants.first()
+        return if (first.episode.isNotBlank() && variants.all { it.episode == first.episode }) {
+            first.shortEpisodeNumberLabel()
+        } else selected.shortEpisodeNumberLabel()
+    }
+
+    companion object {
+        val ordering = compareBy<EpisodeChoice> { it.order }.thenComparator { a, b ->
+            playerEpisodeOrder.compare(a.selected, b.selected)
+        }
+    }
+}
+
+private class EpisodeList(
+    groups: Collection<List<VideoVariant>>,
+    source: String?,
+    voice: String,
+) : AbstractList<VideoVariant>(), RandomAccess {
+    private val ordered = groups.map { EpisodeChoice(it, source, voice) }.sortedWith(EpisodeChoice.ordering)
+
+    override val size get() = ordered.size
+    override fun get(index: Int) = ordered[index].selected
+    fun numberAt(index: Int) = ordered[index].numberLabel()
+}
+
+internal fun List<VideoVariant>.episodeNumberAt(index: Int): String =
+    if (this is EpisodeList) numberAt(index) else get(index).shortEpisodeNumberLabel()
 
 internal fun PlaybackProgress.watchProgressFraction(): Float {
     if (positionMs <= 0L) return 0f
@@ -465,9 +497,8 @@ internal fun VideoPickerModern(
         return
     }
 
-    val presentation = remember(videos, selectedGroup) {
-        buildVideoPickerPresentation(videos, selectedGroup)
-    }
+    val catalog = remember(videos) { EpisodeCatalog(videos) }
+    val presentation = remember(catalog, selectedGroup) { catalog.presentation(selectedGroup) }
     Column(
         modifier = modifier.padding(vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -598,7 +629,10 @@ internal fun EpisodeGrid(
             onPendingFocusHandled = { paging.pendingSlot = null },
             pointerDown = pointerDown,
         )
-        val canChoose = onSelectGroup != null && remember(allVideos) { allVideos.distinctBy(VideoVariant::downloadPlanVoiceKey).size > 1 }
+        val canChoose = onSelectGroup != null && remember(allVideos) {
+            val first = allVideos.firstOrNull()?.downloadPlanVoiceKey
+            allVideos.any { it.downloadPlanVoiceKey != first }
+        }
         if (jumpOpen) EpisodeJumpDialog(
             videos = displayVideos, layout = layout, onClose = { jumpOpen = false },
             onSelect = { index ->
@@ -715,6 +749,7 @@ internal fun EpisodeGridPager(
     val downloadedVariantsByEpisode = remember(allVideos, playbackBinding.selectedVoice) {
         indexDownloadedEpisodeVariants(allVideos, playbackBinding.selectedVoice)
     }
+    val progressIndex = remember(playbackHistory) { EpisodeProgressIndex(playbackHistory) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -723,7 +758,7 @@ internal fun EpisodeGridPager(
     ) {
         HorizontalPager(
             state = pagerState,
-            beyondViewportPageCount = 1,
+            beyondViewportPageCount = 0,
             pageSpacing = EpisodeGridGap,
             verticalAlignment = Alignment.Top,
             modifier = Modifier
@@ -735,7 +770,7 @@ internal fun EpisodeGridPager(
                 page = page,
                 downloadedVariantsByEpisode = downloadedVariantsByEpisode,
                 displayVideos = displayVideos,
-                playbackHistory = playbackHistory,
+                progressIndex = progressIndex,
                 episodeViewsByKey = episodeViewsByKey,
                 layout = layout,
                 focusBinding = focusBinding,
@@ -761,7 +796,7 @@ private fun EpisodeGridPage(
     page: Int,
     downloadedVariantsByEpisode: Map<String, List<VideoVariant>>,
     displayVideos: List<VideoVariant>,
-    playbackHistory: List<PlaybackProgress>,
+    progressIndex: EpisodeProgressIndex,
     episodeViewsByKey: Map<String, Long>,
     layout: EpisodeGridLayout,
     focusBinding: EpisodeGridFocusBinding,
@@ -795,7 +830,7 @@ private fun EpisodeGridPage(
                             activePage = activePage,
                             activeItemCount = activeItemCount,
                             downloadedVariants = downloadedVariantsByEpisode[video.matchingEpisodeKey].orEmpty(),
-                            playbackHistory = playbackHistory,
+                            progressIndex = progressIndex,
                             episodeViews = episodeViewsByKey[video.matchingEpisodeKey] ?: video.views,
                             compact = layout.compactCards,
                             focusBinding = focusBinding,
@@ -819,7 +854,7 @@ private fun EpisodeGridCard(
     activePage: Boolean,
     activeItemCount: Int,
     downloadedVariants: List<VideoVariant>,
-    playbackHistory: List<PlaybackProgress>,
+    progressIndex: EpisodeProgressIndex,
     episodeViews: Long,
     compact: Boolean,
     focusBinding: EpisodeGridFocusBinding,
@@ -832,8 +867,8 @@ private fun EpisodeGridCard(
         activeTotal = activeItemCount,
     )
     val enabled = !playbackBinding.forcedOfflineMode || video.isOfflineAvailable
-    val watchProgress = remember(playbackHistory, video) {
-        playbackHistory.progressFor(video)
+    val watchProgress = remember(progressIndex, video) {
+        progressIndex.progressFor(video)
     }
     val focusModifier = Modifier.episodeCardFocusModifier(
         video = video,

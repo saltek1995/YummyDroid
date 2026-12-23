@@ -7,9 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -138,7 +136,7 @@ private fun DetailsCommentsLoadingFooter() {
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
+        LoadingIndicator()
     }
 }
 
@@ -222,6 +220,7 @@ internal fun DetailsCommentComposer(
             text = uiText(UiStringKey.Send),
             primary = true,
             enabled = canSubmit,
+            loading = sending,
             onClick = { onSubmit(draft.trim()) },
             modifier = Modifier.visualFocusGridItemIfPresent(
                 state = focusGridState.takeIf { canSubmit },
@@ -230,9 +229,6 @@ internal fun DetailsCommentComposer(
                 blockEntryIndex = inputFocusIndex,
             ),
         )
-        if (sending) {
-            CircularProgressIndicator(modifier = Modifier.padding(start = 8.dp).size(20.dp), strokeWidth = 2.dp)
-        }
     }
 }
 

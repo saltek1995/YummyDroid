@@ -37,7 +37,9 @@ import me.yummydroid.app.ui.theme.yummyActionSurfaceColor
 internal fun episodeJumpIndex(videos: List<VideoVariant>, input: String): Int? {
     val number = input.trim().replace(',', '.')
     if (number.isEmpty()) return null
-    return videos.indexOfFirst { it.shortEpisodeNumberLabel().equals(number, ignoreCase = true) }.takeIf { it >= 0 }
+    return videos.indices.firstOrNull {
+        videos.episodeNumberAt(it).replace(',', '.').equals(number, ignoreCase = true)
+    }
 }
 
 @Composable
@@ -91,8 +93,8 @@ internal fun EpisodeJumpDialog(
                     items(layout.pageCount) { page ->
                         val start = page * layout.pageSize
                         val end = minOf(start + layout.pageSize, videos.size) - 1
-                        val first = videos[start].shortEpisodeNumberLabel()
-                        val last = videos[end].shortEpisodeNumberLabel()
+                        val first = videos.episodeNumberAt(start)
+                        val last = videos.episodeNumberAt(end)
                         DialogActionButton(
                             text = if (start == end) first else "$first–$last",
                             primary = page == layout.normalizedPage,

@@ -7,6 +7,7 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import okhttp3.Headers
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -749,11 +750,8 @@ fun sourceProviderRank(player: String): Int {
 
 fun String.cleanVideoSourceLabel(): String {
     var value = trim()
-    knownVideoSourcePrefixRegexes.forEach { prefixRegex ->
-        value = value.replace(
-            regex = prefixRegex,
-            replacement = "",
-        ).trim()
+    knownVideoSourcePrefixes.forEach { prefix ->
+        if (value.startsWith(prefix, ignoreCase = true)) value = value.substring(prefix.length).trim()
     }
     return value
 }
@@ -789,10 +787,6 @@ private val knownVideoSourcePrefixes = listOf(
     "Subtitles",
     "Player",
 )
-
-private val knownVideoSourcePrefixRegexes = knownVideoSourcePrefixes.map { prefix ->
-    Regex("""^\s*${Regex.escape(prefix)}\s*""", RegexOption.IGNORE_CASE)
-}
 
 internal val whitespaceRegex = Regex("""\s+""")
 private val voiceKeySeparatorRegex = Regex("""(?:[\s./|\u2022:_-]+|\u0432\u0452\u045e)""")
@@ -868,6 +862,29 @@ fun Iterable<OfflineVideoFile>.uniquePlayableOfflineFilesByQuality(): List<Offli
         .sortedOfflineFiles()
 }
 
+// A long title repeats a handful of source labels thousands of times. Share
+// only derived labels, never video URLs, episode objects or account state.
+private class SourceLabels(player: String, dubbing: String) {
+    val group = "$player|$dubbing"
+    val title = listOf(player.cleanVideoLabel("Player"), dubbing.cleanVideoLabel("Voice"))
+        .filter { it.isNotBlank() }.joinToString(" \u2022 ")
+    val voice = dubbing.cleanVideoSourceLabel().takeUnless { it.isKnownPlayerLabel() }.orEmpty()
+    val key = voice.normalizedVoiceKey()
+    val rank = sourceProviderRank(player)
+    val source = listOf(player.cleanVideoSourceLabel(), key).joinToString("|").normalizedVoiceKey()
+}
+
+private object SourceLabelCache {
+    private val entries = object : LinkedHashMap<Pair<String, String>, SourceLabels>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<String, String>, SourceLabels>?) =
+            size > 64
+    }
+
+    @Synchronized
+    fun labels(player: String, dubbing: String): SourceLabels =
+        entries.getOrPut(player to dubbing) { SourceLabels(player, dubbing) }
+}
+
 @Serializable
 data class VideoVariant(
     val id: Long,
@@ -889,10 +906,17 @@ data class VideoVariant(
     val sourceQualities: List<SourceQuality> = emptyList(),
     val subscribed: Boolean = false,
 ) {
-    val groupKey: String = "$player|$dubbing"
-    val groupTitle: String = listOf(player.cleanVideoLabel("Player"), dubbing.cleanVideoLabel("Voice"))
-        .filter { it.isNotBlank() }
-        .joinToString(" \u2022 ")
+    @Transient private val labels = SourceLabelCache.labels(player, dubbing)
+    val groupKey: String = labels.group
+    val groupTitle: String = labels.title
+    val providerRank: Int get() = labels.rank
+    internal val voiceKey: String get() = labels.key
+    internal val voiceTitle: String get() = labels.voice
+    internal val sourceKey: String get() = labels.source
+    @Transient internal val episodeKey = episode.normalizedEpisodeKey()
+        ?: index.takeIf { it > 0 }?.let { "index:$it" } ?: "video:$id"
+    @Transient internal val episodeOrder = episode.trim().replace(',', '.').toDoubleOrNull()
+        ?: index.takeIf { it > 0 }?.toDouble()
 
     val episodeTitle: String
         get() = episodeTitle("Episode")
@@ -1403,22 +1427,16 @@ val VideoVariant.matchingDisplayVoiceTitle: String
         .ifBlank { matchingVoiceTitle }
 
 val VideoVariant.matchingDubbingTitle: String
-    get() = dubbing.cleanVideoSourceLabel()
-        .takeUnless { it.isKnownPlayerLabel() }
-        .orEmpty()
+    get() = voiceTitle
 
 val VideoVariant.matchingVoiceKey: String
-    get() = matchingDubbingTitle.normalizedVoiceKey()
+    get() = voiceKey
 
 val VideoVariant.matchingSourceKey: String
-    get() = listOf(player.cleanVideoSourceLabel(), matchingVoiceKey)
-        .joinToString("|")
-        .normalizedVoiceKey()
+    get() = sourceKey
 
 val VideoVariant.matchingEpisodeKey: String
-    get() = episode.normalizedEpisodeKey()
-        ?: index.takeIf { it > 0 }?.let { "index:$it" }
-        ?: "video:$id"
+    get() = episodeKey
 
 val VideoVariant.matchingPlayerKey: String
     get() = player.cleanVideoSourceLabel().normalizedVoiceKey()
@@ -1435,13 +1453,7 @@ fun VideoVariant.isSameSubscriptionTargetAs(other: VideoVariant): Boolean {
     return animeId == other.animeId && player == other.player && dubbing == other.dubbing
 }
 
-fun VideoVariant.episodeOrderValue(): Double? {
-    return episode
-        .trim()
-        .replace(',', '.')
-        .toDoubleOrNull()
-        ?: index.takeIf { it > 0 }?.toDouble()
-}
+fun VideoVariant.episodeOrderValue(): Double? = episodeOrder
 
 val VideoVariant.downloadVoiceSlotKey: String
     get() = listOf(
@@ -1481,6 +1493,7 @@ private fun VideoVariant.episodeDownloadSlotKey(): String = matchingEpisodeKey
 private fun String.normalizedEpisodeKey(): String? {
     val raw = trim()
     if (raw.isBlank()) return null
+    if (raw.all { it in '0'..'9' }) return raw.trimStart('0').ifEmpty { "0" }
     val numericTokens = episodeNumberRegex.findAll(raw)
         .map { it.groupValues.getOrNull(1).orEmpty().normalizedEpisodeNumber() }
         .filter { it.isNotBlank() }

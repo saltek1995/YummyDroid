@@ -453,20 +453,20 @@ internal fun AnimeDto.toAnime(): Anime {
 }
 internal fun AnimeDto.toDetails(locale: Locale): AnimeDetails {
     val screenshots = (
-        randomScreenshots.mapNotNull { screenshot ->
+        randomScreenshots.asSequence().mapNotNull { screenshot ->
             screenshot.sizes?.let { sizes ->
                 sizes.small.ifBlank { sizes.full }
                     .normalizeUrl()
                     .takeIf(String::isNotBlank)
             }
         } +
-            videos.mapNotNull { video ->
+            videos.asSequence().mapNotNull { video ->
                 listOf(video.preview, video.poster, video.image, video.screenshot)
                     .firstOrNull { it.isNotBlank() }
                     ?.normalizeUrl()
                     ?.takeIf(String::isNotBlank)
             }
-        ).distinct()
+        ).distinct().take(24).toList()
     val genreTags = genres.mapNotNull { it.toFilterOption() }
 
     return AnimeDetails(

@@ -30,10 +30,20 @@ internal fun YummyDroidUiState.historyBrowseRequest() = HistoryBrowseRequest(
     contentContext(), historyAnime, historySearchQuery, historyFilters, historyBrowseRevision,
 )
 
+private fun HistoryBrowseRequest.sameCriteria(other: HistoryBrowseRequest): Boolean =
+    context == other.context && query == other.query && filters == other.filters
+
 internal val YummyDroidUiState.visibleHistoryAnime: LoadState<List<Anime>>
-    get() = when {
-        !historyBrowseActive || historyAnime !is LoadState.Ready -> historyAnime
-        else -> historyBrowseResult?.takeIf { it.request == historyBrowseRequest() }?.content ?: LoadState.Loading
+    get() {
+        if (!historyBrowseActive || historyAnime !is LoadState.Ready) return historyAnime
+        val previous = historyBrowseResult ?: return LoadState.Loading
+        val request = historyBrowseRequest()
+        if (previous.request == request) return previous.content
+        if (!previous.request.sameCriteria(request)) return LoadState.Loading
+        val ready = previous.content as? LoadState.Ready ?: return LoadState.Loading
+        if (previous.request.anime == historyAnime) return ready
+        val ids = historyAnime.data.mapTo(hashSetOf()) { it.id }
+        return LoadState.Ready(ready.data.filter { it.id in ids })
     }
 
 internal suspend fun observeHistoryBrowse(
@@ -46,7 +56,7 @@ internal suspend fun observeHistoryBrowse(
         val anime = (request.anime as? LoadState.Ready)?.data ?: return@collectLatest
         val content: LoadState<List<Anime>> = try {
             // Typing only cancels history filtering, never catalog requests.
-            delay(250)
+            if (state.value.historyBrowseResult?.request?.sameCriteria(request) != true) delay(250)
             val ids = anime.map { it.id }.toSet()
             val filtered = if (ids.isEmpty()) emptyList() else filter(ids, request.query, request.filters)
             val matching = filtered.filter { it.id in ids }.distinctBy { it.id }

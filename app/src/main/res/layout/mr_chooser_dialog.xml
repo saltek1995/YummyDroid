@@ -109,15 +109,12 @@
         </LinearLayout>
     </RelativeLayout>
 
-    <ProgressBar
+    <me.yummydroid.app.ui.LoadingIndicatorView
         android:id="@+id/mr_chooser_search_progress_bar"
-        style="?android:attr/progressBarStyleHorizontal"
-        android:layout_width="match_parent"
-        android:layout_height="2dp"
-        android:layout_marginTop="10dp"
-        android:indeterminate="true"
-        android:indeterminateTint="#FFFFB454"
-        android:indeterminateTintMode="src_in" />
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginTop="10dp" />
 
     <ListView
         android:id="@+id/mr_chooser_list"

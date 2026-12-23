@@ -99,8 +99,12 @@ internal fun List<VideoVariant>.heroStartVideo(selectedGroup: String?): VideoVar
     val preferredGroup = selectedGroup?.takeIf { groupKey -> any { it.groupKey == groupKey } }
         ?: siteDefaultVideo()?.groupKey
     val preferredVoice = matchingVoiceKeyForGroup(preferredGroup)
-    return sortedForPlayer(preferredGroup, preferredVoice).firstOrNull()
-        ?: siteDefaultVideo()
+    return asSequence()
+        .filter { preferredVoice == null || it.matchingVoiceKey == preferredVoice }
+        .groupBy(VideoVariant::matchingEpisodeKey)
+        .values.asSequence()
+        .map { EpisodeChoice(it, preferredGroup, null) }
+        .minWithOrNull(EpisodeChoice.ordering)?.selected
 }
 
 internal fun PlaybackProgress?.resolveResumeTarget(
@@ -142,40 +146,62 @@ internal fun Iterable<PlaybackProgress>.resolveLatestResumeTarget(
         ?.takeIf { groupKey -> videos.any { it.groupKey == groupKey } }
         ?.let { groupKey ->
             val preferredVoiceKey = videos.matchingVoiceKeyForGroup(groupKey)
-            videos.sortedForPlayer(groupKey, preferredVoiceKey)
-                .firstOrNull { video -> video.isSameEpisodeAs(target.video) }
+            videos.filter { it.isSameEpisodeAs(target.video) &&
+                (preferredVoiceKey == null || it.matchingVoiceKey == preferredVoiceKey)
+            }.preferredEpisodeVariant(groupKey, null)
         }
     return target.copy(video = preferredVideo ?: target.video)
 }
 
-/** Candidate narrowing only: the original two-pass matcher still decides which video wins. */
-internal class ResumeVideoIndex(private val videos: List<VideoVariant>) {
-    private val ids = mutableMapOf<Long, MutableList<Int>>()
-    private val text = mutableMapOf<String, MutableList<Int>>()
-    private val numbers = mutableMapOf<Double, MutableList<Int>>()
+/** Narrow the search in either direction without changing history order or source priority.
+ * The original matcher still decides which of the candidates actually match. */
+private class EpisodeMatchIndex<T>(
+    private val items: List<T>,
+    id: (T) -> Long,
+    episode: (T) -> String,
+    alias: ((T) -> String)? = null,
+) {
+    private val byId = mutableMapOf<Long, MutableList<Int>>()
+    private val byEpisode = mutableMapOf<Any, MutableList<Int>>()
 
     init {
-        videos.forEachIndexed { index, video ->
-            if (video.id > 0L) ids.getOrPut(video.id) { mutableListOf() }.add(index)
-            val aliases = setOf(video.episode.trim(), video.matchingEpisodeKey.trim()).filter(String::isNotEmpty)
-            aliases.forEach { text.getOrPut(it) { mutableListOf() }.add(index) }
-            aliases.mapNotNull(::numberKey).distinct().forEach { numbers.getOrPut(it) { mutableListOf() }.add(index) }
+        items.forEachIndexed { index, item ->
+            val videoId = id(item)
+            if (videoId > 0) byId.getOrPut(videoId) { mutableListOf() }.add(index)
+            val key = episodeKey(episode(item))
+            val alternate = alias?.let { episodeKey(it(item)) }
+            if (key != null) byEpisode.getOrPut(key) { mutableListOf() }.add(index)
+            if (alternate != null && alternate != key) byEpisode.getOrPut(alternate) { mutableListOf() }.add(index)
         }
     }
 
-    fun candidates(progress: PlaybackProgress): List<VideoVariant> {
+    fun candidates(id: Long, episode: String, alias: String? = null): List<T> {
+        if (items.isEmpty()) return emptyList()
         val positions = sortedSetOf<Int>()
-        if (progress.videoId > 0L) positions.addAll(ids[progress.videoId].orEmpty())
-        val episode = progress.episode.trim()
-        if (episode.isNotEmpty()) {
-            positions.addAll(text[episode].orEmpty())
-            numberKey(episode)?.let { positions.addAll(numbers[it].orEmpty()) }
-        }
-        return positions.map(videos::get)
+        positions.addAll(byId[id].orEmpty())
+        episodeKey(episode)?.let { positions.addAll(byEpisode[it].orEmpty()) }
+        alias?.let(::episodeKey)?.let { positions.addAll(byEpisode[it].orEmpty()) }
+        return positions.map(items::get)
     }
 
-    private fun numberKey(value: String): Double? = value.replace(',', '.').toDoubleOrNull()
-        ?.let { if (it == 0.0) 0.0 else it }
+    private fun episodeKey(value: String): Any? {
+        val trimmed = value.trim().ifEmpty { return null }
+        val number = trimmed.replace(',', '.').toDoubleOrNull() ?: return trimmed
+        return if (number == 0.0) 0.0 else number
+    }
+}
+
+internal class ResumeVideoIndex(videos: List<VideoVariant>) {
+    private val index = EpisodeMatchIndex(videos, VideoVariant::id, VideoVariant::episode, VideoVariant::matchingEpisodeKey)
+
+    fun candidates(progress: PlaybackProgress) = index.candidates(progress.videoId, progress.episode)
+}
+
+internal class EpisodeProgressIndex(history: List<PlaybackProgress>) {
+    private val index = EpisodeMatchIndex(history, PlaybackProgress::videoId, PlaybackProgress::episode)
+
+    fun progressFor(video: VideoVariant) =
+        index.candidates(video.id, video.episode, video.matchingEpisodeKey).progressFor(video)
 }
 
 internal fun List<PlaybackProgress>.progressFor(video: VideoVariant): PlaybackProgress? {

@@ -1,5 +1,6 @@
 package me.yummydroid.app.ui
 
+import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -7,6 +8,39 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class DetailsHeroTest {
+    @Test
+    fun sideCameraOnlyInsetsThePosterGroupIfItCanReachIt() {
+        val camera = DpRect(852.dp, 184.dp, 900.dp, 229.dp)
+        val normal = resolveDetailsHeroLayoutGeometry(900.dp, 540.dp)
+        val side = resolveDetailsHeroLayoutGeometry(900.dp, 540.dp, rightCutout = camera)
+        assertEquals(normal.copy(posterEndInset = 36.dp), side)
+        val below = camera.copy(top = 420.dp, bottom = 460.dp)
+        assertEquals(normal, resolveDetailsHeroLayoutGeometry(900.dp, 540.dp, rightCutout = below))
+    }
+
+    @Test
+    fun titleAndPosterShareTheFirstLineWithTheCameraWhenTheyFit() {
+        val centered = TopCutout(187.dp, 232.dp, 49.dp)
+        val layout = resolveDetailsHeroLayoutGeometry(411.dp, 914.dp, cutout = centered)
+        assertEquals(layout.verticalPadding, layout.topPadding)
+        assertTrue(layout.horizontalPadding + layout.titleWidth < centered.left)
+        assertTrue(411.dp - layout.horizontalPadding - layout.posterWidth > centered.right)
+        assertTrue(layout.topPadding + layout.titleMinHeight >= centered.bottom)
+
+        val corner = TopCutout(0.dp, 65.dp, 49.dp)
+        val shifted = resolveDetailsHeroLayoutGeometry(411.dp, 914.dp, cutout = corner)
+        assertEquals(shifted.verticalPadding, shifted.topPadding)
+        assertTrue(shifted.horizontalPadding + shifted.titleStart > corner.right)
+        val right = resolveDetailsHeroLayoutGeometry(411.dp, 914.dp, cutout = TopCutout(355.dp, 411.dp, 49.dp))
+        assertEquals(right.verticalPadding, right.topPadding)
+        assertEquals(0.dp, right.titleStart)
+        assertEquals(53.dp, right.topPadding + right.posterTopInset)
+        val wideNotch = TopCutout(50.dp, 260.dp, 45.dp)
+        val narrow = resolveDetailsHeroLayoutGeometry(320.dp, 680.dp, cutout = wideNotch)
+        assertEquals(49.dp, narrow.topPadding)
+        assertEquals(0.dp, narrow.titleStart)
+    }
+
     @Test
     fun shortLandscapeReservesRoomBelowThePosterForBothActions() {
         for (scale in listOf(1f, 1.2f, 1.65f, 2f)) {

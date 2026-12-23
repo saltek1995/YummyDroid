@@ -15,6 +15,7 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.Window
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -65,6 +66,7 @@ class HCaptchaActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        window.hideAppSystemBars()
         val config = HCaptchaConfig.builder()
             .siteKey(SITE_KEY)
             .size(HCaptchaSize.NORMAL)
@@ -169,8 +171,7 @@ abstract class MainActivityRuntime : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(null)
-        windowController.captureSystemBarColors()
-        windowController.configureForAppContent()
+        applyCurrentWindowMode()
         requestNotificationPermissionIfNeeded()
         DownloadCenter.initialize(applicationContext)
         pictureInPictureController.start()
@@ -286,9 +287,7 @@ abstract class MainActivityRuntime : FragmentActivity() {
         PlayerPipController.setPictureInPictureMode(isInPictureInPictureMode)
         if (!isPlayerRoute) return
 
-        if (isInPictureInPictureMode) {
-            windowController.configureForAppContent()
-        } else {
+        if (!isInPictureInPictureMode) {
             window.decorView.post {
                 applyCurrentWindowMode()
                 window.decorView.requestLayout()
@@ -387,90 +386,36 @@ abstract class MainActivityRuntime : FragmentActivity() {
 internal class MainActivityWindowController(
     private val activity: ComponentActivity,
 ) {
-    private var appStatusBarColor = Color.BLACK
-    private var appNavigationBarColor = Color.BLACK
-
-    val isTelevisionDevice: Boolean
-        get() = (activity.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) ==
-            Configuration.UI_MODE_TYPE_TELEVISION
-
     @Suppress("DEPRECATION")
-    fun captureSystemBarColors() {
-        appStatusBarColor = activity.window.statusBarColor
-        appNavigationBarColor = activity.window.navigationBarColor
-    }
-
     fun applyCurrentMode(
         isPlayerRoute: Boolean,
         isInPictureInPictureMode: Boolean,
     ) {
-        if (isPlayerRoute && !isInPictureInPictureMode) {
-            setPlayerFullscreen()
-        } else {
-            configureForAppContent()
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    fun configureForAppContent() {
-        val window = activity.window
-        WindowCompat.setDecorFitsSystemWindows(window, !isTelevisionDevice)
-        applyPreferredAppFrameRate()
-        window.statusBarColor = appStatusBarColor
-        window.navigationBarColor = appNavigationBarColor
-        setCutoutMode(fullscreen = false)
-        val controller = WindowCompat.getInsetsController(window, window.decorView)
-        controller.systemBarsBehavior =
-            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller.show(WindowInsetsCompat.Type.systemBars())
-        if (shouldHideAppStatusBar) {
-            controller.hide(WindowInsetsCompat.Type.statusBars())
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun setPlayerFullscreen() {
+        if (isInPictureInPictureMode) return
         val window = activity.window
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        setPreferredWindowRefreshRate(0f)
-        setCutoutMode(fullscreen = true)
+        val attributes = window.attributes
+        val television = (activity.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) ==
+            Configuration.UI_MODE_TYPE_TELEVISION
+        if (television) attributes.preferredRefreshRate = if (isPlayerRoute) 0f else APP_CONTENT_FRAME_RATE
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        window.attributes = attributes
         window.statusBarColor = Color.TRANSPARENT
-        window.navigationBarColor = Color.BLACK
-        val controller = WindowCompat.getInsetsController(window, window.decorView)
-        controller.systemBarsBehavior =
-            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller.hide(WindowInsetsCompat.Type.systemBars())
+        window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = false
+        window.hideAppSystemBars()
     }
+}
 
-    @Suppress("DEPRECATION")
-    private fun applyPreferredAppFrameRate() {
-        if (isTelevisionDevice) {
-            setPreferredWindowRefreshRate(APP_CONTENT_FRAME_RATE)
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun setPreferredWindowRefreshRate(refreshRate: Float) {
-        activity.window.attributes = activity.window.attributes.apply {
-            preferredRefreshRate = refreshRate
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun setCutoutMode(fullscreen: Boolean) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
-        activity.window.attributes = activity.window.attributes.apply {
-            layoutInDisplayCutoutMode = if (fullscreen) {
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            } else {
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
-            }
-        }
-    }
-
-    private val shouldHideAppStatusBar: Boolean
-        get() = isTelevisionDevice ||
-            activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+// Dialogs have their own windows. Keep the system gestures available there too.
+internal fun Window.hideAppSystemBars() {
+    val controller = WindowCompat.getInsetsController(this, decorView)
+    controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    controller.hide(WindowInsetsCompat.Type.systemBars())
 }
 
 private const val APP_CONTENT_FRAME_RATE = 60f

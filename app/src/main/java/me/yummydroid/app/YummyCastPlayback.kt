@@ -117,6 +117,11 @@ class YummyCastOptionsProvider : OptionsProvider {
 
 @OptIn(UnstableApi::class)
 class YummyCastExpandedControlsActivity : ExpandedControllerActivity() {
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) window.hideAppSystemBars()
+    }
+
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         super.onCreateOptionsMenu(menu)
         menuInflater.inflate(R.menu.cast_expanded_controller, menu)

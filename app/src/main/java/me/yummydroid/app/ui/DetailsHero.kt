@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -74,6 +73,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import me.yummydroid.app.AnimeDetailsExtras
@@ -131,9 +131,7 @@ internal fun DetailsHeroModern(
             model = model,
             actions = actions,
             heroFocusGridState = focusGridState ?: localHeroFocusGridState,
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding(),
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }
@@ -162,12 +160,16 @@ internal fun DetailsHeroSiteLayout(
     val windowSize = currentWindowSizeDp()
     val responsiveWindowSize = currentResponsiveWindowSizeDp()
     BoxWithConstraints(modifier = modifier) {
+        val offset = ((windowSize.width - maxWidth) / 2).coerceAtLeast(0.dp)
+        val cutout = currentTopCutout()?.let { it.copy(left = it.left - offset, right = it.right - offset) }
         val geometry = resolveDetailsHeroLayoutGeometry(
             maxWidth = maxWidth,
             windowHeight = windowSize.height,
             responsiveWidth = responsiveWindowSize.width,
             responsiveHeight = responsiveWindowSize.height,
             fontScale = LocalDensity.current.fontScale,
+            cutout = cutout,
+            rightCutout = currentRightCutout()?.let { it.copy(left = it.left - offset, right = it.right - offset) },
         )
         DetailsHeroLayout(model, actions, heroFocusGridState, geometry)
     }
@@ -183,9 +185,10 @@ internal fun DetailsHeroLayout(
     // Move the poster and its controls together so an open viewer or picker survives resizing.
     val latestModel by rememberUpdatedState(model)
     val latestActions by rememberUpdatedState(actions)
+    val posterTop by rememberUpdatedState(geometry.posterTopInset)
     val poster = remember(model.details.id, focusGridState) {
         movableContentOf<Dp> { width ->
-            Column(Modifier.width(width), verticalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
+            Column(Modifier.width(width).padding(top = posterTop), verticalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
                 HeroPoster(latestModel, latestActions, focusGridState, width)
                 HeroMarks(latestModel, latestActions, focusGridState, width)
             }
@@ -206,18 +209,21 @@ internal fun DetailsHeroLayout(
             heroFocusGridState = focusGridState,
         )
     }
-    val infoWidth = geometry.contentWidth - geometry.posterWidth - geometry.gap
+    val infoWidth = geometry.contentWidth - geometry.posterWidth - geometry.gap - geometry.posterEndInset
     val alignButtons = model.showMarkPanel && infoWidth >= posterControlWidth
     val besideActions = wide || alignButtons
-    val fullWidthTitle = !wide && infoWidth / LocalDensity.current.fontScale < 216.dp
+    val fullWidthTitle = geometry.fullWidthTitle
     val spacing = if (compact) YummySpacing.sm else YummySpacing.md
     Column(
-        modifier = Modifier.fillMaxWidth().padding(geometry.horizontalPadding, geometry.verticalPadding),
+        modifier = Modifier.fillMaxWidth().padding(
+            start = geometry.horizontalPadding, end = geometry.horizontalPadding,
+            top = geometry.topPadding, bottom = geometry.verticalPadding,
+        ),
         verticalArrangement = Arrangement.spacedBy(spacing),
     ) {
         if (besideActions && infoWidth >= 320.dp) {
             WideHeroOverview(
-                posterWidth = geometry.posterWidth,
+                geometry = geometry,
                 showMarks = model.showMarkPanel,
                 description = details.description.trim(),
                 poster = poster,
@@ -229,11 +235,11 @@ internal fun DetailsHeroLayout(
             return@Column
         }
         if (fullWidthTitle) {
-            HeroTitle(details.title, compact, isWide = false)
+            HeroTitle(details.title, geometry)
             DetailsHeroAlternateTitles(details, compact = true)
         }
         Row(
-            Modifier.fillMaxWidth(),
+            Modifier.fillMaxWidth().padding(end = geometry.posterEndInset),
             horizontalArrangement = Arrangement.spacedBy(if (alignButtons) YummySpacing.sm else geometry.gap),
             verticalAlignment = if (alignButtons) Alignment.Bottom else Alignment.Top,
         ) {
@@ -260,7 +266,7 @@ internal fun DetailsHeroLayout(
 /** Keep the start of the synopsis beside the cover and let later lines use the full width. */
 @Composable
 private fun WideHeroOverview(
-    posterWidth: Dp,
+    geometry: DetailsHeroLayoutGeometry,
     showMarks: Boolean,
     description: String,
     poster: @Composable (Dp) -> Unit,
@@ -271,21 +277,22 @@ private fun WideHeroOverview(
     SubcomposeLayout(Modifier.fillMaxWidth()) { constraints ->
         val width = constraints.maxWidth
         val gap = YummySpacing.md.roundToPx()
-        val maxCoverWidth = posterWidth.roundToPx()
-        val infoWidth = width - maxCoverWidth - gap
+        val maxCoverWidth = geometry.posterWidth.roundToPx()
+        val coverEnd = geometry.posterEndInset.roundToPx()
+        val infoWidth = width - maxCoverWidth - coverEnd - gap
         fun column(w: Int) = constraints.copy(minWidth = w, maxWidth = w, minHeight = 0)
         val info = subcompose("overview") {
             Column(verticalArrangement = Arrangement.spacedBy(YummySpacing.sm)) { content() }
         }.single().measure(column(infoWidth))
 
         val textTop = info.height + gap
-        val marksHeight = if (showMarks) actionSlot.roundToPx() else 0
-        val lines = if (description.isNotEmpty() && textTop < maxCoverWidth * 3 / 2 + marksHeight + gap) {
+        val extraHeight = geometry.posterTopInset.roundToPx() + if (showMarks) actionSlot.roundToPx() else 0
+        val lines = if (description.isNotEmpty() && textTop < maxCoverWidth * 3 / 2 + extraHeight + gap) {
             measurer.measure(description, style, constraints = Constraints(maxWidth = infoWidth))
         } else null
         // Short synopses should not leave a hole between the action row and the episodes.
         val contentHeight = if (lines == null) info.height else textTop + lines.size.height
-        val coverWidth = ((contentHeight - marksHeight) * 2 / 3)
+        val coverWidth = ((contentHeight - extraHeight) * 2 / 3)
             .coerceIn(posterControlWidth.roundToPx(), maxCoverWidth)
         val cover = subcompose("poster") { poster(coverWidth.toDp()) }.single().measure(column(coverWidth))
 
@@ -300,7 +307,7 @@ private fun WideHeroOverview(
                 Column(Modifier.clearAndSetSemantics { text = AnnotatedString(description) }) {
                     Text(
                         text = description.substring(0, split).removeSuffix("\n").removeSuffix("\r"),
-                        modifier = Modifier.width((width - cover.width - gap).toDp()),
+                        modifier = Modifier.width((width - cover.width - coverEnd - gap).toDp()),
                         style = style,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -319,7 +326,7 @@ private fun WideHeroOverview(
         val bottom = if (body == null) info.height else textTop + body.height
         layout(width, maxOf(cover.height, bottom)) {
             info.placeRelative(0, 0)
-            cover.placeRelative(width - cover.width, 0)
+            cover.placeRelative(width - cover.width - coverEnd, 0)
             body?.placeRelative(0, textTop)
         }
     }
@@ -340,7 +347,7 @@ private fun DetailsHeroHeader(
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(geometry.gap)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (wide) 7.dp else 4.dp)) {
             if (showTitle) {
-                HeroTitle(details.title, compact, wide)
+                HeroTitle(details.title, geometry)
                 DetailsHeroAlternateTitles(details, compact = compact || !wide)
             }
             FlowRow(
@@ -1112,12 +1119,15 @@ private fun AnimeDetails.heroFacts(apiEpisodeCount: Int): List<DetailsHeroFact> 
     }.filter { it.value.isPresentFactValue() }
 }
 @Composable
-private fun HeroTitle(title: String, compact: Boolean, isWide: Boolean) {
+private fun HeroTitle(title: String, geometry: DetailsHeroLayoutGeometry) {
+    val safeTitle = Modifier.padding(start = geometry.titleStart)
+        .widthIn(max = geometry.titleWidth).heightIn(min = geometry.titleMinHeight)
     Text(
         text = title,
+        modifier = safeTitle,
         style = when {
-            !isWide -> MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp, lineHeight = 26.sp)
-            compact -> MaterialTheme.typography.headlineSmall
+            !geometry.expanded -> MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp, lineHeight = 26.sp)
+            geometry.compact -> MaterialTheme.typography.headlineSmall
             else -> MaterialTheme.typography.headlineMedium.copy(fontSize = 30.sp, lineHeight = 36.sp)
         },
         fontWeight = FontWeight.Black,
@@ -1130,6 +1140,13 @@ internal data class DetailsHeroLayoutGeometry(
     val compact: Boolean,
     val horizontalPadding: Dp,
     val verticalPadding: Dp,
+    val topPadding: Dp,
+    val posterTopInset: Dp,
+    val posterEndInset: Dp,
+    val fullWidthTitle: Boolean,
+    val titleStart: Dp,
+    val titleWidth: Dp,
+    val titleMinHeight: Dp,
     val gap: Dp,
     val posterWidth: Dp,
     val contentWidth: Dp,
@@ -1141,6 +1158,8 @@ internal fun resolveDetailsHeroLayoutGeometry(
     responsiveWidth: Dp = maxWidth,
     responsiveHeight: Dp = windowHeight,
     fontScale: Float = 1f,
+    cutout: TopCutout? = null,
+    rightCutout: DpRect? = null,
 ): DetailsHeroLayoutGeometry {
     // In a low window show playback actions before the episode counts, in one row when possible.
     val shortLandscape = windowHeight < 400.dp && minOf(maxWidth, responsiveWidth) >= 460.dp
@@ -1155,12 +1174,37 @@ internal fun resolveDetailsHeroLayoutGeometry(
         // Two 48 dp controls with an 8 dp gap sit directly under the thumbnail.
         minOf(maxWidth * 0.26f, windowHeight * 0.30f, 132.dp).coerceAtLeast(posterControlWidth)
     }
+    val verticalPadding = if (responsiveHeight < 460.dp) 12.dp else 16.dp
+    val camera = cutout?.takeIf {
+        it.bottom > verticalPadding && it.right > horizontalPadding && it.left < maxWidth - horizontalPadding
+    }
+    val gap = if (!expanded) YummySpacing.sm else if (compact) YummySpacing.md else YummySpacing.lg
+    val minTitleWidth = 120.dp * fontScale
+    val titleBefore = camera != null && camera.left - horizontalPadding >= minTitleWidth + 4.dp
+    val titleAfter = camera != null && !titleBefore &&
+        maxWidth - horizontalPadding - posterWidth - gap - camera.right >= minTitleWidth + 4.dp
+    val fitsBesideCamera = titleBefore || titleAfter
+    // Keep the poster and its actions aligned while scrolling. The synopsis and episodes
+    // below the poster retain the full available width.
+    val posterEndInset = rightCutout?.takeIf {
+        it.top >= 56.dp && it.top < verticalPadding + posterWidth * 1.5f + actionSlot
+    }?.let { (maxWidth - horizontalPadding - it.left + 4.dp).coerceAtLeast(0.dp) } ?: 0.dp
+    val fullWidthTitle = !expanded && (maxWidth - horizontalPadding * 2 - posterWidth - posterEndInset - gap) / fontScale < 216.dp
+    val posterBlocked = camera != null && titleBefore && !fullWidthTitle &&
+        maxWidth - camera.right - horizontalPadding < posterWidth + 4.dp
     return DetailsHeroLayoutGeometry(
         expanded = expanded,
         compact = compact,
         horizontalPadding = horizontalPadding,
-        verticalPadding = if (responsiveHeight < 460.dp) 12.dp else 16.dp,
-        gap = if (!expanded) YummySpacing.sm else if (compact) YummySpacing.md else YummySpacing.lg,
+        verticalPadding = verticalPadding,
+        topPadding = if (camera != null && !fitsBesideCamera) camera.bottom + 4.dp else verticalPadding,
+        posterTopInset = if (camera != null && posterBlocked) camera.bottom + 4.dp - verticalPadding else 0.dp,
+        posterEndInset = posterEndInset,
+        fullWidthTitle = fullWidthTitle,
+        titleStart = if (titleAfter) (camera.right + 4.dp - horizontalPadding).coerceAtLeast(0.dp) else 0.dp,
+        titleWidth = if (titleBefore) camera.left - horizontalPadding - 4.dp else Dp.Infinity,
+        titleMinHeight = if (camera != null && fitsBesideCamera) camera.bottom - verticalPadding else 0.dp,
+        gap = gap,
         posterWidth = posterWidth,
         contentWidth = (maxWidth - horizontalPadding * 2).coerceAtLeast(0.dp),
     )

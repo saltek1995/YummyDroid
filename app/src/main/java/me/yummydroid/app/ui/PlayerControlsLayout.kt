@@ -1,12 +1,14 @@
 package me.yummydroid.app.ui
 
 import android.content.Context
+import android.graphics.Rect
 import android.util.AttributeSet
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isGone
@@ -20,11 +22,21 @@ internal class PlayerControlsViewport @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
 ) : FrameLayout(context, attrs) {
+    private var cutouts = emptyList<Rect>()
+    internal var popupInsets = Insets.NONE
+        private set
+
     init {
-        // Keep video edge to edge. Only the interactive overlay needs the safe area.
         ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
-            val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            // Menus can be as tall as the window. The fixed controls only need their own row.
+            popupInsets = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val bounds = insets.displayCutout?.boundingRects.orEmpty().filterNot { it.isEmpty }
+            if (bounds != cutouts) {
+                cutouts = bounds.map { Rect(it) }
+                requestLayout()
+            }
+            val bars = if (cutouts.isEmpty()) popupInsets else insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
     }
@@ -38,6 +50,69 @@ internal class PlayerControlsViewport @JvmOverloads constructor(
     private val footerTop by lazy { footer.paddingTop }
     private val footerBottom by lazy { footer.paddingBottom }
     private val headerTop by lazy { header.paddingTop }
+    private val headerStart by lazy { header.paddingLeft }
+    private val headerEnd by lazy { header.paddingRight }
+    private val back by lazy { findViewById<View>(R.id.yummy_player_back) }
+    private val metadata by lazy { title.parent as View }
+    private val transport by lazy { findViewById<View>(R.id.yummy_player_bottom_content) }
+    private val timelineEdge by lazy { timeline.paddingLeft }
+    private val transportEdge by lazy { transport.paddingRight }
+
+    private fun applyRowInsets(width: Int, height: Int, headerInset: Int, footerInset: Int, bottomInset: Int) {
+        val right = width - paddingRight
+        val bottom = height - paddingBottom
+        val top = paddingTop + headerInset
+        val controlTop = bottom - bottomInset - dp(52)
+        val timelineBottom = controlTop - (transport.layoutParams as MarginLayoutParams).topMargin
+        val timelineTop = timelineBottom - resources.getDimensionPixelSize(R.dimen.yummy_player_progress_height)
+        val backWidth = back.layoutParams.width
+        val center = (paddingLeft + right) / 2
+        val halfTransport = (3 * backWidth + 2 * dp(4)) / 2
+        var start = headerStart
+        var end = headerEnd
+        var titleOffset = 0
+        var backOffset = 0
+        var timelineLeft = timelineEdge
+        var timelineRight = timelineEdge
+        var controlsRight = transportEdge
+        var bottomSpace = bottomInset
+        for (rect in cutouts) {
+            if (rect.left >= right || rect.right <= paddingLeft) continue
+            if (rect.bottom > top && rect.top < top + maxOf(backWidth, (title.lineHeight + subtitle.lineHeight) * 2)) {
+                val coversBack = rect.left < paddingLeft + headerStart + backWidth && rect.right > paddingLeft + headerStart
+                when {
+                    coversBack && right - rect.right >= backWidth + dp(100) ->
+                        start = maxOf(start, rect.right - paddingLeft + dp(4))
+                    rect.left >= right - dp(80) -> end = maxOf(end, right - rect.left + dp(4))
+                    rect.right > paddingLeft + headerStart -> {
+                        titleOffset = maxOf(titleOffset, rect.bottom - top + dp(4))
+                        if (coversBack) backOffset = titleOffset
+                    }
+                }
+            }
+            if (rect.bottom > controlTop && rect.top < bottom - bottomInset) {
+                when {
+                    rect.left >= center + halfTransport + backWidth + dp(4) ->
+                        controlsRight = maxOf(controlsRight, right - rect.left + dp(4))
+                    rect.right > center - halfTransport -> bottomSpace = maxOf(bottomSpace, bottom - rect.top + dp(4))
+                }
+            }
+            if (rect.bottom > timelineTop && rect.top < timelineBottom) {
+                if (rect.left <= paddingLeft) timelineLeft = maxOf(timelineLeft, rect.right - paddingLeft + dp(4))
+                if (rect.right >= right) timelineRight = maxOf(timelineRight, right - rect.left + dp(4))
+            }
+        }
+        header.setPaddingRelative(start, headerInset, end, headerInset)
+        metadata.setPadding(0, titleOffset, 0, 0)
+        val backParams = back.layoutParams as LinearLayout.LayoutParams
+        if (backParams.topMargin != backOffset) {
+            backParams.topMargin = backOffset
+            header.forceLayout()
+        }
+        timeline.setPaddingRelative(timelineLeft, 0, timelineRight, 0)
+        transport.setPadding(transport.paddingLeft, 0, controlsRight, 0)
+        footer.setPaddingRelative(footer.paddingStart, footerInset, footer.paddingEnd, bottomSpace)
+    }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val short = MeasureSpec.getSize(heightMeasureSpec) - paddingTop - paddingBottom < dp(272)
@@ -53,12 +128,7 @@ internal class PlayerControlsViewport @JvmOverloads constructor(
             else -> normalFooter
         }
         val bottomInset = if (compactError) 0 else normalBottom
-        if (header.paddingTop != headerInset) {
-            header.setPaddingRelative(header.paddingStart, headerInset, header.paddingEnd, headerInset)
-        }
-        if (footer.paddingTop != footerInset || footer.paddingBottom != bottomInset) {
-            footer.setPaddingRelative(footer.paddingStart, footerInset, footer.paddingEnd, bottomInset)
-        }
+        applyRowInsets(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.getSize(heightMeasureSpec), headerInset, footerInset, bottomInset)
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         // Keep the floating Watch slot stable when the ordinary panels are hidden.
         if (footer.isGone) measureChild(footer, widthMeasureSpec, heightMeasureSpec)
@@ -68,7 +138,7 @@ internal class PlayerControlsViewport @JvmOverloads constructor(
             prompt.isVisible -> prompt.measuredHeight + dp(8)
             else -> 0
         }
-        val available = safeHeight - footer.measuredHeight - reserved
+        val available = safeHeight - footer.measuredHeight - reserved - metadata.paddingTop
         val twoLines = (title.lineHeight + subtitle.lineHeight) * 2 + dp(18)
         val lines = if (reserved > 0 && available < twoLines) 1 else 2
         if (title.maxLines != lines || subtitle.maxLines != lines) {
@@ -89,10 +159,21 @@ internal class PlayerControlsViewport @JvmOverloads constructor(
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
+        // Moving the title below a central camera must not pull the Back button down with it.
+        if (metadata.paddingTop > 0 && (back.layoutParams as LinearLayout.LayoutParams).topMargin == 0) {
+            val y = maxOf(header.paddingTop, (header.height - metadata.paddingTop - back.height) / 2)
+            back.offsetTopAndBottom(y - back.top)
+        }
         if (prompt.isGone) return
         val y = (height - paddingBottom - footer.measuredHeight - dp(8) - prompt.measuredHeight)
             .coerceAtLeast(paddingTop + if (isFloating()) 0 else header.measuredHeight)
-        prompt.layout(prompt.left, y, prompt.right, y + prompt.measuredHeight)
+        var x = prompt.left
+        for (rect in cutouts) {
+            if (rect.intersects(x, y, x + prompt.measuredWidth, y + prompt.measuredHeight)) {
+                x = (rect.left - dp(4) - prompt.measuredWidth).coerceAtLeast(paddingLeft)
+            }
+        }
+        prompt.layout(x, y, x + prompt.measuredWidth, y + prompt.measuredHeight)
     }
 
     private fun isFloating() = footer.isGone

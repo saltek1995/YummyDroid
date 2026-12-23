@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.*
@@ -209,6 +210,51 @@ class GuiAuditRenderTest {
         }
         retry.assertIsFocused().performKeyInput { pressKey(Key.Enter) }
         compose.runOnIdle { assertEquals(1, attempts) }
+    }
+
+    @Test @Config(qualifiers = "w1280dp-h720dp-land-mdpi")
+    fun topTabsAndToolsStayInTwoGroupsWithMatchingSpacing() {
+        val width = mutableStateOf(456.dp)
+        val state = catalog()
+        val actions = noOpActions()
+        lateinit var labels: List<String>
+        compose.setContent {
+            YummyDroidTheme {
+                labels = listOf(
+                    uiText(me.yummydroid.app.R.string.preview_catalog),
+                    uiText(me.yummydroid.app.R.string.preview_history),
+                    uiText(me.yummydroid.app.R.string.preview_schedule),
+                    uiText(me.yummydroid.app.R.string.ui_downloads),
+                    uiText(UiStringKey.Search), uiText(UiStringKey.Filters),
+                    uiText(UiStringKey.Settings), uiText(UiStringKey.SignIn),
+                )
+                Column(Modifier.requiredSize(width.value, 360.dp).testTag("toolbarWindow")) {
+                    YummyDroidApp(state, false, false, 0, actions)
+                }
+            }
+        }
+        for (size in listOf(456, 560, 600, 771, 772, 960, 1280)) {
+            compose.runOnIdle { width.value = size.dp }
+            val buttons = labels.map { compose.onNodeWithContentDescription(it).getUnclippedBoundsInRoot() }
+            val expected = if (size >= 772) 62f else 52f
+            buttons.forEach {
+                assertEquals(buttons.first().top.value, it.top.value, 0.6f)
+                assertEquals(48f, (it.right - it.left).value, 0.6f)
+            }
+            val (sections, tools) = buttons.chunked(4)
+            for (group in listOf(sections, tools)) {
+                group.zipWithNext().forEach { (a, b) ->
+                    assertEquals("Toolbar step at ${size}dp", expected, (b.left - a.left).value, 0.6f)
+                }
+            }
+            val gap = tools.first().left - sections.last().right
+            assertTrue("Groups at ${size}dp", gap.value >= expected - 48f + 7f)
+            val window = compose.onNodeWithTag("toolbarWindow").getUnclippedBoundsInRoot()
+            val margin = 16f + (expected - 48f) / 2f
+            assertEquals(margin, (window.right - tools.last().right).value, 0.6f)
+            val logo = if (size - 32 >= 528) ((size - 32) * 0.165f).coerceAtMost(190f) else 0f
+            assertEquals(margin + logo, (sections.first().left - window.left).value, 0.6f)
+        }
     }
 
     @Test

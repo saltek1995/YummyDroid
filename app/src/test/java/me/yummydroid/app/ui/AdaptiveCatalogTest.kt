@@ -8,6 +8,38 @@ import me.yummydroid.app.data.PosterCardSize
 
 class AdaptiveCatalogTest {
     @Test
+    fun phoneToolbarAvoidsTheCameraWithoutReservingAnEntireStatusBar() {
+        val center = TopCutout(187.dp, 232.dp, 49.dp)
+        val split = checkNotNull(center.splitToolbar(411.dp, 16.dp, offline = false))
+        assertEquals(1, split.beforeCamera)
+        assertTrue(checkNotNull(split.logoWidth) >= 76.dp)
+        assertEquals(0, center.splitToolbar(411.dp, 16.dp, offline = true)?.beforeCamera)
+        val narrow = TopCutout(140.dp, 180.dp, 40.dp)
+        assertEquals(ToolbarSplit(2, 0.dp), narrow.splitToolbar(320.dp, 12.dp, offline = false))
+        assertEquals(ToolbarSplit(start = 48.dp), TopCutout(0.dp, 60.dp, 49.dp).splitToolbar(390.dp, 16.dp, false))
+        assertEquals(ToolbarSplit(end = 48.dp), TopCutout(330.dp, 390.dp, 49.dp).splitToolbar(390.dp, 16.dp, false))
+    }
+
+    @Test
+    fun wideToolbarUsesTheGapBetweenGroupsAndOnlyShortensTheLogoWhenNeeded() {
+        val centered = TopCutout(425.dp, 475.dp, 44.dp)
+        val normal = centered.splitToolbar(900.dp, 16.dp, offline = false, sections = 4)
+        assertEquals(ToolbarSplit(logoWidth = toolbarLogoWidth(868.dp)), normal)
+        val tight = TopCutout(316.dp, 364.dp, 44.dp).splitToolbar(680.dp, 16.dp, false, 4)
+        assertEquals(ToolbarSplit(logoWidth = 88.dp), tight)
+        val corner = TopCutout(8.dp, 48.dp, 44.dp)
+        assertEquals(ToolbarSplit(start = 36.dp), corner.splitToolbar(900.dp, 16.dp, false, 4))
+    }
+
+    @Test
+    fun broadNotchMovesTheControlsAndTheListByTheSameInset() {
+        val notch = TopCutout(60.dp, 250.dp, 42.dp)
+        assertEquals(null, notch.splitToolbar(320.dp, 12.dp, offline = false))
+        assertEquals(98.dp, shelfInsets(false, true, false, notch.bottom).calculateTopPadding())
+        assertEquals(146.dp, shelfInsets(false, true, true, notch.bottom).calculateTopPadding())
+    }
+
+    @Test
     fun floatingControlsReserveOnlyVisibleRowsAtTheEndsOfTheList() {
         val phone = shelfInsets(topTabs = false, showSections = true, hasQuery = false)
         assertEquals(56.dp, phone.calculateTopPadding())

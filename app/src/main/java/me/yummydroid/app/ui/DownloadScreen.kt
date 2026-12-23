@@ -126,7 +126,7 @@ internal fun DownloadTaskCard(
                         DownloadTaskDetails(task)
                         if (summary.isNotEmpty()) DownloadTaskSecondaryText(summary, maxLines = 2)
                     }
-                    Box(Modifier.width(96.dp), contentAlignment = Alignment.CenterEnd) {
+                    Box(Modifier.avoidRightCutout().width(96.dp), contentAlignment = Alignment.CenterEnd) {
                         DownloadTaskActionButtons(actions, onCancelDownload, onPauseDownload, onResumeDownload)
                     }
                 }
@@ -147,7 +147,9 @@ internal fun DownloadTaskCard(
                     ) {
                         val beside = if (split) speed ?: percent.orEmpty() else summary
                         DownloadTaskSecondaryText(beside, maxLines = 2, modifier = Modifier.weight(1f))
-                        DownloadTaskActionButtons(actions, onCancelDownload, onPauseDownload, onResumeDownload)
+                        Box(Modifier.avoidRightCutout()) {
+                            DownloadTaskActionButtons(actions, onCancelDownload, onPauseDownload, onResumeDownload)
+                        }
                     }
                 }
             }

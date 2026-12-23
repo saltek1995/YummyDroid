@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -135,7 +134,6 @@ private fun ScreenshotViewerSurface(
                 .yummyAppearMotion(scaleFrom = 1f)
                 .background(Color.Black)
                 .navigationBarsPadding()
-                .displayCutoutPadding()
                 .pointerInput(Unit) {
                     detectVerticalDragGestures(
                         onDragEnd = {
@@ -163,7 +161,7 @@ private fun ScreenshotViewerSurface(
             DialogActionIconButton(
                 icon = Icons.Default.Close,
                 label = uiText(UiStringKey.Close),
-                modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(12.dp),
+                modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().avoidCornerCutout(atStart = true).padding(12.dp),
                 onClick = { currentOnCommand(ScreenshotViewerCommand.Close) },
             )
             ScreenshotPageIndicator(
@@ -238,6 +236,7 @@ private fun BoxScope.ScreenshotPageIndicator(
         modifier = Modifier
             .align(Alignment.TopEnd)
             .statusBarsPadding()
+            .avoidCornerCutout(atStart = false)
             .padding(12.dp)
             .background(
                 ShelfPanelColor.copy(alpha = 0.76f),

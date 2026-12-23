@@ -24,7 +24,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -413,15 +414,17 @@ internal fun SearchDialogPanel(
         SearchDialogBackdrop(actions::dismissSearch)
         val window = currentWindowSizeDp()
         val short = window.height < 360.dp
+        val gutter = if (isTelevision) 40.dp else if (window.width < 320.dp) 6.dp else 16.dp
+        val margin = maxOf(gutter, (window.width - 680.dp) / 2)
+        val top = if (short) 0.dp else 12.dp
+        val camera = currentTopCutout(top, top + 64.dp)
+            ?.takeIf { it.left < window.width - margin && it.right > margin }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .safeDrawingPadding()
-                .padding(
-                    horizontal = if (isTelevision) 40.dp else if (window.width < 320.dp) 6.dp else 16.dp,
-                    vertical = if (short) 0.dp else 12.dp,
-                )
-                .padding(bottom = if (short) 0.dp else 10.dp),
+                .systemBarsPadding().imePadding()
+                .padding(start = gutter, end = gutter, top = camera?.bottom ?: top,
+                    bottom = if (short) 0.dp else 22.dp),
             contentAlignment = Alignment.TopCenter,
         ) {
             Surface(

@@ -803,12 +803,12 @@ private fun Context.playerPopupLayout(
 }
 
 private fun PlayerView.controlsSafeBounds(fallbackWidth: Int, fallbackHeight: Int): IntRect {
-    val viewport = findViewById<View>(R.id.yummy_player_controls_viewport)
+    val safe = findViewById<PlayerControlsViewport>(R.id.yummy_player_controls_viewport).popupInsets
     return IntRect(
-        left = viewport.paddingLeft,
-        top = viewport.paddingTop,
-        right = (width.takeIf { it > 0 } ?: fallbackWidth) - viewport.paddingRight,
-        bottom = (height.takeIf { it > 0 } ?: fallbackHeight) - viewport.paddingBottom,
+        left = safe.left,
+        top = safe.top,
+        right = (width.takeIf { it > 0 } ?: fallbackWidth) - safe.right,
+        bottom = (height.takeIf { it > 0 } ?: fallbackHeight) - safe.bottom,
     )
 }
 

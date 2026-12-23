@@ -60,7 +60,7 @@ internal class PlayerGestureFeedback(private val view: PlayerView) {
     private class GestureLabel(private val playerView: PlayerView) : AppCompatTextView(playerView.context) {
         private val bar = playerView.findViewById<View>(Media3R.id.exo_progress)
         private val header = playerView.findViewById<View>(R.id.yummy_player_top_bar)
-        private val viewport = playerView.findViewById<View>(R.id.yummy_player_controls_viewport)
+        private val viewport = playerView.findViewById<PlayerControlsViewport>(R.id.yummy_player_controls_viewport)
         private val rect = Rect()
         private val density = resources.displayMetrics.density
         private var fraction: Float? = null
@@ -102,7 +102,7 @@ internal class PlayerGestureFeedback(private val view: PlayerView) {
                 center = (playerView.width + viewport.paddingLeft - viewport.paddingRight) / 2f
                 top = viewport.paddingTop + if (header.isShown && playerView.hasVisiblePlayerControls()) {
                     header.height + 6 * density
-                } else 20 * density
+                } else maxOf(20 * density, (viewport.popupInsets.top - viewport.paddingTop).toFloat())
             } else {
                 rect.set(0, 0, bar.width, bar.height)
                 playerView.offsetDescendantRectToMyCoords(bar, rect)

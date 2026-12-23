@@ -13,6 +13,7 @@ import android.view.View
 import android.widget.TextView
 import androidx.core.graphics.Insets
 import androidx.core.graphics.ColorUtils
+import androidx.core.view.DisplayCutoutCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.media3.common.util.UnstableApi
@@ -85,8 +86,9 @@ class PlayerControlsLayoutTest {
             Triple(360, 800, Insets.of(0, 32, 0, 0)),
             Triple(600, 600, Insets.NONE),
         )) {
-            for (bottom in listOf(24, 0)) {
-                val bars = Insets.of(0, 16, 0, bottom)
+            // Finish the activity's initial edge-to-edge inset dispatch before injecting the test window.
+            resize(width, height)
+            for (bars in listOf(Insets.of(0, 16, 0, 24), Insets.of(0, 16, 0, 0), Insets.NONE)) {
                 val insets = WindowInsetsCompat.Builder()
                     .setInsets(WindowInsetsCompat.Type.displayCutout(), cutout)
                     .setInsets(WindowInsetsCompat.Type.systemBars(), bars)
@@ -100,9 +102,49 @@ class PlayerControlsLayoutTest {
                 assertEquals(cutout.left, header.left)
                 assertEquals(maxOf(bars.top, cutout.top), header.top)
                 assertEquals(px(width) - cutout.right, footer.right)
-                assertEquals(px(height) - bottom, footer.bottom)
+                assertEquals(px(height) - bars.bottom, footer.bottom)
             }
         }
+    }
+
+    @Test
+    @Config(sdk = [35])
+    fun cameraOnlyMovesControlsInItsOwnRowAndRotationRestoresThem() = withPlayer { player, resize, _ ->
+        val viewport = player.findViewById<View>(R.id.yummy_player_controls_viewport)
+        val back = player.findViewById<View>(R.id.yummy_player_back)
+        val title = player.findViewById<View>(R.id.yummy_player_title)
+        val play = player.findViewById<View>(Media3R.id.exo_play_pause)
+        val timeline = player.findViewById<View>(Media3R.id.exo_progress)
+        fun camera(insets: Rect, rect: Rect?) {
+            val bounds = rect?.let { DisplayCutoutCompat(insets, listOf(it)) }
+            ViewCompat.dispatchApplyWindowInsets(viewport, WindowInsetsCompat.Builder()
+                .setDisplayCutout(bounds).setInsets(WindowInsetsCompat.Type.systemBars(), Insets.NONE).build())
+            resize(800, 360)
+        }
+        resize(800, 360)
+        camera(Rect(), null)
+        val original = listOf(back, title, play, timeline).map { player.bounds(it) }
+        for (right in listOf(false, true)) {
+            val insets = if (right) Rect(0, 0, 48, 0) else Rect(48, 0, 0, 0)
+            val x = if (right) 752 else 0
+            camera(insets, Rect(x, 145, x + 48, 195))
+            assertEquals(original, listOf(back, title, play, timeline).map { player.bounds(it) })
+            camera(insets, Rect(x, 0, x + 48, 50))
+            if (right) assertTrue(player.bounds(title).right <= x) else assertTrue(player.bounds(back).left >= 48)
+            assertEquals(original[2], player.bounds(play))
+            assertEquals(original[3], player.bounds(timeline))
+        }
+        camera(Rect(0, 48, 0, 0), Rect(376, 0, 424, 48))
+        assertTrue(player.bounds(title).top >= 48)
+        assertEquals(original[0], player.bounds(back))
+        assertEquals(original[2], player.bounds(play))
+        camera(Rect(0, 48, 0, 0), Rect(0, 0, 700, 48))
+        assertTrue(player.bounds(back).top >= 48)
+        camera(Rect(0, 0, 48, 0), Rect(752, 278, 800, 323))
+        assertTrue(player.bounds(timeline).right < original[3].right)
+        assertEquals(original[2], player.bounds(play))
+        camera(Rect(), null)
+        assertEquals(original, listOf(back, title, play, timeline).map { player.bounds(it) })
     }
 
     @Test

@@ -41,6 +41,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import me.yummydroid.app.hideAppSystemBars
 import me.yummydroid.app.InputAction
 import me.yummydroid.app.NavigationKeys
 import me.yummydroid.app.isTvBack
@@ -57,7 +59,11 @@ internal fun Modifier.dialogNavigation(onDismiss: () -> Unit): Modifier = compos
     val view = LocalView.current
     val keys = remember(view) { NavigationKeys() }
     DisposableEffect(controller, view) {
-        val listener = android.view.ViewTreeObserver.OnWindowFocusChangeListener { if (!it) keys.cancelPending() }
+        val window = (view.parent as? DialogWindowProvider)?.window
+        window?.hideAppSystemBars()
+        val listener = android.view.ViewTreeObserver.OnWindowFocusChangeListener { focused ->
+            if (focused) window?.hideAppSystemBars() else keys.cancelPending()
+        }
         view.viewTreeObserver.addOnWindowFocusChangeListener(listener)
         controller.enterDialog(view)
         onDispose {

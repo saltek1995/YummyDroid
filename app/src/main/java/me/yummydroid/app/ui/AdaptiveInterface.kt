@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -80,9 +81,9 @@ private fun toolbarPadding(topTabs: Boolean) = if (topTabs) 8.dp else 4.dp
 // space for controls, including when a search adds a second row.
 internal val LocalShelfInsets = compositionLocalOf { PaddingValues(0.dp) }
 
-internal fun shelfInsets(topTabs: Boolean, showSections: Boolean, hasQuery: Boolean): PaddingValues =
+internal fun shelfInsets(topTabs: Boolean, showSections: Boolean, hasQuery: Boolean, topInset: Dp = 0.dp): PaddingValues =
     PaddingValues(
-        top = ToolbarTarget + toolbarPadding(topTabs) * 2 + if (hasQuery) ToolbarTarget else 0.dp,
+        top = topInset + ToolbarTarget + toolbarPadding(topTabs) * 2 + if (hasQuery) ToolbarTarget else 0.dp,
         bottom = if (showSections && !topTabs) ToolbarTarget + SectionPadding * 2 else 0.dp,
     )
 
@@ -99,8 +100,13 @@ internal fun AdaptiveBrowseHome(
         Modifier.fillMaxSize().background(colors.background)
             .onFocusChanged { actions.onLayerFocusChanged(it.hasFocus) }.focusGroup(),
     ) {
-        val topTabs = useShelfTopTabs(maxWidth, maxHeight)
         val gutter = shelfHorizontalPadding(maxWidth)
+        val topTabs = useShelfTopTabs(maxWidth, maxHeight)
+        val cutout = currentTopCutout(rowBottom = toolbarPadding(topTabs) + ToolbarTarget)
+            ?.takeIf { it.right > gutter && it.left < maxWidth - gutter }
+        val sections = state.pagerSections.size.takeIf { topTabs && it > 1 } ?: 0
+        val split = cutout?.splitToolbar(maxWidth, gutter, state.homeChromeState.forcedOfflineMode, sections)
+        val topInset = if (split == null) cutout?.bottom ?: 0.dp else 0.dp
         val shortLandscape = maxWidth > maxHeight && maxHeight < 420.dp
         val showSections = state.pagerSections.size > 1
         val progress = model.state.shelfResume
@@ -128,17 +134,17 @@ internal fun AdaptiveBrowseHome(
             BrowseSection.History -> model.state.historySearchQuery
             else -> ""
         }
-        val insets = shelfInsets(topTabs, showSections, query.isNotBlank())
+        val insets = shelfInsets(topTabs, showSections, query.isNotBlank(), topInset)
         val backdrop = colors.background
         Column(
             Modifier.fillMaxWidth().zIndex(1f)
                 .background(Brush.verticalGradient(
                     0f to backdrop, 0.45f to backdrop.copy(alpha = 0.78f), 1f to Color.Transparent,
                 ))
-                .padding(start = gutter, end = gutter, bottom = EdgeFade),
+                .padding(start = gutter, end = gutter, top = topInset, bottom = EdgeFade),
         ) {
             val editFocus = remember { FocusRequester() }
-            ShelfToolbar(state, actions, topTabs) {
+            ShelfToolbar(state, actions, topTabs, split) {
                 val resumeVisible = state.effectiveSection == BrowseSection.Catalog && header != null &&
                     (model.state.catalogItems.readyListOrEmpty().isEmpty() ||
                         model.browseCoordinator.catalogGridState.firstVisibleItemIndex == 0)
@@ -194,23 +200,28 @@ internal fun useShelfTopTabs(width: androidx.compose.ui.unit.Dp, height: android
 
 @Composable
 private fun ShelfToolbar(
-    state: BrowseHomeLayoutState, actions: BrowseHomeLayoutActions, topTabs: Boolean,
+    state: BrowseHomeLayoutState, actions: BrowseHomeLayoutActions, topTabs: Boolean, split: ToolbarSplit?,
     onEnterContent: () -> Boolean,
 ) {
     val chrome = state.homeChromeState
     val loggedIn = chrome.auth.profile != null
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = toolbarPadding(topTabs))) {
+    BoxWithConstraints(Modifier.fillMaxWidth()
+        .padding(start = split?.start ?: 0.dp, end = split?.end ?: 0.dp)
+        .padding(vertical = toolbarPadding(topTabs))) {
         val width = maxWidth
         val focusLabel = remember { mutableStateOf<String?>(null) }
-        val roomy = topTabs && width >= 740.dp
-        val spacing = if (roomy) 10.dp else 4.dp
+        // One slot per button, including the four animated tabs. Round once so their centres
+        // match the neighbouring buttons even at fractional display densities.
+        val pitch = with(LocalDensity.current) { toolbarPitch(width).roundToPx().toDp() }
+        val spacing = 4.dp
         // Explicit DOWN releases page focus suppression after changing tabs.
         CompositionLocalProvider(LocalToolbarFocusLabel provides focusLabel) {
             Row(Modifier.fillMaxWidth().browseTopBarExitDown(onEnterContent), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(spacing)) {
-                val showLogo = chrome.forcedOfflineMode || width >= (if (topTabs) 528.dp else 272.dp)
+                horizontalArrangement = if (topTabs) Arrangement.Start else Arrangement.spacedBy(spacing)) {
+                val fixedLogo = split?.logoWidth ?: if (topTabs) toolbarLogoWidth(width) else null
+                val showLogo = fixedLogo?.let { it > 0.dp } ?: (chrome.forcedOfflineMode || width >= 272.dp)
                 if (showLogo) {
-                    val space = if (topTabs) Modifier.width((width * 0.165f).coerceAtMost(190.dp)) else Modifier.weight(1f)
+                    val space = if (fixedLogo != null) Modifier.width(fixedLogo) else Modifier.weight(1f)
                     Box(space.height(32.dp).padding(end = 4.dp), contentAlignment = Alignment.CenterStart) {
                         val label = focusLabel.value
                         if (topTabs && label != null) {
@@ -222,31 +233,37 @@ private fun ShelfToolbar(
                         }
                     }
                 }
+                val cameraGap: @Composable RowScope.(Int) -> Unit = { index ->
+                    if (split?.beforeCamera == index) Spacer(Modifier.weight(1f))
+                }
                 val tools: @Composable RowScope.() -> Unit = {
-                    val slotWidth = if (roomy) 52.dp else ToolbarTarget
-                    val slot = Modifier.width(slotWidth)
+                    val slot = if (topTabs) Modifier.width(pitch).wrapContentWidth().width(ToolbarTarget)
+                        else Modifier.width(ToolbarTarget)
                     if (topTabs) {
                         if (state.pagerSections.size > 1) {
-                            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                SectionActions(state, actions, Modifier.widthIn(max = 400.dp).fillMaxWidth())
-                            }
-                        } else Spacer(Modifier.weight(1f))
+                            SectionActions(state, actions, Modifier.width(pitch * state.pagerSections.size))
+                        }
+                        Spacer(Modifier.weight(1f))
                     }
                     if (!chrome.forcedOfflineMode) {
+                        cameraGap(0)
                         ToolbarButton(Icons.Default.Search, uiText(UiStringKey.Search), slot,
                             chrome.activeSearch, chrome.catalogActionsEnabled, onClick = actions.onOpenSearch)
+                        cameraGap(1)
                         ToolbarButton(Icons.Default.FilterList, uiText(UiStringKey.Filters), slot,
                             chrome.activeFilters > 0, chrome.catalogActionsEnabled, chrome.activeFilters, onClick = actions.onOpenFilters)
                     }
+                    cameraGap(if (chrome.forcedOfflineMode) 0 else 2)
                     ToolbarButton(Icons.Default.Settings, uiText(UiStringKey.Settings),
                         slot.focusRequester(state.topActionsFocusRequester), onClick = actions.onOpenSettings)
                     if (!chrome.forcedOfflineMode) {
+                        cameraGap(3)
                         ToolbarButton(Icons.Default.AccountCircle, uiText(if (loggedIn) UiStringKey.Profile else UiStringKey.SignIn),
                             slot, count = chrome.auth.profile?.unreadNotifications ?: 0,
                             onClick = if (loggedIn) actions.onOpenProfile else actions.onOpenLogin)
                     }
                 }
-                if (topTabs) tools() else {
+                if (topTabs || split?.beforeCamera != null) tools() else {
                     val group = if (showLogo) Modifier else Modifier.fillMaxWidth()
                     Row(
                         group.horizontalScroll(rememberScrollState()),

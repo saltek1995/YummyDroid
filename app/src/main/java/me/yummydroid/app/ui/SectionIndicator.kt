@@ -39,9 +39,14 @@ internal fun sectionLiquid(position: Float, count: Int): SectionLiquid {
     return SectionLiquid(bounded.toInt(), bounded - bounded.toInt())
 }
 
-internal fun Modifier.sectionBackdrop(position: () -> Float, count: Int, colors: ColorScheme) = drawWithCache {
+internal fun Modifier.sectionBackdrop(
+    position: () -> Float, count: Int, colors: ColorScheme, gap: SectionGap? = null,
+) = drawWithCache {
     val liquid = sectionLiquid(position(), count)
-    val step = size.width / count
+    val space = gap?.width?.roundToPx()?.toFloat() ?: 0f
+    val step = (size.width - space) / count
+    fun center(index: Float): Float = (index + 0.5f) * step +
+        if (gap == null) 0f else space * (index - gap.before + 1f).coerceIn(0f, 1f)
     val radius = SectionButtonSize.toPx() / 2f
     val corner = YummyRadii.action.toPx()
     val curve = (corner + (radius - corner) * liquid.roundness) / radius
@@ -49,8 +54,8 @@ internal fun Modifier.sectionBackdrop(position: () -> Float, count: Int, colors:
     val border = Stroke(1.dp.toPx())
     val background = colors.surface.copy(alpha = 0.87f)
     val outline = colors.onSurface.copy(alpha = 0.1f)
-    val a = (liquid.left + 0.5f) * step
-    val b = (liquid.right + 0.5f) * step
+    val a = center(liquid.left)
+    val b = center(liquid.right)
     val r1 = radius * liquid.leftRadius
     val r2 = radius * liquid.rightRadius
     val tangent = 1f - curve * (1f - 0.7071f)
@@ -70,7 +75,7 @@ internal fun Modifier.sectionBackdrop(position: () -> Float, count: Int, colors:
     onDrawWithContent {
         scale(direction, 1f) {
             repeat(count) { index ->
-                val origin = Offset((index + 0.5f) * step - radius, y - radius)
+                val origin = Offset(center(index.toFloat()) - radius, y - radius)
                 val side = 2 * radius
                 val inset = border.width / 2f
                 drawRoundRect(background, origin, Size(side, side), CornerRadius(corner))

@@ -27,8 +27,8 @@ android {
         manifestPlaceholders["verifyLinks"] = (!uiPreview).toString()
         minSdk = 26
         targetSdk = 37
-        versionCode = 523
-        versionName = "1.5.8"
+        versionCode = 524
+        versionName = "1.5.9"
         buildConfigField("String", "CAST_RECEIVER_APP_ID", "\"$castReceiverAppId\"")
     }
 

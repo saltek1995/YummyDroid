@@ -22,17 +22,15 @@ class DisplayCutoutsTest {
     }
 
     @Test
-    fun exactBoundsReplaceEdgeOnlyAndMissingDataFallbacks() {
+    fun missingCoordinatesNeverCreateAFullWidthCamera() {
         fun read(safe: Insets, window: List<IntRect> = emptyList()) =
-            resolveWindowCutouts(inner, emptyList(), window, safe, statusHeight = 32)
-        assertEquals(32, read(Insets.NONE).toolbarFallback)
+            resolveWindowCutouts(inner, emptyList(), window, safe)
         assertTrue(read(Insets.NONE).bounds.isEmpty())
+        val top = Insets.of(0, 44, 0, 0)
+        assertTrue(read(top).bounds.isEmpty())
+        assertEquals(top, read(top).safe)
         val safe = Insets.of(35, 44, 37, 12)
-        assertEquals(4, read(safe).bounds.size)
-        assertEquals(0, read(safe).toolbarFallback)
+        assertEquals(3, read(safe).bounds.size)
         assertEquals(listOf(camera), read(safe, listOf(camera)).bounds)
-        assertEquals(0, read(Insets.NONE, listOf(camera)).toolbarFallback)
-        assertEquals(0, resolveWindowCutouts(inner, emptyList(), emptyList(), Insets.NONE).toolbarFallback)
-        assertEquals(0, resolveWindowCutouts(IntRect(36, 90, 800, 700), emptyList(), emptyList(), Insets.NONE, 32).toolbarFallback)
     }
 }

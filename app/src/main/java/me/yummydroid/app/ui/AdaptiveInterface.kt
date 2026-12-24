@@ -125,17 +125,22 @@ internal fun AdaptiveBrowseHome(
         val start = sides.filter { it.left <= 0.dp }.maxOfOrNull { it.right } ?: 0.dp
         val end = sides.filter { it.right >= maxWidth }.maxOfOrNull { maxWidth - it.left } ?: 0.dp
         val width = maxWidth - start - end
-        val topTabs = useShelfTopTabs(width, maxHeight)
+        val preferTopTabs = useShelfTopTabs(width, maxHeight)
         val rows = local.filterNot { it in sides }
-        val cutout = rows.filter { it.right > start + gutter && it.left < maxWidth - end - gutter }
-            .forRow(toolbarPadding(topTabs), toolbarPadding(topTabs) + ToolbarTarget)
+        val obstacles = rows.filter { it.right > start + gutter && it.left < maxWidth - end - gutter }
+        fun camera(top: Boolean) = obstacles.forRow(toolbarPadding(top), toolbarPadding(top) + ToolbarTarget)
             ?.let { it.copy(left = it.left - start, right = it.right - start) }
-        val sections = state.pagerSections.size.takeIf { topTabs && it > 1 } ?: 0
+        val sections = state.pagerSections.size.takeIf { preferTopTabs && it > 1 } ?: 0
         val pitch = with(density) { toolbarPitch(width - gutter * 2).roundToPx().toDp() }
-        val split = cutout?.splitToolbar(width, gutter, state.homeChromeState.forcedOfflineMode, sections, topTabs, pitch)
-        val fallback = with(density) { (LocalWindowCutouts.current?.snapshot?.toolbarFallback ?: 0).toDp() }
-        val topInset = if (split != null) 0.dp else cutout?.bottom
-            ?: (fallback - y - toolbarPadding(topTabs)).coerceAtLeast(0.dp)
+        val offline = state.homeChromeState.forcedOfflineMode
+        val first = camera(preferTopTabs)
+        val plan = first?.splitToolbar(width, gutter, offline, sections, preferTopTabs, pitch)
+        // If even tightly spaced 48dp buttons don't fit, use the existing bottom
+        // navigation before considering a vertical offset for a real broad notch.
+        val topTabs = preferTopTabs && (first == null || plan != null || sections == 0)
+        val cutout = if (topTabs == preferTopTabs) first else camera(false)
+        val split = if (topTabs == preferTopTabs) plan else cutout?.splitToolbar(width, gutter, offline)
+        val topInset = if (split == null) cutout?.bottom ?: 0.dp else 0.dp
         val bottomInset = rows.filter {
             it.top < maxHeight - SectionPadding && it.bottom > maxHeight - SectionPadding - ToolbarTarget &&
                 it.right > maxWidth * 0.05f && it.left < maxWidth * 0.95f
@@ -245,7 +250,7 @@ private fun ShelfToolbar(
         val focusLabel = remember { mutableStateOf<String?>(null) }
         // One slot per button, including the four animated tabs. Round once so their centres
         // match the neighbouring buttons even at fractional display densities.
-        val pitch = with(LocalDensity.current) { toolbarPitch(width).roundToPx().toDp() }
+        val pitch = with(LocalDensity.current) { (split?.compactPitch ?: toolbarPitch(width)).roundToPx().toDp() }
         val spacing = 4.dp
         // Explicit DOWN releases page focus suppression after changing tabs.
         CompositionLocalProvider(LocalToolbarFocusLabel provides focusLabel) {
@@ -276,7 +281,8 @@ private fun ShelfToolbar(
                         else Modifier.width(ToolbarTarget)
                     if (topTabs) {
                         if (state.pagerSections.size > 1) {
-                            SectionActions(state, actions, Modifier.width(pitch * state.pagerSections.size))
+                            val gap = split?.sectionGap
+                            SectionActions(state, actions, Modifier.width(pitch * state.pagerSections.size + (gap?.width ?: 0.dp)), gap)
                         }
                         Spacer(Modifier.weight(1f))
                     }
@@ -312,11 +318,14 @@ private fun ShelfToolbar(
 }
 
 @Composable
-private fun SectionActions(state: BrowseHomeLayoutState, actions: BrowseHomeLayoutActions, modifier: Modifier) {
+private fun SectionActions(
+    state: BrowseHomeLayoutState, actions: BrowseHomeLayoutActions, modifier: Modifier, gap: SectionGap? = null,
+) {
     val pager = state.pagerState
     ShelfSectionActions(
         state.pagerSections, state.effectiveSection, state.sectionTabFocusRequesters, state.homeChromeState.activeDownloadCount,
         modifier, { actions.onRequestContentFocus() }, actions.onSectionSelected,
+        gap = gap,
         position = { if (state.usePager) pager.currentPage + pager.currentPageOffsetFraction else state.pagerPage.toFloat() },
     )
 }
@@ -330,12 +339,14 @@ internal fun ShelfSectionActions(
     modifier: Modifier,
     onEnterContent: () -> Unit,
     onSelect: (BrowseSection) -> Unit,
+    gap: SectionGap? = null,
     position: () -> Float = { sections.indexOf(activeSection).toFloat() },
 ) {
     if (sections.isEmpty()) return
     Box(modifier.height(ToolbarTarget)) {
-        Row(Modifier.matchParentSize().sectionBackdrop(position, sections.size, MaterialTheme.colorScheme)) {
-            sections.forEach { section ->
+        Row(Modifier.matchParentSize().sectionBackdrop(position, sections.size, MaterialTheme.colorScheme, gap)) {
+            sections.forEachIndexed { index, section ->
+                if (gap != null && gap.before == index) Spacer(Modifier.width(gap.width))
                 val (icon, text) = when (section) {
                     BrowseSection.Catalog -> Icons.Default.GridView to R.string.preview_catalog
                     BrowseSection.History -> Icons.Default.History to R.string.preview_history
@@ -359,7 +370,8 @@ internal fun ShelfSectionActions(
         // Keep the notification outside the indicator's icon tint layer.
         downloadCount.notificationBadgeText()?.let { text ->
             Row(Modifier.matchParentSize()) {
-                sections.forEach { section ->
+                sections.forEachIndexed { index, section ->
+                    if (gap != null && gap.before == index) Spacer(Modifier.width(gap.width))
                     Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
                         if (section == BrowseSection.Downloads) {
                             Box(Modifier.width(ToolbarTarget)) {

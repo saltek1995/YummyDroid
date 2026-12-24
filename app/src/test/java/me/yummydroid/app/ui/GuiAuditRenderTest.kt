@@ -324,26 +324,41 @@ class GuiAuditRenderTest {
 
     @Test @Config(qualifiers = "w840dp-h720dp-land-mdpi")
     fun toolbarTracksLateInnerCameraBoundsEvenWhenSafeInsetDoesNotChange() {
+        val packageManager = org.robolectric.Shadows.shadowOf(compose.activity.packageManager)
+        val hinge = android.content.pm.PackageManager.FEATURE_SENSOR_HINGE_ANGLE
+        packageManager.setSystemFeature(hinge, true)
         fun camera(left: Int) = WindowInsets.Builder().setDisplayCutout(
             DisplayCutout(Insets.of(0, 48, 0, 0), null, Rect(left, 4, left + 40, 48), null, null),
         ).build()
+        val noCamera = WindowInsets.Builder()
+            .setInsetsIgnoringVisibility(WindowInsets.Type.statusBars(), Insets.of(0, 34, 0, 0))
+            .setVisible(WindowInsets.Type.statusBars(), false).build()
+        val topEdge = WindowInsets.Builder(noCamera).setInsetsIgnoringVisibility(
+            WindowInsets.Type.displayCutout(), Insets.of(0, 44, 0, 0)).build()
         // A platform update must reach the toolbar without an unrelated Compose state change.
         val window = object : View(compose.activity) {
-            var insets: WindowInsets = camera(185)
+            var insets: WindowInsets = noCamera
             override fun getRootWindowInsets(): WindowInsets = insets
             override fun onDraw(canvas: Canvas) {
                 val camera = insets.displayCutout?.boundingRectTop ?: return
                 canvas.drawCircle(camera.exactCenterX(), camera.exactCenterY(), 16f, android.graphics.Paint())
             }
         }
-        val width = mutableStateOf(411.dp)
+        val width = mutableStateOf(840.dp)
         val state = catalog()
         val actions = noOpActions()
         lateinit var labels: List<String>
+        lateinit var names: List<String>
         compose.setContent {
             androidx.compose.foundation.layout.Box {
                 CompositionLocalProvider(LocalView provides window) {
                     YummyDroidTheme {
+                        names = listOf(
+                            uiText(me.yummydroid.app.R.string.preview_catalog),
+                            uiText(me.yummydroid.app.R.string.preview_history),
+                            uiText(me.yummydroid.app.R.string.preview_schedule),
+                            uiText(me.yummydroid.app.R.string.ui_downloads),
+                        )
                         labels = listOf(uiText(UiStringKey.Search), uiText(UiStringKey.Filters),
                             uiText(UiStringKey.Settings), uiText(UiStringKey.SignIn))
                         Column(Modifier.requiredSize(width.value, 720.dp)) {
@@ -366,8 +381,23 @@ class GuiAuditRenderTest {
             compose.mainClock.advanceTimeBy(300)
         }
         compose.mainClock.advanceTimeBy(600)
+        assertTrue("Cold start: ${buttons()}", buttons().all { it.top == 8.dp })
+        dispatch(topEdge)
+        assertTrue("Only safe edge: ${buttons()}", buttons().all { it.top == 8.dp })
+        compose.runOnIdle { width.value = 411.dp }
+        dispatch(camera(185))
         val folded = buttons()
         assertTrue(folded.first().right <= 185.dp && folded[1].left >= 225.dp)
+        compose.runOnIdle { width.value = 616.dp }
+        compose.mainClock.advanceTimeBy(300)
+        for (left in listOf(16, 94, 139, 200, 220, 284, 340, 403, 456, 525, 558)) {
+            dispatch(camera(left))
+            val all = names.map { compose.onNodeWithContentDescription(it).getUnclippedBoundsInRoot() } + buttons()
+            assertTrue("Cutout $left: $all", all.all { it.top == 8.dp && it.right - it.left == 48.dp &&
+                (it.right <= left.dp || it.left >= (left + 40).dp) })
+            assertTrue("Order at $left: $all", all.zipWithNext().all { (a, b) -> a.right <= b.left })
+            if (left == 200) capture("fold-section-gap", 840, 720)
+        }
         compose.runOnIdle { width.value = 840.dp }
         compose.mainClock.advanceTimeBy(300)
         for (left in listOf(601, 690)) {
@@ -385,21 +415,20 @@ class GuiAuditRenderTest {
                 capture("fold-inner-toolbar", 840, 720)
             }
         }
+        val measured = buttons()
         dispatch(WindowInsets.Builder().build())
-        assertTrue(buttons().zipWithNext().all { (a, b) -> b.left - a.left == 62.dp })
-        val packageManager = org.robolectric.Shadows.shadowOf(compose.activity.packageManager)
-        val hinge = android.content.pm.PackageManager.FEATURE_SENSOR_HINGE_ANGLE
-        val noCamera = WindowInsets.Builder()
-            .setInsetsIgnoringVisibility(WindowInsets.Type.statusBars(), Insets.of(0, 34, 0, 0))
-            .setVisible(WindowInsets.Type.statusBars(), false).build()
+        assertEquals(measured, buttons())
         dispatch(noCamera)
-        assertTrue(buttons().all { it.top == 8.dp })
-        packageManager.setSystemFeature(hinge, true)
-        dispatch(camera(690))
-        dispatch(noCamera)
-        assertTrue("No camera coordinates: ${buttons()}", buttons().all { it.top == 34.dp })
-        dispatch(camera(690))
-        assertTrue(buttons().all { it.top == 8.dp })
+        assertEquals(measured, buttons())
+        dispatch(topEdge)
+        assertEquals(measured, buttons())
+        val path = android.graphics.Path().apply { addCircle(620f, 24f, 20f, android.graphics.Path.Direction.CW) }
+        val outline = DisplayCutout.Builder().setSafeInsets(Insets.of(0, 44, 0, 0))
+            .setBoundingRectTop(Rect(0, 0, 840, 44)).setCutoutPath(path).build()
+        dispatch(WindowInsets.Builder(noCamera).setDisplayCutout(outline).build())
+        assertTrue("Path only: ${buttons()}", buttons().all { it.top == 8.dp && (it.left >= 640.dp || it.right <= 600.dp) })
+        dispatch(camera(601))
+        assertTrue(buttons().all { it.top == 8.dp && (it.left >= 641.dp || it.right <= 601.dp) })
         packageManager.setSystemFeature(hinge, false)
         compose.runOnIdle { width.value = 411.dp }
         dispatch(camera(185))

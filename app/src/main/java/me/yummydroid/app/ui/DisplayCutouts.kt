@@ -1,12 +1,15 @@
 package me.yummydroid.app.ui
 
 import android.content.pm.PackageManager
+import android.graphics.Path
+import android.graphics.PathMeasure
 import android.graphics.Rect
+import android.graphics.RectF
 import android.os.Build
+import android.view.Display
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
-import androidx.annotation.RequiresApi
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.core.graphics.Insets
@@ -18,16 +21,25 @@ internal data class CutoutSnapshot(
     val bounds: List<IntRect> = emptyList(),
     val precise: Boolean = false,
     val safe: Insets = Insets.NONE,
-    val toolbarFallback: Int = 0,
 )
 
 private fun Rect.pixels() = IntRect(left, top, right, bottom)
+
+internal data class CutoutPanel(val id: Int, val size: IntSize, val rotation: Int, val window: IntRect)
 
 // Physical mode dimensions, unlike the app window, don't swap on rotation or change
 // in split screen. A fold may replace the panel while keeping the same display ID.
 internal class CutoutPanelHistory {
     private var size: IntSize? = null
     private var previous: List<IntRect>? = null
+    // Keep only this window's most recent measurements, never a global camera position.
+    private val measurements = android.util.LruCache<CutoutPanel, CutoutSnapshot>(8)
+
+    fun lastKnown(panel: CutoutPanel): CutoutSnapshot? = measurements.get(panel)
+
+    fun record(panel: CutoutPanel, snapshot: CutoutSnapshot) {
+        if (snapshot.precise && snapshot.bounds.isNotEmpty()) measurements.put(panel, snapshot)
+    }
 
     fun previousBounds(current: IntSize, last: CutoutSnapshot): List<IntRect>? {
         if (size != null && size != current) {
@@ -46,7 +58,6 @@ internal fun resolveWindowCutouts(
     displayRects: List<IntRect>,
     windowRects: List<IntRect>,
     safe: Insets,
-    statusHeight: Int = 0,
 ): CutoutSnapshot {
     // The active display can already describe the inner camera while root insets still
     // describe the cover. Display rectangles must be cropped and translated exactly once.
@@ -62,72 +73,107 @@ internal fun resolveWindowCutouts(
     val local = windowRects.mapNotNull { it.intersect(frame).takeUnless(IntRect::isEmpty) }
     if (local.isNotEmpty()) return CutoutSnapshot(window, bounds = local, precise = true, safe = safe)
     val edges = buildList {
-        if (safe.top > 0) add(IntRect(0, 0, frame.right, safe.top))
+        // A safe distance has no horizontal coordinates. It isn't a full-width notch.
         if (safe.left > 0) add(IntRect(0, 0, safe.left, frame.bottom))
         if (safe.right > 0) add(IntRect(frame.right - safe.right, 0, frame.right, frame.bottom))
         if (safe.bottom > 0) add(IntRect(0, frame.bottom - safe.bottom, frame.right, frame.bottom))
     }
-    return CutoutSnapshot(window, bounds = edges, safe = safe,
-        toolbarFallback = if (edges.isEmpty() && window.top == 0) statusHeight else 0)
+    return CutoutSnapshot(window, bounds = edges, safe = safe)
 }
 
-internal fun View.readCutouts(window: IntRect, insets: WindowInsets?, previousPanel: List<IntRect>?): CutoutSnapshot {
+internal fun View.readCutouts(
+    window: IntRect, insets: WindowInsets?, previousPanel: List<IntRect>?,
+    retained: CutoutSnapshot? = null,
+): CutoutSnapshot {
     val display = display ?: return CutoutSnapshot(window)
-    val cutout = if (Build.VERSION.SDK_INT >= 29) display.cutout else null
-    // When the previous panel's exact coordinates persist, use another provider
-    // or just the safe edge distance until the new location arrives.
-    val displayRects = if (Build.VERSION.SDK_INT >= 29) cutout?.boundingRects.orEmpty()
-        .map { it.pixels() }.filterNot { previousPanel?.contains(it) == true } else emptyList()
-    val metrics = if (Build.VERSION.SDK_INT >= 30 && displayRects.isEmpty()) {
-        context.getSystemService(WindowManager::class.java)?.currentWindowMetrics
-            ?.takeIf { it.bounds.pixels() == window }?.windowInsets
-    } else null
     val root = insets?.takeIf {
-        // Insets may be dispatched one layout ahead of a panel change.
         Build.VERSION.SDK_INT < 35 || it.frame.width == 0 ||
             (it.frame.width == window.width && it.frame.height == window.height)
     }
-    fun List<Rect>.fresh() = map { it.pixels() }.filterNot {
-        previousPanel?.contains(IntRect(it.left + window.left, it.top + window.top,
-            it.right + window.left, it.bottom + window.top)) == true
+    val manager = context.getSystemService(WindowManager::class.java)
+    val type = WindowInsetsCompat.Type.displayCutout()
+    val cutout = if (Build.VERSION.SDK_INT >= 29) display.cutout else null
+    val current by lazy {
+        if (Build.VERSION.SDK_INT >= 30) manager?.currentWindowMetrics
+            ?.takeIf { it.bounds.pixels() == window }?.windowInsets else null
     }
+    val maximum by lazy {
+        if (Build.VERSION.SDK_INT >= 30) manager?.maximumWindowMetrics else null
+    }
+    // A window can have edge-only insets while the physical display has a precise path.
+    // Paths use screen coordinates even when obtained from window insets.
+    fun screenRects(rects: List<Rect>) = rects.map { it.pixels() }
+        .filterNot { previousPanel?.contains(it) == true || it.coversEdge(window) }
+    fun localRects(rects: List<Rect>) = rects.map { it.pixels() }.filterNot {
+        it.width >= window.width || it.height >= window.height ||
+            previousPanel?.contains(IntRect(it.left + window.left, it.top + window.top,
+                it.right + window.left, it.bottom + window.top)) == true
+    }
+    val displayRects = if (Build.VERSION.SDK_INT >= 29) screenRects(cutout?.boundingRects.orEmpty()) else emptyList()
     val local = if (Build.VERSION.SDK_INT >= 28 && displayRects.isEmpty()) {
-        metrics?.displayCutout?.boundingRects.orEmpty().fresh()
-            .ifEmpty { root?.displayCutout?.boundingRects.orEmpty().fresh() }
-            .ifEmpty { if (Build.VERSION.SDK_INT >= 35) preciseInsets(metrics, root, window).fresh() else emptyList() }
+        localRects(current?.displayCutout?.boundingRects.orEmpty())
+            .ifEmpty { localRects(root?.displayCutout?.boundingRects.orEmpty()) }
+            .ifEmpty {
+                if (Build.VERSION.SDK_INT >= 35) {
+                    val mask = WindowInsets.Type.displayCutout()
+                    localRects(current?.getBoundingRectsIgnoringVisibility(mask).orEmpty())
+                        .ifEmpty { localRects(root?.getBoundingRectsIgnoringVisibility(mask).orEmpty()) }
+                } else emptyList()
+            }
     } else emptyList()
     val safe = if (Build.VERSION.SDK_INT >= 29 && cutout != null && displayRects.isNotEmpty()) {
         Insets.of((cutout.safeInsetLeft - window.left).coerceAtLeast(0),
             (cutout.safeInsetTop - window.top).coerceAtLeast(0), cutout.safeInsetRight, cutout.safeInsetBottom)
-    } else {
-        val type = WindowInsetsCompat.Type.displayCutout()
-        Insets.max(metrics.edgeInsets(type), root.edgeInsets(type))
+    } else Insets.max(current.edgeInsets(type), root.edgeInsets(type))
+    val screen = displayRects.ifEmpty {
+        if (local.isNotEmpty() || Build.VERSION.SDK_INT < 30) return@ifEmpty emptyList()
+        val full = maximum?.windowInsets?.displayCutout
+        screenRects(full?.boundingRects.orEmpty()).ifEmpty {
+            if (Build.VERSION.SDK_INT < 31) return@ifEmpty emptyList()
+            listOfNotNull(cutout, full, current?.displayCutout, root?.displayCutout)
+                .firstNotNullOfOrNull { source ->
+                    val path = source.cutoutPath ?: return@firstNotNullOfOrNull null
+                    screenRects(path.cameraBounds()).takeIf { it.isNotEmpty() }
+                }.orEmpty()
+        }
     }
-    // Never infer a camera position from a model name. If a hinged device exposes no
-    // cutout data, use the system's own hidden status-bar height for the top controls only.
-    val fallback = if (displayRects.isEmpty() && local.isEmpty() && safe == Insets.NONE &&
-        Build.VERSION.SDK_INT >= 30 && (previousPanel != null ||
-            context.packageManager.hasSystemFeature(PackageManager.FEATURE_SENSOR_HINGE_ANGLE))
-    ) {
-        val bars = WindowInsetsCompat.Type.statusBars()
-        maxOf(metrics.edgeInsets(bars).top, root.edgeInsets(bars).top)
-    } else 0
-    return resolveWindowCutouts(window, displayRects, local, safe, fallback)
-        .copy(displayId = display.displayId)
+    if (screen.isEmpty() && local.isEmpty()) {
+        if (retained != null) return retained
+        if (Build.VERSION.SDK_INT >= 30 && display.displayId == Display.DEFAULT_DISPLAY &&
+            (safe != Insets.NONE || previousPanel != null ||
+                context.packageManager.hasSystemFeature(PackageManager.FEATURE_SENSOR_HINGE_ANGLE))
+        ) {
+            val panel = maximum?.bounds
+            if (panel != null) {
+                val old = previousPanel.orEmpty().map { Rect(it.left, it.top, it.right, it.bottom) }
+                val configured = screenRects(resources.configuredCutout(display, panel, old))
+                if (configured.isNotEmpty()) {
+                    return resolveWindowCutouts(window, configured, emptyList(), safe).copy(displayId = display.displayId)
+                }
+            }
+        }
+    }
+    return resolveWindowCutouts(window, screen, local, safe).copy(displayId = display.displayId)
+}
+
+private fun IntRect.coversEdge(window: IntRect) =
+    (left == window.left && right == window.right) || (top == window.top && bottom == window.bottom)
+
+@Suppress("DEPRECATION")
+internal fun Path.cameraBounds(): List<Rect> = buildList {
+    val measure = PathMeasure(this@cameraBounds, false)
+    val contour = Path()
+    val box = RectF()
+    do {
+        contour.rewind()
+        if (!measure.getSegment(0f, measure.length, contour, true)) continue
+        contour.computeBounds(box, true)
+        if (!box.isEmpty) add(Rect().also { box.roundOut(it) })
+    } while (measure.nextContour())
 }
 
 private fun WindowInsets?.edgeInsets(type: Int): Insets {
     if (this == null) return Insets.NONE
     val compat = WindowInsetsCompat.toWindowInsetsCompat(this)
     return Insets.max(compat.getInsetsIgnoringVisibility(type), compat.getInsets(type))
-}
-
-@RequiresApi(35)
-private fun preciseInsets(metrics: WindowInsets?, root: WindowInsets?, window: IntRect): List<Rect> {
-    for (source in listOfNotNull(metrics, root)) {
-        val rects = source.getBoundingRectsIgnoringVisibility(WindowInsets.Type.displayCutout())
-            .filter { !it.isEmpty && it.width() < window.width && it.height() < window.height }
-        if (rects.isNotEmpty()) return rects
-    }
-    return emptyList()
 }

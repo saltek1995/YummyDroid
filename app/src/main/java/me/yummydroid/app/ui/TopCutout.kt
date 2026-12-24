@@ -1,6 +1,8 @@
 package me.yummydroid.app.ui
 
+import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
+import android.os.Build
 import android.view.View
 import android.view.ViewTreeObserver
 import android.view.WindowInsets
@@ -42,6 +44,8 @@ internal class WindowCutouts(
     private val displays = view.context.getSystemService(DisplayManager::class.java)
     private val location = IntArray(2)
     private val panels = CutoutPanelHistory()
+    private val hinged = Build.VERSION.SDK_INT >= 30 &&
+        view.context.packageManager.hasSystemFeature(PackageManager.FEATURE_SENSOR_HINGE_ANGLE)
     private var previousInsets: WindowInsets? = null
     private var dirty = true
 
@@ -57,9 +61,14 @@ internal class WindowCutouts(
         dirty = false
         previousInsets = insets
         val window = IntRect(location[0], location[1], location[0] + root.width, location[1] + root.height)
-        val mode = view.display?.mode ?: return
-        val previousPanel = panels.previousBounds(IntSize(mode.physicalWidth, mode.physicalHeight), snapshot)
-        val updated = view.readCutouts(window, insets, previousPanel)
+        val display = view.display ?: return
+        val mode = display.mode
+        val panel = IntSize(mode.physicalWidth, mode.physicalHeight)
+        val previousPanel = panels.previousBounds(panel, snapshot)
+        val key = CutoutPanel(display.displayId, panel, display.rotation, window)
+        val retained = if (hinged || previousPanel != null) panels.lastKnown(key) else null
+        val updated = view.readCutouts(window, insets, previousPanel, retained)
+        panels.record(key, updated)
         if (updated == snapshot) return
         snapshot = updated
         onChange?.invoke(updated)
@@ -167,12 +176,16 @@ internal fun Modifier.avoidCornerCutout(atStart: Boolean): Modifier {
     }
 }
 
+internal data class SectionGap(val before: Int, val width: Dp)
+
 internal data class ToolbarSplit(
     val beforeCamera: Int? = null,
     val logoWidth: Dp? = null,
     val start: Dp = 0.dp,
     val end: Dp = 0.dp,
     val toolGap: Dp = 0.dp,
+    val sectionGap: SectionGap? = null,
+    val compactPitch: Dp? = null,
 )
 
 internal fun TopCutout.splitToolbar(
@@ -205,10 +218,30 @@ internal fun TopCutout.splitToolbar(
                 toolGap = width - gutter - pitch * after - left + gap,
             )
         }
-        val needed = slot * (sections + count)
+        // The camera can also be inside the navigation group. Keep all four touch
+        // targets and insert a gap between the two neighbours of the cutout.
+        if (after == count && sections > 1) {
+            val afterTabs = ((trailing - pitch * count - 8.dp) / pitch).toInt().coerceAtLeast(0)
+            val minBefore = (sections - afterTabs).coerceAtLeast(1)
+            val maxBefore = (leading / pitch).toInt().coerceAtMost(sections - 1)
+            if (maxBefore >= minBefore) {
+                val preferred = toolbarLogoWidth(width - gutter * 2)
+                val beforeTabs = ((leading - preferred) / pitch).toInt().coerceIn(minBefore, maxBefore)
+                val logo = minOf(preferred, leading - pitch * beforeTabs).takeIf { it >= 76.dp } ?: 0.dp
+                val space = right + gap - gutter - logo - pitch * beforeTabs
+                return ToolbarSplit(logoWidth = logo, sectionGap = SectionGap(beforeTabs, space))
+            }
+        }
+        val needed = minOf(slot, pitch) * (sections + count)
         return when {
-            trailing >= needed -> ToolbarSplit(start = right + gap - gutter)
-            leading >= needed -> ToolbarSplit(end = width - left + gap - gutter)
+            trailing >= needed -> ToolbarSplit(start = (right + gap - gutter).coerceAtLeast(0.dp))
+            leading >= needed -> ToolbarSplit(end = (width - left + gap - gutter).coerceAtLeast(0.dp))
+            pitch > YummySizes.actionSize -> {
+                val smaller = if (pitch > slot) slot else YummySizes.actionSize
+                splitToolbar(width, gutter, offline, sections, topTabs, smaller)?.let {
+                    it.copy(compactPitch = it.compactPitch ?: smaller)
+                }
+            }
             else -> null
         }
     }

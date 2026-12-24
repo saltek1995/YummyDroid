@@ -42,7 +42,7 @@ internal class PlayerControlsViewport @JvmOverloads constructor(
         val fallback = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
         val bounds = when {
             snapshot.precise -> snapshot.bounds.map { Rect(it.left, it.top, it.right, it.bottom) }
-            snapshot.safe != Insets.NONE || snapshot.toolbarFallback > 0 -> emptyList()
+            snapshot.safe != Insets.NONE -> emptyList()
             else -> insets.displayCutout?.boundingRects.orEmpty().filterNot { it.isEmpty }
         }
         if (bounds != cutouts) {
@@ -51,7 +51,7 @@ internal class PlayerControlsViewport @JvmOverloads constructor(
         }
         // Only menus need to avoid the entire edge. Video and controls keep their normal layout.
         val edge = if (snapshot.precise || snapshot.safe != Insets.NONE) snapshot.safe else fallback
-        popupInsets = Insets.max(Insets.max(bars, edge), Insets.of(0, snapshot.toolbarFallback, 0, 0))
+        popupInsets = Insets.max(bars, edge)
         val padding = if (cutouts.isEmpty()) popupInsets else bars
         setPadding(padding.left, padding.top, padding.right, padding.bottom)
     }

@@ -235,7 +235,7 @@ class DetailsDownloadsFocusTest {
                 if (size == 480) {
                     // This column fits all five icons but not a labelled primary action.
                     val play = action(watch).getUnclippedBoundsInRoot()
-                    assertEquals(mark.top.value, play.top.value, 0.6f)
+                    org.junit.Assert.assertTrue(play.top < mark.top)
                     assertEquals(play.top.value, lastAction.top.value, 0.6f)
                     assertEquals(48f, (play.right - play.left).value, 0.6f)
                 }
@@ -279,11 +279,14 @@ class DetailsDownloadsFocusTest {
         }
         org.junit.Assert.assertTrue(line.maxOf { it.top } < line.minOf { it.bottom })
         val controls = action(share).getUnclippedBoundsInRoot()
+        val year = compose.onNodeWithText("2025").getUnclippedBoundsInRoot()
+        org.junit.Assert.assertTrue(controls.top > line.maxOf { it.bottom } && controls.top - line.maxOf { it.bottom } <= 16.dp)
+        assertEquals(8f, (year.top - controls.bottom).value, 0.6f)
         val longText = (1..150).joinToString(" ") { "Word$it" } + "\n\nLast paragraph."
         for (text in listOf(description, longText)) {
             compose.runOnIdle { description = text }
             val bounds = compose.onNodeWithText(text).getUnclippedBoundsInRoot()
-            val gap = bounds.top - controls.bottom
+            val gap = bounds.top - year.bottom
             org.junit.Assert.assertTrue("Description gap = $gap", gap in 7.dp..13.dp)
             assertEquals(controls, action(share).getUnclippedBoundsInRoot())
         }

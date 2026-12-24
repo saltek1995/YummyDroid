@@ -1,8 +1,8 @@
 package me.yummydroid.app.ui
 
-import android.content.pm.PackageManager
 import android.graphics.Path
 import android.graphics.PathMeasure
+import android.graphics.Point
 import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Build
@@ -142,6 +142,8 @@ internal fun View.readCutouts(
                     val mask = WindowInsets.Type.displayCutout()
                     localRects(current?.getBoundingRectsIgnoringVisibility(mask).orEmpty())
                         .ifEmpty { localRects(root?.getBoundingRectsIgnoringVisibility(mask).orEmpty()) }
+                        .ifEmpty { localRects(current?.getBoundingRects(mask).orEmpty()) }
+                        .ifEmpty { localRects(root?.getBoundingRects(mask).orEmpty()) }
                 } else emptyList()
             }
     } else emptyList()
@@ -163,14 +165,17 @@ internal fun View.readCutouts(
     }
     if (screen.isEmpty() && local.isEmpty()) {
         if (retained != null) return retained
-        if (Build.VERSION.SDK_INT >= 30 && display.displayId == Display.DEFAULT_DISPLAY &&
-            (safe != Insets.NONE || previousPanel != null ||
-                context.packageManager.hasSystemFeature(PackageManager.FEATURE_SENSOR_HINGE_ANGLE))
-        ) {
-            val panel = maximum?.bounds
+        if (display.displayId == Display.DEFAULT_DISPLAY) {
+            val panel = if (Build.VERSION.SDK_INT >= 30) maximum?.bounds else {
+                @Suppress("DEPRECATION")
+                val size = Point().also(display::getRealSize)
+                Rect(0, 0, size.x, size.y)
+            }
             if (panel != null) {
                 val old = previousPanel.orEmpty().map { Rect(it.left, it.top, it.right, it.bottom) }
-                val configured = screenRects(resources.configuredCutout(display, panel, old, previousNativeSize))
+                val configured = screenRects(resources.configuredCutout(
+                    display, panel, old, previousNativeSize, context.packageManager,
+                ))
                 if (configured.isNotEmpty()) {
                     return resolveWindowCutouts(window, configured, emptyList(), safe)
                         .copy(displayId = display.displayId, fromConfiguration = true)

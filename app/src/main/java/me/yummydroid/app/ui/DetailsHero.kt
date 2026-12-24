@@ -43,7 +43,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -57,7 +56,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.InputMode
-import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -185,187 +185,171 @@ internal fun DetailsHeroLayout(
     focusGridState: VisualFocusGridState,
     geometry: DetailsHeroLayoutGeometry,
 ) {
-    // Move the poster and its controls together so an open viewer or picker survives resizing.
-    val latestModel by rememberUpdatedState(model)
-    val latestActions by rememberUpdatedState(actions)
-    val posterTop by rememberUpdatedState(geometry.posterTopInset)
-    val poster = remember(model.details.id, focusGridState) {
-        movableContentOf<Dp> { width ->
-            Column(Modifier.width(width).padding(top = posterTop), verticalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
-                HeroPoster(latestModel, latestActions, focusGridState, width)
-                HeroMarks(latestModel, latestActions, focusGridState, width)
-            }
-        }
-    }
-    val wide = geometry.expanded
-    val compact = wide && geometry.compact
     val details = model.details
+    val compact = geometry.expanded && geometry.compact
     val facts = details.heroFactContent(model.apiEpisodeCount, compact)
-    val metadata: @Composable () -> Unit = {
-        HeroMetadata(facts, focusGridState) { actions.onYearFilterSelected(details.id, it) }
-    }
-    val tagsAndCredits: @Composable () -> Unit = {
-        HeroTagsAndCredits(
-            facts, focusGridState,
-            genreSelected = { actions.onGenreFilterSelected(details.id, it) },
-            studioSelected = { actions.onStudioFilterSelected(details.id, it) },
-            creatorSelected = { actions.onCreatorFilterSelected(details.id, it) },
-        )
-    }
-    val infoWidth = geometry.contentWidth - geometry.posterWidth - geometry.gap - geometry.posterEndInset
-    val alignButtons = model.showMarkPanel && infoWidth >= posterControlWidth
-    val besideActions = wide || alignButtons
-    val fullWidthTitle = geometry.fullWidthTitle
-    val spacing = if (compact) YummySpacing.sm else YummySpacing.md
+    val description = details.description.trim()
+    val measurer = rememberTextMeasurer()
+    val style = MaterialTheme.typography.bodyLarge
     Column(
         modifier = Modifier.fillMaxWidth().padding(
             start = geometry.horizontalPadding, end = geometry.horizontalPadding,
             top = geometry.topPadding, bottom = geometry.verticalPadding,
         ),
-        verticalArrangement = Arrangement.spacedBy(spacing),
+        verticalArrangement = Arrangement.spacedBy(if (compact) YummySpacing.sm else YummySpacing.md),
     ) {
-        if (infoWidth >= 320.dp && !fullWidthTitle) {
-            WideHeroOverview(
-                geometry = geometry,
-                showMarks = model.showMarkPanel,
-                description = details.description.trim(),
-                poster = poster,
-            ) {
-                DetailsHeroHeader(model, actions, focusGridState, geometry, showTitle = true)
-                metadata()
-                tagsAndCredits()
-                DetailsHeroActionPanel(model, actions, focusGridState, alignWithMarks = alignButtons)
-            }
-            return@Column
-        }
-        if (fullWidthTitle) {
+        if (geometry.fullWidthTitle) {
             HeroTitle(details.title, geometry)
             DetailsHeroAlternateTitles(details, compact = true)
         }
-        Layout(
-            modifier = Modifier.fillMaxWidth().padding(end = geometry.posterEndInset),
-            content = {
-                DetailsHeroHeader(model, actions, focusGridState, geometry, showTitle = !fullWidthTitle)
-                Box {
-                    DetailsHeroActionPanel(model, actions, focusGridState, alignWithMarks = alignButtons)
-                }
-                poster(geometry.posterWidth)
-                Box { if (fullWidthTitle) HeroProgress(model) else metadata() }
-            },
-        ) { (headerSlot, controlsSlot, posterSlot, summarySlot), constraints ->
+        SubcomposeLayout(Modifier.fillMaxWidth()) { constraints ->
             val width = constraints.maxWidth
-            val loose = constraints.copy(minWidth = 0, minHeight = 0)
-            val inset = YummySpacing.sm.roundToPx()
-            val gap = if (alignButtons) inset else geometry.gap.roundToPx()
+            val space = YummySpacing.sm.roundToPx()
+            val gap = geometry.gap.roundToPx()
+            val coverEnd = geometry.posterEndInset.roundToPx()
             val maxCoverWidth = geometry.posterWidth.roundToPx()
-            val leftWidth = (width - maxCoverWidth - gap).coerceAtLeast(0)
-            val header = headerSlot.measure(loose.copy(maxWidth = leftWidth))
-            // A short title should not leave a tall blank column next to a large poster.
-            val summaryHeight = if (leftWidth >= 120.dp.roundToPx()) summarySlot.maxIntrinsicHeight(leftWidth) else null
-            val coverWidth = if (summaryHeight == null || fullWidthTitle) maxCoverWidth else {
-                (((header.height + inset + summaryHeight) * 2 + 2) / 3)
-                    .coerceIn(posterControlWidth.roundToPx(), maxCoverWidth)
-            }
-            val cover = posterSlot.measure(loose.copy(maxWidth = coverWidth))
-            // Share a row with the marks only if the actions can still align with them.
-            val rowGap = (if (alignButtons) YummySpacing.sm else spacing).roundToPx()
-            val lastAlignedTop = cover.height - if (alignButtons) YummySizes.actionSize.roundToPx() else 0
-            val belowCover = !besideActions || header.height + rowGap > lastAlignedTop
-            val controlsWidth = if (belowCover) width else (width - cover.width - gap).coerceAtLeast(0)
-            val controls = controlsSlot.measure(loose.copy(maxWidth = controlsWidth))
-            val controlsTop = when {
-                belowCover -> maxOf(header.height, cover.height) + rowGap
-                alignButtons -> maxOf(header.height + rowGap, cover.height - controls.height)
-                else -> header.height + rowGap
-            }
-            // Use spare space above the actions only if the entire summary fits beside the poster.
-            val room = controlsTop - header.height - 2 * inset
-            val beside = summaryHeight != null && summaryHeight in 1..room
-            val summary = summarySlot.measure(loose.copy(maxWidth = if (beside) leftWidth else width))
-            val actionsY = if (beside) maxOf(controlsTop, header.height + summary.height + 2 * inset) else controlsTop
-            val bottom = maxOf(cover.height, actionsY + controls.height)
-            val summaryTop = if (beside) header.height + inset else bottom + spacing.roundToPx()
-            val height = if (summary.height > 0) maxOf(bottom, summaryTop + summary.height) else bottom
-            layout(width, constraints.constrainHeight(height)) {
-                header.placeRelative(0, 0)
-                controls.placeRelative(0, actionsY)
-                cover.placeRelative(width - cover.width, 0)
-                summary.placeRelative(0, summaryTop)
-            }
-        }
-        if (fullWidthTitle) metadata()
-        tagsAndCredits()
-        DetailsDescriptionSection(details.description)
-    }
-}
-
-/** Keep the start of the synopsis beside the cover and let later lines use the full width. */
-@Composable
-private fun WideHeroOverview(
-    geometry: DetailsHeroLayoutGeometry,
-    showMarks: Boolean,
-    description: String,
-    poster: @Composable (Dp) -> Unit,
-    content: @Composable () -> Unit,
-) {
-    val measurer = rememberTextMeasurer()
-    val style = MaterialTheme.typography.bodyLarge
-    SubcomposeLayout(Modifier.fillMaxWidth()) { constraints ->
-        val width = constraints.maxWidth
-        val gap = YummySpacing.md.roundToPx()
-        val maxCoverWidth = geometry.posterWidth.roundToPx()
-        val coverEnd = geometry.posterEndInset.roundToPx()
-        val infoWidth = width - maxCoverWidth - coverEnd - gap
-        fun column(w: Int) = constraints.copy(minWidth = w, maxWidth = w, minHeight = 0)
-        val info = subcompose("overview") {
-            Column(verticalArrangement = Arrangement.spacedBy(YummySpacing.sm)) { content() }
-        }.single().measure(column(infoWidth))
-
-        val textTop = info.height + gap
-        val extraHeight = geometry.posterTopInset.roundToPx() + if (showMarks) actionSlot.roundToPx() else 0
-        val lines = if (description.isNotEmpty() && textTop < maxCoverWidth * 3 / 2 + extraHeight + gap) {
-            measurer.measure(description, style, constraints = Constraints(maxWidth = infoWidth))
-        } else null
-        // Short synopses should not leave a hole between the action row and the episodes.
-        val contentHeight = if (lines == null) info.height else textTop + lines.size.height
-        val coverWidth = ((contentHeight - extraHeight) * 2 / 3)
-            .coerceIn(posterControlWidth.roundToPx(), maxCoverWidth)
-        val cover = subcompose("poster") { poster(coverWidth.toDp()) }.single().measure(column(coverWidth))
-
-        val overlap = cover.height + gap - textTop
-        val body = if (description.isEmpty()) null else subcompose("synopsis") {
-            if (lines == null || overlap <= 0) {
-                DetailsDescriptionSection(description)
+            fun beside(coverWidth: Int) = (width - coverWidth - coverEnd - gap).coerceAtLeast(0)
+            fun column(w: Int) = constraints.copy(minWidth = w, maxWidth = w, minHeight = 0)
+            val infoWidth = beside(maxCoverWidth)
+            val header = subcompose("header") {
+                DetailsHeroHeader(model, actions, focusGridState, geometry, showTitle = !geometry.fullWidthTitle)
+            }.single().measure(column(infoWidth))
+            val groups = listOf(
+                HeroFactGroup(subcompose("metadata") {
+                    HeroMetadata(facts, focusGridState) { actions.onYearFilterSelected(details.id, it) }
+                }, space, 4.dp.roundToPx()),
+                HeroFactGroup(subcompose("genres") {
+                    HeroGenres(facts, focusGridState) { actions.onGenreFilterSelected(details.id, it) }
+                }, 6.dp.roundToPx(), 6.dp.roundToPx()),
+                HeroFactGroup(subcompose("credits") {
+                    HeroCredits(facts, focusGridState, actions)
+                }, 16.dp.roundToPx(), 0),
+            )
+            // Estimate the height of the facts only when the card could be shorter than the poster.
+            val minWidth = posterControlWidth.roundToPx()
+            val extra = geometry.posterTopInset.roundToPx() + if (model.showMarkPanel) actionSlot.roundToPx() else 0
+            val maxBottom = maxCoverWidth * 3 / 2 + extra
+            val firstActionBottom = header.height + space + YummySizes.actionSize.roundToPx()
+            val textGap = YummySpacing.md.roundToPx()
+            val coverWidth = if (maxCoverWidth <= minWidth || firstActionBottom >= maxBottom) {
+                maxCoverWidth
             } else {
-                val firstWideLine = (0 until lines.lineCount).firstOrNull { lines.getLineTop(it) >= overlap }
-                val split = firstWideLine?.let(lines::getLineStart) ?: description.length
-                // The two visual fragments form a single reading target for accessibility.
-                Column(Modifier.clearAndSetSemantics { text = AnnotatedString(description) }) {
-                    Text(
-                        text = description.substring(0, split).removeSuffix("\n").removeSuffix("\r"),
-                        modifier = Modifier.width((width - cover.width - coverEnd - gap).toDp()),
-                        style = style,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    if (split < description.length) {
+                val textHeight = if (description.isEmpty()) 0 else textGap +
+                    measurer.measure(description, style, constraints = Constraints(maxWidth = infoWidth)).size.height
+                val end = if (firstActionBottom + textHeight >= maxBottom) maxBottom else {
+                    groups.flowFacts(firstActionBottom, space, infoWidth, infoWidth, 0) + textHeight
+                }
+                if (end >= maxBottom) maxCoverWidth else ((end - extra) * 2 / 3).coerceIn(minWidth, maxCoverWidth)
+            }
+            // One stable slot keeps the viewer and the mark picker alive across resizing.
+            val cover = subcompose("poster") {
+                Column(Modifier.padding(top = geometry.posterTopInset), verticalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
+                    HeroPoster(model, actions, focusGridState, coverWidth.toDp())
+                    HeroMarks(model, actions, focusGridState, coverWidth.toDp())
+                }
+            }.single().measure(column(coverWidth))
+            val narrowWidth = beside(cover.width)
+            // If the header reaches into the mark row, use the whole row below it
+            // rather than splitting the playback actions alongside the last few pixels.
+            val below = header.height + space >= cover.height || (model.showMarkPanel && firstActionBottom > cover.height)
+            val controlsTop = (if (below) maxOf(header.height, cover.height) else header.height) + space
+            val controls = subcompose("actions") {
+                Box { DetailsHeroActionPanel(model, actions, focusGridState) }
+            }.single().measure(column(if (below) width else narrowWidth))
+            val factsLayout = mutableListOf<PlacedFact>()
+            val factsBottom = groups.flowFacts(
+                controlsTop + controls.height, space, narrowWidth, width, cover.height + space, factsLayout,
+            )
+            val textTop = factsBottom + textGap
+            val overlap = cover.height + space - textTop
+            val body = if (description.isEmpty()) null else subcompose("synopsis") {
+                if (overlap <= 0) {
+                    DetailsDescriptionSection(description)
+                } else {
+                    val lines = measurer.measure(description, style, constraints = Constraints(maxWidth = narrowWidth))
+                    val firstWideLine = (0 until lines.lineCount).firstOrNull { lines.getLineTop(it) >= overlap }
+                    val split = firstWideLine?.let(lines::getLineStart) ?: description.length
+                    // The two visual fragments form a single reading target for accessibility.
+                    Column(Modifier.clearAndSetSemantics { text = AnnotatedString(description) }) {
                         Text(
-                            text = description.substring(split),
-                            modifier = Modifier.fillMaxWidth(),
+                            text = description.substring(0, split).removeSuffix("\n").removeSuffix("\r"),
+                            modifier = Modifier.width(narrowWidth.toDp()),
                             style = style,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
+                        if (split < description.length) {
+                            Text(
+                                text = description.substring(split),
+                                modifier = Modifier.fillMaxWidth(),
+                                style = style,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
                     }
                 }
-            }
-        }.single().measure(column(width))
+            }.single().measure(column(width))
 
-        val bottom = if (body == null) info.height else textTop + body.height
-        layout(width, maxOf(cover.height, bottom)) {
-            info.placeRelative(0, 0)
-            cover.placeRelative(width - cover.width - coverEnd, 0)
-            body?.placeRelative(0, textTop)
+            val bottom = if (body == null) factsBottom else textTop + body.height
+            layout(width, constraints.constrainHeight(maxOf(cover.height, bottom))) {
+                header.placeRelative(0, 0)
+                controls.placeRelative(0, controlsTop)
+                cover.placeRelative(width - cover.width - coverEnd, 0)
+                factsLayout.forEach { it.item.placeRelative(it.x, it.y) }
+                body?.placeRelative(0, textTop)
+            }
         }
     }
+}
+
+private data class HeroFactGroup(val items: List<Measurable>, val gap: Int, val rowGap: Int)
+private class PlacedFact(val item: Placeable, val x: Int, var y: Int)
+
+/** Recheck the available width at every new line, even in the middle of a group. */
+private fun List<HeroFactGroup>.flowFacts(
+    start: Int,
+    groupGap: Int,
+    narrowWidth: Int,
+    width: Int,
+    wideFrom: Int,
+    positions: MutableList<PlacedFact>? = null,
+): Int {
+    var y = start
+    for (group in this) {
+        if (group.items.isEmpty()) continue
+        y += groupGap
+        var index = 0
+        while (index < group.items.size) {
+            val limit = if (y < wideFrom) narrowWidth else width
+            var x = 0
+            var height = 0
+            val rowStart = positions?.size ?: 0
+            do {
+                val item = group.items[index]
+                val natural = item.maxIntrinsicWidth(Constraints.Infinity)
+                if (x > 0 && x + natural > limit) break
+                if (positions == null) {
+                    val w = minOf(natural, limit)
+                    height = maxOf(height, item.minIntrinsicHeight(w))
+                    x += w + group.gap
+                } else {
+                    val child = item.measure(Constraints(maxWidth = limit))
+                    positions.add(PlacedFact(child, x, y))
+                    height = maxOf(height, child.height)
+                    x += child.width + group.gap
+                }
+                index++
+            } while (index < group.items.size)
+            if (positions != null) {
+                for (i in rowStart until positions.size) {
+                    val fact = positions[i]
+                    fact.y += (height - fact.item.height) / 2
+                }
+            }
+            y += height
+            if (index < group.items.size) y += group.rowGap
+        }
+    }
+    return y
 }
 
 @Composable
@@ -400,7 +384,7 @@ private fun DetailsHeroHeader(
                 heroFocusGridState = focusGridState,
                 compact = compact || !wide,
             )
-            if (showTitle) HeroProgress(model)
+            HeroProgress(model)
         }
     }
 }
@@ -541,7 +525,6 @@ internal fun DetailsHeroActionButtons(
     actions: DetailsHeroActions,
     dialogState: DetailsHeroActionDialogState,
     focus: DetailsHeroActionFocus,
-    alignWithMarks: Boolean,
 ) {
     val context = LocalContext.current
     val shareError = uiText(UiStringKey.CouldNotShareAnimeLink)
@@ -553,7 +536,7 @@ internal fun DetailsHeroActionButtons(
         val widthPx = constraints.maxWidth
         val secondaryWidthPx = buttonPx * secondaryCount + gapPx * (secondaryCount - 1)
         val primaryWidthPx = widthPx - secondaryWidthPx - gapPx
-        val splitIcons = alignWithMarks && widthPx < secondaryWidthPx
+        val splitIcons = widthPx < secondaryWidthPx
         val secondaryActions: @Composable () -> Unit = {
             actions.onJumpEpisodes?.let { jump ->
                 DialogActionIconButton(
@@ -843,7 +826,6 @@ internal fun DetailsHeroActionPanel(
     model: DetailsHeroModel,
     actions: DetailsHeroActions,
     heroFocusGridState: VisualFocusGridState? = null,
-    alignWithMarks: Boolean = false,
 ) {
     val policy = resolveDetailsHeroActionPolicy(
         watchVideo = model.watchVideo,
@@ -868,7 +850,7 @@ internal fun DetailsHeroActionPanel(
         primaryRequester = focus.primaryRequester,
         heroFocusGridState = heroFocusGridState,
     )
-    DetailsHeroActionButtons(model.details.id, policy, actions, dialogState, focus, alignWithMarks)
+    DetailsHeroActionButtons(model.details.id, policy, actions, dialogState, focus)
     DetailsHeroActionDialogs(model, policy, actions, dialogState)
 }
 
@@ -1030,71 +1012,63 @@ private fun HeroMetadata(
     if (content.year == null && content.facts.isEmpty()) return
     val colors = MaterialTheme.colorScheme
     val style = MaterialTheme.typography.bodyMedium
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        itemVerticalAlignment = Alignment.CenterVertically,
-    ) {
-        content.year?.let { year ->
-            val label = uiText(UiStringKey.Year92264e)
-            Text(
-                year.toString(), color = colors.primary, fontWeight = FontWeight.Bold, style = style,
-                modifier = Modifier.factTarget(focus, DetailsHeroFocusIndex.FactYear)
-                    .semantics { contentDescription = "$label $year" }
-                    .dpadClickable(YummyRadii.actionShape) { yearSelected(year) }
-                    .padding(vertical = 5.dp),
-            )
-        }
-        content.facts.forEach { fact ->
-            val label = uiText(fact.label)
-            Row(
-                Modifier.semantics(mergeDescendants = true) { contentDescription = "$label ${fact.value}" },
-                horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val icon = when (fact.label) {
-                    UiStringKey.EpisodeCount -> Icons.Default.VideoLibrary
-                    UiStringKey.Duration -> Icons.Default.Schedule
-                    else -> null
-                }
-                if (icon != null) Icon(icon, null, Modifier.size(16.dp), colors.onSurfaceVariant)
-                Text(fact.value, color = colors.onSurfaceVariant, style = style)
+    content.year?.let { year ->
+        val label = uiText(UiStringKey.Year92264e)
+        Text(
+            year.toString(), color = colors.primary, fontWeight = FontWeight.Bold, style = style,
+            modifier = Modifier.factTarget(focus, DetailsHeroFocusIndex.FactYear)
+                .semantics { contentDescription = "$label $year" }
+                .dpadClickable(YummyRadii.actionShape) { yearSelected(year) }
+                .padding(vertical = 5.dp),
+        )
+    }
+    content.facts.forEach { fact ->
+        val label = uiText(fact.label)
+        Row(
+            Modifier.semantics(mergeDescendants = true) { contentDescription = "$label ${fact.value}" },
+            horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val icon = when (fact.label) {
+                UiStringKey.EpisodeCount -> Icons.Default.VideoLibrary
+                UiStringKey.Duration -> Icons.Default.Schedule
+                else -> null
             }
+            if (icon != null) Icon(icon, null, Modifier.size(16.dp), colors.onSurfaceVariant)
+            Text(fact.value, color = colors.onSurfaceVariant, style = style)
         }
     }
 }
 
 @Composable
-private fun HeroTagsAndCredits(
+private fun HeroGenres(
     content: DetailsHeroFactContent,
     focus: VisualFocusGridState,
     genreSelected: (FilterOption) -> Unit,
-    studioSelected: (FilterOption) -> Unit,
-    creatorSelected: (FilterOption) -> Unit,
 ) {
     val details = content.details
-    if (details.genreTags.isEmpty() && content.studios.isEmpty() && content.creators.isEmpty()) return
     val colors = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
-        if (details.genreTags.isNotEmpty()) FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            details.genreTags.take(detailsHeroFactLimits(false).genres).forEachIndexed { index, genre ->
-                val shape = YummyRadii.actionShape
-                Text(
-                    genre.title, color = colors.onSurface, style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.factTarget(focus, DetailsHeroFocusIndex.FactGenreStart + index)
-                        .background(colors.surface, shape).dpadClickable(shape) { genreSelected(genre) }
-                        .padding(horizontal = 9.dp, vertical = 6.dp),
-                )
-            }
-        }
-        if (content.studios.isNotEmpty() || content.creators.isNotEmpty()) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                AdaptiveCredits(uiText(UiStringKey.Studio), content.studios, focus, DetailsHeroFocusIndex.FactStudioStart, studioSelected)
-                AdaptiveCredits(uiText(UiStringKey.Director), content.creators, focus, DetailsHeroFocusIndex.FactCreatorStart, creatorSelected)
-            }
-        }
+    details.genreTags.take(detailsHeroFactLimits(false).genres).forEachIndexed { index, genre ->
+        val shape = YummyRadii.actionShape
+        Text(
+            genre.title, color = colors.onSurface, style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.factTarget(focus, DetailsHeroFocusIndex.FactGenreStart + index)
+                .background(colors.surface, shape).dpadClickable(shape) { genreSelected(genre) }
+                .padding(horizontal = 9.dp, vertical = 6.dp),
+        )
+    }
+}
+
+@Composable
+private fun HeroCredits(
+    content: DetailsHeroFactContent,
+    focus: VisualFocusGridState,
+    actions: DetailsHeroActions,
+) {
+    AdaptiveCredits(uiText(UiStringKey.Studio), content.studios, focus, DetailsHeroFocusIndex.FactStudioStart) {
+        actions.onStudioFilterSelected(content.details.id, it)
+    }
+    AdaptiveCredits(uiText(UiStringKey.Director), content.creators, focus, DetailsHeroFocusIndex.FactCreatorStart) {
+        actions.onCreatorFilterSelected(content.details.id, it)
     }
 }
 
@@ -1105,13 +1079,12 @@ private fun Modifier.factTarget(focus: VisualFocusGridState?, index: Int): Modif
 private fun AdaptiveCredits(
     label: String, options: List<FilterOption>, focus: VisualFocusGridState?, start: Int, onSelected: (FilterOption) -> Unit,
 ) {
-    if (options.isEmpty()) return
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        itemVerticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-        options.forEachIndexed { index, option ->
+    options.forEachIndexed { index, option ->
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (index == 0) Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             Text(
                 option.title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.SemiBold,
@@ -1221,7 +1194,7 @@ internal fun resolveDetailsHeroLayoutGeometry(
     cutout: TopCutout? = null,
     rightCutout: DpRect? = null,
 ): DetailsHeroLayoutGeometry {
-    // In a low window show playback actions before the episode counts, in one row when possible.
+    // Keep the side-by-side layout in short landscape windows.
     val shortLandscape = windowHeight < 400.dp && minOf(maxWidth, responsiveWidth) >= 460.dp
     val expanded = shortLandscape ||
         (minOf(maxWidth, responsiveWidth) >= 600.dp && maxWidth >= 600.dp * fontScale.coerceIn(1f, 1.4f))
@@ -1238,7 +1211,7 @@ internal fun resolveDetailsHeroLayoutGeometry(
     val camera = cutout?.takeIf {
         it.bottom > verticalPadding && it.right > horizontalPadding && it.left < maxWidth - horizontalPadding
     }
-    val gap = if (!expanded) YummySpacing.sm else if (compact) YummySpacing.md else YummySpacing.lg
+    val gap = if (expanded) YummySpacing.md else YummySpacing.sm
     val minTitleWidth = 120.dp * fontScale
     val titleBefore = camera != null && camera.left - horizontalPadding >= minTitleWidth + 4.dp
     val titleAfter = camera != null && !titleBefore &&

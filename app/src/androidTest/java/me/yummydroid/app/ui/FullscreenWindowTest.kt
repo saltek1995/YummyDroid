@@ -7,6 +7,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -34,8 +35,14 @@ class FullscreenWindowTest {
         }
         compose.runOnIdle {
             val root = compose.activity.window.decorView
-            val rect = ViewCompat.getRootWindowInsets(root)?.displayCutout?.boundingRects
-                ?.firstOrNull { !it.isEmpty && it.top < 56 * scale && it.bottom > 0 }
+            val bounds = ViewCompat.getRootWindowInsets(root)?.displayCutout?.boundingRects.orEmpty().ifEmpty {
+                // Some inner screens report their camera only through a separate panel outline.
+                val origin = IntArray(2).also { root.getLocationOnScreen(it) }
+                val frame = IntRect(origin[0], origin[1], origin[0] + root.width, origin[1] + root.height)
+                root.readCutouts(frame, root.rootWindowInsets, null).takeIf { it.fromConfiguration }
+                    ?.bounds.orEmpty().map { android.graphics.Rect(it.left, it.top, it.right, it.bottom) }
+            }
+            val rect = bounds.firstOrNull { !it.isEmpty && it.top < 56 * scale && it.bottom > 0 }
             val expected = rect?.let { TopCutout((it.left / scale).dp, (it.right / scale).dp, (it.bottom / scale).dp) }
             assertEquals(expected, actual)
         }

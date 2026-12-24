@@ -48,6 +48,7 @@ import me.yummydroid.app.YummyDroidUiState
 import me.yummydroid.app.data.Anime
 import me.yummydroid.app.data.AnimeDetails
 import me.yummydroid.app.data.BrowseFilters
+import me.yummydroid.app.data.FilterOption
 import me.yummydroid.app.data.RatingDetails
 import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.ui.theme.YummyDroidTheme
@@ -116,10 +117,99 @@ class GuiAuditRenderTest {
             videos = LoadState.Ready((1..1181).map(::video)), selectedVideoGroup = video(1).groupKey,
         ), "Fixture Anime")
         val poster = compose.onNodeWithContentDescription("Fixture Anime").getUnclippedBoundsInRoot()
+        val progress = compose.onNodeWithText("Доступно 1181").getUnclippedBoundsInRoot()
+        val controls = compose.onNodeWithContentDescription("Поделиться").getUnclippedBoundsInRoot()
         val year = compose.onNodeWithText("2025").getUnclippedBoundsInRoot()
         val duration = compose.onNodeWithText("23:20").getUnclippedBoundsInRoot()
-        assertTrue(year.right < poster.left && duration.right < poster.left && duration.bottom <= poster.bottom)
+        assertEquals(8.dp, controls.top - progress.bottom)
+        assertTrue(controls.right + 8.dp <= poster.left && year.top >= controls.bottom + 8.dp)
+        assertTrue(duration.top >= poster.bottom || duration.right + 8.dp <= poster.left)
     }
+
+    @Test @Config(qualifiers = "w600dp-h700dp-mdpi")
+    fun detailsGenresWidenMidGroupBelowPoster() {
+        val genres = listOf("Сёнэн", "Комедия", "Приключения", "Фэнтези", "Повседневность",
+            "Психология", "Сверхъестественное", "Романтика").map { FilterOption(it, it) }
+        val anime = details().copy(
+            otherTitles = listOf("The alternate title of this series is long enough to span two lines"),
+            genreTags = genres, studios = listOf(FilterOption("Studio Bind", "1")),
+            creators = listOf(FilterOption("Сибуя Рёсукэ", "2")),
+            description = "Сюжет сериала. ".repeat(20),
+        )
+        val state = catalog().copy(
+            route = AppRoute.Details(1), details = LoadState.Ready(anime),
+            videos = LoadState.Ready((1..24).map(::video)), selectedVideoGroup = video(1).groupKey,
+        )
+        auditScenes(listOf(Scene("details-genres-wrap", state, 600, 700)))
+        val poster = compose.onNodeWithContentDescription(anime.title).getUnclippedBoundsInRoot()
+        val chips = genres.map { compose.onNodeWithText(it.title).getUnclippedBoundsInRoot() }
+        assertTrue("Poster $poster, genres $chips", chips.first().top < poster.bottom &&
+            chips.any { it.top >= poster.bottom && it.right > poster.left })
+        assertTrue(chips.all { it.right <= poster.right && (it.top >= poster.bottom || it.right < poster.left) })
+        val studio = compose.onNodeWithText("Studio Bind").getUnclippedBoundsInRoot()
+        assertTrue(studio.top >= chips.last().bottom && studio.bottom <=
+            compose.onNodeWithText(anime.description.trim()).getUnclippedBoundsInRoot().top)
+    }
+
+    @Test @Config(qualifiers = "w933dp-h704dp-land-420dpi")
+    fun wideTitleReclaimsFirstLineWhenCameraMovesToPoster() {
+        val title = "О моём перерождении в слизь 4"
+        val anime = details().copy(
+            title = title, rating = 8.9, views = 14_000_000L, listsCount = 46_200,
+            episodeCount = 24, episodeAired = 24, episodeSummary = "24 / 24",
+            otherTitles = listOf("Tensei shitara Slime Datta Ken 4th Season", "Tensura 4",
+                "That Time I Got Reincarnated as a Slime Season 4"),
+            genreTags = listOf("Сёнэн", "Комедия", "Приключения", "Фэнтези", "Экшен", "Исекай").map { FilterOption(it, it) },
+            studios = listOf(FilterOption("8bit", "1")), creators = listOf(FilterOption("Цуда Наокацу", "2")),
+            description = "Offline synopsis. ".repeat(48),
+        )
+        val state = catalog().copy(
+            route = AppRoute.Details(1), details = LoadState.Ready(anime),
+            auth = me.yummydroid.app.AuthUiState(profile = me.yummydroid.app.data.UserProfile(1, "Fixture", "")),
+            cardAnimeMarksReady = true, animeMark = LoadState.Ready(null),
+            videos = LoadState.Ready((1..24).map(::video)), selectedVideoGroup = video(1).groupKey,
+        )
+        lateinit var window: View
+        compose.setContent {
+            YummyDroidTheme {
+                window = LocalView.current
+                androidx.compose.material3.Surface(
+                    modifier = Modifier.requiredSize(with(compose.density) { 2448.toDp() }, 704.dp),
+                    color = androidx.compose.material3.MaterialTheme.colorScheme.background,
+                ) {
+                    YummyDroidApp(state, false, false, 0, noOpActions())
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(600)
+        fun heading() = compose.onNodeWithText(title).getUnclippedBoundsInRoot()
+        try {
+            // A re-centred cover outline truncates the first line at the middle of the inner screen.
+            setTopCamera(window, Rect(1189, 0, 1259, 104))
+            capture("wide-title-centred-camera", 2449, 1848, setOf(title))
+            val wrapped = heading()
+            assertTrue("Centre camera must force a wrap: $wrapped", wrapped.bottom - wrapped.top >= 70.dp)
+            setTopCamera(window, Rect(1823, 18, 1901, 96))
+            val single = heading()
+            val poster = compose.onNodeWithContentDescription(title).getUnclippedBoundsInRoot()
+            val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            compose.onNodeWithText(title).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertEquals(1, layouts.single().lineCount)
+            assertEquals(title.length, layouts.single().getLineEnd(0))
+            assertTrue("Title $single, poster $poster", single.right < poster.left &&
+                single.right <= with(compose.density) { 1823.toDp() } &&
+                poster.top >= with(compose.density) { 96.toDp() })
+            val play = compose.onNodeWithText("Смотреть").getUnclippedBoundsInRoot()
+            val rating = compose.onNodeWithText("8.9", useUnmergedTree = true).getUnclippedBoundsInRoot()
+            val year = compose.onNodeWithText("2025").getUnclippedBoundsInRoot()
+            assertEquals(8f, (play.top - rating.bottom).value, 0.6f)
+            assertEquals(8f, (year.top - play.bottom).value, 0.6f)
+            capture("wide-title-inner-camera", 2449, 1848, setOf(title))
+        } finally {
+            setTopCamera(window, null)
+        }
+    }
+
     @Test fun phone_settings() = dialog(DialogScene.Settings)
     @Test fun phone_search() = dialog(DialogScene.Search)
     @Test fun phone_next_title() = dialog(DialogScene.NextTitle)
@@ -498,6 +588,18 @@ class GuiAuditRenderTest {
         }
     }
 
+    private fun setTopCamera(window: View, bounds: Rect?) {
+        val display = org.robolectric.Shadows.shadowOf(checkNotNull(window.display))
+        compose.runOnIdle {
+            display.setDisplayCutout(bounds?.let {
+                DisplayCutout(Insets.of(0, it.bottom, 0, 0), null, it, null, null)
+            })
+        }
+        compose.mainClock.advanceTimeBy(400)
+        compose.runOnIdle { window.viewTreeObserver.dispatchOnPreDraw() }
+        compose.mainClock.advanceTimeBy(300)
+    }
+
     @Test @Config(qualifiers = "w840dp-h720dp-land-mdpi")
     fun toolbarUsesActiveDisplayWhenWindowCutoutsAreMissing() {
         val state = mutableStateOf(catalog())
@@ -512,18 +614,8 @@ class GuiAuditRenderTest {
             }
         }
         compose.mainClock.advanceTimeBy(600)
-        val shadow = org.robolectric.Shadows.shadowOf(checkNotNull(window.display))
         fun settingsBounds() = compose.onNodeWithContentDescription(settings).getUnclippedBoundsInRoot()
-        fun camera(left: Int?) {
-            compose.runOnIdle {
-                shadow.setDisplayCutout(left?.let {
-                    DisplayCutout(Insets.of(0, 44, 0, 0), null, Rect(it, 4, it + 40, 44), null, null)
-                })
-            }
-            compose.mainClock.advanceTimeBy(400)
-            compose.runOnIdle { window.viewTreeObserver.dispatchOnPreDraw() }
-            compose.mainClock.advanceTimeBy(300)
-        }
+        fun camera(left: Int?) = setTopCamera(window, left?.let { Rect(it, 4, it + 40, 44) })
         val original = settingsBounds()
         val left = original.left.value.toInt()
         camera(left)

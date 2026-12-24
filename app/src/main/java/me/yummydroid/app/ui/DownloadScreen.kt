@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -115,7 +116,8 @@ internal fun DownloadTaskCard(
             val summary = listOfNotNull(percent, size, speed).joinToString(" \u2022 ")
             val episode = listOf(task.episodeTitle, task.qualityTitle).joinToString(" \u2022 ")
             val spacing = Arrangement.spacedBy(YummySpacing.xs)
-            if (maxWidth >= 128.dp + 380.dp * scale) {
+            val actionSpace = if (actions.hasAny) 96.dp + YummySpacing.lg else 0.dp
+            if (maxWidth >= actionSpace + YummySpacing.lg + 380.dp * scale) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YummySpacing.lg)) {
                     Column(Modifier.weight(1f), verticalArrangement = spacing) {
                         DownloadTaskTitle(task.title)
@@ -126,7 +128,7 @@ internal fun DownloadTaskCard(
                         DownloadTaskDetails(task)
                         if (summary.isNotEmpty()) DownloadTaskSecondaryText(summary, maxLines = 2)
                     }
-                    Box(Modifier.avoidRightCutout().width(96.dp), contentAlignment = Alignment.CenterEnd) {
+                    if (actions.hasAny) Box(Modifier.avoidRightCutout(), contentAlignment = Alignment.CenterEnd) {
                         DownloadTaskActionButtons(actions, onCancelDownload, onPauseDownload, onResumeDownload)
                     }
                 }
@@ -147,7 +149,7 @@ internal fun DownloadTaskCard(
                     ) {
                         val beside = if (split) speed ?: percent.orEmpty() else summary
                         DownloadTaskSecondaryText(beside, maxLines = 2, modifier = Modifier.weight(1f))
-                        Box(Modifier.avoidRightCutout()) {
+                        if (actions.hasAny) Box(Modifier.avoidRightCutout()) {
                             DownloadTaskActionButtons(actions, onCancelDownload, onPauseDownload, onResumeDownload)
                         }
                     }
@@ -159,19 +161,14 @@ internal fun DownloadTaskCard(
 
 @Composable
 private fun DownloadTaskHeader(task: DownloadTaskUi) {
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val status = task.state.localizedTitle()
-        if (maxWidth < 360.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                DownloadTaskTitle(task.title)
-                DownloadTaskStatus(status, task.state)
-            }
-        } else {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                DownloadTaskTitle(task.title, Modifier.weight(1f))
-                DownloadTaskStatus(status, task.state)
-            }
-        }
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        DownloadTaskTitle(task.title, Modifier.padding(end = YummySpacing.sm))
+        DownloadTaskStatus(task.state.localizedTitle(), task.state)
     }
 }
 
@@ -481,26 +478,19 @@ private fun DownloadSectionHeader(
     clearText: String,
     onClearHistory: () -> Unit,
 ) {
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = topPadding)) {
-        val heading: @Composable (Modifier) -> Unit = { modifier ->
-            Text(title, modifier, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
-        }
-        when {
-            !showClearAction -> heading(Modifier)
-            maxWidth < 320.dp * LocalDensity.current.fontScale -> Column(
-                verticalArrangement = Arrangement.spacedBy(YummySpacing.sm),
-            ) {
-                heading(Modifier)
-                DialogActionButton(clearText, onClearHistory)
-            }
-            else -> Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(YummySpacing.md),
-            ) {
-                heading(Modifier.weight(1f))
-                DialogActionButton(clearText, onClearHistory)
-            }
-        }
+    FlowRow(
+        modifier = Modifier.fillMaxWidth().padding(top = topPadding),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(YummySpacing.sm),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            title,
+            modifier = if (showClearAction) Modifier.padding(end = YummySpacing.sm) else Modifier,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Black,
+        )
+        if (showClearAction) DialogActionButton(clearText, onClearHistory)
     }
 }
 

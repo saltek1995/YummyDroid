@@ -719,13 +719,15 @@ internal fun rememberAnimeGridLayout(
         List(itemCount) { FocusRequester() }
     }
     val pagingRetryFocusRequester = remember(params.backToTopSection) { FocusRequester() }
+    val touch = LocalInputModeManager.current.inputMode == InputMode.Touch
     return AnimeGridLayout(
         horizontalHeight = adaptive.horizontalHeight,
         columnsCount = columnsCount,
-        touchOverscrollEnabled = LocalInputModeManager.current.inputMode == InputMode.Touch,
+        touchOverscrollEnabled = touch,
         horizontalPadding = horizontalPadding,
         topContentPadding = BrowseGridTopContentPadding + params.contentTopPadding,
         bottomContentPadding = browseGridFocusedCardBottomPadding(
+            touch = touch,
             maxWidth = maxWidth,
             maxHeight = maxHeight,
             columns = columnsCount,
@@ -1076,6 +1078,7 @@ internal fun browseGridFocusedCardTopInset(
 }
 
 internal fun browseGridFocusedCardBottomPadding(
+    touch: Boolean,
     maxWidth: Dp,
     maxHeight: Dp,
     columns: Int,
@@ -1085,7 +1088,8 @@ internal fun browseGridFocusedCardBottomPadding(
     basePadding: Dp,
     adaptiveHeight: Dp? = null,
 ): Dp {
-    if (columns <= 0 || maxWidth <= 0.dp || maxHeight <= 0.dp) return basePadding
+    // Only keyboard and D-pad navigation need room to center the last focused row.
+    if (touch || columns <= 0 || maxWidth <= 0.dp || maxHeight <= 0.dp) return basePadding
     val itemHeight = adaptiveHeight ?: browseGridItemHeight(
         maxWidth = maxWidth,
         columns = columns,

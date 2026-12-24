@@ -79,10 +79,15 @@ class DetailsDownloadsFocusTest {
                 }
             }
         }
-        for (size in listOf(480, 390, 320, 411)) {
+        for (size in listOf(480, 390, 320, 411, 410)) {
+            val camera = when (size) {
+                411 -> TopCutout(187.dp, 232.dp, 49.dp)
+                410 -> TopCutout(0.dp, 65.dp, 35.dp)
+                else -> null
+            }
             compose.runOnIdle {
                 width = size
-                cutout = if (size == 411) TopCutout(187.dp, 232.dp, 49.dp) else null
+                cutout = camera
             }
             val name = compose.onNodeWithText(title).getUnclippedBoundsInRoot()
             val cover = compose.onNodeWithContentDescription(title).getUnclippedBoundsInRoot()
@@ -94,6 +99,82 @@ class DetailsDownloadsFocusTest {
                 org.junit.Assert.assertTrue(name.right <= cover.left)
             }
             assertEquals(8f, (mark.top - cover.bottom).value, 0.6f)
+            if (camera != null) {
+                val fragments = compose.onAllNodes(
+                    hasAnyAncestor(hasText(title)) and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult),
+                    useUnmergedTree = true,
+                ).assertCountEquals(2)
+                val layout = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+                fragments[0].performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layout) }
+                assertEquals(1, layout.single().lineCount)
+                val first = fragments[0].getUnclippedBoundsInRoot()
+                val rest = fragments[1].getUnclippedBoundsInRoot()
+                val origin = cover.right + 16.dp - size.dp
+                org.junit.Assert.assertTrue(first.right <= origin + camera.left || first.left >= origin + camera.right)
+                org.junit.Assert.assertTrue(rest.top >= camera.bottom - 0.6.dp)
+                assertEquals(16f, (rest.left - origin).value, 0.6f)
+                assertEquals(8f, (cover.left - rest.right).value, 0.6f)
+                assertEquals(title, fragments.fetchSemanticsNodes().joinToString("") {
+                    it.config[SemanticsProperties.Text].single().text
+                })
+            }
+        }
+    }
+
+    @Test fun actionsUseTheWholeRowOnceTheTitleAndRatingsExtendBelowThePoster() {
+        val titles = listOf(
+            "Re:Zero. Жизнь с нуля в альтернативном мире 4" to
+                listOf("Re: Life in a different world from zero", "Re:ZERO -Starting Life in Another World- Season 4"),
+            "Реинкарнация безработного: История о приключениях в другом мире 3" to
+                listOf("Mushoku Tensei III: Isekai Ittara Honki Dasu", "Mushoku Tensei: Jobless Reincarnation Season 3"),
+        )
+        var index by mutableIntStateOf(0)
+        var width by mutableIntStateOf(475)
+        lateinit var labels: List<String>
+        lateinit var favorite: String
+        compose.setContent {
+            CompositionLocalProvider(LocalAppNavigationController provides remember { AppNavigationController() }) {
+                ShelfTheme {
+                    labels = listOf(UiStringKey.Continue, UiStringKey.Episodes, UiStringKey.Download,
+                        UiStringKey.ResetWatchProgress, UiStringKey.ShareAnimeLink).map { uiText(it) }
+                    favorite = uiText(UiStringKey.Favorites)
+                    val base = model(true, true)
+                    val video = checkNotNull(base.watchVideo)
+                    val (title, alternatives) = titles[index]
+                    Box(Modifier.requiredWidth(width.dp)) {
+                        DetailsHeroLayout(
+                            model = base.copy(
+                                details = base.details.copy(
+                                    title = title, otherTitles = alternatives, rating = 9.1, views = 10_000_000L,
+                                    listsCount = 39_500, ratingDetails = RatingDetails(kinopoisk = 8.1, shikimori = 8.6, myAnimeList = 9.0),
+                                ),
+                                episodeSummary = "Вышло 19 из 19", showMarkPanel = true, showHeroRating = true,
+                                auth = AuthUiState(profile = UserProfile(1, "Local", "")),
+                                animeMark = LoadState.Ready(UserAnimeMark(list = UserAnimeListMark.Planned)),
+                                resumeTarget = HeroResumeTarget(video, 12_000), canDownload = true, downloadVideos = listOf(video),
+                            ),
+                            actions = actions {}.copy(onJumpEpisodes = {}),
+                            focusGridState = rememberVisualFocusGridState(DETAILS_HERO_FOCUS_GRAPH_SIZE),
+                            geometry = resolveDetailsHeroLayoutGeometry(width.dp, 800.dp, cutout = TopCutout(218.dp, 257.dp, 46.dp)),
+                        )
+                    }
+                }
+            }
+        }
+        for (size in listOf(475, 390, 360)) for (i in titles.indices) {
+            compose.runOnIdle { width = size; index = i }
+            val bounds = labels.map { action(it).getUnclippedBoundsInRoot() }
+            val cover = compose.onNodeWithContentDescription(titles[i].first).getUnclippedBoundsInRoot()
+            val heart = action(favorite).getUnclippedBoundsInRoot()
+            org.junit.Assert.assertTrue("width=$size title=$i, marks=$heart, buttons=$bounds",
+                bounds.first().top >= heart.bottom + 7.4.dp)
+            org.junit.Assert.assertTrue(bounds.last().right <= cover.right + 0.6.dp)
+            if (size == 475) action(labels.first()).assert(hasText(labels.first()))
+            bounds.zipWithNext { previous, next ->
+                assertEquals(previous.top.value, next.top.value, 0.6f)
+                assertEquals("width=$size title=$i, buttons=$bounds", 8f, (next.left - previous.right).value, 0.6f)
+                assertEquals(48f, (next.right - next.left).value, 0.6f)
+            }
         }
     }
 
@@ -103,6 +184,7 @@ class DetailsDownloadsFocusTest {
         lateinit var choose: String
         lateinit var favorite: String
         lateinit var share: String
+        lateinit var watch: String
         lateinit var selectedLabel: String
         compose.setContent {
             CompositionLocalProvider(LocalAppNavigationController provides remember { AppNavigationController() }) {
@@ -110,6 +192,7 @@ class DetailsDownloadsFocusTest {
                     choose = uiText(me.yummydroid.app.R.string.ux_choose_status)
                     favorite = uiText(UiStringKey.Favorites)
                     share = uiText(UiStringKey.ShareAnimeLink)
+                    watch = uiText(UiStringKey.Watch5af041)
                     selectedLabel = status?.localizedTitle() ?: uiText(me.yummydroid.app.R.string.ux_no_status)
                     val base = model(true, true)
                     Box(Modifier.requiredWidth(width.dp)) {
@@ -148,7 +231,14 @@ class DetailsDownloadsFocusTest {
                 org.junit.Assert.assertTrue(mark.right - mark.left >= 47.4.dp)
                 assertEquals(heart.top.value, mark.top.value, 0.6f)
                 val lastAction = action(share).getUnclippedBoundsInRoot()
-                org.junit.Assert.assertTrue(lastAction.right + 7.4.dp <= mark.left)
+                org.junit.Assert.assertTrue(lastAction.right + 7.4.dp <= mark.left || lastAction.top >= mark.bottom + 7.4.dp)
+                if (size == 480) {
+                    // This column fits all five icons but not a labelled primary action.
+                    val play = action(watch).getUnclippedBoundsInRoot()
+                    assertEquals(mark.top.value, play.top.value, 0.6f)
+                    assertEquals(play.top.value, lastAction.top.value, 0.6f)
+                    assertEquals(48f, (play.right - play.left).value, 0.6f)
+                }
                 assertEquals(48f, (lastAction.right - lastAction.left).value, 0.6f)
                 assertEquals(48f, (lastAction.bottom - lastAction.top).value, 0.6f)
             }

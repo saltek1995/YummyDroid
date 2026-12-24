@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Looper
 import android.view.ContextThemeWrapper
 import android.view.View
+import android.view.ViewGroup
 import android.widget.TextView
 import androidx.media3.exoplayer.ExoPlayer
 import java.io.File
@@ -53,6 +54,7 @@ class LocalCastSessionTest {
     }
 
     @Test
+    @Config(qualifiers = "w240dp-h640dp-hdpi")
     fun openControllerUsesTheLatestEpisodeAndCallbacks() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup()
         val context = ContextThemeWrapper(activity.get(), R.style.Theme_YummyDroid_MediaRouteDialog)
@@ -72,10 +74,19 @@ class LocalCastSessionTest {
             val quality = dialog.findViewById<TextView>(R.id.cast_controller_quality)
             assertEquals(View.GONE, quality.visibility)
             val options = listOf(CastSelectionOption("a", "480p"), CastSelectionOption("b", "720p"))
+            val choices = CastSelectionGroup("Quality", options, "b")
             controller.updateBinding(first.copy(
                 subtitle = "Episode 2", hasPrevious = true, onNext = { selected = 3 },
-                selectionState = first.selectionState.copy(quality = CastSelectionGroup("Quality", options, "b")),
+                selectionState = CastSelectionState(quality = choices, voice = choices, source = choices, speed = choices),
             ))
+            shadowOf(Looper.getMainLooper()).idle()
+            val row = dialog.findViewById<ViewGroup>(R.id.cast_controller_selectors)
+            assertTrue(row.width > 0)
+            for (index in 0 until row.childCount) {
+                val control = row.getChildAt(index)
+                assertEquals(control.layoutParams.width, control.width)
+                assertTrue(control.left >= 0 && control.right <= row.width)
+            }
             assertEquals(View.VISIBLE, quality.visibility)
             assertEquals("720p", quality.text.toString())
             assertEquals("Episode 2", dialog.findViewById<TextView>(R.id.cast_controller_subtitle).text.toString())

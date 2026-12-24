@@ -434,14 +434,14 @@ private fun DetailsVideoSection(
         LoadState.Loading -> LoadingPane(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = 220.dp),
+                .heightIn(min = 80.dp),
         )
         is LoadState.Error -> ErrorPane(
             message = videos.message,
             onRetry = actions.onRetry,
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 220.dp),
+                .heightIn(max = 220.dp),
         )
         is LoadState.Ready -> VideoPickerModern(
             videos = presentation.playableVideos,
@@ -488,7 +488,7 @@ private fun DetailsOnlineSections(
                 onRetry = actions.onRetry,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 180.dp),
+                    .heightIn(max = 220.dp),
             )
             return
         }
@@ -870,7 +870,7 @@ private fun RelatedAnimeWideText(
     metaModifier: Modifier,
 ) {
     RelatedAnimeTitle(title, titleColor, modifier)
-    RelatedAnimeMeta(meta, metaModifier)
+    if (meta.isNotBlank()) RelatedAnimeMeta(meta, metaModifier)
 }
 
 @Composable

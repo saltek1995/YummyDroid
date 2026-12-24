@@ -234,7 +234,9 @@ private fun ShelfToolbar(
                     }
                 }
                 val cameraGap: @Composable RowScope.(Int) -> Unit = { index ->
-                    if (split?.beforeCamera == index) Spacer(Modifier.weight(1f))
+                    if (split?.beforeCamera == index) {
+                        Spacer(if (split.toolGap > 0.dp) Modifier.width(split.toolGap) else Modifier.weight(1f))
+                    }
                 }
                 val tools: @Composable RowScope.() -> Unit = {
                     val slot = if (topTabs) Modifier.width(pitch).wrapContentWidth().width(ToolbarTarget)

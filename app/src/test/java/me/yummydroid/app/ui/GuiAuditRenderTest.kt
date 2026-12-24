@@ -3,7 +3,11 @@ package me.yummydroid.app.ui
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Insets
+import android.graphics.Rect
+import android.view.DisplayCutout
 import android.view.View
+import android.view.WindowInsets
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.focus.FocusRequester
@@ -16,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -36,6 +41,7 @@ import me.yummydroid.app.DownloadQueueSnapshot
 import me.yummydroid.app.DownloadTaskState
 import me.yummydroid.app.DownloadTaskUi
 import me.yummydroid.app.LoadState
+import me.yummydroid.app.PagingUiState
 import me.yummydroid.app.YummyDroidUiState
 import me.yummydroid.app.data.Anime
 import me.yummydroid.app.data.AnimeDetails
@@ -67,13 +73,60 @@ class GuiAuditRenderTest {
         homeSection = BrowseSection.Downloads, offlineEntries = LoadState.Ready(emptyList()),
         downloadQueue = DownloadQueueSnapshot(listOf(downloadTask())),
     ), "Episode 1")
-    @Test fun phone_details_large_title() = phone("phone-details-1181-variants", catalog().copy(
-        route = AppRoute.Details(1), details = LoadState.Ready(details()),
-        videos = LoadState.Ready((1..1181).map(::video)), selectedVideoGroup = video(1).groupKey,
-    ), "Fixture Anime")
+
+    @Test @Config(qualifiers = "ru-rRU-w320dp-h568dp-mdpi")
+    fun narrowDownloadPlanKeepsShortLabelsOnOneLine() {
+        val plan = downloadTask().copy(isBatchSummary = true, state = DownloadTaskState.Completed, progress = 1f)
+        val state = catalog().copy(
+            homeSection = BrowseSection.Downloads, offlineEntries = LoadState.Ready(emptyList()),
+            downloadQueue = DownloadQueueSnapshot(listOf(plan)),
+        )
+        auditScenes(listOf(Scene("320x568-download-plan", state, 320, 568)))
+        fun checkRow(left: String, right: String) {
+            val label = compose.onNodeWithText(left, useUnmergedTree = true).getUnclippedBoundsInRoot()
+            val action = compose.onNodeWithText(right, useUnmergedTree = true).getUnclippedBoundsInRoot()
+            assertTrue("$label and $action", label.right < action.left &&
+                label.top < action.bottom && action.top < label.bottom)
+        }
+        checkRow(compose.activity.getString(UiStringKey.DownloadPlans.resId), compose.activity.getString(UiStringKey.Clear.resId))
+        checkRow(plan.title, compose.activity.getString(plan.state.titleRes))
+    }
+
+    @Test fun phone_details_video_error() {
+        phone("phone-details-video-error", catalog().copy(
+            route = AppRoute.Details(1), details = LoadState.Ready(details()),
+            videos = LoadState.Error("Offline video error"),
+        ))
+        compose.onNodeWithText("Offline video error").assertIsDisplayed().assertHeightIsAtLeast(16.dp)
+    }
+
+    @Test fun phone_details_extras_error() {
+        phone("phone-details-extras-error", catalog().copy(
+            route = AppRoute.Details(1), details = LoadState.Ready(details()),
+            videos = LoadState.Ready(emptyList()), detailsExtras = LoadState.Error("Offline extras error"),
+        ))
+        compose.onNodeWithText("Offline extras error").assertIsDisplayed().assertHeightIsAtLeast(16.dp)
+    }
+
+    @Test fun phone_details_large_title() {
+        phone("phone-details-1181-variants", catalog().copy(
+            route = AppRoute.Details(1), details = LoadState.Ready(details()),
+            videos = LoadState.Ready((1..1181).map(::video)), selectedVideoGroup = video(1).groupKey,
+        ), "Fixture Anime")
+        val poster = compose.onNodeWithContentDescription("Fixture Anime").getUnclippedBoundsInRoot()
+        val year = compose.onNodeWithText("2025").getUnclippedBoundsInRoot()
+        val duration = compose.onNodeWithText("23:20").getUnclippedBoundsInRoot()
+        assertTrue(year.right < poster.left && duration.right < poster.left && duration.bottom <= poster.bottom)
+    }
     @Test fun phone_settings() = dialog(DialogScene.Settings)
     @Test fun phone_search() = dialog(DialogScene.Search)
     @Test fun phone_next_title() = dialog(DialogScene.NextTitle)
+
+    @Test @Config(qualifiers = "w640dp-h280dp-land-mdpi")
+    fun shortSettings() = dialog(DialogScene.Settings, 640, 280)
+
+    @Test @Config(qualifiers = "w320dp-h568dp-mdpi")
+    fun narrowSearch() = dialog(DialogScene.Search, 320, 568)
 
     @Test fun phone_rating_styles() {
         compose.setContent {
@@ -160,9 +213,12 @@ class GuiAuditRenderTest {
 
     @Test fun phone_episode_grid_large_title() {
         val videos = (1..1181).map(::video)
+        lateinit var labels: List<String>
         compose.setContent {
             CompositionLocalProvider(LocalAppNavigationController provides remember { AppNavigationController() }) {
                 YummyDroidTheme {
+                    labels = listOf(uiText(UiStringKey.Previous), uiText(me.yummydroid.app.R.string.ux_jump_episode),
+                        uiText(UiStringKey.Next6ff11d))
                     androidx.compose.material3.Surface(Modifier.requiredSize(360.dp, 800.dp)) {
                         androidx.compose.foundation.layout.Column {
                             EpisodeGrid(videos, videos, emptyMap(), emptyList(), "audit", false,
@@ -175,6 +231,13 @@ class GuiAuditRenderTest {
         compose.mainClock.advanceTimeBy(600)
         compose.waitForIdle()
         capture("phone-episode-grid-1181", 360, 800, setOf("1181"))
+        val buttons = labels.map { compose.onNodeWithContentDescription(it).getUnclippedBoundsInRoot() }
+        buttons.forEach {
+            assertTrue(it.bottom - it.top >= 48.dp && it.right - it.left >= 48.dp)
+            assertEquals(buttons.first().top, it.top)
+        }
+        assertEquals(360f, (buttons.first().left + buttons.last().right).value, 1f)
+        buttons.zipWithNext().forEach { (left, right) -> assertEquals(1.dp, right.left - left.right) }
     }
 
     @Test @Config(qualifiers = "w960dp-h540dp-mdpi")
@@ -255,6 +318,102 @@ class GuiAuditRenderTest {
             val logo = if (size - 32 >= 528) ((size - 32) * 0.165f).coerceAtMost(190f) else 0f
             assertEquals(margin + logo, (sections.first().left - window.left).value, 0.6f)
         }
+    }
+
+    @Test @Config(qualifiers = "w840dp-h720dp-land-mdpi")
+    fun toolbarTracksLateInnerCameraBoundsEvenWhenSafeInsetDoesNotChange() {
+        fun camera(left: Int) = WindowInsets.Builder().setDisplayCutout(
+            DisplayCutout(Insets.of(0, 48, 0, 0), null, Rect(left, 4, left + 40, 48), null, null),
+        ).build()
+        // A platform update must reach the toolbar without an unrelated Compose state change.
+        val window = object : View(compose.activity) {
+            var insets: WindowInsets = camera(185)
+            override fun getRootWindowInsets(): WindowInsets = insets
+            override fun onDraw(canvas: Canvas) {
+                val camera = insets.displayCutout?.boundingRectTop ?: return
+                canvas.drawCircle(camera.exactCenterX(), camera.exactCenterY(), 16f, android.graphics.Paint())
+            }
+        }
+        val width = mutableStateOf(411.dp)
+        val state = catalog()
+        val actions = noOpActions()
+        lateinit var labels: List<String>
+        compose.setContent {
+            androidx.compose.foundation.layout.Box {
+                CompositionLocalProvider(LocalView provides window) {
+                    YummyDroidTheme {
+                        labels = listOf(uiText(UiStringKey.Search), uiText(UiStringKey.Filters),
+                            uiText(UiStringKey.Settings), uiText(UiStringKey.SignIn))
+                        Column(Modifier.requiredSize(width.value, 720.dp)) {
+                            YummyDroidApp(state, false, false, 0, actions)
+                        }
+                    }
+                }
+                androidx.compose.ui.viewinterop.AndroidView(
+                    factory = { window }, modifier = Modifier.requiredSize(width.value, 64.dp),
+                )
+            }
+        }
+        fun buttons() = labels.map { compose.onNodeWithContentDescription(it).getUnclippedBoundsInRoot() }
+        fun dispatch(insets: WindowInsets) {
+            compose.runOnIdle {
+                window.insets = insets
+                window.invalidate()
+                window.viewTreeObserver.dispatchOnPreDraw()
+            }
+            compose.mainClock.advanceTimeBy(300)
+        }
+        compose.mainClock.advanceTimeBy(600)
+        val folded = buttons()
+        assertTrue(folded.first().right <= 185.dp && folded[1].left >= 225.dp)
+        compose.runOnIdle { width.value = 840.dp }
+        compose.mainClock.advanceTimeBy(300)
+        for (left in listOf(601, 690)) {
+            dispatch(camera(left))
+            val tools = buttons()
+            tools.forEach { button ->
+                assertTrue("Camera at $left, tools $tools", button.right <= left.dp || button.left >= (left + 40).dp)
+                assertEquals(48.dp, button.right - button.left)
+                assertEquals(8.dp, button.top)
+            }
+            assertEquals(817.dp, tools.last().right)
+            assertTrue(tools.zipWithNext().all { (a, b) -> a.right < b.left })
+            if (left == 601) {
+                assertTrue(tools[1].left >= 645.dp)
+                capture("fold-inner-toolbar", 840, 720)
+            }
+        }
+        dispatch(WindowInsets.Builder().build())
+        assertTrue(buttons().zipWithNext().all { (a, b) -> b.left - a.left == 62.dp })
+        compose.runOnIdle { width.value = 411.dp }
+        dispatch(camera(185))
+        assertEquals(folded, buttons())
+    }
+
+    @Test
+    fun lastCatalogRowUsesExtraSpaceOnlyAfterSwitchingToKeyboard() {
+        val state = longSection(BrowseSection.Catalog, shelf = false, offline = false)
+            .copy(featuredPaging = PagingUiState(canLoadMore = false))
+        lateinit var mode: androidx.compose.ui.input.InputModeManager
+        compose.setContent {
+            mode = LocalInputModeManager.current
+            YummyDroidTheme { YummyDroidApp(state, false, false, 0, noOpActions()) }
+        }
+        compose.mainClock.advanceTimeBy(600)
+        val grid = compose.onNode(hasScrollToIndexAction() and
+            SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange))
+        val last = compose.onNodeWithText("Fixture Anime 96")
+        grid.performScrollToIndex(95)
+        compose.mainClock.advanceTimeBy(600)
+        val touchBottom = last.assertIsDisplayed().getUnclippedBoundsInRoot().bottom
+        assertTrue("Unexpected space below the last card: $touchBottom", touchBottom in 660.dp..732.dp)
+        compose.runOnIdle { mode.requestInputMode(InputMode.Keyboard) }
+        compose.mainClock.advanceTimeBy(100)
+        grid.performScrollToIndex(95)
+        last.performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.mainClock.advanceTimeBy(800)
+        val focused = last.assertIsDisplayed().assertIsFocused().getUnclippedBoundsInRoot()
+        assertTrue("Last row did not center: $focused", focused.bottom < touchBottom - 120.dp)
     }
 
     @Test
@@ -532,13 +691,13 @@ class GuiAuditRenderTest {
     private fun television(name: String, state: YummyDroidUiState, expected: String? = null) =
         auditScenes(listOf(Scene(name, state, 960, 540, setOfNotNull(expected))))
 
-    private fun dialog(scene: DialogScene) {
+    private fun dialog(scene: DialogScene, width: Int = 360, height: Int = 800) {
         compose.activity.window.decorView.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
         compose.setContent {
             CompositionLocalProvider(LocalAppNavigationController provides remember { AppNavigationController() }) {
                 YummyDroidTheme {
                     androidx.compose.material3.Surface(
-                        modifier = Modifier.requiredSize(360.dp, 800.dp),
+                        modifier = Modifier.requiredSize(width.dp, height.dp),
                         color = androidx.compose.material3.MaterialTheme.colorScheme.background,
                         contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onBackground,
                     ) {
@@ -556,7 +715,8 @@ class GuiAuditRenderTest {
         }
         compose.mainClock.advanceTimeBy(600)
         compose.waitForIdle()
-        capture("phone-dialog-${scene.name.lowercase()}", 360, 800, setOf(scene.fixtureText))
+        val device = if (width == 360) "phone" else "${width}x$height"
+        capture("$device-dialog-${scene.name.lowercase()}", width, height, setOf(scene.fixtureText))
     }
 
     private fun auditScenes(scenes: List<Scene>) {

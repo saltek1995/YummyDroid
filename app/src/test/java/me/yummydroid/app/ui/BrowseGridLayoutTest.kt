@@ -104,10 +104,27 @@ class BrowseGridLayoutTest {
     }
 
     @Test
+    fun lastRowOnlyGetsCenteringSpaceWithDirectionalNavigation() {
+        fun bottomPadding(touch: Boolean) = browseGridFocusedCardBottomPadding(
+            touch = touch,
+            maxWidth = 360.dp,
+            maxHeight = 800.dp,
+            columns = 2,
+            horizontalPadding = 16.dp,
+            topInset = 56.dp,
+            bottomInset = 88.dp,
+            basePadding = 88.dp,
+        )
+        assertEquals(88.dp, bottomPadding(touch = true))
+        assertEquals(297.5.dp, bottomPadding(touch = false))
+    }
+
+    @Test
     fun bottomPaddingCentersLastCardInsideProtectedViewport() {
         assertEquals(
             211.5.dp,
             browseGridFocusedCardBottomPadding(
+                touch = false,
                 maxWidth = 360.dp,
                 maxHeight = 640.dp,
                 columns = 2,
@@ -124,6 +141,7 @@ class BrowseGridLayoutTest {
         assertEquals(
             44.dp,
             browseGridFocusedCardBottomPadding(
+                touch = false,
                 maxWidth = 360.dp,
                 maxHeight = 0.dp,
                 columns = 2,

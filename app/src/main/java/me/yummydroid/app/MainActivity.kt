@@ -408,6 +408,8 @@ internal class MainActivityWindowController(
         window.navigationBarColor = Color.TRANSPARENT
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = false
         window.hideAppSystemBars()
+        // A fold can replace the display without recreating the activity.
+        window.decorView.requestApplyInsets()
     }
 }
 

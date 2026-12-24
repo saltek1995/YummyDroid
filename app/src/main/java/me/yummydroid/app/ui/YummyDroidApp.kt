@@ -511,6 +511,7 @@ internal fun YummyDroidAppRuntime(
     )
     val cardRatings = rememberAnimeCardRatings(state)
     CompositionLocalProvider(
+        LocalWindowCutouts provides rememberWindowCutouts(),
         LocalImageNetworkPolicy provides if (state.forcedOfflineMode) coil.request.CachePolicy.DISABLED else coil.request.CachePolicy.ENABLED,
         LocalVerifiedSite provides actions.lastVerifiedSite,
         LocalSubtitleRecovery provides SubtitleRecovery(state.playbackMetadataFailed, actions.onRetryMetadata),

@@ -4,7 +4,7 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:background="@drawable/cast_dialog_background"
-    android:scrollbarStyle="insideInset">
+    android:scrollbarStyle="insideOverlay">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -119,6 +119,7 @@
         </LinearLayout>
 
         <LinearLayout
+            android:id="@+id/cast_controller_selectors"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center"

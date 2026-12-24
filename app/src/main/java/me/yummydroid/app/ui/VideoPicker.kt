@@ -1,5 +1,6 @@
 package me.yummydroid.app.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -7,6 +8,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -52,6 +55,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -502,7 +506,7 @@ internal fun VideoPickerModern(
     if (videos.isEmpty()) {
         EmptyPane(
             message = uiText(UiStringKey.NoVideosForThisAnimeYet),
-            modifier = modifier.heightIn(min = 180.dp),
+            modifier = modifier,
         )
         return
     }
@@ -510,7 +514,7 @@ internal fun VideoPickerModern(
     val catalog = remember(videos) { EpisodeCatalog(videos) }
     val presentation = remember(catalog, selectedGroup) { catalog.presentation(selectedGroup) }
     Column(
-        modifier = modifier.padding(vertical = 12.dp),
+        modifier = modifier.padding(bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         EpisodeGrid(
@@ -961,7 +965,7 @@ private fun Modifier.episodeCardFocusModifier(
 }
 
 @Composable
-private fun EpisodePagerControls(
+private fun ColumnScope.EpisodePagerControls(
     page: Int,
     pageCount: Int,
     start: Int,
@@ -971,8 +975,8 @@ private fun EpisodePagerControls(
     onPageSelected: (page: Int, focusSlot: Int?) -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(EpisodeGridGap, Alignment.CenterHorizontally),
+        modifier = Modifier.align(Alignment.CenterHorizontally)
+            .background(MaterialTheme.colorScheme.secondaryContainer, YummyRadii.actionShape),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         EpisodePagerControlButton(
@@ -984,10 +988,12 @@ private fun EpisodePagerControls(
             focusBinding = focusBinding,
             onPageSelected = onPageSelected,
         )
+        val divider = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)
+        VerticalDivider(Modifier.height(20.dp), color = divider)
         val jumpLabel = uiText(R.string.ux_jump_episode)
         ShelfActionSurface(
             modifier = Modifier.weight(1f, fill = false)
-                .widthIn(min = 132.dp)
+                .widthIn(min = 152.dp * LocalDensity.current.fontScale.coerceAtLeast(1f))
                 .heightIn(min = YummySizes.actionSize)
                 .episodePagerControlFocus(focusBinding, EpisodeJumpFocusSlot)
                 .semantics {
@@ -998,23 +1004,27 @@ private fun EpisodePagerControls(
             enabled = true,
             loading = false,
             onClick = focusBinding.onJump,
-        ) { _, _ ->
+        ) { _, focused ->
             Row(
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "$start-$end ${uiText(UiStringKey.Of)} $total",
+                    "$start–$end ${uiText(UiStringKey.Of)} $total",
                     modifier = Modifier.weight(1f, fill = false),
                     style = MaterialTheme.typography.labelLarge,
                     textAlign = TextAlign.Center,
                     autoSize = TextAutoSize.StepBased(10.sp, MaterialTheme.typography.labelLarge.fontSize),
                     maxLines = 2,
                 )
-                Icon(Icons.Default.ExpandMore, contentDescription = null, modifier = Modifier.size(20.dp))
+                Icon(
+                    Icons.Default.ExpandMore, contentDescription = null, modifier = Modifier.size(20.dp),
+                    tint = if (focused) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                )
             }
         }
+        VerticalDivider(Modifier.height(20.dp), color = divider)
         EpisodePagerControlButton(
             enabled = page < pageCount - 1,
             text = uiText(UiStringKey.Next6ff11d),

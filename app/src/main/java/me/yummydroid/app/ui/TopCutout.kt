@@ -1,13 +1,16 @@
 package me.yummydroid.app.ui
 
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.displayCutout
+import android.os.Build
+import android.view.View
+import android.view.ViewTreeObserver
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -16,24 +19,70 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.core.view.ViewCompat
 import me.yummydroid.app.ui.theme.YummySizes
 
 /** Bounds in the app window, independent of status bar visibility. */
 internal data class TopCutout(val left: Dp, val right: Dp, val bottom: Dp)
 
+// A fold can move the camera without changing any of the four safe insets. Share one
+// observer per window, leaving Compose's own inset dispatch and consumption intact.
+internal val LocalWindowCutouts = staticCompositionLocalOf<WindowCutouts?> { null }
+
+internal class WindowCutouts(val view: View) : View.OnAttachStateChangeListener, ViewTreeObserver.OnPreDrawListener {
+    var bounds by mutableStateOf(emptyList<IntRect>())
+        private set
+    private var lastCutout: Any? = null
+
+    fun refresh() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+        val cutout = view.rootWindowInsets?.displayCutout
+        if (cutout == lastCutout) return
+        lastCutout = cutout
+        bounds = cutout?.boundingRects.orEmpty().filterNot { it.isEmpty }.map {
+            IntRect(it.left, it.top, it.right, it.bottom)
+        }
+    }
+
+    override fun onPreDraw(): Boolean {
+        refresh()
+        return true
+    }
+
+    override fun onViewAttachedToWindow(v: View) {
+        v.viewTreeObserver.addOnPreDrawListener(this)
+        v.requestApplyInsets()
+        refresh()
+    }
+
+    override fun onViewDetachedFromWindow(v: View) {
+        v.viewTreeObserver.removeOnPreDrawListener(this)
+    }
+}
+
+@Composable
+internal fun rememberWindowCutouts(view: View = LocalView.current): WindowCutouts {
+    val cutouts = remember(view) { WindowCutouts(view).apply { refresh() } }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) DisposableEffect(cutouts) {
+        view.addOnAttachStateChangeListener(cutouts)
+        if (view.isAttachedToWindow) cutouts.onViewAttachedToWindow(view)
+        onDispose {
+            view.removeOnAttachStateChangeListener(cutouts)
+            if (view.isAttachedToWindow) cutouts.onViewDetachedFromWindow(view)
+        }
+    }
+    return cutouts
+}
+
 @Composable
 private fun windowCutouts(): List<DpRect> {
-    val density = LocalDensity.current
-    val insets = WindowInsets.displayCutout
-    // Observe Compose insets so rotation and subsequent inset dispatches invalidate this read.
-    if (insets.getTop(density) == 0 && insets.getLeft(density, LayoutDirection.Ltr) == 0 &&
-        insets.getRight(density, LayoutDirection.Ltr) == 0) return emptyList()
     val view = LocalView.current
-    val bounds = ViewCompat.getRootWindowInsets(view)?.displayCutout?.boundingRects ?: return emptyList()
-    return bounds.filterNot { it.isEmpty }.map {
+    // Dialogs have their own window and may be offset from the underlying activity.
+    val source = LocalWindowCutouts.current?.takeIf { it.view === view } ?: rememberWindowCutouts(view)
+    val density = LocalDensity.current
+    return source.bounds.map {
         with(density) { DpRect(it.left.toDp(), it.top.toDp(), it.right.toDp(), it.bottom.toDp()) }
     }
 }
@@ -84,6 +133,7 @@ internal data class ToolbarSplit(
     val logoWidth: Dp? = null,
     val start: Dp = 0.dp,
     val end: Dp = 0.dp,
+    val toolGap: Dp = 0.dp,
 )
 
 internal fun TopCutout.splitToolbar(
@@ -97,10 +147,24 @@ internal fun TopCutout.splitToolbar(
     if (sections > 0) {
         // Keep both groups at their normal edges. Give up logo space first.
         val pitch = toolbarPitch(width - gutter * 2)
-        if (leading >= pitch * sections && trailing >= pitch * count) {
+        val buttonInset = (pitch - YummySizes.actionSize) / 2
+        val after = ((trailing + buttonInset) / pitch).toInt().coerceIn(0, count)
+        if (leading >= pitch * sections && after == count) {
             val room = leading - pitch * sections
             val logo = toolbarLogoWidth(width - gutter * 2).coerceAtMost(room)
             return ToolbarSplit(logoWidth = if (logo >= 76.dp) logo else 0.dp)
+        }
+        // An off-centre inner camera may sit inside the tools. Keep the tabs and
+        // rightmost tools anchored, moving only the buttons that need to cross it.
+        val before = count - after
+        val room = leading - pitch * (sections + before) - 8.dp
+        if (after in 1 until count && room >= 0.dp) {
+            val logo = toolbarLogoWidth(width - gutter * 2).coerceAtMost(room)
+            return ToolbarSplit(
+                beforeCamera = before,
+                logoWidth = if (logo >= 76.dp) logo else 0.dp,
+                toolGap = width - gutter - pitch * after - left + gap,
+            )
         }
         val needed = slot * (sections + count)
         return when {

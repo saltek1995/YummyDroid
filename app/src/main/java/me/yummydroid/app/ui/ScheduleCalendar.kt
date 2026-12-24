@@ -2049,10 +2049,11 @@ internal fun rememberScheduleReadyLayout(
     val itemFocusRequesters = remember(data.scheduleDayKey, data.visibleItems.size, columnsCount) {
         List(data.visibleItems.size) { FocusRequester() }
     }
+    val touch = LocalInputModeManager.current.inputMode == InputMode.Touch
     return ScheduleReadyLayout(
         horizontalHeight = adaptive.horizontalHeight,
         columnsCount = columnsCount,
-        touchOverscrollEnabled = LocalInputModeManager.current.inputMode == InputMode.Touch,
+        touchOverscrollEnabled = touch,
         itemFocusRequesters = itemFocusRequesters,
         focusedGridTopInsetPx = with(density) { focusedGridTopInset.toPx() },
         focusedGridBottomInsetPx = with(density) { focusedGridBottomInset.toPx() },
@@ -2066,6 +2067,7 @@ internal fun rememberScheduleReadyLayout(
             params.pinnedTopPadding + BrowseGridTopContentPadding
         },
         gridBottomContentPadding = browseGridFocusedCardBottomPadding(
+            touch = touch,
             maxWidth = maxWidth,
             maxHeight = maxHeight,
             columns = columnsCount,

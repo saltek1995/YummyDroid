@@ -20,6 +20,7 @@ import android.widget.ImageButton
 import android.widget.PopupMenu
 import android.widget.SeekBar
 import android.widget.TextView
+import androidx.core.view.children
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.mediarouter.app.MediaRouteButton
@@ -235,7 +236,7 @@ internal class PlayerCastController(
             setCanceledOnTouchOutside(true)
             setOnDismissListener { cleanup() }
             show()
-            window?.setLayout(dialogWidth(), ViewGroup.LayoutParams.WRAP_CONTENT)
+            window?.setLayout(fitControllerWidth(content), ViewGroup.LayoutParams.WRAP_CONTENT)
             window?.setGravity(Gravity.CENTER)
         }
         player.addListener(playerListener)
@@ -392,9 +393,16 @@ internal class PlayerCastController(
         onDismissed(this)
     }
 
-    private fun dialogWidth(): Int {
+    private fun fitControllerWidth(content: View): Int {
         val displayWidth = context.resources.displayMetrics.widthPixels
-        return min(displayWidth - context.dp(28), context.dp(440)).coerceAtLeast(1)
+        // The list of selectors can change while the dialog is open. Keep all touch targets intact.
+        val selectors = content.findViewById<ViewGroup>(R.id.cast_controller_selectors)
+        val controlsWidth = selectors.children.sumOf { it.layoutParams.width }
+        val inset = ((displayWidth - controlsWidth) / 4).coerceAtLeast(0)
+        val panel = selectors.parent as View
+        val padding = min(panel.paddingLeft, inset)
+        panel.setPadding(padding, panel.paddingTop, padding, panel.paddingBottom)
+        return min(displayWidth - 2 * min(context.dp(14), inset), context.dp(440)).coerceAtLeast(1)
     }
 }
 

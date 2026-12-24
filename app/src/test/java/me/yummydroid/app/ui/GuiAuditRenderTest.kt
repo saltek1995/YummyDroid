@@ -151,6 +151,81 @@ class GuiAuditRenderTest {
             compose.onNodeWithText(anime.description.trim()).getUnclippedBoundsInRoot().top)
     }
 
+    @Test @Config(qualifiers = "w476dp-h900dp-port-420dpi")
+    fun phoneTitlesAndRatingsUseSpaceBelowPosterAndMarks() {
+        val title = "Забота об одарённой девушке: В престижной школе, полной высококлассных учеников, " +
+            "я буду тайно заботиться о самой красивой девушке (не имеющей никаких жизненных навыков)"
+        val names = listOf(
+            "Rich Girl Caretaker: I'm Secretly the Caregiver of the Most Popular Girl in This Rich Kid School",
+            "Saijo no Osewa: Takane no Hana darake na Meimonkou de, Gakuin Ichi no Ojousama " +
+                "(Seikatsu Nouryoku Kaimu) wo Kagenagara Osewa suru Koto ni Narimashita",
+        )
+        val anime = details().copy(
+            title = title, otherTitles = names, rating = 7.3, views = 2_500_000L, listsCount = 19_700,
+            ratingDetails = RatingDetails(shikimori = 6.7, myAnimeList = 6.9),
+            episodeCount = 12, episodeAired = 12, episodeSummary = "12 / 12",
+        )
+        val state = mutableStateOf(catalog().copy(
+            route = AppRoute.Details(1), details = LoadState.Ready(anime),
+            auth = me.yummydroid.app.AuthUiState(profile = me.yummydroid.app.data.UserProfile(1, "Fixture", "")),
+            cardAnimeMarksReady = true, animeMark = LoadState.Ready(null),
+            videos = LoadState.Ready((1..12).map(::video)), selectedVideoGroup = video(1).groupKey,
+        ))
+        lateinit var window: View
+        compose.setContent {
+            YummyDroidTheme {
+                window = LocalView.current
+                androidx.compose.material3.Surface(
+                    modifier = Modifier.requiredSize(with(compose.density) { 1248.toDp() }, 900.dp),
+                    color = androidx.compose.material3.MaterialTheme.colorScheme.background,
+                ) {
+                    YummyDroidApp(state.value, false, false, 0, noOpActions())
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(600)
+        val alternate = names.joinToString("  ·  ")
+        capture("phone-long-title-ratings", 1250, 2363, setOf(title, alternate))
+        fun checkWrap(posterName: String, text: String, cameraLeft: Int? = null) {
+            val poster = compose.onNodeWithContentDescription(posterName).getUnclippedBoundsInRoot()
+            val heart = compose.onNodeWithContentDescription("Любимые").getUnclippedBoundsInRoot()
+            val fragments = compose.onAllNodes(
+                hasAnyAncestor(hasText(text)) and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult),
+                useUnmergedTree = true,
+            ).fetchSemanticsNodes()
+            assertTrue("Expected a narrow and a wide part of $text", fragments.size >= 2)
+            assertEquals(text, fragments.joinToString("") {
+                it.config[androidx.compose.ui.semantics.SemanticsProperties.Text].single().text
+            })
+            if (cameraLeft != null) {
+                assertEquals(3, fragments.size)
+                assertTrue(fragments.first().boundsInRoot.right <= cameraLeft)
+            }
+            with(compose.density) {
+                assertTrue(fragments.dropLast(1).all { it.boundsInRoot.right.toDp() < poster.left })
+                assertTrue(fragments.last().boundsInRoot.top.toDp() >= heart.bottom)
+                assertEquals(poster.right.value, fragments.last().boundsInRoot.right.toDp().value, 0.6f)
+            }
+        }
+        checkWrap(title, alternate)
+        val ratings = listOf("7.3", "6.7", "6.9").map {
+            compose.onNodeWithText(it, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        }
+        assertTrue("Ratings $ratings", ratings.maxOf { it.top } < ratings.minOf { it.bottom })
+        try {
+            setTopCamera(window, Rect(589, 0, 659, 104))
+            capture("phone-long-title-camera", 1250, 2363, setOf(title, alternate))
+            val longer = "$title $title"
+            compose.runOnIdle {
+                state.value = state.value.copy(details = LoadState.Ready(anime.copy(title = longer, otherTitles = emptyList())))
+            }
+            compose.mainClock.advanceTimeBy(300)
+            checkWrap(longer, longer, cameraLeft = 589)
+        } finally {
+            setTopCamera(window, null)
+        }
+    }
+
     @Test @Config(qualifiers = "w933dp-h704dp-land-420dpi")
     fun wideTitleReclaimsFirstLineWhenCameraMovesToPoster() {
         val title = "О моём перерождении в слизь 4"

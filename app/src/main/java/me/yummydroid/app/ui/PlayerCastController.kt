@@ -17,7 +17,7 @@ import android.view.ViewGroup
 import android.view.accessibility.AccessibilityEvent
 import android.widget.FrameLayout
 import android.widget.ImageButton
-import android.widget.PopupMenu
+import android.widget.PopupWindow
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.core.view.children
@@ -30,6 +30,8 @@ import me.yummydroid.app.MainActivityRuntime
 import me.yummydroid.app.R
 import me.yummydroid.app.data.PlayerSpeed
 import me.yummydroid.app.data.PreferredQuality
+import me.yummydroid.app.data.VideoVariant
+import me.yummydroid.app.data.matchingEpisodeKey
 
 class YummyCastRouteButton : MediaRouteButton {
     constructor(context: Context) : super(context)
@@ -76,13 +78,36 @@ internal data class PlayerCastControllerBinding(
     val onSelectSource: (String) -> Unit,
     val onSelectQuality: (String) -> Unit,
     val onSelectSpeed: (String) -> Unit = {},
+    val onSelectEpisode: (String) -> Unit = {},
 )
 
+internal class CastEpisodeIndex(binding: PlayerControllerBinding) {
+    private val groups = binding.groups
+    private val video = binding.selectedVideo
+    private val texts = binding.texts
+    private val local = binding.isLocalPlayback
+    val subtitle: String
+    val byKey: Map<String, VideoVariant>
+    val menu: CastSelectionGroup?
+
+    init {
+        val videos = groups.values.flatten()
+        subtitle = video.playbackSubtitle(texts, videos, local)
+        byKey = videos.playerEpisodeOptions(video).associateBy { it.matchingEpisodeKey }
+        menu = if (byKey.size < 2) null else CastSelectionGroup(
+            title = texts.episodes,
+            options = byKey.map { (key, item) -> CastSelectionOption(key, item.episodeTitle(texts.episode, texts.episodeFallback)) },
+            selectedKey = video.matchingEpisodeKey,
+        )
+    }
+
+    fun matches(binding: PlayerControllerBinding): Boolean =
+        video == binding.selectedVideo && local == binding.isLocalPlayback &&
+            texts == binding.texts && groups == binding.groups
+}
+
 internal fun PlayerControllerBinding.toCastControllerBinding(context: Context): PlayerCastControllerBinding {
-    val episodeTitle = currentVideo.episode
-        .takeIf(String::isNotBlank)
-        ?.let { context.getString(R.string.player_cast_episode_format, it) }
-        .orEmpty()
+    val index = castSession.episodeIndexFor(this)
     val voiceOptionsByKey = voiceOptions.associateBy(PlayerVoiceSelectionOption::key)
     val sourceOptionsByKey = sourceOptions.associateBy(SourceOption::key)
     val castQualityOptions = qualityOptions
@@ -98,24 +123,24 @@ internal fun PlayerControllerBinding.toCastControllerBinding(context: Context): 
         ?.qualityOptionIdentity()
     return PlayerCastControllerBinding(
         title = animeTitle,
-        subtitle = listOf(currentVideo.groupTitle, episodeTitle)
-            .filter(String::isNotBlank)
-            .joinToString(" · "),
+        subtitle = index.subtitle,
         hasPrevious = previousVideo != null,
         hasNext = nextVideo != null,
         onPrevious = {
             previousVideo?.let { video ->
                 showVoiceFallbackToast(context, currentVideo, video)
-                performCastPlaybackSelection { onPlayVideoAt(video, 0L) }
+                performCastPlaybackSelection(context, video.isOfflineAvailable) { onPlayVideoAt(video, 0L) }
             }
         },
         onNext = {
             nextVideo?.let { video ->
                 showVoiceFallbackToast(context, currentVideo, video)
-                performCastPlaybackSelection { onPlayVideoAt(video, 0L) }
+                performCastPlaybackSelection(context, video.isOfflineAvailable) { onPlayVideoAt(video, 0L) }
             }
         },
         selectionState = CastSelectionState(
+            episodes = index.menu,
+            subtitle = index.subtitle,
             skipOpeningsAndEndings = settings.skipOpeningsAndEndings,
             autoplayNextEpisode = settings.autoplayNextEpisode,
             hasPreviousEpisode = previousVideo != null,
@@ -143,14 +168,20 @@ internal fun PlayerControllerBinding.toCastControllerBinding(context: Context): 
                     CastSelectionOption(option.qualityOptionIdentity(), option.label)
                 },
                 selectedKey = selectedCastQualityKey,
+                controlText = qualityOptions.selectedQualityControlText(selectedQualityKey),
             ),
         ),
+        onSelectEpisode = { key ->
+            index.byKey[key]?.let { video ->
+                performCastPlaybackSelection(context, video.isOfflineAvailable) { onPlayVideoAt(video, 0L) }
+            }
+        },
         onSelectSpeed = { key ->
             PlayerSpeed.fromName(key)?.let { speed -> onSettingsChange(settings.copy(playerSpeed = speed)) }
         },
         onSelectVoice = { key ->
             voiceOptionsByKey[key]?.let { option ->
-                performCastPlaybackSelection {
+                performCastPlaybackSelection(context, option.replacement?.isOfflineAvailable == true) {
                     onSelectGroup(
                         option.groupKey,
                         option.replacement,
@@ -161,14 +192,14 @@ internal fun PlayerControllerBinding.toCastControllerBinding(context: Context): 
         },
         onSelectSource = { key ->
             sourceOptionsByKey[key]?.let { option ->
-                performCastPlaybackSelection {
+                performCastPlaybackSelection(context, option.video.isOfflineAvailable) {
                     onSelectSource(option.video, playbackPlayer.currentPosition.coerceAtLeast(0L))
                 }
             }
         },
         onSelectQuality = { key ->
             qualityOptionsByKey[key]?.let { option ->
-                performCastPlaybackSelection {
+                performCastPlaybackSelection(context, option.localFile != null) {
                     when {
                         option.localFile != null -> onSelectLocalQuality(option.localFile)
                         else -> (option.preferredQuality ?: PreferredQuality.fromHeight(option.height))
@@ -180,11 +211,29 @@ internal fun PlayerControllerBinding.toCastControllerBinding(context: Context): 
     )
 }
 
-private fun PlayerControllerBinding.performCastPlaybackSelection(action: () -> Unit) {
-    castSession.performPlaybackSelection {
-        onPlaybackSelectionStarted()
-        onPausePlayback()
-        action()
+private fun PlayerControllerBinding.performCastPlaybackSelection(
+    context: Context,
+    local: Boolean,
+    action: () -> Unit,
+) {
+    fun select() {
+        castSession.performPlaybackSelection {
+            onPlaybackSelectionStarted()
+            onPausePlayback()
+            action()
+        }
+    }
+
+    // A session started with an online stream can switch to Local from either remote.
+    if (local && Build.VERSION.SDK_INT >= 37 &&
+        context.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED
+    ) {
+        val host = context.findActivity() as? MainActivityRuntime ?: return
+        host.requestLocalCastPermission {
+            if (castSession.isRemotePlayback.value && !host.isDestroyed && !host.isFinishing) select()
+        }
+    } else {
+        select()
     }
 }
 
@@ -198,7 +247,7 @@ internal class PlayerCastController(
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private var dialog: Dialog? = null
-    private var selectionMenu: PopupMenu? = null
+    private var selectionMenu: PopupWindow? = null
     private var seeking = false
     private var cleanedUp = false
 
@@ -257,6 +306,7 @@ internal class PlayerCastController(
     }
 
     private fun bindEpisode(content: View) {
+        bindSelector(content, R.id.cast_controller_episodes, CastSelectionType.Episode)
         bindSelector(content, R.id.cast_controller_quality, CastSelectionType.Quality)
         bindSelector(content, R.id.cast_controller_voice, CastSelectionType.Voice)
         bindSelector(content, R.id.cast_controller_source, CastSelectionType.Source)
@@ -280,10 +330,11 @@ internal class PlayerCastController(
         val anchor = content.findViewById<View>(id)
         val group = binding.selectionState.group(type)
         val selected = group.options.firstOrNull { it.key == group.selectedKey }
-        if (group.options.size < 2 && anchor.hasFocus()) playPauseButton.requestFocus()
-        anchor.visibility = if (group.options.size > 1) View.VISIBLE else View.GONE
+        val visible = group.options.size > 1 || (type == CastSelectionType.Quality && group.options.isNotEmpty())
+        if (!visible && anchor.hasFocus()) playPauseButton.requestFocus()
+        anchor.visibility = if (visible) View.VISIBLE else View.GONE
         anchor.contentDescription = listOfNotNull(group.title, selected?.label).joinToString(": ")
-        if (anchor is TextView) anchor.text = selected?.label ?: group.title
+        if (anchor is TextView) anchor.text = group.controlText ?: selected?.label ?: group.title
         anchor.setOnClickListener {
             selectionMenu?.dismiss()
             val popup = PopupMenu(dialog?.context ?: context, anchor)
@@ -292,12 +343,13 @@ internal class PlayerCastController(
             }
             popup.menu.setGroupCheckable(0, true, true)
             popup.setOnMenuItemClickListener { item ->
+                selectionMenu?.dismiss()
                 val key = group.options[item.itemId].key
                 dispatchCastSelectionCommand(CastSelectionCommand(type, key), binding)
             }
-            popup.setOnDismissListener { if (selectionMenu === popup) selectionMenu = null }
-            selectionMenu = popup
-            popup.show()
+            val window = popup.showInDialog()
+            window.setOnDismissListener { if (selectionMenu === window) selectionMenu = null }
+            selectionMenu = window
         }
     }
 

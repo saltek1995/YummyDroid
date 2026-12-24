@@ -2519,7 +2519,7 @@ PLme/yummydroid/app/ui/CastPlaybackSelectionCoordinator;->consumePlayWhenReady(Z
 PLme/yummydroid/app/ui/CastSelectionGroup$Companion;-><init>()V
 PLme/yummydroid/app/ui/CastSelectionGroup$Companion;-><init>(Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 PLme/yummydroid/app/ui/CastSelectionGroup;-><clinit>()V
-PLme/yummydroid/app/ui/CastSelectionGroup;-><init>(Ljava/lang/String;Ljava/util/List;Ljava/lang/String;)V
+PLme/yummydroid/app/ui/CastSelectionGroup;-><init>(Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;)V
 PLme/yummydroid/app/ui/CastSelectionOption$Companion;-><init>()V
 PLme/yummydroid/app/ui/CastSelectionOption$Companion;-><init>(Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 PLme/yummydroid/app/ui/CastSelectionOption;-><clinit>()V
@@ -5112,10 +5112,10 @@ SPLme/yummydroid/app/OfflineContentRuntime;->refreshAppContentCacheSize()V
 SPLme/yummydroid/app/OfflineContentRuntimeKt;->withCurrentOfflineVideos(Lme/yummydroid/app/YummyDroidUiState;Lme/yummydroid/app/YummyDroidUiState;)Lme/yummydroid/app/YummyDroidUiState;
 SPLme/yummydroid/app/OfflineContentRuntimeKt;->withOfflineDetailsState(Lme/yummydroid/app/YummyDroidUiState;Lme/yummydroid/app/YummyDroidUiState;)Lme/yummydroid/app/YummyDroidUiState;
 SPLme/yummydroid/app/OfflineDownloadUiState;-><clinit>()V
-SPLme/yummydroid/app/OfflineDownloadUiState;-><init>(Ljava/lang/Long;ZFLjava/lang/String;)V
-SPLme/yummydroid/app/OfflineDownloadUiState;-><init>(Ljava/lang/Long;ZFLjava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-SPLme/yummydroid/app/OfflineDownloadUiState;->copy$default(Lme/yummydroid/app/OfflineDownloadUiState;Ljava/lang/Long;ZFLjava/lang/String;ILjava/lang/Object;)Lme/yummydroid/app/OfflineDownloadUiState;
-SPLme/yummydroid/app/OfflineDownloadUiState;->copy(Ljava/lang/Long;ZFLjava/lang/String;)Lme/yummydroid/app/OfflineDownloadUiState;
+SPLme/yummydroid/app/OfflineDownloadUiState;-><init>(Ljava/lang/Long;ZFLjava/lang/String;J)V
+SPLme/yummydroid/app/OfflineDownloadUiState;-><init>(Ljava/lang/Long;ZFLjava/lang/String;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
+SPLme/yummydroid/app/OfflineDownloadUiState;->copy$default(Lme/yummydroid/app/OfflineDownloadUiState;Ljava/lang/Long;ZFLjava/lang/String;JILjava/lang/Object;)Lme/yummydroid/app/OfflineDownloadUiState;
+SPLme/yummydroid/app/OfflineDownloadUiState;->copy(Ljava/lang/Long;ZFLjava/lang/String;J)Lme/yummydroid/app/OfflineDownloadUiState;
 SPLme/yummydroid/app/OfflineDownloadUiState;->equals(Ljava/lang/Object;)Z
 SPLme/yummydroid/app/PagingUiState;-><clinit>()V
 SPLme/yummydroid/app/PagingUiState;->equals(Ljava/lang/Object;)Z

@@ -680,7 +680,9 @@ internal object DownloadServiceStarter {
             intent.getLongExtra(DOWNLOAD_EXTRA_VIDEO_ID, 0L).takeIf { it > 0L },
         )
         try {
-            context.startForegroundService(intent.putExtra(DOWNLOAD_EXTRA_COMMAND_ID, commandId))
+            checkNotNull(context.startForegroundService(intent.putExtra(DOWNLOAD_EXTRA_COMMAND_ID, commandId))) {
+                "Download service is unavailable"
+            }
         } catch (failure: Throwable) {
             commands.discard(commandId)
             throw failure

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.database.Cursor
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -46,6 +47,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.Inet4Address
 import java.net.NetworkInterface
+import java.nio.ByteBuffer
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.serialization.Serializable
@@ -79,7 +81,11 @@ internal class PlayerCastSession private constructor(
     private val selectionPlayback = CastPlaybackSelectionCoordinator()
     private var controller: PlayerCastController? = null
     private var controllerBinding: PlayerCastControllerBinding? = null
+    private var episodeIndex: CastEpisodeIndex? = null
     private var localPlaybackRestoredHandler: ((Long) -> Unit)? = null
+
+    fun episodeIndexFor(binding: PlayerControllerBinding): CastEpisodeIndex =
+        episodeIndex?.takeIf { it.matches(binding) } ?: CastEpisodeIndex(binding).also { episodeIndex = it }
 
     private val playerListener = object : Player.Listener {
         override fun onDeviceInfoChanged(deviceInfo: androidx.media3.common.DeviceInfo) {
@@ -178,6 +184,7 @@ internal class PlayerCastSession private constructor(
 
     fun release() {
         controllerBinding = null
+        episodeIndex = null
         localPlaybackRestoredHandler = null
         mainHandler.removeCallbacksAndMessages(null)
         controller?.dismiss()
@@ -379,6 +386,7 @@ internal data class CastSelectionGroup(
     val title: String,
     val options: List<CastSelectionOption>,
     val selectedKey: String? = null,
+    val controlText: String? = null,
 )
 
 @Serializable
@@ -392,10 +400,16 @@ internal data class CastSelectionState(
     val autoplayNextEpisode: Boolean = true,
     val hasPreviousEpisode: Boolean = false,
     val hasNextEpisode: Boolean = false,
+    val episodes: CastSelectionGroup? = null,
+    val subtitle: String = "",
 )
 
 internal fun encodeCastSelectionState(state: CastSelectionState): String {
-    return CastControlJson.encodeToString(CastSelectionState.serializer(), state)
+    val message = CastControlJson.encodeToString(CastSelectionState.serializer(), state)
+    // Keep the remaining controls available if an exceptional catalog exceeds Cast's message limit.
+    return if (state.episodes != null && message.toByteArray().size > 60 * 1024) {
+        CastControlJson.encodeToString(CastSelectionState.serializer(), state.copy(episodes = null))
+    } else message
 }
 
 internal enum class CastEpisodeCommand {
@@ -404,6 +418,7 @@ internal enum class CastEpisodeCommand {
 }
 
 internal enum class CastSelectionType {
+    Episode,
     Voice,
     Source,
     Quality,
@@ -439,6 +454,7 @@ internal fun parseCastSelectionCommand(message: String): CastSelectionCommand? =
 private fun CastControlMessage.selectionCommand(): CastSelectionCommand? {
     if (type != CAST_SELECTION_COMMAND_TYPE || key.isBlank()) return null
     val selection = when (selectionType) {
+        "episode" -> CastSelectionType.Episode
         "voice" -> CastSelectionType.Voice
         "source" -> CastSelectionType.Source
         "quality" -> CastSelectionType.Quality
@@ -463,6 +479,7 @@ internal fun dispatchCastEpisodeCommand(
 }
 
 internal fun CastSelectionState.group(type: CastSelectionType): CastSelectionGroup = when (type) {
+    CastSelectionType.Episode -> episodes ?: CastSelectionGroup("", emptyList())
     CastSelectionType.Voice -> voice
     CastSelectionType.Source -> source
     CastSelectionType.Quality -> quality
@@ -477,6 +494,7 @@ internal fun dispatchCastSelectionCommand(
     if (group.options.none { option -> option.key == command.key }) return false
     if (group.selectedKey == command.key) return true
     when (command.type) {
+        CastSelectionType.Episode -> binding.onSelectEpisode(command.key)
         CastSelectionType.Voice -> binding.onSelectVoice(command.key)
         CastSelectionType.Source -> binding.onSelectSource(command.key)
         CastSelectionType.Quality -> binding.onSelectQuality(command.key)
@@ -720,9 +738,10 @@ private fun Player.isRemotePlayback(): Boolean {
 }
 
 @OptIn(UnstableApi::class)
-private class LocalCastMediaItemConverter(
+internal class LocalCastMediaItemConverter(
     private val context: Context,
     payload: YummyCastPlaybackPayload,
+    private val localHost: () -> String? = { context.localCastHostAddress() },
 ) : MediaItemConverter {
     private val delegate = DefaultMediaItemConverter()
     private val originalItems = android.util.LruCache<String, MediaItem>(16)
@@ -740,11 +759,16 @@ private class LocalCastMediaItemConverter(
             return delegate.toMediaQueueItem(mediaItem).withYummyCastPayload(payload)
         }
         val mimeType = mediaItem.localConfiguration?.mimeType
-        val host = context.localCastHostAddress()
+        val host = localHost()
             ?: throw IllegalStateException("No local network address available for Chromecast")
-        val castUrl = LocalCastMediaServer.castUrl(context, host, uri, mimeType)
-        val castItem = mediaItem.buildUpon().setUri(castUrl).build()
-        originalItems.put(castUrl, mediaItem)
+        val resource = LocalCastMediaServer.publish(context, host, uri, mimeType)
+        // CAF and older receivers may use contentId instead of contentUrl.
+        val castItem = mediaItem.buildUpon()
+            .setMediaId(resource.url)
+            .setUri(resource.url)
+            .setMimeType(resource.mimeType)
+            .build()
+        originalItems.put(resource.url, mediaItem)
         return delegate.toMediaQueueItem(castItem).withYummyCastPayload(payload)
     }
 
@@ -822,25 +846,43 @@ internal fun parseLocalCastByteRange(header: String, contentLength: Long): Local
     return LocalCastByteRange(start, end)
 }
 
+internal data class LocalCastResource(val url: String, val mimeType: String)
+
 internal class LocalCastMediaServer private constructor() : NanoHTTPD(0) {
     private val sources = ConcurrentHashMap<String, LocalCastMediaSource>()
     private val pathsByUri = mutableMapOf<Uri, String>()
 
-    private fun register(context: Context, host: String, uri: Uri, requestedMimeType: String?): String {
-        pathsByUri[uri]?.takeIf { isAlive }?.let { return "http://$host:$listeningPort$it" }
-        val source = LocalCastMediaSource.create(context, uri, requestedMimeType)
-        if (!isAlive) start(SOCKET_READ_TIMEOUT, true)
+    private fun register(context: Context, host: String, uri: Uri, requestedMimeType: String?): LocalCastResource {
         val path = pathsByUri.getOrPut(uri) { "/media/" + UUID.randomUUID().toString().replace("-", "") }
+        val source = sources[path] ?: LocalCastMediaSource.create(context, uri, requestedMimeType)
+        if (!isAlive) start(SOCKET_READ_TIMEOUT, true)
         sources[path] = source
-        return "http://$host:$listeningPort$path"
+        return LocalCastResource("http://$host:$listeningPort$path", source.mimeType)
     }
 
     override fun serve(session: IHTTPSession): Response {
+        val response = mediaResponse(session)
+        response.addHeader("Access-Control-Allow-Origin", "*")
+        response.addHeader("Access-Control-Expose-Headers", "Accept-Ranges, Content-Length, Content-Range, Content-Type")
+        response.addHeader("Accept-Ranges", "bytes")
+        AppLog.d(CAST_LOG_TAG, "Local Cast ${session.method} ${response.status.requestStatus} ${response.mimeType}")
+        return response
+    }
+
+    private fun mediaResponse(session: IHTTPSession): Response {
+        val source = sources[session.uri]
+            ?: return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "")
+        if (session.method == Method.OPTIONS) {
+            return newFixedLengthResponse(Response.Status.NO_CONTENT, MIME_PLAINTEXT, "").apply {
+                addHeader("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+                addHeader("Access-Control-Allow-Headers", "Range, Content-Type, If-Range, Accept")
+                addHeader("Access-Control-Allow-Private-Network", "true")
+                addHeader("Access-Control-Max-Age", "600")
+            }
+        }
         if (session.method != Method.GET && session.method != Method.HEAD) {
             return newFixedLengthResponse(Response.Status.METHOD_NOT_ALLOWED, MIME_PLAINTEXT, "")
         }
-        val source = sources[session.uri]
-            ?: return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "")
         val rangeHeader = session.headers["range"]
         val range = if (rangeHeader == null) {
             LocalCastByteRange(0L, source.length - 1L)
@@ -849,8 +891,8 @@ internal class LocalCastMediaServer private constructor() : NanoHTTPD(0) {
         }
         return try {
             val status = if (rangeHeader == null) Response.Status.OK else Response.Status.PARTIAL_CONTENT
-            newFixedLengthResponse(status, source.mimeType, source.open(range.start), range.length).apply {
-                addHeader("Accept-Ranges", "bytes")
+            val body = if (session.method == Method.HEAD) byteArrayOf().inputStream() else source.open(range.start)
+            newFixedLengthResponse(status, source.mimeType, body, range.length).apply {
                 if (rangeHeader != null) {
                     addHeader("Content-Range", "bytes ${range.start}-${range.endInclusive}/${source.length}")
                 }
@@ -871,7 +913,7 @@ internal class LocalCastMediaServer private constructor() : NanoHTTPD(0) {
         private var instance: LocalCastMediaServer? = null
 
         @Synchronized
-        fun castUrl(context: Context, host: String, uri: Uri, mimeType: String?): String {
+        fun publish(context: Context, host: String, uri: Uri, mimeType: String?): LocalCastResource {
             val server = instance ?: LocalCastMediaServer().also { instance = it }
             return server.register(context.applicationContext, host, uri, mimeType)
         }
@@ -931,7 +973,8 @@ private class LocalCastMediaSource private constructor(
                     descriptor.length.takeIf { it > 0L }
                 }
                 ?: throw IllegalArgumentException("Local Cast content length is unavailable")
-            val mimeType = requestedMimeType ?: resolver.getType(uri)
+            val mimeType = requestedMimeType?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
+                ?: resolver.getType(uri)
             return LocalCastMediaSource(length, resolvedMimeType(uri, mimeType)) { position ->
                 val descriptor = resolver.openAssetFileDescriptor(uri, "r")
                     ?: throw IOException("Local Cast content is unavailable")
@@ -974,28 +1017,55 @@ private fun InputStream.skipFully(byteCount: Long) {
 }
 
 private fun resolvedMimeType(uri: Uri, requestedMimeType: String?): String {
-    return requestedMimeType?.substringBefore(';')?.trim()?.takeIf(String::isNotBlank)
-        ?: NanoHTTPD.getMimeTypeForFile(uri.lastPathSegment.orEmpty())
-            .takeUnless { it == "application/octet-stream" }
-        ?: "video/mp4"
+    val name = uri.lastPathSegment.orEmpty()
+    return when (name.substringAfterLast('.', "").lowercase()) {
+        "ts", "m2ts" -> "video/mp2t"
+        "mp4", "m4v", "m4s" -> "video/mp4"
+        "webm" -> "video/webm"
+        else -> requestedMimeType?.substringBefore(';')?.trim()
+            ?.takeIf { it.startsWith("video/", ignoreCase = true) }
+            ?: NanoHTTPD.getMimeTypeForFile(name).takeIf { it.startsWith("video/") }
+            ?: "video/mp4"
+    }
 }
 
+internal data class CastLanAddress(val address: Inet4Address, val prefixLength: Int, val active: Boolean)
+
+internal fun selectCastLanAddress(addresses: List<CastLanAddress>, receiver: Inet4Address?): String? {
+    val remote = receiver?.let { ByteBuffer.wrap(it.address).int }
+    return addresses.filterNot { it.address.isLoopbackAddress || it.address.isAnyLocalAddress }
+        .maxWithOrNull(compareBy<CastLanAddress> { candidate ->
+            val prefix = candidate.prefixLength
+            val local = ByteBuffer.wrap(candidate.address.address).int
+            if (remote != null && prefix in 1..32 &&
+                Integer.numberOfLeadingZeros(local xor remote) >= prefix) prefix else 0
+        }.thenBy { it.active }.thenBy { it.address.isSiteLocalAddress })
+        ?.address?.hostAddress
+}
+
+@Suppress("DEPRECATION")
 private fun Context.localCastHostAddress(): String? {
-    val connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-    val activeAddress = connectivityManager.activeNetwork
-        ?.let(connectivityManager::getLinkProperties)
-        ?.linkAddresses
-        ?.asSequence()
-        ?.map { it.address }
-        ?.filterIsInstance<Inet4Address>()
-        ?.firstOrNull { !it.isLoopbackAddress }
-        ?.hostAddress
-    if (!activeAddress.isNullOrBlank()) return activeAddress
-    return NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
-        .asSequence()
-        .filter { it.isUp && !it.isLoopback }
-        .flatMap { it.inetAddresses.toList().asSequence() }
-        .filterIsInstance<Inet4Address>()
-        .firstOrNull { !it.isLoopbackAddress && it.isSiteLocalAddress }
-        ?.hostAddress
+    val receiver = CastContext.getSharedInstance(this).sessionManager.currentCastSession?.castDevice?.inetAddress as? Inet4Address
+    val manager = getSystemService(ConnectivityManager::class.java)
+    val active = manager.activeNetwork
+    // The default route can be a VPN or cellular even when Cast discovery succeeded over Wi-Fi.
+    val lan = manager.allNetworks.flatMap { network ->
+        val caps = manager.getNetworkCapabilities(network) ?: return@flatMap emptyList()
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
+            !(caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) return@flatMap emptyList()
+        manager.getLinkProperties(network)?.linkAddresses.orEmpty().mapNotNull { link ->
+            (link.address as? Inet4Address)?.let { CastLanAddress(it, link.prefixLength, network == active) }
+        }
+    }
+    selectCastLanAddress(lan, receiver)?.let { return it }
+    // Tethering interfaces may not appear in ConnectivityManager.
+    val fallback = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+        .filter { it.isUp && !it.isLoopback && !it.isPointToPoint }
+        .flatMap { it.interfaceAddresses }
+        .mapNotNull { link ->
+            (link.address as? Inet4Address)?.takeIf { it.isSiteLocalAddress }
+                ?.let { CastLanAddress(it, link.networkPrefixLength.toInt(), false) }
+        }
+    return selectCastLanAddress(fallback, receiver)
 }

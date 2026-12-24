@@ -39,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -775,12 +776,10 @@ internal fun DownloadsSection(
         return
     }
 
-    val listState = rememberLazyGridState()
-    val focusBinding = rememberDownloadFocusBinding(
-        model = model,
-        listState = listState,
-        focusCurrentRequestNonce = focusCurrentRequestNonce,
-    )
+    val listState = key(state.offlineDownload.startNonce) { rememberLazyGridState() }
+    val focusBinding = key(state.offlineDownload.startNonce) {
+        rememberDownloadFocusBinding(model, listState, focusCurrentRequestNonce)
+    }
     RegisterDownloadBackToTop(listState, model, focusBinding, onRegisterBackToTopHandler)
     // In offline mode the fixed banner above the list occupies the toolbar inset.
     val bannerTop = if (state.forcedOfflineMode) toolbar else 0.dp

@@ -23,6 +23,8 @@ function receiverHarness() {
             id, tagName, hidden: ['selection-menu', 'skip-controls'].includes(id), disabled: false,
             textContent: '', dataset: {}, children: [], attributes: {},
             buffered: { length: 0 },
+            getBoundingClientRect: () => ({ left: 800, top: 488, width: 48, height: 48 }),
+            clientWidth: 960, clientHeight: 540, offsetWidth: 160,
             style: { setProperty() { if (id === 'timeline') timelineWrites++; } },
             classList: {
                 toggle(key, enabled) { enabled ? classes.add(key) : classes.delete(key); },
@@ -151,9 +153,12 @@ test('failed load exits the buffering spinner while source selection stays avail
     const receiver = readyReceiver();
     receiver.playerData.state = 'BUFFERING';
     receiver.emit('player', 'ERROR');
+    assert.equal(receiver.elements.get('receiver').classList.contains('receiver--failed'), true);
     assert.equal(receiver.elements.get('receiver').classList.contains('receiver--loading'), false);
     assert.equal(receiver.elements.get('play-pause').disabled, true);
     assert.equal(receiver.elements.get('select-source').disabled, false);
+    receiver.emit('player', 'PLAYING');
+    assert.equal(receiver.elements.get('receiver').classList.contains('receiver--failed'), false);
 });
 
 test('disconnect clears stale selection controls and pending commands', () => {
@@ -162,6 +167,19 @@ test('disconnect clears stale selection controls and pending commands', () => {
     receiver.emit('system', 'SENDER_DISCONNECTED', { senderId: 'sender' });
     assert.equal(receiver.elements.get('select-source').hidden, true);
     assert.equal(receiver.elements.get('receiver').classList.contains('receiver--loading'), false);
+});
+
+test('menu returns focus to the selected source if the focused option disappears', () => {
+    const receiver = readyReceiver();
+    receiver.run("openSelectionMenu('source')");
+    receiver.elements.get('selection-options').children[1].focus();
+    receiver.emit('message', 'urn:x-cast:me.yummydroid.control', {
+        senderId: 'sender',
+        data: { ...selectionMessage, source: {
+            options: [{ key: 'a', label: 'A' }, { key: 'c', label: 'C' }], selectedKey: 'c',
+        } },
+    });
+    assert.equal(receiver.document.activeElement.dataset.selectionKey, 'c');
 });
 
 test('state refresh preserves the focused selection row', () => {
@@ -312,6 +330,49 @@ test('standard media commands never activate the focused episode or menu', () =>
     assert.equal(receiver.document.activeElement.id, 'next');
 });
 
+test('header back action is reachable from the timeline and stops casting', () => {
+    const receiver = readyReceiver();
+    receiver.elements.get('timeline').focus();
+    receiver.run("moveFocus('ArrowUp')");
+    assert.equal(receiver.document.activeElement.id, 'back');
+    receiver.document.activeElement.click();
+    assert.equal(receiver.run('receiverStopping'), true);
+});
+
+test('episode list keeps sender order, limits DOM size and dispatches across the window boundary', () => {
+    const receiver = readyReceiver();
+    const options = Array.from({ length: 1180 }, (_, i) => ({ key: String(i + 1), label: 'Серия ' + (i + 1) }));
+    options.splice(1, 0, { key: '1.5', label: 'Спецвыпуск' });
+    receiver.emit('message', 'urn:x-cast:me.yummydroid.control', {
+        senderId: 'sender', data: { ...selectionMessage, episodes: { options, selectedKey: '2' }, subtitle: 'Озвучка • Серия 2' },
+    });
+    assert.equal(receiver.elements.get('media-subtitle').textContent, 'Озвучка • Серия 2');
+    receiver.elements.get('select-episode').click();
+    assert.equal(receiver.document.activeElement.dataset.selectionKey, '2');
+    assert.equal(receiver.elements.get('selection-options').children.length, 31);
+    receiver.run("moveSelectionMenuFocus('ArrowUp')");
+    assert.equal(receiver.document.activeElement.dataset.selectionKey, '1.5');
+    receiver.run("for (let i = 0; i < 32; i++) moveSelectionMenuFocus('ArrowDown')");
+    receiver.document.activeElement.click();
+    assert.equal(receiver.sent.at(-1)[2].selectionType, 'episode');
+    assert.equal(receiver.sent.at(-1)[2].key, '33');
+});
+
+test('a single local quality shows the same compact label as the Android player', () => {
+    const receiver = readyReceiver();
+    const quality = {
+        options: [{ key: 'local', label: 'Full HD • Скачано' }], selectedKey: 'local', controlText: '1080p',
+    };
+    receiver.emit('message', 'urn:x-cast:me.yummydroid.control', {
+        senderId: 'sender', data: { ...selectionMessage, quality },
+    });
+    const button = receiver.elements.get('select-quality');
+    assert.equal(button.hidden, false);
+    assert.equal(button.textContent, '1080p');
+    button.click();
+    assert.equal(receiver.document.activeElement.textContent, 'Full HD • Скачано');
+});
+
 test('speed selection uses sender options and respects live episode availability', () => {
     const receiver = readyReceiver();
     const speed = { selectedKey: 'Normal', options: [{ key: 'Normal', label: '1x' }, { key: 'X15', label: '1.5x' }] };
@@ -326,7 +387,7 @@ test('speed selection uses sender options and respects live episode availability
     assert.equal(receiver.sent.at(-1)[2].key, 'X15');
     speed.selectedKey = 'X15';
     update();
-    assert.equal(receiver.elements.get('speed').textContent, '1.5×');
+    assert.equal(receiver.elements.get('speed').attributes['aria-label'], 'Скорость: 1.5x');
     assert.equal(receiver.run('pendingSelection'), null);
 });
 

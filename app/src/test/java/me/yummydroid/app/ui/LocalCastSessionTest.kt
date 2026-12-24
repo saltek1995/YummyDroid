@@ -8,14 +8,19 @@ import android.view.ContextThemeWrapper
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import java.io.File
+import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.URI
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import me.yummydroid.app.R
+import me.yummydroid.app.CastEpisode
+import me.yummydroid.app.YummyCastPlaybackPayload
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.junit.runner.RunWith
@@ -35,7 +40,7 @@ class LocalCastSessionTest {
         val file = File.createTempFile("cast", ".mp4", context.cacheDir)
         try {
             file.writeText("abcdef")
-            fun url(host: String) = URI(LocalCastMediaServer.castUrl(context, host, Uri.fromFile(file), "video/mp4"))
+            fun url(host: String) = URI(LocalCastMediaServer.publish(context, host, Uri.fromFile(file), "video/mp4").url)
             val first = url("192.0.2.1")
             val local = url("127.0.0.1")
             assertEquals(first.path, local.path)
@@ -47,6 +52,80 @@ class LocalCastSessionTest {
             }
             LocalCastMediaServer.endSession()
             assertNotEquals(first.path, url("127.0.0.1").path)
+        } finally {
+            LocalCastMediaServer.endSession()
+            file.delete()
+        }
+    }
+
+    @Test
+    fun receiverSubnetWinsOverDefaultNetworkAndLoopback() {
+        fun ip(value: String) = InetAddress.getByName(value) as Inet4Address
+        val addresses = listOf(
+            CastLanAddress(ip("127.0.0.1"), 8, true),
+            CastLanAddress(ip("192.168.10.2"), 24, true),
+            CastLanAddress(ip("10.20.30.8"), 23, false),
+        )
+        assertEquals("10.20.30.8", selectCastLanAddress(addresses, ip("10.20.31.10")))
+        assertEquals("192.168.10.2", selectCastLanAddress(addresses, null))
+        assertEquals(null, selectCastLanAddress(addresses.take(1), null))
+    }
+
+    @Test
+    fun castLocalMediaRoundTripAndReceiverHttpRequests() {
+        val context = RuntimeEnvironment.getApplication()
+        val file = File.createTempFile("cast", ".ts", context.cacheDir)
+        val client = OkHttpClient()
+        try {
+            file.writeText("abcdefgh")
+            val payload = YummyCastPlaybackPayload(
+                animeTitle = "Series", video = CastEpisode(1, 2, "Local", "Voice", "1", emptyList()),
+            )
+            val converter = LocalCastMediaItemConverter(context, payload) { "127.0.0.1" }
+            val item = MediaItem.Builder().setUri(Uri.fromFile(file)).setMediaId("video:1").build()
+            val queue = converter.toMediaQueueItem(item)
+            val info = checkNotNull(queue.media)
+            val url = checkNotNull(info.contentUrl)
+            assertEquals(url, info.contentId)
+            assertTrue(url.startsWith("http://127.0.0.1:"))
+            assertEquals("video/mp2t", info.contentType)
+            assertTrue(!info.customData.toString().contains(file.name))
+            val restored = converter.toMediaItem(queue)
+            assertEquals(item.localConfiguration?.uri, restored.localConfiguration?.uri)
+            assertEquals(item.mediaId, restored.mediaId)
+            fun request(method: String, range: String? = null, path: String = url): okhttp3.Response {
+                val request = Request.Builder().url(path).method(method, null)
+                    .header("Origin", "https://receiver.example")
+                if (range != null) request.header("Range", range)
+                return client.newCall(request.build()).execute().also {
+                    assertEquals("*", it.header("Access-Control-Allow-Origin"))
+                }
+            }
+            request("OPTIONS").use {
+                assertEquals(204, it.code)
+                assertTrue("Range" in it.header("Access-Control-Allow-Headers").orEmpty())
+                assertEquals("true", it.header("Access-Control-Allow-Private-Network"))
+            }
+            request("HEAD").use {
+                assertEquals(200, it.code)
+                assertEquals("8", it.header("Content-Length"))
+                assertEquals("", it.body.string())
+            }
+            request("GET").use {
+                assertEquals(info.contentType, it.header("Content-Type"))
+                assertEquals("abcdefgh", it.body.string())
+            }
+            request("GET", "bytes=-3").use {
+                assertEquals(206, it.code)
+                assertEquals("bytes 5-7/8", it.header("Content-Range"))
+                assertEquals("fgh", it.body.string())
+            }
+            request("GET", "bytes=3-").use { assertEquals("defgh", it.body.string()) }
+            request("GET", "bytes=8-").use {
+                assertEquals(416, it.code)
+                assertEquals("bytes */8", it.header("Content-Range"))
+            }
+            request("GET", path = "$url/extra").use { assertEquals(404, it.code) }
         } finally {
             LocalCastMediaServer.endSession()
             file.delete()
@@ -77,7 +156,9 @@ class LocalCastSessionTest {
             val choices = CastSelectionGroup("Quality", options, "b")
             controller.updateBinding(first.copy(
                 subtitle = "Episode 2", hasPrevious = true, onNext = { selected = 3 },
-                selectionState = CastSelectionState(quality = choices, voice = choices, source = choices, speed = choices),
+                selectionState = CastSelectionState(
+                    quality = choices, voice = choices, source = choices, speed = choices, episodes = choices,
+                ),
             ))
             shadowOf(Looper.getMainLooper()).idle()
             val row = dialog.findViewById<ViewGroup>(R.id.cast_controller_selectors)
@@ -89,6 +170,7 @@ class LocalCastSessionTest {
             }
             assertEquals(View.VISIBLE, quality.visibility)
             assertEquals("720p", quality.text.toString())
+            assertTrue(dialog.findViewById<View>(R.id.cast_controller_episodes).performClick())
             assertEquals("Episode 2", dialog.findViewById<TextView>(R.id.cast_controller_subtitle).text.toString())
             assertTrue(dialog.findViewById<View>(R.id.cast_controller_previous).isEnabled)
             dialog.findViewById<View>(R.id.cast_controller_next).performClick()

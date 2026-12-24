@@ -15,6 +15,24 @@ import me.yummydroid.app.data.VideoVariant
 
 class AppNavigationReducerTest {
     @Test
+    fun newSingleAndBatchDownloadsOpenTheQueueAndRetainTheDetailsRoute() {
+        val details = YummyDroidUiState(route = AppRoute.Details(10), homeSection = BrowseSection.History)
+        for (videoId in listOf(42L, null)) {
+            val started = details.withStartedDownload(videoId, "Added")
+            assertEquals(AppRoute.Home, started.route)
+            assertEquals(BrowseSection.Downloads, started.homeSection)
+            assertEquals(details.route, started.navigationBackStack.last().route)
+            assertEquals(details.homeSection, started.navigationBackStack.last().homeSection)
+            assertTrue(started.offlineDownload.isRunning)
+            assertEquals(videoId, started.offlineDownload.videoId)
+            assertEquals(1L, started.offlineDownload.startNonce)
+            val next = started.withStartedDownload(videoId, "Added")
+            assertEquals(started.navigationBackStack, next.navigationBackStack)
+            assertEquals(2L, next.offlineDownload.startNonce)
+        }
+    }
+
+    @Test
     fun returningFromDetailsToHistoryPreservesBothBrowseStates() {
         val catalog = LoadState.Ready(listOf(watchHistoryAnime(1)))
         val state = YummyDroidUiState(

@@ -139,6 +139,7 @@ data class OfflineDownloadUiState(
     val isRunning: Boolean = false,
     val progress: Float = 0f,
     val message: String? = null,
+    val startNonce: Long = 0L,
 )
 
 enum class BrowseSection {

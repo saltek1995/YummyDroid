@@ -17,6 +17,7 @@ import android.widget.AbsListView
 import android.widget.BaseAdapter
 import android.widget.FrameLayout
 import android.widget.ListView
+import android.widget.PopupWindow
 import android.widget.TextView
 import androidx.annotation.OptIn
 import androidx.core.graphics.drawable.toDrawable
@@ -198,6 +199,22 @@ internal class PopupMenu(
         popup.prepareSelection(highlightedIndex)
         val useDpadFocus = !anchor.isInTouchMode
         popup.overlay.show(useDpadFocus)
+    }
+
+    // The Cast remote is in a dialog without a PlayerView. Reuse the player's list and rows.
+    fun showInDialog(): PopupWindow {
+        val items = menu.items
+        val layout = context.playerPopupLayout(items, context.playerPopupLayoutCacheKey(items, null))
+        val adapter = PlayerPopupMenuAdapter(items, layout.rowHeight)
+        val list = createListView(adapter).apply {
+            isFocusable = true
+            setSelection(adapter.selectedIndex)
+        }
+        return PopupWindow(list, layout.width, layout.height, true).apply {
+            isOutsideTouchable = true
+            setBackgroundDrawable(android.graphics.Color.TRANSPARENT.toDrawable())
+            showAsDropDown(anchor, (anchor.width - layout.width) / 2, 0)
+        }
     }
 
     fun dispose() {
@@ -822,16 +839,16 @@ private fun PlayerView.controlsSafeBounds(fallbackWidth: Int, fallbackHeight: In
 
 private fun Context.playerPopupLayoutCacheKey(
     items: List<PlayerPopupMenuItem>,
-    playerView: PlayerView,
+    playerView: PlayerView?,
 ): PlayerPopupLayoutCacheKey {
     val metrics = resources.displayMetrics
-    val safe = playerView.controlsSafeBounds(metrics.widthPixels, metrics.heightPixels)
+    val safe = playerView?.controlsSafeBounds(metrics.widthPixels, metrics.heightPixels)
     return PlayerPopupLayoutCacheKey(
         labels = items.map { item -> item.title.toString() },
         densityDpi = metrics.densityDpi,
         textScaleBits = resources.playerPopupTextScale().toRawBits(),
-        screenWidth = safe.width,
-        screenHeight = safe.height,
+        screenWidth = safe?.width ?: metrics.widthPixels,
+        screenHeight = safe?.height ?: metrics.heightPixels,
     )
 }
 

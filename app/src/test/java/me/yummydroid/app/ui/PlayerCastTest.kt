@@ -85,7 +85,11 @@ class PlayerCastTest {
             onNext = {},
             selectionState = castSelectionState().copy(
                 speed = CastSelectionGroup("Speed", listOf(CastSelectionOption("X15", "1.5x"))),
+                episodes = CastSelectionGroup(
+                    "Серии", listOf(CastSelectionOption("1", "Серия 1"), CastSelectionOption("2", "Серия 2")), "1",
+                ),
             ),
+            onSelectEpisode = { calls += "episode:$it" },
             onSelectSpeed = { calls += "speed:$it" },
             onSelectVoice = { calls += "voice:$it" },
             onSelectSource = { calls += "source:$it" },
@@ -100,6 +104,24 @@ class PlayerCastTest {
         assertTrue(dispatchCastSelectionCommand(CastSelectionCommand(CastSelectionType.Speed, "X15"), binding))
         assertFalse(dispatchCastSelectionCommand(CastSelectionCommand(CastSelectionType.Speed, "X9"), binding))
         assertEquals(listOf("voice:voice-2", "source:source-2", "quality:height:720", "speed:X15"), calls)
+        assertFalse(dispatchCastSelectionCommand(CastSelectionCommand(CastSelectionType.Episode, "3"), binding))
+        assertTrue(dispatchCastSelectionCommand(CastSelectionCommand(CastSelectionType.Episode, "1"), binding))
+        val episode = parseCastSelectionCommand("""{"type":"playback-selection","selectionType":"episode","key":"2"}""")
+        assertTrue(dispatchCastSelectionCommand(requireNotNull(episode), binding))
+        assertEquals(listOf("episode:2"), calls.drop(4))
+    }
+
+    @Test
+    fun largeEpisodeListFitsCastMessageAndOversizeListPreservesOtherControls() {
+        fun encode(count: Int) = encodeCastSelectionState(
+            castSelectionState().copy(
+                episodes = CastSelectionGroup("Серии", (1..count).map { CastSelectionOption("$it", "Серия $it") }, "1"),
+            ),
+        )
+        val longSeries = encode(1180)
+        assertTrue(longSeries.contains("Серия 1180"))
+        assertTrue(longSeries.toByteArray().size <= 60 * 1024)
+        assertEquals(encodeCastSelectionState(castSelectionState()), encode(5000))
     }
 
     @Test

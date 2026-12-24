@@ -49,21 +49,13 @@ internal class OfflineContentRuntime(
             }
             return
         }
-        DownloadService.enqueueVideo(
-            context = application,
-            animeId = video.animeId,
-            videoId = video.id,
-            groupKey = video.groupKey,
-            quality = preferredQuality,
-        )
-        updateState {
-            it.copy(
-                offlineDownload = OfflineDownloadUiState(
-                    videoId = video.id,
-                    isRunning = true,
-                    progress = 0f,
-                    message = stringResource(R.string.ui_added),
-                ),
+        enqueueUserDownload(currentState().route, video.id) {
+            DownloadService.enqueueVideo(
+                context = application,
+                animeId = video.animeId,
+                videoId = video.id,
+                groupKey = video.groupKey,
+                quality = preferredQuality,
             )
         }
     }
@@ -98,20 +90,29 @@ internal class OfflineContentRuntime(
             }
             return
         }
-        if (plan.items.isEmpty()) return
-        updateState {
-            it.copy(
-                offlineDownload = OfflineDownloadUiState(
-                    isRunning = true,
-                    progress = 0f,
-                    message = stringResource(R.string.ui_added),
-                ),
-            )
-        }
+        if (plan.items.isEmpty() || plan.id.isBlank()) return
         cacheMaintenanceOperations.launch(scope) {
-            val planId = withContext(Dispatchers.IO) { DownloadPlanStorage(application).save(plan) }
-            DownloadService.enqueuePlan(application, planId, plan.animeId)
+            enqueueUserDownload(state.route, null) {
+                val planId = withContext(Dispatchers.IO) { DownloadPlanStorage(application).save(plan) }
+                DownloadService.enqueuePlan(application, planId, plan.animeId)
+            }
         }
+    }
+
+    private inline fun enqueueUserDownload(origin: AppRoute, videoId: Long?, enqueue: () -> Unit) {
+        try {
+            enqueue()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            AppLog.w("YummyDroidDownloads", "Could not enqueue download", failure)
+            showNotice(stringResource(R.string.ui_download_start_failed))
+            return
+        }
+        // A plan may finish saving after the user has already left the detail screen.
+        if (currentState().route != origin) return
+        updateState { it.withStartedDownload(videoId, stringResource(R.string.ui_added)) }
+        browseContentCoordinator.ensureLoaded(BrowseSection.Downloads)
     }
 
     fun deleteOfflineVideo(animeId: Long, videoId: Long, playbackUrl: String? = null) {
@@ -230,13 +231,13 @@ internal class OfflineContentRuntime(
                     state.copy(
                         downloadQueue = snapshot,
                         offlineDownload = when {
-                            active != null -> OfflineDownloadUiState(
+                            active != null -> state.offlineDownload.copy(
                                 videoId = active.videoId,
                                 isRunning = true,
                                 progress = active.progress,
                                 message = active.message.ifBlank { stringResource(R.string.ui_loading) },
                             )
-                            latest != null -> OfflineDownloadUiState(
+                            latest != null -> state.offlineDownload.copy(
                                 videoId = latest.videoId,
                                 isRunning = false,
                                 progress = latest.progress,
@@ -251,6 +252,16 @@ internal class OfflineContentRuntime(
         }
     }
 }
+
+internal fun YummyDroidUiState.withStartedDownload(videoId: Long?, message: String): YummyDroidUiState =
+    withBrowseSection(BrowseSection.Downloads).copy(
+        offlineDownload = OfflineDownloadUiState(
+            videoId = videoId,
+            isRunning = true,
+            message = message,
+            startNonce = offlineDownload.startNonce + 1,
+        ),
+    )
 
 // Reconcile every new video list (including restored routes) with the latest local snapshot.
 internal fun YummyDroidUiState.withCurrentOfflineVideos(previous: YummyDroidUiState): YummyDroidUiState {

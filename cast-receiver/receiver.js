@@ -239,7 +239,7 @@ const receiver = document.getElementById('receiver');
 const media = document.getElementById('media');
 const title = document.getElementById('media-title');
 const subtitle = document.getElementById('media-subtitle');
-const source = document.getElementById('source');
+const backButton = document.getElementById('back');
 const currentTime = document.getElementById('current-time');
 const duration = document.getElementById('duration');
 const timeline = document.getElementById('timeline');
@@ -256,25 +256,16 @@ const selectionOptions = document.getElementById('selection-options');
 
 const seekPreview = document.getElementById('seek-preview');
 const selectionControls = {
-    speed: { button: document.getElementById('speed') },
-    voice: {
-        button: document.getElementById('select-voice'),
-        caption: document.getElementById('voice-caption'),
-        value: document.getElementById('voice-value'),
-    },
-    source: {
-        button: document.getElementById('select-source'),
-        caption: document.getElementById('source-caption'),
-        value: document.getElementById('source-value'),
-    },
-    quality: {
-        button: document.getElementById('select-quality'),
-        caption: document.getElementById('quality-caption'),
-        value: document.getElementById('quality-value'),
-    },
+    episode: document.getElementById('select-episode'),
+    quality: document.getElementById('select-quality'),
+    source: document.getElementById('select-source'),
+    voice: document.getElementById('select-voice'),
+    speed: document.getElementById('speed'),
 };
 
+let selectionSubtitle = '';
 const selectionState = {
+    episode: { title: 'Серии', options: [], selectedKey: null },
     speed: { title: 'Скорость', options: [], selectedKey: null },
     voice: { title: 'Озвучка', options: [], selectedKey: null },
     source: { title: 'Источник', options: [], selectedKey: null },
@@ -309,7 +300,7 @@ const RECEIVER_SUPPORTED_COMMANDS =
     cast.framework.messages.Command.ALL_BASIC_MEDIA |
     cast.framework.messages.Command.STREAM_TRANSFER;
 const NAVIGATION_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
-const SELECTION_TYPES = ['quality', 'voice', 'source', 'speed'];
+const SELECTION_TYPES = Object.keys(selectionControls);
 const REMOTE_KEY_BY_CODE = new Map([
     [4, 'Back'],
     [8, 'Back'],
@@ -346,12 +337,13 @@ function playbackPayload() {
 }
 
 function mediaSubtitle(payload) {
+    if (selectionSubtitle) return selectionSubtitle;
     if (playerData.subtitle) return playerData.subtitle;
     if (playerData.metadata?.subtitle) return playerData.metadata.subtitle;
-    const parts = [payload?.video?.dubbing, payload?.video?.episode]
+    const parts = [payload?.video?.dubbing, mediaSource(payload), payload?.video?.episode]
         .map((value) => String(value || '').trim())
         .filter(Boolean);
-    return parts.join(' · ');
+    return parts.join(' • ');
 }
 
 function mediaSource(payload) {
@@ -426,24 +418,20 @@ function selectedOption(group) {
     return group.options.find((option) => option.key === group.selectedKey) || group.options[0] || null;
 }
 
+function hasSelectionMenu(type) {
+    return selectionState[type].options.length >= (type === 'quality' ? 1 : 2);
+}
+
 function updateSelectionControls() {
-    let visibleSelectionCount = 0;
     for (const type of SELECTION_TYPES) {
         const group = selectionState[type];
-        const control = selectionControls[type];
-        const selected = selectedOption(group);
-        if (type === 'speed') {
-            control.button.textContent = (selected?.label || '1x').replace(/x$/, '×');
-        } else {
-            control.caption.textContent = group.title;
-            control.value.textContent = selected?.label || '';
-        }
-        control.button.hidden = group.options.length < 2;
-        control.button.disabled = control.button.hidden;
-        control.button.setAttribute('aria-label', `${group.title}: ${selected?.label || ''}`);
-        if (!control.button.hidden) visibleSelectionCount += 1;
+        const button = selectionControls[type];
+        const label = selectedOption(group)?.label || '';
+        if (type === 'quality') setText(button, group.controlText || label.split(' • ')[0]);
+        button.hidden = !hasSelectionMenu(type);
+        button.disabled = button.hidden;
+        button.setAttribute('aria-label', label ? `${group.title}: ${label}` : group.title);
     }
-    source.hidden = visibleSelectionCount > 0 || source.textContent.length === 0;
 }
 
 function receiverPlaybackPresentation() {
@@ -491,6 +479,7 @@ function updateInterface() {
 
     receiver.classList.toggle('receiver--idle', isIdle);
     receiver.classList.toggle('receiver--loading', isLoading);
+    receiver.classList.toggle('receiver--failed', playbackPhase === 'failed');
     receiver.classList.toggle('receiver--playing', isPlaying);
     receiver.classList.toggle('receiver--controls-visible', showControls);
 
@@ -502,9 +491,7 @@ function updateInterface() {
     const subtitleText = mediaSubtitle(payload);
     setText(subtitle, subtitleText);
     if (subtitle.hidden !== !subtitleText) subtitle.hidden = !subtitleText;
-    const sourceText = mediaSource(payload);
-    if (selectionDirty || source.textContent !== sourceText) {
-        setText(source, sourceText);
+    if (selectionDirty) {
         updateSelectionControls();
         selectionDirty = false;
     }
@@ -584,15 +571,13 @@ function availableSkipButtons() {
 }
 
 function availableBottomControls() {
-    const selectors = SELECTION_TYPES
-        .map((type) => selectionControls[type].button)
+    const { episode, quality, source, voice, speed } = selectionControls;
+    return [episode, quality, source, voice, captionsButton, speed]
         .filter((button) => !button.hidden && !button.disabled);
-    if (!captionsButton.disabled) selectors.push(captionsButton);
-    return selectors;
 }
 
 function preferredSelectionControl() {
-    const sourceControl = selectionControls.source.button;
+    const sourceControl = selectionControls.source;
     if (!sourceControl.hidden && !sourceControl.disabled) return sourceControl;
     return availableBottomControls()[0];
 }
@@ -641,9 +626,11 @@ function receiverNavigationRows() {
     const playbackControl = playbackPhase === 'ended' ? primaryPlaybackControl()
         : playPauseButton.disabled ? preferredSelectionControl() || controls[0] : playPauseButton;
     return [
-        { controls: skipButtons, ArrowDown: seekControl || playbackControl },
-        { controls: seekControl ? [seekControl] : [], ArrowUp: skipButtons[0], ArrowDown: playbackControl },
-        { controls, ArrowUp: seekControl || skipButtons[0] || playbackControl },
+        { controls: [backButton], ArrowDown: skipButtons[0] || seekControl || playbackControl },
+        { controls: skipButtons, ArrowUp: backButton, ArrowDown: seekControl || playbackControl },
+        { controls: seekControl ? [seekControl] : [], ArrowUp: skipButtons[0] || backButton, ArrowDown: playbackControl },
+        { controls, ArrowUp: seekControl || skipButtons[0] ||
+            (document.activeElement !== playbackControl && playbackControl) || backButton },
     ];
 }
 
@@ -762,6 +749,7 @@ function normalizeSelectionGroup(value, fallbackTitle) {
         title: String(value?.title || fallbackTitle).trim() || fallbackTitle,
         options,
         selectedKey: value?.selectedKey == null ? null : String(value.selectedKey),
+        controlText: String(value?.controlText || '').trim(),
     };
 }
 
@@ -771,6 +759,8 @@ function applySelectionState(message) {
     for (const key of ['skipOpeningsAndEndings', 'autoplayNextEpisode', 'hasPreviousEpisode', 'hasNextEpisode']) {
         if (typeof message[key] === 'boolean') playbackOverrides[key] = message[key];
     }
+    selectionSubtitle = String(message.subtitle || '').trim();
+    selectionState.episode = normalizeSelectionGroup(message.episodes, 'Серии');
     selectionState.speed = normalizeSelectionGroup(message.speed, 'Скорость');
     selectionState.voice = normalizeSelectionGroup(message.voice, 'Озвучка');
     selectionState.source = normalizeSelectionGroup(message.source, 'Источник');
@@ -782,8 +772,7 @@ function applySelectionState(message) {
         clearSelectionPending();
     }
     if (openSelectionType) {
-        const group = selectionState[openSelectionType];
-        if (group.options.length < 2) closeSelectionMenu();
+        if (!hasSelectionMenu(openSelectionType)) closeSelectionMenu();
         else renderSelectionMenu(openSelectionType);
     }
     updateInterface();
@@ -820,12 +809,15 @@ function clearEpisodeChangePending() {
     episodeChangePendingTimer = null;
 }
 
-function renderSelectionMenu(type) {
+function renderSelectionMenu(type, focusedKey = document.activeElement?.dataset?.selectionKey) {
     const group = selectionState[type];
-    const focusedKey = document.activeElement?.dataset?.selectionKey;
+    // Keep a bounded number of DOM nodes even for very long episode lists.
+    const focused = group.options.findIndex((option) => option.key === focusedKey);
+    const center = focused >= 0 ? focused : group.options.findIndex((option) => option.key === group.selectedKey);
+    const first = Math.max(0, Math.min(center - 15, group.options.length - 31));
     selectionMenuTitle.textContent = group.title;
     selectionOptions.replaceChildren();
-    for (const option of group.options) {
+    for (const option of group.options.slice(first, first + 31)) {
         const button = document.createElement('button');
         button.className = 'receiver__selection-option';
         button.type = 'button';
@@ -836,22 +828,21 @@ function renderSelectionMenu(type) {
         button.addEventListener('click', () => requestPlaybackSelection(type, option.key));
         selectionOptions.appendChild(button);
     }
-    if (focusedKey) {
-        const rows = Array.from(selectionOptions.querySelectorAll('button'));
-        rows.find((row) => row.dataset.selectionKey === focusedKey)?.focus();
-    }
+    const anchor = selectionControls[type].getBoundingClientRect();
+    const margin = anchor.width * 14 / 48;
+    const rightLimit = receiver.clientWidth - selectionMenu.offsetWidth - margin;
+    const left = anchor.left + (anchor.width - selectionMenu.offsetWidth) / 2;
+    selectionMenu.style.left = `${Math.max(margin, Math.min(left, rightLimit))}px`;
+    selectionMenu.style.bottom = `${receiver.clientHeight - anchor.top + anchor.height * 10 / 48}px`;
+    selectionOptions.children[Math.max(0, center - first)]?.focus();
 }
 
 function openSelectionMenu(type) {
-    const group = selectionState[type];
-    if (!group || group.options.length < 2) return;
+    if (!selectionState[type] || !hasSelectionMenu(type)) return;
     openSelectionType = type;
-    renderSelectionMenu(type);
     selectionMenu.hidden = false;
+    renderSelectionMenu(type);
     requestControls();
-    const rows = Array.from(selectionOptions.querySelectorAll('button'));
-    const selectedRow = rows.find((row) => row.dataset.selectionKey === group.selectedKey);
-    (selectedRow || rows[0])?.focus();
 }
 
 function closeSelectionMenu() {
@@ -859,7 +850,7 @@ function closeSelectionMenu() {
     openSelectionType = undefined;
     selectionMenu.hidden = true;
     selectionOptions.replaceChildren();
-    if (type) selectionControls[type].button.focus();
+    if (type) selectionControls[type].focus();
     requestControls();
 }
 
@@ -869,9 +860,16 @@ function moveSelectionMenuFocus(key) {
     const currentIndex = Math.max(0, rows.indexOf(document.activeElement));
     if (NAVIGATION_KEYS.has(key)) {
         const offset = key === 'ArrowUp' || key === 'ArrowLeft' ? -1 : 1;
-        const targetIndex = Math.max(0, Math.min(rows.length - 1, currentIndex + offset));
-        rows[targetIndex].focus();
-        rows[targetIndex].scrollIntoView({ block: 'nearest' });
+        const row = rows[currentIndex + offset];
+        if (row) {
+            row.focus();
+        } else {
+            const options = selectionState[openSelectionType].options;
+            const index = options.findIndex((option) => option.key === rows[currentIndex].dataset.selectionKey);
+            const next = options[index + offset];
+            if (next) renderSelectionMenu(openSelectionType, next.key);
+        }
+        document.activeElement.scrollIntoView({ block: 'nearest' });
     }
     return true;
 }
@@ -906,6 +904,7 @@ function setActiveSender(senderId) {
     activeSenderId = senderId;
     selectionDirty = true;
     // Playback policy belongs to the loaded item. REQUEST_LOAD clears it for the next one.
+    selectionSubtitle = '';
     selectionStateSenderId = undefined;
     clearSelectionPending();
     clearEpisodeChangePending();
@@ -1012,6 +1011,7 @@ playPauseButton.addEventListener('click', () => {
     togglePlayback();
     requestControls();
 });
+backButton.addEventListener('click', stopReceiverApplication);
 previousButton.addEventListener('click', () => {
     requestEpisodeChange('previous');
     requestControls();
@@ -1025,7 +1025,7 @@ captionsButton.addEventListener('click', () => {
     requestControls();
 });
 for (const type of SELECTION_TYPES) {
-    selectionControls[type].button.addEventListener('click', () => openSelectionMenu(type));
+    selectionControls[type].addEventListener('click', () => openSelectionMenu(type));
 }
 
 timeline.addEventListener('input', () => {
@@ -1107,6 +1107,7 @@ playerManager.addEventListener(
         controlsRendered = false;
         lastPlaybackPayload = null;
         skipController.update(null, 0, 0);
+        selectionSubtitle = '';
         selectionStateSenderId = undefined;
         playbackOverrides = {};
         receiverStopNotified = false;
@@ -1194,7 +1195,7 @@ receiverOptions.customNamespaces = {
     [CONTROL_NAMESPACE]: cast.framework.system.MessageType.JSON,
 };
 receiverOptions.supportedCommands = RECEIVER_SUPPORTED_COMMANDS;
-receiverOptions.versionCode = 9;
+receiverOptions.versionCode = 10;
 
 context.start(receiverOptions);
 publishReceiverMediaCommands(false);

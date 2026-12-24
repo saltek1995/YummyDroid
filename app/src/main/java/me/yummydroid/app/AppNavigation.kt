@@ -353,6 +353,12 @@ internal fun YummyDroidUiState.shouldPushHomeMutation(): Boolean {
     return route != AppRoute.Home
 }
 
+internal fun YummyDroidUiState.withBrowseSection(section: BrowseSection): YummyDroidUiState = copy(
+    route = AppRoute.Home,
+    navigationBackStack = navigationStackAfterOptionalPush(shouldPushHomeMutation()),
+    homeSection = section,
+)
+
 internal fun YummyDroidUiState.withCatalogFilters(
     filters: BrowseFilters,
     settings: AppSettings,
@@ -529,13 +535,7 @@ internal class NavigationStateRuntime(
 ) {
     fun selectBrowseSection(section: BrowseSection) {
         val targetSection = if (currentState().forcedOfflineMode) BrowseSection.Downloads else section
-        updateState { state ->
-            state.copy(
-                route = AppRoute.Home,
-                navigationBackStack = state.navigationStackAfterOptionalPush(state.shouldPushHomeMutation()),
-                homeSection = targetSection,
-            )
-        }
+        updateState { it.withBrowseSection(targetSection) }
         browseContentCoordinator.ensureLoaded(targetSection)
     }
 

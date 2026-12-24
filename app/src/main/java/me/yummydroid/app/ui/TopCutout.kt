@@ -46,28 +46,42 @@ internal class WindowCutouts(
     private val panels = CutoutPanelHistory()
     private val hinged = Build.VERSION.SDK_INT >= 30 &&
         view.context.packageManager.hasSystemFeature(PackageManager.FEATURE_SENSOR_HINGE_ANGLE)
+    private var lastPanel: CutoutPanel? = null
     private var previousInsets: WindowInsets? = null
     private var dirty = true
+    private val recheck = Runnable {
+        dirty = true
+        refresh()
+    }
+
+    // Display events may precede the final metrics and cutout. The framework
+    // need not dispatch another inset when only the horizontal position changes.
+    private fun recheckPanel() {
+        view.removeCallbacks(recheck)
+        for (delay in longArrayOf(80, 320, 1000, 2500)) view.postDelayed(recheck, delay)
+    }
 
     fun refresh() {
         val root = view.rootView
         if (!view.isAttachedToWindow || root.width == 0 || root.height == 0) return
         root.getLocationOnScreen(location)
         val insets = view.rootWindowInsets
-        val last = snapshot.window
-        if (!dirty && previousInsets == insets && snapshot.displayId == view.display?.displayId &&
-            last.left == location[0] && last.top == location[1] &&
-            last.width == root.width && last.height == root.height) return
-        dirty = false
-        previousInsets = insets
-        val window = IntRect(location[0], location[1], location[0] + root.width, location[1] + root.height)
         val display = view.display ?: return
+        val last = lastPanel
+        if (!dirty && previousInsets == insets && last != null && display.displayId == last.id &&
+            last.window.left == location[0] && last.window.top == location[1] &&
+            last.window.width == root.width && last.window.height == root.height) return
+        val window = IntRect(location[0], location[1], location[0] + root.width, location[1] + root.height)
         val mode = display.mode
         val panel = IntSize(mode.physicalWidth, mode.physicalHeight)
-        val previousPanel = panels.previousBounds(panel, snapshot)
         val key = CutoutPanel(display.displayId, panel, display.rotation, window)
+        dirty = false
+        previousInsets = insets
+        lastPanel = key
+        if (last != key && (hinged || last != null)) recheckPanel()
+        val previousPanel = panels.previousBounds(panel, snapshot, key.rotation)
         val retained = if (hinged || previousPanel != null) panels.lastKnown(key) else null
-        val updated = view.readCutouts(window, insets, previousPanel, retained)
+        val updated = view.readCutouts(window, insets, previousPanel, retained, panels.previousNativeSize)
         panels.record(key, updated)
         if (updated == snapshot) return
         snapshot = updated
@@ -77,6 +91,7 @@ internal class WindowCutouts(
     override fun onDisplayChanged(displayId: Int) {
         if (displayId != view.display?.displayId && displayId != snapshot.displayId) return
         dirty = true
+        if (hinged) recheckPanel()
         view.requestApplyInsets()
         view.postInvalidateOnAnimation()
     }
@@ -98,6 +113,7 @@ internal class WindowCutouts(
     }
 
     override fun onViewDetachedFromWindow(v: View) {
+        v.removeCallbacks(recheck)
         displays?.unregisterDisplayListener(this)
         v.viewTreeObserver.removeOnPreDrawListener(this)
     }

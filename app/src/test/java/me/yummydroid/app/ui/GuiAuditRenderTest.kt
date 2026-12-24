@@ -382,8 +382,9 @@ class GuiAuditRenderTest {
         }
         compose.mainClock.advanceTimeBy(600)
         assertTrue("Cold start: ${buttons()}", buttons().all { it.top == 8.dp })
+        val normal = buttons()
         dispatch(topEdge)
-        assertTrue("Only safe edge: ${buttons()}", buttons().all { it.top == 8.dp })
+        assertEquals(normal, buttons())
         compose.runOnIdle { width.value = 411.dp }
         dispatch(camera(185))
         val folded = buttons()
@@ -436,6 +437,36 @@ class GuiAuditRenderTest {
     }
 
     @Test @Config(qualifiers = "w840dp-h720dp-land-mdpi")
+    fun toolbarRereadsDelayedDisplayBoundsWithoutAnotherInsetsOrDisplayEvent() {
+        val view = compose.activity.window.decorView
+        val display = checkNotNull(view.display)
+        val shadow = org.robolectric.Shadows.shadowOf(display)
+        val manager = org.robolectric.Shadows.shadowOf(compose.activity.packageManager)
+        val hinge = android.content.pm.PackageManager.FEATURE_SENSOR_HINGE_ANGLE
+        manager.setSystemFeature(hinge, true)
+        val observer = WindowCutouts(view)
+        try {
+            // Deliberately leave this observer unregistered and the root insets
+            // unchanged. Only its scheduled recheck can see the final position.
+            compose.runOnIdle {
+                observer.refresh()
+                observer.onDisplayChanged(display.displayId)
+                observer.refresh()
+                shadow.setDisplayCutout(DisplayCutout(Insets.of(0, 44, 0, 0), null,
+                    Rect(610, 4, 650, 44), null, null))
+                assertTrue(observer.snapshot.bounds.isEmpty())
+            }
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+                .idleFor(java.time.Duration.ofMillis(120))
+            assertEquals(listOf(IntRect(610, 4, 650, 44)), observer.snapshot.bounds)
+        } finally {
+            observer.onViewDetachedFromWindow(view)
+            shadow.setDisplayCutout(null)
+            manager.setSystemFeature(hinge, false)
+        }
+    }
+
+    @Test @Config(qualifiers = "w840dp-h720dp-land-mdpi")
     fun previousPanelCoordinatesAreNotUsedIfBothSourcesStillReportTheCover() {
         val history = CutoutPanelHistory()
         val cover = IntRect(0, 0, 410, 720)
@@ -445,6 +476,7 @@ class GuiAuditRenderTest {
         assertEquals(null, history.previousBounds(IntSize(410, 720), previous))
         val blocked = history.previousBounds(IntSize(840, 720), previous)
         assertEquals(listOf(stale), blocked)
+        assertEquals(IntSize(410, 720), history.previousNativeSize)
         val view = compose.activity.window.decorView
         fun camera(x: Int) = DisplayCutout(Insets.of(0, 44, 0, 0), null, Rect(x, 0, x + 40, 44), null, null)
         fun root(x: Int) = WindowInsets.Builder().setDisplayCutout(camera(x)).build()
@@ -455,6 +487,13 @@ class GuiAuditRenderTest {
             assertTrue(!waiting.precise && waiting.bounds.none { it == stale })
             assertEquals(blocked, history.previousBounds(IntSize(840, 720), waiting))
             assertEquals(listOf(IntRect(662, 0, 702, 44)), view.readCutouts(inner, root(662), blocked).bounds)
+            // The old display bounding box may be rounded differently from
+            // the window's or may include only the path and no safe margin.
+            shadow.setDisplayCutout(DisplayCutout(Insets.of(0, 44, 0, 0), null,
+                Rect(187, 4, 223, 40), null, null))
+            assertEquals(listOf(IntRect(662, 0, 702, 44)), view.readCutouts(inner, root(662), blocked).bounds)
+            assertEquals(null, history.previousBounds(IntSize(840, 720), waiting, android.view.Surface.ROTATION_90))
+            assertEquals(null, history.previousNativeSize)
             shadow.setDisplayCutout(null)
         }
     }

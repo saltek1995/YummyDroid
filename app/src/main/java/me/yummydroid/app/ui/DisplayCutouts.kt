@@ -21,9 +21,15 @@ internal data class CutoutSnapshot(
     val bounds: List<IntRect> = emptyList(),
     val precise: Boolean = false,
     val safe: Insets = Insets.NONE,
+    val fromConfiguration: Boolean = false,
 )
 
 private fun Rect.pixels() = IntRect(left, top, right, bottom)
+
+// The display may report the path bounds while the window uses a padded
+// rectangle for the same hole. Compare their centres in screen coordinates.
+private fun List<IntRect>?.onPreviousPanel(rect: IntRect): Boolean =
+    this?.any { it.contains(rect.center) && rect.contains(it.center) } == true
 
 internal data class CutoutPanel(val id: Int, val size: IntSize, val rotation: Int, val window: IntRect)
 
@@ -31,23 +37,40 @@ internal data class CutoutPanel(val id: Int, val size: IntSize, val rotation: In
 // in split screen. A fold may replace the panel while keeping the same display ID.
 internal class CutoutPanelHistory {
     private var size: IntSize? = null
+    private var rotation = 0
     private var previous: List<IntRect>? = null
+    var previousNativeSize: IntSize? = null
+        private set
     // Keep only this window's most recent measurements, never a global camera position.
     private val measurements = android.util.LruCache<CutoutPanel, CutoutSnapshot>(8)
 
     fun lastKnown(panel: CutoutPanel): CutoutSnapshot? = measurements.get(panel)
 
     fun record(panel: CutoutPanel, snapshot: CutoutSnapshot) {
-        if (snapshot.precise && snapshot.bounds.isNotEmpty()) measurements.put(panel, snapshot)
+        if (snapshot.precise && !snapshot.fromConfiguration && snapshot.bounds.isNotEmpty()) {
+            measurements.put(panel, snapshot)
+        }
     }
 
-    fun previousBounds(current: IntSize, last: CutoutSnapshot): List<IntRect>? {
+    fun previousBounds(current: IntSize, last: CutoutSnapshot, currentRotation: Int = 0): List<IntRect>? {
+        if (rotation != currentRotation) {
+            previous = null
+            previousNativeSize = null
+        }
         if (size != null && size != current) {
-            previous = if (last.precise) last.bounds.map {
+            previous = if (last.precise && !last.fromConfiguration && rotation == currentRotation) last.bounds.map {
                 IntRect(it.left + last.window.left, it.top + last.window.top,
                     it.right + last.window.left, it.bottom + last.window.top)
             } else emptyList()
+            // Only compare panel definitions at the old native resolution when
+            // we observed the entire previous panel without cropping or scaling.
+            previousNativeSize = size?.takeIf {
+                !previous.isNullOrEmpty() && last.window.left == 0 && last.window.top == 0 &&
+                    last.window.width == (if (rotation % 2 == 0) it.width else it.height) &&
+                    last.window.height == (if (rotation % 2 == 0) it.height else it.width)
+            }
         }
+        rotation = currentRotation
         size = current
         return previous
     }
@@ -84,6 +107,7 @@ internal fun resolveWindowCutouts(
 internal fun View.readCutouts(
     window: IntRect, insets: WindowInsets?, previousPanel: List<IntRect>?,
     retained: CutoutSnapshot? = null,
+    previousNativeSize: IntSize? = null,
 ): CutoutSnapshot {
     val display = display ?: return CutoutSnapshot(window)
     val root = insets?.takeIf {
@@ -103,11 +127,11 @@ internal fun View.readCutouts(
     // A window can have edge-only insets while the physical display has a precise path.
     // Paths use screen coordinates even when obtained from window insets.
     fun screenRects(rects: List<Rect>) = rects.map { it.pixels() }
-        .filterNot { previousPanel?.contains(it) == true || it.coversEdge(window) }
+        .filterNot { previousPanel.onPreviousPanel(it) || it.coversEdge(window) }
     fun localRects(rects: List<Rect>) = rects.map { it.pixels() }.filterNot {
         it.width >= window.width || it.height >= window.height ||
-            previousPanel?.contains(IntRect(it.left + window.left, it.top + window.top,
-                it.right + window.left, it.bottom + window.top)) == true
+            previousPanel.onPreviousPanel(IntRect(it.left + window.left, it.top + window.top,
+                it.right + window.left, it.bottom + window.top))
     }
     val displayRects = if (Build.VERSION.SDK_INT >= 29) screenRects(cutout?.boundingRects.orEmpty()) else emptyList()
     val local = if (Build.VERSION.SDK_INT >= 28 && displayRects.isEmpty()) {
@@ -146,9 +170,10 @@ internal fun View.readCutouts(
             val panel = maximum?.bounds
             if (panel != null) {
                 val old = previousPanel.orEmpty().map { Rect(it.left, it.top, it.right, it.bottom) }
-                val configured = screenRects(resources.configuredCutout(display, panel, old))
+                val configured = screenRects(resources.configuredCutout(display, panel, old, previousNativeSize))
                 if (configured.isNotEmpty()) {
-                    return resolveWindowCutouts(window, configured, emptyList(), safe).copy(displayId = display.displayId)
+                    return resolveWindowCutouts(window, configured, emptyList(), safe)
+                        .copy(displayId = display.displayId, fromConfiguration = true)
                 }
             }
         }

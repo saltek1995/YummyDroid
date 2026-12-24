@@ -7,6 +7,7 @@ import android.graphics.Rect
 import android.util.DisplayMetrics
 import android.view.Display
 import android.view.Surface
+import androidx.compose.ui.unit.IntSize
 import androidx.core.graphics.PathParser
 import kotlin.math.abs
 
@@ -14,7 +15,9 @@ import kotlin.math.abs
 // These optional overlays are not an SDK contract. Never assume a resource exists or
 // choose a panel by array index (a logical display ID need not be a physical one).
 @SuppressLint("DiscouragedApi")
-internal fun Resources.configuredCutout(display: Display, panel: Rect, previous: List<Rect>): List<Rect> {
+internal fun Resources.configuredCutout(
+    display: Display, panel: Rect, previous: List<Rect>, previousNativeSize: IntSize?,
+): List<Rect> {
     fun spec(name: String): String? {
         val id = getIdentifier(name, "string", "android")
         return if (id == 0) null else runCatching { getString(id) }.getOrNull()?.takeIf { it.isNotBlank() }
@@ -37,12 +40,24 @@ internal fun Resources.configuredCutout(display: Display, panel: Rect, previous:
     }.maxByOrNull { it.physicalWidth } ?: return emptyList()
     val dpScale = DisplayMetrics.DENSITY_DEVICE_STABLE / 160f
     fun outline(path: String) = parseCutoutSpec(path, width, height, rotation,
-        width.toFloat() / mode.physicalWidth, dpScale).filterNot { rect ->
-        previous.any { it.contains(rect.centerX(), rect.centerY()) }
+        width.toFloat() / mode.physicalWidth, dpScale)
+    return selectPanelOutline(paths, main, ::outline, previousNativeSize, previous, rotation, dpScale)
+}
+
+// A cover path relative to the centre is re-centred when parsed at the inner
+// panel's width. "Main" is not a tie breaker between different panel outlines.
+internal fun selectPanelOutline(
+    paths: List<String>, main: String?, outline: (String) -> List<Rect>,
+    previousSize: IntSize? = null, previous: List<Rect> = emptyList(),
+    rotation: Int = Surface.ROTATION_0, dpScale: Float = 1f,
+): List<Rect> {
+    // Compare each spec with the actual measurement at the OLD size first.
+    // A centred path otherwise moves with the new width and looks like a new hole.
+    val candidates = paths.ifEmpty { listOfNotNull(main) }.distinct()
+    val remaining = if (previousSize == null || previous.isEmpty()) candidates else candidates.filterNot {
+        parseCutoutSpec(it, previousSize.width, previousSize.height, rotation, 1f, dpScale) == previous
     }
-    // Select a per-display overlay only when the other panel's shape can be ruled out.
-    val candidates = paths.distinct().map(::outline).filter { it.isNotEmpty() }.distinct()
-    return candidates.singleOrNull() ?: main?.let(::outline).orEmpty()
+    return remaining.map(outline).filter { it.isNotEmpty() }.distinct().singleOrNull().orEmpty()
 }
 
 internal fun parseCutoutSpec(

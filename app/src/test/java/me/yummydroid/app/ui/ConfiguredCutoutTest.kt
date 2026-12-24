@@ -61,4 +61,25 @@ class ConfiguredCutoutTest {
         assertNull(panels.lastKnown(key.copy(window = IntRect(400, 0, 840, 720))))
         assertNull(panels.lastKnown(key.copy(id = 1)))
     }
+
+    @Test
+    fun ambiguousFirmwarePathsNeverSelectOrCacheTheCoverAsTheInnerCamera() {
+        val main = "M-20,0h40v40h-40Z"
+        val inner = "M190,0h40v40h-40Z"
+        fun parse(spec: String) = parseCutoutSpec(spec, 840, 720, Surface.ROTATION_0, 1f, 1f)
+        assertTrue(selectPanelOutline(listOf(main, inner), main, ::parse).isEmpty())
+        assertEquals(parse(inner), selectPanelOutline(listOf(inner, inner), main, ::parse))
+        assertEquals(parse(main), selectPanelOutline(emptyList(), main, ::parse))
+        val old = listOf(Rect(185, 0, 225, 40))
+        for (paths in listOf(listOf(main, inner), listOf(inner, main))) {
+            assertEquals(listOf(Rect(610, 0, 650, 40)),
+                selectPanelOutline(paths, main, ::parse, IntSize(410, 720), old))
+        }
+        assertTrue(selectPanelOutline(emptyList(), main, ::parse, IntSize(410, 720), old).isEmpty())
+        val panels = CutoutPanelHistory()
+        val key = CutoutPanel(0, IntSize(840, 720), 0, IntRect(0, 0, 840, 720))
+        panels.record(key, CutoutSnapshot(key.window, 0, listOf(IntRect(400, 0, 440, 40)),
+            precise = true, fromConfiguration = true))
+        assertNull(panels.lastKnown(key))
+    }
 }

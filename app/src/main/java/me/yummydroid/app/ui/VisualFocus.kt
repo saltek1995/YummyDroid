@@ -892,6 +892,8 @@ internal class VisualFocusTargetRegistry(
 
     fun bounds(index: Int): VisualFocusBounds? = targets.getOrNull(index)?.bounds
 
+    fun coordinates(index: Int): LayoutCoordinates? = targets.getOrNull(index)?.coordinates
+
     fun hasBounds(index: Int): Boolean = bounds(index) != null
 
     fun updateBounds(
@@ -1409,6 +1411,7 @@ internal class VisualFocusGridState internal constructor(
 
     val size: Int get() = targets.size
     val focusedIndex: Int? get() = retention.focusedIndex
+    val focusedCoordinates: LayoutCoordinates? get() = focusedIndex?.let(targets::coordinates)
     val lastFocusedIndex: Int? get() = retention.lastFocusedIndex
     val lastFocusedKey: Any? get() = retention.lastFocusedKey
 

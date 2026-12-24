@@ -2682,7 +2682,7 @@ PLme/yummydroid/app/ui/DetailsContentModel;->getSelectedGroup()Ljava/lang/String
 PLme/yummydroid/app/ui/DetailsContentModel;->getSettings()Lme/yummydroid/app/data/AppSettings;
 PLme/yummydroid/app/ui/DetailsContentModel;->getVideos()Lme/yummydroid/app/LoadState;
 PLme/yummydroid/app/ui/DetailsContentPresentation;-><clinit>()V
-PLme/yummydroid/app/ui/DetailsContentPresentation;-><init>(Ljava/util/List;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILme/yummydroid/app/data/VideoVariant;Lme/yummydroid/app/ui/HeroResumeTarget;ZLme/yummydroid/app/ui/DetailsFocusLayout;)V
+PLme/yummydroid/app/ui/DetailsContentPresentation;-><init>(Ljava/util/List;Lme/yummydroid/app/ui/EpisodeCatalog;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILme/yummydroid/app/data/VideoVariant;Lme/yummydroid/app/ui/HeroResumeTarget;ZLme/yummydroid/app/ui/DetailsFocusLayout;)V
 PLme/yummydroid/app/ui/DetailsContentPresentation;->getApiEpisodeCount()I
 PLme/yummydroid/app/ui/DetailsContentPresentation;->getDownloadedSummary()Ljava/lang/String;
 PLme/yummydroid/app/ui/DetailsContentPresentation;->getEpisodeSummary()Ljava/lang/String;
@@ -4350,7 +4350,7 @@ PLme/yummydroid/app/ui/VideoPickerKt;->EpisodeGridSettledEffect$lambda$0(Landroi
 PLme/yummydroid/app/ui/VideoPickerKt;->EpisodeGridSettledEffect(ILme/yummydroid/app/ui/EpisodePageRequest;ILandroidx/compose/foundation/pager/PagerState;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;I)V
 PLme/yummydroid/app/ui/VideoPickerKt;->EpisodePagerControlButton(Landroidx/compose/foundation/layout/RowScope;ZLjava/lang/String;IIILme/yummydroid/app/ui/EpisodeGridFocusBinding;Lkotlin/jvm/functions/Function2;Landroidx/compose/runtime/Composer;I)V
 PLme/yummydroid/app/ui/VideoPickerKt;->EpisodePagerControls(IIIIILme/yummydroid/app/ui/EpisodeGridFocusBinding;Lkotlin/jvm/functions/Function2;Landroidx/compose/runtime/Composer;I)V
-PLme/yummydroid/app/ui/VideoPickerKt;->VideoPickerModern(Ljava/util/List;Ljava/lang/String;Landroidx/compose/ui/Modifier;Ljava/util/List;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;ZLme/yummydroid/app/ui/VisualFocusGridState;ILjava/lang/Object;Landroidx/compose/runtime/Composer;III)V
+PLme/yummydroid/app/ui/VideoPickerKt;->VideoPickerModern(Lme/yummydroid/app/ui/EpisodeCatalog;Ljava/lang/String;Landroidx/compose/ui/Modifier;Ljava/util/List;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;ZLme/yummydroid/app/ui/VisualFocusGridState;ILjava/lang/Object;Landroidx/compose/runtime/Composer;III)V
 PLme/yummydroid/app/ui/VideoPickerKt;->access$EpisodeGridSettledEffect$lambda$0(Landroidx/compose/runtime/State;)I
 PLme/yummydroid/app/ui/VideoPickerKt;->episodeCardFocusModifier$lambda$3(Landroidx/compose/runtime/MutableState;Z)V
 PLme/yummydroid/app/ui/VideoPickerKt;->episodeCardFocusModifier$lambda$5$0(Landroidx/compose/runtime/MutableState;Landroidx/compose/ui/focus/FocusState;)Lkotlin/Unit;

@@ -49,7 +49,7 @@ class LargeEpisodeCatalogTest {
                     last = videos.last().localizedEpisodeTitle()
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                         VideoPickerModern(
-                            videos = videos, selectedGroup = videos.last().groupKey,
+                            catalog = remember(videos) { EpisodeCatalog(videos) }, selectedGroup = videos.last().groupKey,
                             onSelectGroup = {}, onPlayVideo = { played = it },
                             onPlayVideoWithResumeChoice = { _, _ -> error("No history") },
                             forcedOfflineMode = false,

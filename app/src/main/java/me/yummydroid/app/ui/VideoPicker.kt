@@ -413,19 +413,29 @@ internal fun List<VideoVariant>.pickerVoiceKey(selectedGroup: String?): String? 
 }
 
 /** The API returns all sources together. Index once, even when switching voices. */
-internal class EpisodeCatalog(private val videos: List<VideoVariant>) {
+internal class EpisodeCatalog(val videos: List<VideoVariant>) {
     private val episodes = linkedMapOf<String, MutableList<VideoVariant>>()
     private val views = mutableMapOf<String, Long>()
+    val episodeCount: Int get() = episodes.size
+    private val numberedCount: Int
 
     init {
-        require(videos.isNotEmpty())
         val counted = hashSetOf<Long>()
+        var numbered = 0
         for (video in videos) {
             val key = video.matchingEpisodeKey
-            episodes.getOrPut(key) { mutableListOf() }.add(video)
+            episodes.getOrPut(key) {
+                if ((key.toIntOrNull() ?: 0) > 0) numbered++
+                mutableListOf()
+            }.add(video)
             if (counted.add(video.id)) views[key] = (views[key] ?: 0L) + video.views
         }
+        numberedCount = numbered
     }
+
+    // Fractional extras (e.g. 1168.5) remain playable but cannot fill a gap in the aired series.
+    fun availabilityCount(episodeAired: Int): Int =
+        if (episodeAired > 0 && numberedCount > 0) numberedCount else episodeCount
 
     fun presentation(selectedGroup: String?): VideoPickerPresentation {
         val source = selectedGroup?.takeIf { key -> videos.any { it.groupKey == key } }
@@ -491,7 +501,7 @@ internal fun PlaybackProgress.safeResumePositionMs(): Long? {
 // VideoPickerRuntime
 @Composable
 internal fun VideoPickerModern(
-    videos: List<VideoVariant>,
+    catalog: EpisodeCatalog,
     selectedGroup: String?,
     modifier: Modifier = Modifier,
     playbackHistory: List<PlaybackProgress> = emptyList(),
@@ -503,7 +513,7 @@ internal fun VideoPickerModern(
     focusIndexOffset: Int = 0,
     focusBlockKey: Any? = null,
 ) {
-    if (videos.isEmpty()) {
+    if (catalog.videos.isEmpty()) {
         EmptyPane(
             message = uiText(UiStringKey.NoVideosForThisAnimeYet),
             modifier = modifier,
@@ -511,14 +521,13 @@ internal fun VideoPickerModern(
         return
     }
 
-    val catalog = remember(videos) { EpisodeCatalog(videos) }
     val presentation = remember(catalog, selectedGroup) { catalog.presentation(selectedGroup) }
     Column(
         modifier = modifier.padding(bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         EpisodeGrid(
-            allVideos = videos,
+            allVideos = catalog.videos,
             displayVideos = presentation.displayVideos,
             episodeViewsByKey = presentation.episodeViewsByKey,
             playbackHistory = playbackHistory,

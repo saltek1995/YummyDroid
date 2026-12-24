@@ -549,6 +549,43 @@ class DetailsDownloadsFocusTest {
         }
     }
 
+    @Test fun availabilityUsesAllPlayableVoicesAndHidesWhenEveryAiredEpisodeIsPresent() {
+        val hero = model(hasVideo = true, progress = false)
+        val first = checkNotNull(hero.watchVideo).copy(localPlaybackUrl = "file:///1.mp4")
+        val second = first.copy(id = 2L, dubbing = "Other", episode = "2", localPlaybackUrl = "file:///2.mp4")
+        val third = first.copy(id = 3L, episode = "3", localPlaybackUrl = "")
+        val extra = first.copy(id = 4L, episode = "2.5", localPlaybackUrl = "file:///extra.mp4")
+        val videos = LoadState.Ready(listOf(first, second, third, extra))
+        var offline by mutableStateOf(false)
+        var selected by mutableStateOf(first.groupKey)
+        var summary: String? = null
+        lateinit var expectedOffline: String
+        compose.setContent {
+            YummyDroidTheme {
+                val content = DetailsContentModel(
+                    details = hero.details.copy(episodeAired = 3, episodeCount = 3),
+                    screenUiState = remember { DetailsScreenUiState() },
+                    interactive = true, activeFocusRequestNonce = 0, retainedFocusRequestNonce = 0,
+                    settings = YummyDroidUiState().settings, videos = videos,
+                    selectedGroup = selected, auth = AuthUiState(), animeMark = LoadState.Ready(null),
+                    detailsExtras = LoadState.Loading, forcedOfflineMode = offline, playbackProgress = null,
+                    playbackHistory = emptyList(),
+                )
+                expectedOffline = uiText(UiStringKey.OfflineEpisodeAvailability, 2)
+                summary = rememberDetailsContentPresentation(content).episodeAvailabilitySummary
+            }
+        }
+        compose.runOnIdle {
+            assertEquals(null, summary)
+            offline = true
+        }
+        compose.runOnIdle {
+            assertEquals(expectedOffline, summary)
+            selected = second.groupKey
+        }
+        compose.runOnIdle { assertEquals(expectedOffline, summary) }
+    }
+
     @Test fun switchingVoiceRefreshesDownloadedSummary() {
         val hero = model(hasVideo = true, progress = false)
         val downloaded = checkNotNull(hero.watchVideo).copy(dubbing = "AniLibria", localPlaybackUrl = "file:///1.mp4")

@@ -5,11 +5,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.widthIn
@@ -24,11 +26,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.unit.dp
 import me.yummydroid.app.AnimeDetailsExtras
 import me.yummydroid.app.AuthUiState
@@ -79,8 +88,7 @@ internal fun DetailsContentRuntime(
                 .onFocusChanged { focusState ->
                     layerFocusState.hasFocus = focusState.isFocused || focusState.hasFocus
                 }
-                .focusGroup()
-                .navigationVerticalScroll(model.screenUiState.scrollState),
+                .detailsVerticalScroll(model.screenUiState.scrollState, focusGridState),
         ) {
             DetailsContentSections(model, actions, presentation, focusGridState)
         }
@@ -373,16 +381,47 @@ internal val DetailsBringIntoViewSpec = object : BringIntoViewSpec {
     )
 
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
-        val targetEnd = offset + size
-        val edgeGuard = (containerSize * 0.06f).coerceAtMost(56f)
-        val visibleStart = edgeGuard
-        val visibleEnd = containerSize - edgeGuard
-        return when {
-            offset < visibleStart -> offset - visibleStart
-            targetEnd > visibleEnd -> targetEnd - visibleEnd
+        val space = containerSize - size
+        // A tall item may cover the viewport at any offset between its two edges.
+        if (space <= 0f) return offset - offset.coerceIn(space, 0f)
+        val guard = minOf(containerSize * 0.06f, 56f, space / 2f)
+        return offset - offset.coerceIn(guard, space - guard)
+    }
+}
+
+private class DetailsScrollBounds {
+    var viewport: LayoutCoordinates? = null
+    fun pageDistance(focused: LayoutCoordinates?, direction: VisualGridDirection): Float {
+        val parent = viewport?.takeIf { it.isAttached } ?: return 0f
+        val child = focused?.takeIf { it.isAttached } ?: return 0f
+        val height = parent.size.height
+        if (height <= 0 || child.size.height <= height) return 0f
+        val bounds = parent.localBoundingBoxOf(child, clipBounds = false)
+        val step = height * 0.6f
+        return when (direction) {
+            VisualGridDirection.Up -> bounds.top.coerceIn(-step, 0f)
+            VisualGridDirection.Down -> (bounds.bottom - height).coerceIn(0f, step)
             else -> 0f
         }
     }
+}
+
+internal fun Modifier.detailsVerticalScroll(scroll: ScrollState, focusGrid: VisualFocusGridState): Modifier = composed {
+    val bounds = remember { DetailsScrollBounds() }
+    val controller = LocalAppNavigationController.current
+    val scope = rememberCoroutineScope()
+    onPlaced { bounds.viewport = it }
+        .navigationKeyPolicy { event ->
+            if (event.type != KeyEventType.KeyDown) return@navigationKeyPolicy false
+            val direction = event.key.toVisualGridDirectionOrNull() ?: return@navigationKeyPolicy false
+            val distance = bounds.pageDistance(focusGrid.focusedCoordinates, direction)
+            if (kotlin.math.abs(distance) < 0.5f) return@navigationKeyPolicy false
+            controller.launch(scope, scroll, UiControlOperation.ContentScrollLatest) {
+                scroll.animateScrollBy(distance, tween(120))
+            }
+        }
+        .focusGroup()
+        .navigationVerticalScroll(scroll)
 }
 
 // DetailsContentFocus

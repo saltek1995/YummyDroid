@@ -79,7 +79,6 @@ import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.data.canShowVideoSubscriptions
 import me.yummydroid.app.data.downloadPlanVoiceKey
 import me.yummydroid.app.data.matchingDubbingTitle
-import me.yummydroid.app.data.matchingEpisodeKey
 import me.yummydroid.app.data.matchingVoiceKey
 import me.yummydroid.app.data.siteVoiceOrderIndex
 import me.yummydroid.app.formatRating
@@ -206,7 +205,7 @@ internal data class DetailsContentActions(
 // DetailsContentPresentation
 internal data class DetailsContentPresentation(
     val readyVideos: List<VideoVariant>,
-    val playableVideos: List<VideoVariant>,
+    val episodeCatalog: EpisodeCatalog?,
     val downloadedSummary: String?,
     val episodeAvailabilitySummary: String?,
     val episodeSummary: String,
@@ -215,14 +214,17 @@ internal data class DetailsContentPresentation(
     val resumeTarget: HeroResumeTarget?,
     val hasWatchProgress: Boolean,
     val focusLayout: DetailsFocusLayout,
-)
+) {
+    val playableVideos: List<VideoVariant> get() = episodeCatalog?.videos.orEmpty()
+}
 
 @Composable
 internal fun rememberDetailsContentPresentation(model: DetailsContentModel): DetailsContentPresentation {
     val readyVideos = model.videos.readyListOrEmpty()
-    val playableVideos = remember(readyVideos, model.forcedOfflineMode) {
-        if (model.forcedOfflineMode) readyVideos.filter { it.isOfflineAvailable } else readyVideos
+    val catalog = remember(model.videos, model.forcedOfflineMode) {
+        episodeCatalog(model.videos, model.forcedOfflineMode)
     }
+    val playableVideos = catalog?.videos.orEmpty()
     val downloadedVideos = remember(playableVideos, model.selectedGroup) {
         val voice = playableVideos.pickerVoiceKey(model.selectedGroup)
         playableVideos.filter { it.isOfflineAvailable && it.downloadPlanVoiceKey == voice }
@@ -240,18 +242,12 @@ internal fun rememberDetailsContentPresentation(model: DetailsContentModel): Det
             .resolveLatestResumeTarget(playableVideos, model.selectedGroup)
     }
     val focusLayout = rememberDetailsFocusLayout(model, playableVideos)
-    val availabilityCount = remember(model.videos, model.forcedOfflineMode, downloadedVideos) {
-        if (model.forcedOfflineMode && model.videos is LoadState.Ready) {
-            downloadedVideos.distinctBy(VideoVariant::matchingEpisodeKey).size
-        } else {
-            episodeAvailabilityCount(model.videos, model.forcedOfflineMode)
-        }
-    }
+    val available = catalog?.availabilityCount(model.details.episodeAired)
     return DetailsContentPresentation(
         readyVideos = readyVideos,
-        playableVideos = playableVideos,
+        episodeCatalog = catalog,
         downloadedSummary = downloadedVideos.downloadedEpisodeSummary(),
-        episodeAvailabilitySummary = availabilityCount?.takeIf { it != model.details.episodeAired }?.let { count ->
+        episodeAvailabilitySummary = available?.takeIf { it != model.details.episodeAired }?.let { count ->
             uiText(
                 if (model.forcedOfflineMode) UiStringKey.OfflineEpisodeAvailability
                 else UiStringKey.EpisodeAvailability,
@@ -389,19 +385,17 @@ private fun DetailsContentModel.toDetailsHeroModel(
     hasWatchProgress = presentation.hasWatchProgress,
 )
 
-internal fun episodeAvailabilityCount(
+internal fun episodeCatalog(
     videos: LoadState<List<VideoVariant>>,
     forcedOfflineMode: Boolean,
-): Int? {
+): EpisodeCatalog? {
     val readyVideos = (videos as? LoadState.Ready)?.data ?: return null
     val availableVideos = if (forcedOfflineMode) {
         readyVideos.filter(VideoVariant::isOfflineAvailable)
     } else {
         readyVideos
     }
-    return availableVideos.groupBy(VideoVariant::downloadPlanVoiceKey).values
-        .maxOfOrNull { voiceVideos -> voiceVideos.distinctBy(VideoVariant::matchingEpisodeKey).size }
-        ?: 0
+    return EpisodeCatalog(availableVideos)
 }
 
 private fun DetailsContentActions.toDetailsHeroActions(animeId: Long): DetailsHeroActions =
@@ -444,7 +438,7 @@ private fun DetailsVideoSection(
                 .heightIn(max = 220.dp),
         )
         is LoadState.Ready -> VideoPickerModern(
-            videos = presentation.playableVideos,
+            catalog = checkNotNull(presentation.episodeCatalog),
             selectedGroup = model.selectedGroup,
             playbackHistory = model.playbackHistory,
             onSelectGroup = actions.onSelectVideoGroup,

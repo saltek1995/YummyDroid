@@ -23,22 +23,37 @@ internal class PlayerControlsViewport @JvmOverloads constructor(
     attrs: AttributeSet? = null,
 ) : FrameLayout(context, attrs) {
     private var cutouts = emptyList<Rect>()
+    private val cameras = WindowCutouts(this) { snapshot ->
+        ViewCompat.getRootWindowInsets(this)?.let { applyInsets(it, snapshot) }
+    }
     internal var popupInsets = Insets.NONE
         private set
 
     init {
+        addOnAttachStateChangeListener(cameras)
         ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
-            // Menus can be as tall as the window. The fixed controls only need their own row.
-            popupInsets = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            val bounds = insets.displayCutout?.boundingRects.orEmpty().filterNot { it.isEmpty }
-            if (bounds != cutouts) {
-                cutouts = bounds.map { Rect(it) }
-                requestLayout()
-            }
-            val bars = if (cutouts.isEmpty()) popupInsets else insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            applyInsets(insets, cameras.snapshot)
             insets
         }
+    }
+
+    private fun applyInsets(insets: WindowInsetsCompat, snapshot: CutoutSnapshot) {
+        val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+        val fallback = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
+        val bounds = when {
+            snapshot.precise -> snapshot.bounds.map { Rect(it.left, it.top, it.right, it.bottom) }
+            snapshot.safe != Insets.NONE || snapshot.toolbarFallback > 0 -> emptyList()
+            else -> insets.displayCutout?.boundingRects.orEmpty().filterNot { it.isEmpty }
+        }
+        if (bounds != cutouts) {
+            cutouts = bounds.map { Rect(it) }
+            requestLayout()
+        }
+        // Only menus need to avoid the entire edge. Video and controls keep their normal layout.
+        val edge = if (snapshot.precise || snapshot.safe != Insets.NONE) snapshot.safe else fallback
+        popupInsets = Insets.max(Insets.max(bars, edge), Insets.of(0, snapshot.toolbarFallback, 0, 0))
+        val padding = if (cutouts.isEmpty()) popupInsets else bars
+        setPadding(padding.left, padding.top, padding.right, padding.bottom)
     }
 
     private val header by lazy { findViewById<View>(R.id.yummy_player_top_bar) }

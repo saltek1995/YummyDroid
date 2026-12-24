@@ -1,8 +1,9 @@
 package me.yummydroid.app.ui
 
-import android.os.Build
+import android.hardware.display.DisplayManager
 import android.view.View
 import android.view.ViewTreeObserver
+import android.view.WindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -20,6 +21,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import me.yummydroid.app.ui.theme.YummySizes
@@ -31,20 +33,47 @@ internal data class TopCutout(val left: Dp, val right: Dp, val bottom: Dp)
 // observer per window, leaving Compose's own inset dispatch and consumption intact.
 internal val LocalWindowCutouts = staticCompositionLocalOf<WindowCutouts?> { null }
 
-internal class WindowCutouts(val view: View) : View.OnAttachStateChangeListener, ViewTreeObserver.OnPreDrawListener {
-    var bounds by mutableStateOf(emptyList<IntRect>())
+internal class WindowCutouts(
+    val view: View,
+    private val onChange: ((CutoutSnapshot) -> Unit)? = null,
+) : View.OnAttachStateChangeListener, ViewTreeObserver.OnPreDrawListener, DisplayManager.DisplayListener {
+    var snapshot by mutableStateOf(CutoutSnapshot())
         private set
-    private var lastCutout: Any? = null
+    private val displays = view.context.getSystemService(DisplayManager::class.java)
+    private val location = IntArray(2)
+    private val panels = CutoutPanelHistory()
+    private var previousInsets: WindowInsets? = null
+    private var dirty = true
 
     fun refresh() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
-        val cutout = view.rootWindowInsets?.displayCutout
-        if (cutout == lastCutout) return
-        lastCutout = cutout
-        bounds = cutout?.boundingRects.orEmpty().filterNot { it.isEmpty }.map {
-            IntRect(it.left, it.top, it.right, it.bottom)
-        }
+        val root = view.rootView
+        if (!view.isAttachedToWindow || root.width == 0 || root.height == 0) return
+        root.getLocationOnScreen(location)
+        val insets = view.rootWindowInsets
+        val last = snapshot.window
+        if (!dirty && previousInsets == insets && snapshot.displayId == view.display?.displayId &&
+            last.left == location[0] && last.top == location[1] &&
+            last.width == root.width && last.height == root.height) return
+        dirty = false
+        previousInsets = insets
+        val window = IntRect(location[0], location[1], location[0] + root.width, location[1] + root.height)
+        val mode = view.display?.mode ?: return
+        val previousPanel = panels.previousBounds(IntSize(mode.physicalWidth, mode.physicalHeight), snapshot)
+        val updated = view.readCutouts(window, insets, previousPanel)
+        if (updated == snapshot) return
+        snapshot = updated
+        onChange?.invoke(updated)
     }
+
+    override fun onDisplayChanged(displayId: Int) {
+        if (displayId != view.display?.displayId && displayId != snapshot.displayId) return
+        dirty = true
+        view.requestApplyInsets()
+        view.postInvalidateOnAnimation()
+    }
+
+    override fun onDisplayAdded(displayId: Int) = onDisplayChanged(displayId)
+    override fun onDisplayRemoved(displayId: Int) = onDisplayChanged(displayId)
 
     override fun onPreDraw(): Boolean {
         refresh()
@@ -52,12 +81,15 @@ internal class WindowCutouts(val view: View) : View.OnAttachStateChangeListener,
     }
 
     override fun onViewAttachedToWindow(v: View) {
+        dirty = true
+        displays?.registerDisplayListener(this, v.handler)
         v.viewTreeObserver.addOnPreDrawListener(this)
         v.requestApplyInsets()
         refresh()
     }
 
     override fun onViewDetachedFromWindow(v: View) {
+        displays?.unregisterDisplayListener(this)
         v.viewTreeObserver.removeOnPreDrawListener(this)
     }
 }
@@ -65,7 +97,7 @@ internal class WindowCutouts(val view: View) : View.OnAttachStateChangeListener,
 @Composable
 internal fun rememberWindowCutouts(view: View = LocalView.current): WindowCutouts {
     val cutouts = remember(view) { WindowCutouts(view).apply { refresh() } }
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) DisposableEffect(cutouts) {
+    DisposableEffect(cutouts) {
         view.addOnAttachStateChangeListener(cutouts)
         if (view.isAttachedToWindow) cutouts.onViewAttachedToWindow(view)
         onDispose {
@@ -77,25 +109,32 @@ internal fun rememberWindowCutouts(view: View = LocalView.current): WindowCutout
 }
 
 @Composable
-private fun windowCutouts(): List<DpRect> {
+internal fun windowCutouts(): List<DpRect> {
     val view = LocalView.current
     // Dialogs have their own window and may be offset from the underlying activity.
     val source = LocalWindowCutouts.current?.takeIf { it.view === view } ?: rememberWindowCutouts(view)
     val density = LocalDensity.current
-    return source.bounds.map {
+    return source.snapshot.bounds.map {
         with(density) { DpRect(it.left.toDp(), it.top.toDp(), it.right.toDp(), it.bottom.toDp()) }
     }
 }
 
 @Composable
-internal fun currentTopCutout(rowTop: Dp = 0.dp, rowBottom: Dp = 56.dp): TopCutout? =
-    windowCutouts().firstOrNull { it.top < rowBottom && it.bottom > rowTop }
-        ?.let { TopCutout(it.left, it.right, it.bottom) }
+internal fun currentTopCutout(rowTop: Dp = 0.dp, rowBottom: Dp = 56.dp): TopCutout? {
+    val height = currentWindowSizeDp().height
+    return windowCutouts().filterNot { it.top <= 0.dp && it.bottom >= height }.forRow(rowTop, rowBottom)
+}
+
+internal fun List<DpRect>.forRow(rowTop: Dp, rowBottom: Dp): TopCutout? {
+    val hits = filter { it.top < rowBottom && it.bottom > rowTop }
+    if (hits.isEmpty()) return null
+    return TopCutout(hits.minOf { it.left }, hits.maxOf { it.right }, hits.maxOf { it.bottom })
+}
 
 @Composable
 internal fun currentRightCutout(): DpRect? {
     val width = currentWindowSizeDp().width
-    return windowCutouts().firstOrNull { it.right >= width && it.top > 0.dp }
+    return windowCutouts().firstOrNull { it.right >= width - 16.dp && it.left > width / 2 && it.top > 0.dp }
 }
 
 /** The outer edge stays anchored while a scrolling action row makes room inside its card. */
@@ -138,15 +177,15 @@ internal data class ToolbarSplit(
 
 internal fun TopCutout.splitToolbar(
     width: Dp, gutter: Dp, offline: Boolean, sections: Int = 0,
+    topTabs: Boolean = sections > 0, pitch: Dp = toolbarPitch(width - gutter * 2),
 ): ToolbarSplit? {
     val gap = 4.dp
     val slot = YummySizes.actionSize + gap
     val leading = (left - gutter - gap).coerceAtLeast(0.dp)
     val trailing = (width - right - gutter - gap).coerceAtLeast(0.dp)
     val count = if (offline) 1 else 4
-    if (sections > 0) {
+    if (topTabs) {
         // Keep both groups at their normal edges. Give up logo space first.
-        val pitch = toolbarPitch(width - gutter * 2)
         val buttonInset = (pitch - YummySizes.actionSize) / 2
         val after = ((trailing + buttonInset) / pitch).toInt().coerceIn(0, count)
         if (leading >= pitch * sections && after == count) {

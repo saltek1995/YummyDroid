@@ -34,6 +34,8 @@ import me.yummydroid.app.InputActionEvent
 import me.yummydroid.app.MainActivityInputRouter
 import me.yummydroid.app.watchHistoryProgress
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
 import java.io.File
 import me.yummydroid.app.AppRoute
 import me.yummydroid.app.BrowseSection
@@ -385,9 +387,94 @@ class GuiAuditRenderTest {
         }
         dispatch(WindowInsets.Builder().build())
         assertTrue(buttons().zipWithNext().all { (a, b) -> b.left - a.left == 62.dp })
+        val packageManager = org.robolectric.Shadows.shadowOf(compose.activity.packageManager)
+        val hinge = android.content.pm.PackageManager.FEATURE_SENSOR_HINGE_ANGLE
+        val noCamera = WindowInsets.Builder()
+            .setInsetsIgnoringVisibility(WindowInsets.Type.statusBars(), Insets.of(0, 34, 0, 0))
+            .setVisible(WindowInsets.Type.statusBars(), false).build()
+        dispatch(noCamera)
+        assertTrue(buttons().all { it.top == 8.dp })
+        packageManager.setSystemFeature(hinge, true)
+        dispatch(camera(690))
+        dispatch(noCamera)
+        assertTrue("No camera coordinates: ${buttons()}", buttons().all { it.top == 34.dp })
+        dispatch(camera(690))
+        assertTrue(buttons().all { it.top == 8.dp })
+        packageManager.setSystemFeature(hinge, false)
         compose.runOnIdle { width.value = 411.dp }
         dispatch(camera(185))
         assertEquals(folded, buttons())
+    }
+
+    @Test @Config(qualifiers = "w840dp-h720dp-land-mdpi")
+    fun previousPanelCoordinatesAreNotUsedIfBothSourcesStillReportTheCover() {
+        val history = CutoutPanelHistory()
+        val cover = IntRect(0, 0, 410, 720)
+        val inner = IntRect(0, 0, 840, 720)
+        val stale = IntRect(185, 0, 225, 44)
+        val previous = CutoutSnapshot(cover, bounds = listOf(stale), precise = true)
+        assertEquals(null, history.previousBounds(IntSize(410, 720), previous))
+        val blocked = history.previousBounds(IntSize(840, 720), previous)
+        assertEquals(listOf(stale), blocked)
+        val view = compose.activity.window.decorView
+        fun camera(x: Int) = DisplayCutout(Insets.of(0, 44, 0, 0), null, Rect(x, 0, x + 40, 44), null, null)
+        fun root(x: Int) = WindowInsets.Builder().setDisplayCutout(camera(x)).build()
+        compose.runOnIdle {
+            val shadow = org.robolectric.Shadows.shadowOf(checkNotNull(view.display))
+            shadow.setDisplayCutout(camera(185))
+            val waiting = view.readCutouts(inner, root(185), blocked)
+            assertTrue(!waiting.precise && waiting.bounds.none { it == stale })
+            assertEquals(blocked, history.previousBounds(IntSize(840, 720), waiting))
+            assertEquals(listOf(IntRect(662, 0, 702, 44)), view.readCutouts(inner, root(662), blocked).bounds)
+            shadow.setDisplayCutout(null)
+        }
+    }
+
+    @Test @Config(qualifiers = "w840dp-h720dp-land-mdpi")
+    fun toolbarUsesActiveDisplayWhenWindowCutoutsAreMissing() {
+        val state = mutableStateOf(catalog())
+        val actions = noOpActions()
+        lateinit var settings: String
+        lateinit var window: View
+        compose.setContent {
+            YummyDroidTheme {
+                window = LocalView.current
+                settings = uiText(UiStringKey.Settings)
+                YummyDroidApp(state.value, false, false, 0, actions)
+            }
+        }
+        compose.mainClock.advanceTimeBy(600)
+        val shadow = org.robolectric.Shadows.shadowOf(checkNotNull(window.display))
+        fun settingsBounds() = compose.onNodeWithContentDescription(settings).getUnclippedBoundsInRoot()
+        fun camera(left: Int?) {
+            compose.runOnIdle {
+                shadow.setDisplayCutout(left?.let {
+                    DisplayCutout(Insets.of(0, 44, 0, 0), null, Rect(it, 4, it + 40, 44), null, null)
+                })
+            }
+            compose.mainClock.advanceTimeBy(400)
+            compose.runOnIdle { window.viewTreeObserver.dispatchOnPreDraw() }
+            compose.mainClock.advanceTimeBy(300)
+        }
+        val original = settingsBounds()
+        val left = original.left.value.toInt()
+        camera(left)
+        assertTrue("Display camera at $left, settings ${settingsBounds()}", settingsBounds().right <= left.dp ||
+            settingsBounds().left >= (left + 40).dp)
+        camera(null)
+        assertEquals(original, settingsBounds())
+        compose.runOnIdle {
+            state.value = state.value.copy(forcedOfflineMode = true, offlineEntries = LoadState.Ready(emptyList()))
+        }
+        compose.mainClock.advanceTimeBy(400)
+        val offline = settingsBounds()
+        assertEquals(769.dp, offline.left)
+        camera(732)
+        val moved = settingsBounds()
+        assertTrue("Offline settings $moved", moved.right <= 732.dp || moved.left >= 772.dp)
+        assertEquals(48.dp, moved.right - moved.left)
+        camera(null)
+        assertEquals(offline, settingsBounds())
     }
 
     @Test

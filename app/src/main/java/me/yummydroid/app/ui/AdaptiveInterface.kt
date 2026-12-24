@@ -28,6 +28,12 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -81,10 +87,12 @@ private fun toolbarPadding(topTabs: Boolean) = if (topTabs) 8.dp else 4.dp
 // space for controls, including when a search adds a second row.
 internal val LocalShelfInsets = compositionLocalOf { PaddingValues(0.dp) }
 
-internal fun shelfInsets(topTabs: Boolean, showSections: Boolean, hasQuery: Boolean, topInset: Dp = 0.dp): PaddingValues =
+internal fun shelfInsets(
+    topTabs: Boolean, showSections: Boolean, hasQuery: Boolean, topInset: Dp = 0.dp, bottomInset: Dp = 0.dp,
+): PaddingValues =
     PaddingValues(
         top = topInset + ToolbarTarget + toolbarPadding(topTabs) * 2 + if (hasQuery) ToolbarTarget else 0.dp,
-        bottom = if (showSections && !topTabs) ToolbarTarget + SectionPadding * 2 else 0.dp,
+        bottom = if (showSections && !topTabs) ToolbarTarget + SectionPadding * 2 + bottomInset else 0.dp,
     )
 
 @Composable
@@ -96,17 +104,42 @@ internal fun AdaptiveBrowseHome(
 ) {
     val colors = MaterialTheme.colorScheme
     val resumeFocus = remember { FocusRequester() }
+    val cutouts = windowCutouts()
+    var origin by remember { mutableStateOf(Offset.Zero) }
     BoxWithConstraints(
         Modifier.fillMaxSize().background(colors.background)
+            .onGloballyPositioned { origin = it.positionInWindow() }
             .onFocusChanged { actions.onLayerFocusChanged(it.hasFocus) }.focusGroup(),
     ) {
         val gutter = shelfHorizontalPadding(maxWidth)
-        val topTabs = useShelfTopTabs(maxWidth, maxHeight)
-        val cutout = currentTopCutout(rowBottom = toolbarPadding(topTabs) + ToolbarTarget)
-            ?.takeIf { it.right > gutter && it.left < maxWidth - gutter }
+        val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+        val density = LocalDensity.current
+        val x = with(density) { origin.x.toDp() }
+        val y = with(density) { origin.y.toDp() }
+        val local = cutouts.map { rect ->
+            DpRect(if (rtl) maxWidth - rect.right + x else rect.left - x, rect.top - y,
+                if (rtl) maxWidth - rect.left + x else rect.right - x, rect.bottom - y)
+        }
+        // A system-provided side inset has no vertical position. It cannot be used as a top offset.
+        val sides = local.filter { it.top <= 0.dp && it.bottom >= maxHeight }
+        val start = sides.filter { it.left <= 0.dp }.maxOfOrNull { it.right } ?: 0.dp
+        val end = sides.filter { it.right >= maxWidth }.maxOfOrNull { maxWidth - it.left } ?: 0.dp
+        val width = maxWidth - start - end
+        val topTabs = useShelfTopTabs(width, maxHeight)
+        val rows = local.filterNot { it in sides }
+        val cutout = rows.filter { it.right > start + gutter && it.left < maxWidth - end - gutter }
+            .forRow(toolbarPadding(topTabs), toolbarPadding(topTabs) + ToolbarTarget)
+            ?.let { it.copy(left = it.left - start, right = it.right - start) }
         val sections = state.pagerSections.size.takeIf { topTabs && it > 1 } ?: 0
-        val split = cutout?.splitToolbar(maxWidth, gutter, state.homeChromeState.forcedOfflineMode, sections)
-        val topInset = if (split == null) cutout?.bottom ?: 0.dp else 0.dp
+        val pitch = with(density) { toolbarPitch(width - gutter * 2).roundToPx().toDp() }
+        val split = cutout?.splitToolbar(width, gutter, state.homeChromeState.forcedOfflineMode, sections, topTabs, pitch)
+        val fallback = with(density) { (LocalWindowCutouts.current?.snapshot?.toolbarFallback ?: 0).toDp() }
+        val topInset = if (split != null) 0.dp else cutout?.bottom
+            ?: (fallback - y - toolbarPadding(topTabs)).coerceAtLeast(0.dp)
+        val bottomInset = rows.filter {
+            it.top < maxHeight - SectionPadding && it.bottom > maxHeight - SectionPadding - ToolbarTarget &&
+                it.right > maxWidth * 0.05f && it.left < maxWidth * 0.95f
+        }.maxOfOrNull { maxHeight - it.top } ?: 0.dp
         val shortLandscape = maxWidth > maxHeight && maxHeight < 420.dp
         val showSections = state.pagerSections.size > 1
         val progress = model.state.shelfResume
@@ -134,14 +167,14 @@ internal fun AdaptiveBrowseHome(
             BrowseSection.History -> model.state.historySearchQuery
             else -> ""
         }
-        val insets = shelfInsets(topTabs, showSections, query.isNotBlank(), topInset)
+        val insets = shelfInsets(topTabs, showSections, query.isNotBlank(), topInset, bottomInset)
         val backdrop = colors.background
         Column(
             Modifier.fillMaxWidth().zIndex(1f)
                 .background(Brush.verticalGradient(
                     0f to backdrop, 0.45f to backdrop.copy(alpha = 0.78f), 1f to Color.Transparent,
                 ))
-                .padding(start = gutter, end = gutter, top = topInset, bottom = EdgeFade),
+                .padding(start = gutter + start, end = gutter + end, top = topInset, bottom = EdgeFade),
         ) {
             val editFocus = remember { FocusRequester() }
             ShelfToolbar(state, actions, topTabs, split) {
@@ -181,7 +214,7 @@ internal fun AdaptiveBrowseHome(
                     .background(Brush.verticalGradient(
                         0f to Color.Transparent, 0.64f to backdrop.copy(alpha = 0.62f), 1f to backdrop,
                     ))
-                    .padding(top = EdgeFade + SectionPadding, bottom = SectionPadding)
+                    .padding(start = start, end = end, top = EdgeFade + SectionPadding, bottom = SectionPadding + bottomInset)
                     .navigationKeyPolicy { event ->
                         event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp && actions.onRequestContentFocus()
                     },

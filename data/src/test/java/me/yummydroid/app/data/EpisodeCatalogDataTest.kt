@@ -31,6 +31,24 @@ class EpisodeCatalogDataTest {
     }
 
     @Test
+    fun galleryKeepsTheOriginalAndFallsBackOnlyWhenItIsMissing() {
+        val details = AnimeDto(
+            poster = PosterDto(fullsize = "//cdn.test/original.jpg", small = "//cdn.test/icon.jpg"),
+            randomScreenshots = listOf(
+                ScreenshotDto(ScreenshotSizesDto(full = "//cdn.test/1.jpg", small = "//cdn.test/1-small.jpg")),
+                ScreenshotDto(ScreenshotSizesDto(full = " ", small = "//cdn.test/2.jpg")),
+            ),
+            videos = listOf(
+                VideoDto(screenshot = "//cdn.test/1.jpg", preview = "//cdn.test/1-preview.jpg"),
+                VideoDto(screenshot = "//cdn.test/3.jpg", poster = "//cdn.test/cover.jpg", preview = "//cdn.test/preview.jpg"),
+                VideoDto(preview = "//cdn.test/4.jpg"),
+            ),
+        ).toDetails(Locale.ROOT)
+        assertEquals("https://cdn.test/original.jpg", details.posterUrl)
+        assertEquals((1..4).map { "https://cdn.test/$it.jpg" }, details.screenshots)
+    }
+
+    @Test
     fun screenshotScanStopsWhenTheVisibleGalleryIsFull() {
         var reads = 0
         val videos = object : AbstractList<VideoDto>() {

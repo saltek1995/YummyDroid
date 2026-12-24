@@ -38,11 +38,19 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import coil.imageLoader
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import coil.size.Precision
+import coil.size.Scale
 import kotlin.math.abs
+import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
 import me.saket.telephoto.zoomable.rememberZoomableState
 import me.saket.telephoto.zoomable.zoomable
@@ -191,7 +199,10 @@ private fun ScreenshotPager(
     screenshots: List<String>,
     pagerState: PagerState,
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
+    val window = LocalWindowInfo.current.containerSize
+    val screenEdge = maxOf(window.width, window.height)
+    val cacheBytes = remember(context) { context.imageLoader.memoryCache?.maxSize ?: 0 }
     val networkPolicy = LocalImageNetworkPolicy.current
     HorizontalPager(
         state = pagerState,
@@ -202,16 +213,16 @@ private fun ScreenshotPager(
         var retry by remember(url) { mutableIntStateOf(0) }
         var loading by remember(url, retry) { mutableStateOf(true) }
         var failed by remember(url, retry) { mutableStateOf(false) }
-        val request = remember(context, url, networkPolicy, retry) {
-            coil.request.ImageRequest.Builder(context).data(url).networkCachePolicy(networkPolicy)
-                .setParameter("yummy.screenshot.retry", retry, memoryCacheKey = null).build()
+        val edge = viewerDecodeEdge(screenEdge, cacheBytes, index == pagerState.currentPage)
+        val request = remember(context, url, networkPolicy, retry, edge) {
+            viewerImageRequest(context, url, edge, networkPolicy, retry)
         }
         Box(Modifier.fillMaxSize()) {
             AsyncImage(
                 model = request,
                 contentDescription = uiText(me.yummydroid.app.R.string.ui_screenshot_position, index + 1, screenshots.size),
                 contentScale = ContentScale.Fit,
-                onLoading = { loading = true; failed = false },
+                onLoading = { loading = it.painter == null; failed = false },
                 onSuccess = { loading = false; failed = false },
                 onError = { loading = false; failed = true },
                 modifier = Modifier.fillMaxSize().zoomable(zoomableState),
@@ -226,6 +237,31 @@ private fun ScreenshotPager(
 
     }
 }
+
+// Leave space for a second page during swipes. Only the current picture gets
+// extra detail for zoom. FIT bounds both axes even for very wide screenshots.
+internal fun viewerDecodeEdge(screenEdge: Int, cacheBytes: Int, current: Boolean): Int {
+    val maxEdge = sqrt(cacheBytes.coerceAtLeast(0) / 8.0).toInt().coerceIn(1280, 3840)
+    val viewport = screenEdge.takeIf { it > 0 }?.coerceAtMost(maxEdge) ?: 1280
+    return if (current) (viewport + viewport / 2).coerceAtMost(maxEdge) else viewport
+}
+
+internal fun viewerImageRequest(
+    context: android.content.Context,
+    url: String,
+    edge: Int,
+    networkPolicy: CachePolicy,
+    retry: Int,
+): ImageRequest = ImageRequest.Builder(context)
+    .data(url)
+    .networkCachePolicy(networkPolicy)
+    .size(edge, edge)
+    .scale(Scale.FIT)
+    .precision(Precision.INEXACT)
+    .memoryCacheKey("viewer:$url")
+    .placeholderMemoryCacheKey("viewer:$url")
+    .setParameter("yummy.screenshot.retry", retry, memoryCacheKey = null)
+    .build()
 
 @Composable
 private fun BoxScope.ScreenshotPageIndicator(

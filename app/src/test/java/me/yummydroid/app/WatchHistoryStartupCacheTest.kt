@@ -20,6 +20,8 @@ import kotlin.test.assertTrue
 import me.yummydroid.app.data.Anime
 import me.yummydroid.app.data.PlaybackProgress
 import me.yummydroid.app.data.PlaybackProgressStorage
+import me.yummydroid.app.data.UserAnimeListMark
+import me.yummydroid.app.data.UserAnimeMark
 import me.yummydroid.app.data.UserProfile
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -29,6 +31,104 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class WatchHistoryStartupCacheTest {
+    @Test
+    fun shelfReactsToMarksWithoutAnotherPlaybackSaveAndSkipsOlderEpisodesOfFinishedTitles() = runBlocking<Unit> {
+        val older = watchHistoryProgress(1, 10, updatedAtMs = 10)
+        val newest = watchHistoryProgress(2, 20, updatedAtMs = 20)
+        val earlyEpisode = watchHistoryProgress(3, 30, updatedAtMs = 30)
+        val finale = watchHistoryProgress(3, 31, "2", 580_000, 600_000, 40).copy(posterUrl = "poster")
+        val stored = storage().apply { replaceAll(listOf(earlyEpisode, newest, finale, older)) }
+        val state = state().apply { value = value.copy(cardAnimeMarksReady = true) }
+        val watched = UserAnimeMark(list = UserAnimeListMark.Watched)
+        val summaries = HistoryAnimeCacheStorage(RuntimeEnvironment.getApplication())
+        summaries.save(watchHistoryAnime(3).copy(status = "released", episodeCount = 2, episodeAired = 2))
+        val observer = launch { observeShelfResume(state, stored, summaries) }
+        try {
+            withTimeout(5_000) {
+                state.first { it.shelfResume == newest }
+                state.value = state.value.copy(cardAnimeMarks = mapOf(2L to watched))
+                state.first { it.shelfResume == older }
+                state.value = state.value.copy(cardAnimeMarks = mapOf(1L to watched, 2L to watched))
+                state.first { it.shelfResume == null }
+                state.value = state.value.copy(cardAnimeMarks = emptyMap())
+                state.first { it.shelfResume == newest }
+                stored.save(newest.copy(positionMs = newest.durationMs, updatedAtMs = 50))
+                state.first { it.shelfResume == older }
+                state.value = state.value.copy(route = AppRoute.Details(1))
+                state.first { it.shelfResume == null }
+                stored.clear()
+                state.value = state.value.copy(route = AppRoute.Home)
+                stored.save(earlyEpisode)
+                state.first { it.shelfResume == earlyEpisode }
+            }
+        } finally {
+            observer.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun shelfReevaluatesTheFinaleWhenSyncedMetadataArrivesAfterProgress() = runBlocking<Unit> {
+        val older = watchHistoryProgress(10, 100, updatedAtMs = 10)
+        val newest = watchHistoryProgress(11, 110, "12", 1_390_000, 1_440_000, 20).copy(posterUrl = "poster")
+        val stored = storage().apply { replaceAll(listOf(newest, older)) }
+        val state = MutableStateFlow(YummyDroidUiState())
+        val observer = launch { observeShelfResume(state, stored, HistoryAnimeCacheStorage(RuntimeEnvironment.getApplication())) }
+        try {
+            withTimeout(5_000) {
+                state.first { it.shelfResume == newest }
+                val title = watchHistoryAnime(11).copy(status = "released", episodeCount = 12, episodeAired = 12)
+                state.value = state.value.copy(historyAnime = LoadState.Ready(listOf(title)))
+                state.first { it.shelfResume == older }
+                assertEquals(newest, stored.read(11))
+            }
+        } finally {
+            observer.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun repeatedWholeSecondSyncCannotMoveProgressAcrossTheFinaleThreshold() = runBlocking {
+        val stored = storage()
+        val above = watchHistoryProgress(1, 10, "2", 114_001, 120_000, 10_251)
+        val below = watchHistoryProgress(2, 20, "2", 115_000, 121_500, 20_900)
+        stored.save(above, 1)
+        stored.save(below, 1)
+        val pending = PendingHistorySync(stored, { _, _ -> error("already saved") }, { _, _ -> false })
+        val remote = listOf(
+            above.copy(positionMs = 114_000, updatedAtMs = 10_000),
+            below.copy(durationMs = 121_000, updatedAtMs = 20_000),
+        )
+        repeat(2) {
+            stored.replaceAll(pending.reconcile(1, remote, stored.readHistoryRevision()) { true })
+            assertEquals(above.copy(updatedAtMs = 10_000), stored.read(1))
+            assertEquals(below.copy(updatedAtMs = 20_000), stored.read(2))
+            assertTrue(stored.pendingChanges(1).isEmpty())
+        }
+    }
+
+    @Test
+    fun repeatedRemoteAcknowledgementRetainsCompletionAndSubsecondOrderingButAllowsRewatch() = runBlocking {
+        val finished = watchHistoryProgress(1, 10, "1", 600_765, 600_765, 10_251)
+        val partial = watchHistoryProgress(2, 20, "3", 42_500, 600_000, 10_900)
+        val stored = storage()
+        stored.save(finished, 1)
+        stored.save(partial, 1)
+        val pending = PendingHistorySync(stored, { _, _ -> error("already saved") }, { _, _ -> false })
+        val remote = listOf(
+            finished.copy(groupKey = "", positionMs = 600_000, durationMs = 0, updatedAtMs = 10_000),
+            partial.copy(groupKey = "", positionMs = 42_000, updatedAtMs = 10_000),
+        )
+        repeat(2) {
+            stored.replaceAll(pending.reconcile(1, remote, stored.readHistoryRevision()) { true })
+            assertTrue(stored.pendingChanges(1).isEmpty())
+            assertEquals(finished.copy(groupKey = ""), stored.read(1))
+            assertEquals(remote.last().copy(updatedAtMs = partial.updatedAtMs), stored.readAll().latestUnfinishedAnime(emptyMap()))
+        }
+        val rewatch = remote.first().copy(positionMs = 10_000, updatedAtMs = 12_000)
+        val refreshed = pending.reconcile(1, listOf(rewatch), stored.readHistoryRevision()) { true }
+        assertEquals(rewatch, refreshed.latestUnfinishedAnime(emptyMap()))
+    }
+
     @Test
     fun guestShelfRestoresUnfinishedPlaybackAfterRestartAndFollowsReset() = runBlocking {
         val unfinished = watchHistoryProgress(1, 10, updatedAtMs = 10)

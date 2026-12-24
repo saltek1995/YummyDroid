@@ -24,10 +24,14 @@ internal class PendingHistorySync(
         revision: Long,
         active: () -> Boolean,
     ): List<PlaybackProgress> = lock.withLock {
-        val changes = withContext(Dispatchers.IO) { storage.pendingChanges(profileId) }
-        if (changes.isEmpty()) return@withLock remote
+        val (changes, history) = withContext(Dispatchers.IO) {
+            val pending = storage.pendingChanges(profileId)
+            // Repeat on later refreshes too, after the pending write has been acknowledged.
+            pending to remote.withLocalPrecision(profileId)
+        }
+        if (changes.isEmpty()) return@withLock history
         fun current() = active() && storage.readHistoryRevision() == revision
-        val byAnime = remote.groupBy { it.animeId }.toMutableMap()
+        val byAnime = history.groupBy { it.animeId }.toMutableMap()
         for ((animeId, pending) in changes.groupBy { it.animeId }) {
             if (!current()) break
             val entries = byAnime[animeId].orEmpty().toMutableList()
@@ -86,6 +90,32 @@ internal class PendingHistorySync(
         val success = ids.isEmpty() || attempt { delete(reset.profileId, ids) }
         if (current() && success) storage.updatePending(reset, reset.copy(sent = true))
         return success
+    }
+
+    // The site rounds to whole seconds and may omit duration. Restore only details
+    // of the very same save. A real rewatch or deletion still wins unconditionally.
+    private fun List<PlaybackProgress>.withLocalPrecision(profileId: Long): List<PlaybackProgress> {
+        val tiedTimes = groupingBy { it.updatedAtMs }.eachCount().filterValues { it > 1 }.keys
+        fun PlaybackProgress.needsPrecision() = durationMs <= 0L || updatedAtMs in tiedTimes ||
+            kotlin.math.abs(finaleThresholdDeltaMs) < 1_000
+        if (none { it.needsPrecision() }) return this
+        val byVideo = storage.readForProfile(profileId).filter { it.videoId > 0L }.associateBy { it.animeId to it.videoId }
+        return map { entry ->
+            if (!entry.needsPrecision()) return@map entry
+            val saved = byVideo[entry.animeId to entry.videoId] ?: return@map entry
+            if (entry.updatedAtMs != saved.updatedAtMs / 1000 * 1000 ||
+                entry.positionMs != saved.positionMs / 1000 * 1000
+            ) return@map entry
+            // Truncating both fields to seconds can move the same save across 95% in either direction.
+            val crossedThreshold = entry.durationMs == saved.durationMs / 1000 * 1000 &&
+                (entry.finaleThresholdDeltaMs > 0) != (saved.finaleThresholdDeltaMs > 0)
+            val restoreProgress = saved.durationMs > 0L && (entry.durationMs == 0L || crossedThreshold)
+            entry.copy(
+                updatedAtMs = if (entry.updatedAtMs in tiedTimes) saved.updatedAtMs else entry.updatedAtMs,
+                positionMs = if (restoreProgress) saved.positionMs else entry.positionMs,
+                durationMs = if (restoreProgress) saved.durationMs else entry.durationMs,
+            )
+        }
     }
 
     private suspend fun attempt(request: suspend () -> Boolean): Boolean = try {

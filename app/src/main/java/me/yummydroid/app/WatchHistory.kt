@@ -263,6 +263,10 @@ internal fun watchHistoryRefreshPlan(
     return null
 }
 
+// A strictly positive delta qualifies only when the title and finale are confirmed.
+internal val PlaybackProgress.finaleThresholdDeltaMs: Double
+    get() = positionMs - durationMs * 0.95
+
 internal fun List<PlaybackProgress>.latestHistoryByAnime(): List<PlaybackProgress> {
     return groupingBy { it.animeId }
         .reduce { _, latest, entry -> if (entry.updatedAtMs > latest.updatedAtMs) entry else latest }

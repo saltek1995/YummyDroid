@@ -147,6 +147,7 @@ private fun LazyGridScope.animeGridCards(
         AnimeCard(
             anime = anime,
             horizontalHeight = layout.horizontalHeight,
+            posterWidthPx = gridPosterWidthPx(layout.focusedItemHeightPx),
             onClick = {
                 actions.updateFocusedIndex(index)
                 onRetainedFocusedIndexChange(index)
@@ -455,6 +456,7 @@ internal fun AnimeGridCoordinator(
         gridState = params.gridState,
         posterUrls = remember(animes) { animes.map { it.posterUrl } },
         columnsCount = layout.columnsCount,
+        posterWidthPx = gridPosterWidthPx(layout.focusedItemHeightPx),
         enabled = params.contentFocusEnabled,
         leadingItemCount = params.leadingItems,
         onNeedMoreItems = { runtime.actions.maybeLoadMoreNear(animes.lastIndex) },

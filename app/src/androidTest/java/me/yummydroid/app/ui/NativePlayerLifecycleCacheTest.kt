@@ -35,9 +35,9 @@ class NativePlayerLifecycleCacheTest {
             assertEquals("Metadata refresh must retain the listener", 1, player.addCount)
             assertEquals(0, player.removeCount)
             player.emitEnded()
-            assertEquals(listOf("ended:1:refreshed", "next:3:refreshed"), events)
+            assertEquals(listOf("progress:1:refreshed:90000:90000", "ended:1:refreshed", "next:3:refreshed"), events)
             player.emitEnded()
-            assertEquals("Repeated ended events must not advance twice", 2, events.size)
+            assertEquals("Repeated ended events must not save or advance twice", 3, events.size)
         }
     }
 

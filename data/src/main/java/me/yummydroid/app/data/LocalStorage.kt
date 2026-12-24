@@ -906,9 +906,9 @@ class PlaybackProgressStorage internal constructor(
 
     // Another account's history refresh may have replaced the shared cache while this profile was away.
     @Synchronized
-    fun readForProfile(profileId: Long?): List<PlaybackProgress> {
-        val pending = pendingChanges()
-        val cached = readAll()
+    fun readForProfile(profileId: Long?, animeId: Long? = null): List<PlaybackProgress> {
+        val pending = pendingChanges().filter { animeId == null || it.animeId == animeId }
+        val cached = if (animeId == null) readAll() else readAnimeHistory(animeId)
         if (pending.isEmpty()) return cached
         val owned = pending.filter { it.profileId == profileId }
         val resets = owned.filter { it.progress == null }.associateBy { it.animeId }

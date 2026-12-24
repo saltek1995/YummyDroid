@@ -638,6 +638,7 @@ internal fun ScheduleRow(
     onOpenAnime: (Long) -> Unit,
     modifier: Modifier = Modifier,
     horizontalHeight: Dp? = null,
+    posterWidthPx: Int? = null,
 ) {
     val metaText = uiText(UiStringKey.EpisodeIsAlreadyOut, item.airedEpisodes)
     val scheduleTime = remember(item.nextEpisodeAtSeconds, item.previousEpisodeAtSeconds, timeFormatter) {
@@ -646,6 +647,7 @@ internal fun ScheduleRow(
     AnimeCard(
         anime = item.anime,
         horizontalHeight = horizontalHeight,
+        posterWidthPx = posterWidthPx,
         onClick = { onOpenAnime(item.anime.id) },
         metaText = metaText,
         topEndContent = {
@@ -1498,6 +1500,7 @@ private fun ScheduleReadyGrid(
         gridState = params.gridState,
         posterUrls = remember(data.visibleItems) { data.visibleItems.map { it.anime.posterUrl } },
         columnsCount = layout.columnsCount,
+        posterWidthPx = gridPosterWidthPx(layout.focusedGridItemHeightPx),
         enabled = params.contentFocusEnabled,
         leadingItemCount = layout.leadingGridItemCount,
     )
@@ -1574,6 +1577,7 @@ private fun LazyGridScope.scheduleCards(
         ScheduleRow(
             item = item,
             horizontalHeight = layout.horizontalHeight,
+            posterWidthPx = gridPosterWidthPx(layout.focusedGridItemHeightPx),
             timeFormatter = data.timeFormatter,
             onOpenAnime = params.onOpenAnime,
             modifier = Modifier

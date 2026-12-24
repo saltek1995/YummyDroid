@@ -56,6 +56,37 @@ class NativeBufferingLifecycleTest {
     }
 
     @Test
+    fun completionIsSavedOnceBeforeNavigationAndNeverOverwrittenOnDisposal() {
+        val events = mutableListOf<String>()
+        harness.setContent {
+            NativePlayerLifecycle(binding(mutableListOf(), onEnd = { events += "end" },
+                onSnapshot = { position, duration -> events += "$position/$duration" }))
+        }
+        harness.flush()
+        player.positionMs = 599_934L
+        player.playbackStateValue = Player.STATE_ENDED
+        repeat(2) { player.emitPlaybackState() }
+        harness.setContent {}
+        harness.flush()
+        assertEquals(listOf("600000/600000", "end"), events)
+    }
+
+    @Test
+    fun leavingAnUnchangedPausedEpisodeDoesNotPromoteItInHistory() {
+        val saved = mutableListOf<Long>()
+        player.playWhenReadyValue = false
+        harness.setContent {
+            NativePlayerLifecycle(binding(mutableListOf(), startPositionMs = player.positionMs,
+                onSnapshot = { position, _ -> saved += position }))
+        }
+        harness.flush()
+        player.emitFirstFrame()
+        harness.setContent {}
+        harness.flush()
+        assertEquals(emptyList<Long>(), saved)
+    }
+
+    @Test
     fun readyWithAdvancingBufferForSeventySecondsDoesNotReportAZeroTimeout() {
         val timeouts = mutableListOf<Long>()
         mount(timeouts)
@@ -162,6 +193,9 @@ class NativeBufferingLifecycleTest {
     private fun binding(
         timeouts: MutableList<Long>,
         metadataDurationSeconds: Int = 600,
+        startPositionMs: Long = 0L,
+        onEnd: () -> Unit = {},
+        onSnapshot: (Long, Long) -> Unit = { _, _ -> },
         receivedBytes: () -> Long = { 0L },
     ) = NativePlayerLifecycleBinding(
         player = player,
@@ -174,6 +208,7 @@ class NativeBufferingLifecycleTest {
             override fun pause() = Unit
         },
         metadataDurationSeconds = metadataDurationSeconds,
+        startPositionMs = startPositionMs,
         state = NativePlayerEventState(
             playerView = { null },
             settings = { AppSettings() },
@@ -192,11 +227,11 @@ class NativeBufferingLifecycleTest {
         ),
         callbacks = NativePlayerEventCallbacks(
             onPlaybackStarted = {},
-            onPlaybackEnded = {},
+            onPlaybackEnded = onEnd,
             onBufferingTimeout = timeouts::add,
             onAutoAdvance = {},
             onPlaybackError = { _, _ -> },
-            onProgressSnapshot = { _, _ -> },
+            onProgressSnapshot = onSnapshot,
             onDisplayModeUpdate = {},
             onDispose = {},
         ),
@@ -235,6 +270,7 @@ class NativeBufferingLifecycleTest {
         override fun getPlaybackSuppressionReason() = Player.PLAYBACK_SUPPRESSION_REASON_NONE
 
         fun emitPlaybackState() = listeners.toList().forEach { it.onPlaybackStateChanged(playbackStateValue) }
+        fun emitFirstFrame() = listeners.toList().forEach { it.onRenderedFirstFrame() }
         fun emitIsPlaying(isPlaying: Boolean) = listeners.toList().forEach { it.onIsPlayingChanged(isPlaying) }
     }
 

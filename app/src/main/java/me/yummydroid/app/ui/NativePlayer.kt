@@ -548,6 +548,7 @@ internal class NativePlayerLifecycleBinding(
     val callbacks: NativePlayerEventCallbacks,
     val loadFallback: ((ResolvedVideoStream, Long, Boolean) -> Unit)? = null,
     val receivedNetworkBytes: () -> Long = { 0L },
+    val startPositionMs: Long = 0L,
 )
 
 @Composable
@@ -565,10 +566,6 @@ internal fun NativePlayerLifecycle(binding: NativePlayerLifecycleBinding) {
         listener.start()
         onDispose {
             listener.dispose()
-            currentBinding.value.callbacks.onProgressSnapshot(
-                binding.player.currentPosition.coerceAtLeast(0L),
-                binding.player.duration.normalizedDurationMs(),
-            )
             binding.player.removeListener(listener)
             PlayerPipController.unregisterPlayer(binding.pipPlayerHandle)
             currentBinding.value.callbacks.onDispose()
@@ -601,7 +598,10 @@ private class NativePlayerEventListener(
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
-        if (isPlaying) reportPlaybackStarted()
+        if (isPlaying) {
+            playbackEndedReported = false
+            reportPlaybackStarted()
+        }
         updateStartupFallback(binding.player.playbackState)
     }
 
@@ -659,6 +659,11 @@ private class NativePlayerEventListener(
         if (playbackState == Player.STATE_READY) binding.state.onPlaybackReady()
         if (playbackState == Player.STATE_ENDED && !playbackEndedReported) {
             playbackEndedReported = true
+            // Save before navigation or auto-advance can replace the media item. Some
+            // sources signal ENDED with a position slightly short of their duration.
+            val end = binding.player.duration.normalizedDurationMs().takeIf { it > 0L }
+                ?: binding.player.currentPosition
+            if (end > 0L) binding.callbacks.onProgressSnapshot(end, end)
             binding.callbacks.onPlaybackEnded()
         }
         if (shouldAutoAdvanceEpisode(
@@ -749,6 +754,11 @@ private class NativePlayerEventListener(
     fun dispose() {
         startupFallbackJob?.cancel()
         bufferingFallbackJob?.cancel()
+        val position = binding.player.currentPosition
+        // A paused preview can render its first frame without advancing playback.
+        if (!playbackEndedReported && position > 0L && position != binding.startPositionMs) {
+            binding.callbacks.onProgressSnapshot(position, binding.player.duration.normalizedDurationMs())
+        }
     }
 
     private fun updateStartupFallback(playbackState: Int) {
@@ -1410,7 +1420,7 @@ internal fun BindNativeVideoPlayerRuntimeEffects(
     LaunchedEffect(player, binding.currentVideo.id) {
         while (true) {
             delay(PLAYBACK_PROGRESS_SAVE_INTERVAL_MS)
-            if (player.playbackState != Player.STATE_IDLE) {
+            if (player.isPlaying && player.currentPosition > 0L) {
                 session.currentProgressCallback.value(
                     session.currentProgressVideo.value,
                     player.currentPosition.coerceAtLeast(0L),
@@ -1514,6 +1524,7 @@ private fun createNativePlayerLifecycleBinding(
         videoId = binding.currentVideo.id,
         pipPlayerHandle = session.pipPlayerHandle,
         metadataDurationSeconds = binding.currentVideo.durationSeconds,
+        startPositionMs = binding.startPositionMs,
         state = createNativePlayerEventState(session),
         callbacks = createNativePlayerEventCallbacks(binding, session),
         receivedNetworkBytes = { session.reusablePlayer.networkProgress.receivedBytes },

@@ -200,7 +200,7 @@ fun String.offlineFilterIdentity(): String = trim().substringBefore('?').substri
     .trimEnd('/').substringAfterLast('/').trim().lowercase(Locale.ROOT)
 private fun String.offlineLabel() = offlineFilterIdentity().replace('ё', 'е').replace(Regex("[\\s_-]+"), " ").trim()
 fun String.offlineStatusKey(): String? = when (offlineLabel()) {
-    "released", "completed", "complete", "finished", "вышел", "вышло", "завершен", "завершено", "вийшов", "вийшло", "завершений" -> "released"
+    "released", "completed", "complete", "finished", "finished airing", "вышел", "вышло", "завершен", "завершено", "вийшов", "вийшло", "завершений" -> "released"
     "ongoing", "онгоинг", "онґоїнґ", "онгоїнг" -> "ongoing"
     "announcement", "announcements", "announced", "анонс", "анонсы", "анонси", "анонсирован", "анонсовано", "не вышел", "не вышло", "не вийшов", "не вийшло" -> "announcement"
     else -> null

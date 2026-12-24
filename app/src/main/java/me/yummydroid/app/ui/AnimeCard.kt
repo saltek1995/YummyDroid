@@ -44,7 +44,8 @@ import coil.request.CachePolicy
 import coil.request.ErrorResult
 import coil.request.ImageRequest
 import coil.size.Precision
-import coil.size.Size
+import coil.size.Scale
+import kotlin.math.ceil
 import me.yummydroid.app.IMAGE_RETRY_ENABLED_PARAMETER
 import me.yummydroid.app.data.Anime
 import me.yummydroid.app.ui.components.clearFocusAfterTouch
@@ -74,6 +75,7 @@ internal fun AnimeCard(
     modifier: Modifier = Modifier,
     metaText: String? = null,
     horizontalHeight: Dp? = null,
+    posterWidthPx: Int? = null,
     topEndContent: (@Composable () -> Unit)? = null,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -86,7 +88,8 @@ internal fun AnimeCard(
             onClick = onClick,
         ),
     ) {
-        AdaptiveAnimeCard(anime, presentation.metaText, topEndContent, presentation.dpadFocused, presentation.expanded, horizontalHeight)
+        AdaptiveAnimeCard(anime, presentation.metaText, topEndContent, presentation.dpadFocused,
+            presentation.expanded, horizontalHeight, posterWidthPx)
     }
 }
 
@@ -197,7 +200,7 @@ internal fun PosterImage(
     url: String,
     contentDescription: String?,
     modifier: Modifier = Modifier,
-    decodeToBounds: Boolean = false,
+    posterWidthPx: Int? = null,
     cornerRadius: Dp = 0.dp,
 ) {
     val context = LocalContext.current
@@ -207,8 +210,8 @@ internal fun PosterImage(
     } else {
         modifier
     }
-    val model = remember(context, url, decodeToBounds, networkPolicy) {
-        posterImageRequest(context, url, decodeToBounds, networkPolicy)
+    val model = remember(context, url, posterWidthPx, networkPolicy) {
+        posterImageRequest(context, url, posterWidthPx, networkPolicy)
     }
 
     AsyncImage(
@@ -219,15 +222,32 @@ internal fun PosterImage(
     )
 }
 
-private fun posterImageRequest(context: Context, url: String, decodeToBounds: Boolean, networkPolicy: CachePolicy): ImageRequest =
+// The grid and its prefetcher share a decoded size. Small layout rounding differences
+// should not create multiple cache entries for adjacent columns.
+internal fun gridPosterWidthPx(itemHeightPx: Float): Int {
+    val width = itemHeightPx * AnimeCardPosterAspectRatio
+    return (ceil(width / 64f).toInt() * 64).coerceIn(64, 1152)
+}
+
+// Approximate a 2:3 ARGB poster. Do not warm a whole second screen of large
+// covers when that would evict the rows that are already visible.
+internal fun posterPrefetchLimit(widthPx: Int, cacheBytes: Int): Int {
+    val bytesPerPoster = widthPx * (widthPx * 3 / 2) * 4
+    return (cacheBytes / 2 / bytesPerPoster).coerceAtLeast(1)
+}
+
+private fun posterMemoryKey(url: String, widthPx: Int) = "poster-card-${widthPx}:$url"
+
+internal fun posterImageRequest(context: Context, url: String, posterWidthPx: Int?, networkPolicy: CachePolicy): ImageRequest =
     ImageRequest.Builder(context)
         .data(url)
         .networkCachePolicy(networkPolicy)
+        .scale(Scale.FILL)
         .apply {
-            if (decodeToBounds) {
-                size(PosterCardTextureSize)
-                precision(Precision.EXACT)
-                memoryCacheKey("$PosterCardMemoryCacheKeyPrefix$url")
+            if (posterWidthPx != null) {
+                size(posterWidthPx, posterWidthPx * 3 / 2)
+                precision(Precision.INEXACT)
+                memoryCacheKey(posterMemoryKey(url, posterWidthPx))
                 allowHardware(true)
             }
             // Other images use AsyncImage's measured bounds instead of full-size originals.
@@ -240,6 +260,7 @@ internal fun BrowsePosterPrefetch(
     gridState: LazyGridState,
     posterUrls: List<String>,
     columnsCount: Int,
+    posterWidthPx: Int,
     enabled: Boolean,
     leadingItemCount: Int = 0,
     onNeedMoreItems: () -> Unit = {},
@@ -249,9 +270,10 @@ internal fun BrowsePosterPrefetch(
     val active = enabled && LocalUiControlEffectsEnabled.current
     val currentPosterUrls by rememberUpdatedState(posterUrls)
     val currentOnNeedMoreItems by rememberUpdatedState(onNeedMoreItems)
-    LaunchedEffect(gridState, columnsCount, active, leadingItemCount, networkPolicy) {
+    LaunchedEffect(gridState, columnsCount, posterWidthPx, active, leadingItemCount, networkPolicy) {
         if (!active) return@LaunchedEffect
         val loader = context.imageLoader
+        val limit = posterPrefetchLimit(posterWidthPx, loader.memoryCache?.maxSize ?: 0)
         val failedUrls = mutableSetOf<String>()
         val prefetch = PosterPrefetchWindow(columnsCount, leadingItemCount)
         fun currentRange() = prefetch.range(gridState.layoutInfo, currentPosterUrls.size)
@@ -260,10 +282,10 @@ internal fun BrowsePosterPrefetch(
             // One worker warms the same decoded cache as visible cards. A scroll does not
             // restart an overlapping HTTP request; obsolete queued work is skipped instead.
             for (index in range) {
-                if (index !in currentRange()) break
+                if (index - range.first >= limit || index !in currentRange()) break
                 val url = currentPosterUrls.getOrNull(index)?.takeIf(String::isNotBlank) ?: continue
                 if (url in failedUrls) continue
-                if (!loader.prefetchPoster(context, url, networkPolicy)) failedUrls += url
+                if (!loader.prefetchPoster(context, url, posterWidthPx, networkPolicy)) failedUrls += url
             }
         }
     }
@@ -297,9 +319,9 @@ private class PosterPrefetchWindow(private val columnsCount: Int, private val le
     }
 }
 
-private suspend fun coil.ImageLoader.prefetchPoster(context: android.content.Context, url: String, networkPolicy: CachePolicy): Boolean {
-    if (memoryCache?.get(MemoryCache.Key("$PosterCardMemoryCacheKeyPrefix$url")) != null) return true
-    val request = posterImageRequest(context, url, decodeToBounds = true, networkPolicy).newBuilder()
+private suspend fun coil.ImageLoader.prefetchPoster(context: Context, url: String, widthPx: Int, networkPolicy: CachePolicy): Boolean {
+    if (memoryCache?.get(MemoryCache.Key(posterMemoryKey(url, widthPx))) != null) return true
+    val request = posterImageRequest(context, url, widthPx, networkPolicy).newBuilder()
         .setParameter(IMAGE_RETRY_ENABLED_PARAMETER, false, memoryCacheKey = null)
         .build()
     return execute(request) !is ErrorResult
@@ -316,8 +338,3 @@ internal fun browsePosterPrefetchRange(
     val first = lastVisibleIndex + 1
     return first until first + pageRows * columnsCount
 }
-
-private const val PosterCardTextureWidthPx = 320
-private const val PosterCardTextureHeightPx = 480
-private const val PosterCardMemoryCacheKeyPrefix = "poster-card-320:"
-private val PosterCardTextureSize = Size(PosterCardTextureWidthPx, PosterCardTextureHeightPx)

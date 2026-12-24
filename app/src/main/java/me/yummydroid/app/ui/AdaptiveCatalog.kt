@@ -83,6 +83,7 @@ internal fun calculateAdaptiveGrid(width: Dp, size: PosterCardSize, font: Float,
 internal fun AdaptiveAnimeCard(
     anime: Anime, meta: String, extra: (@Composable () -> Unit)?, focused: Boolean, expanded: Boolean,
     horizontalHeight: Dp? = null,
+    posterWidthPx: Int? = null,
 ) {
     val history = LocalHistoryProgress.current[anime.id]
     val subtitle = if (history != null) uiText(R.string.ux_history_position, history.episode, formatPlaybackTime(history.positionMs))
@@ -96,7 +97,7 @@ internal fun AdaptiveAnimeCard(
         if (horizontalHeight != null) {
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.fillMaxHeight().aspectRatio(AnimeCardPosterAspectRatio, matchHeightConstraintsFirst = true)) {
-                    PosterImage(anime.posterUrl, null, Modifier.fillMaxSize(), true)
+                    PosterImage(anime.posterUrl, null, Modifier.fillMaxSize(), posterWidthPx)
                     if (extra != null) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp)) { extra() }
                 }
                 Column(
@@ -112,7 +113,7 @@ internal fun AdaptiveAnimeCard(
                 AnimeMarkIcons(anime.id, Modifier.padding(end = 8.dp), vertical = true)
             }
         } else {
-            PosterImage(anime.posterUrl, null, Modifier.fillMaxSize(), true)
+            PosterImage(anime.posterUrl, null, Modifier.fillMaxSize(), posterWidthPx)
             Column(Modifier.fillMaxSize()) {
                 Row(
                     Modifier.fillMaxWidth().padding(start = 8.dp, top = 8.dp, end = 8.dp),

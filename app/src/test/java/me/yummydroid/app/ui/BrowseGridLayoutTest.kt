@@ -7,6 +7,18 @@ import me.yummydroid.app.PagingUiState
 
 class BrowseGridLayoutTest {
     @Test
+    fun posterSizeFollowsVisibleHeightAndBoundsSpeculativeDecodesOnSmallHeaps() {
+        assertEquals(192, gridPosterWidthPx(288f))
+        assertEquals(320, gridPosterWidthPx(480f))
+        assertEquals(640, gridPosterWidthPx(900f))
+        assertEquals(1152, gridPosterWidthPx(2700f))
+        val cache = 16 * 1024 * 1024
+        assertEquals(13, posterPrefetchLimit(320, cache))
+        assertEquals(3, posterPrefetchLimit(640, cache))
+        assertEquals(1, posterPrefetchLimit(1152, cache))
+    }
+
+    @Test
     fun posterPrefetchKeepsOneScreenAheadForPhoneAndTvGeometry() {
         assertEquals(6..11, browsePosterPrefetchRange(5, 2, 640, 244))
         assertEquals(12..23, browsePosterPrefetchRange(11, 4, 960, 350))

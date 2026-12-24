@@ -5,9 +5,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import me.yummydroid.app.data.Anime
 import me.yummydroid.app.data.AnimeDetails
+import me.yummydroid.app.data.OfflineAnimeEntry
+import me.yummydroid.app.data.PlaybackProgress
 import me.yummydroid.app.data.RatingDetails
+import me.yummydroid.app.data.UserAnimeListMark
+import me.yummydroid.app.data.UserAnimeMark
 import me.yummydroid.app.data.VideoVariant
+import me.yummydroid.app.data.toAnimeSummary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,9 +29,12 @@ class ShelfPlaybackTest {
     private val started = mutableListOf<Pair<Long, Long>>()
     private var missing = false
 
-    private suspend fun resume() = resumeShelfEpisode(
+    private suspend fun resume(
+        readProgress: suspend () -> PlaybackProgress? = { state.value.playbackProgress },
+    ) = resumeShelfEpisode(
         state = state,
         animeId = 1,
+        readProgress = readProgress,
         open = {
             state.value = state.value.copy(
                 route = AppRoute.Details(it),
@@ -39,6 +48,29 @@ class ShelfPlaybackTest {
         },
         unavailable = { missing = true },
     )
+
+    @Test
+    fun cachedDetailsDoNotOverrideACompletedOrMoreRecentStoredEpisode() = runBlocking {
+        val home = state.value.copy(details = LoadState.Ready(details()), videos = LoadState.Ready(listOf(video(2))))
+        state.value = home
+        val saved = checkNotNull(home.shelfResume)
+        resume { saved.copy(positionMs = saved.durationMs) }
+        assertTrue(missing && started.isEmpty())
+        state.value = home
+        resume { saved.copy(episode = "2.0", positionMs = 57_000) }
+        assertEquals(listOf(2L to 57_000L), started)
+    }
+
+    @Test
+    fun markingTitleWatchedWhileLoadingCancelsResume() = runBlocking {
+        val job = launch(start = CoroutineStart.UNDISPATCHED) { resume() }
+        state.value = state.value.copy(
+            details = LoadState.Ready(details()), videos = LoadState.Ready(listOf(video(2))),
+            cardAnimeMarks = mapOf(1L to UserAnimeMark(UserAnimeListMark.Watched)),
+        )
+        withTimeout(2000) { job.join() }
+        assertTrue(started.isEmpty() && missing)
+    }
 
     @Test
     fun opensDetailsThenPlaysSavedEpisodeOnce() = runBlocking {
@@ -128,6 +160,72 @@ class ShelfPlaybackTest {
         )
         withTimeout(2000) { job.join() }
         assertTrue(started.isEmpty() && !missing)
+    }
+
+    @Test
+    fun onlyMoreThan95PercentOfAReleasedFinaleSkipsTheEntireTitle() {
+        val saved = checkNotNull(state.value.shelfResume)
+        val finale = saved.copy(episode = "2.0", positionMs = 114_001)
+        val first = saved.copy(episode = "1", videoId = 1, updatedAtMs = 9)
+        val prior = saved.copy(animeId = 3, updatedAtMs = 8)
+        val title = details().copy(status = "Вышел", episodeAired = 2, episodeCount = 2).toAnimeSummary()
+        fun pick(progress: PlaybackProgress, anime: Anime? = title) =
+            listOf(first, prior, progress).latestUnfinishedAnime(emptyMap()) { anime }
+
+        assertEquals(prior, pick(finale))
+        val boundary = finale.copy(positionMs = 114_000)
+        assertEquals(boundary, pick(boundary))
+        val intermediate = finale.copy(episode = "1")
+        assertEquals(intermediate, pick(intermediate))
+        assertEquals(finale, pick(finale, title.copy(status = "ongoing")))
+        val nearEnd = finale.copy(positionMs = finale.durationMs - 1)
+        assertEquals(nearEnd, pick(nearEnd, title.copy(status = "ongoing")))
+        assertEquals(prior, pick(nearEnd))
+        assertEquals(finale, pick(finale, title.copy(status = "Не вышел")))
+        assertEquals(finale, pick(finale, title.copy(episodeCount = 12)))
+        assertEquals(finale, pick(finale, title.copy(episodeAired = 1)))
+        assertEquals(finale, pick(finale, title.copy(episodeCount = 0, episodeAired = 0)))
+        assertEquals(finale, pick(finale, null))
+        val unknownDuration = finale.copy(durationMs = 0)
+        assertEquals(unknownDuration, pick(unknownDuration))
+        assertEquals(prior, pick(finale.copy(episode = "2,0"), title.copy(status = "released", episodeCount = 0)))
+    }
+
+    @Test
+    fun finalEpisodeRuleIsRecheckedBeforePlaybackWhenDetailsArrive() = runBlocking {
+        val title = details().copy(status = "released", episodeAired = 2, episodeCount = 2)
+        val saved = checkNotNull(state.value.shelfResume).copy(positionMs = 115_000)
+        val home = state.value.copy(shelfResume = saved, videos = LoadState.Ready(listOf(video(2))))
+        state.value = home.copy(details = LoadState.Ready(title))
+        resume()
+        assertTrue(started.isEmpty() && missing)
+        state.value = home.copy(details = LoadState.Ready(title.copy(status = "ongoing")))
+        resume()
+        assertEquals(listOf(2L to 115_000L), started)
+    }
+
+    @Test
+    fun lastDownloadIsNotNecessarilyTheFinale() {
+        val saved = checkNotNull(state.value.shelfResume).copy(positionMs = 116_000)
+        fun pick(count: Int): PlaybackProgress? {
+            val title = details().copy(status = "released", episodeAired = count, episodeCount = count)
+            val download = OfflineAnimeEntry(title.toAnimeSummary(), title,
+                listOf(video(2).copy(localPlaybackUrl = "file:///fixture.mp4")), 1L)
+            return listOf(saved).latestUnfinishedAnime(emptyMap(), listOf(download))
+        }
+        assertEquals(saved, pick(12))
+        assertEquals(null, pick(2))
+    }
+
+    @Test
+    fun offlineShelfSkipsUnplayableRecentEntriesAndKeepsTheNewestDownloadedOne() {
+        val saved = checkNotNull(state.value.shelfResume)
+        val other = saved.copy(animeId = 99L, updatedAtMs = saved.updatedAtMs + 1)
+        val title = details()
+        val download = OfflineAnimeEntry(title.toAnimeSummary(), title,
+            listOf(video(2).copy(localPlaybackUrl = "file:///fixture.mp4")), 1L)
+        assertEquals(saved, listOf(other, saved).latestUnfinishedAnime(emptyMap(), listOf(download)))
+        assertEquals(null, listOf(other, saved).latestUnfinishedAnime(emptyMap(), emptyList()))
     }
 
     @Test

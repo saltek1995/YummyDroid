@@ -466,13 +466,13 @@ internal fun AnimeDto.toDetails(locale: Locale): AnimeDetails {
     val screenshots = (
         randomScreenshots.asSequence().mapNotNull { screenshot ->
             screenshot.sizes?.let { sizes ->
-                sizes.small.ifBlank { sizes.full }
+                sizes.full.ifBlank { sizes.small }
                     .normalizeUrl()
                     .takeIf(String::isNotBlank)
             }
         } +
             videos.asSequence().mapNotNull { video ->
-                listOf(video.preview, video.poster, video.image, video.screenshot)
+                listOf(video.screenshot, video.image, video.poster, video.preview)
                     .firstOrNull { it.isNotBlank() }
                     ?.normalizeUrl()
                     ?.takeIf(String::isNotBlank)

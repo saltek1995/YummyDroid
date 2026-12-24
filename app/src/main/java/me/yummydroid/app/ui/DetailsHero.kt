@@ -241,12 +241,12 @@ internal fun DetailsHeroLayout(
         Row(
             Modifier.fillMaxWidth().padding(end = geometry.posterEndInset),
             horizontalArrangement = Arrangement.spacedBy(if (alignButtons) YummySpacing.sm else geometry.gap),
-            verticalAlignment = if (alignButtons) Alignment.Bottom else Alignment.Top,
+            verticalAlignment = Alignment.Top,
         ) {
             Column(
                 // Match the 2:3 poster plus its control row, allowing longer metadata to grow.
                 modifier = Modifier.weight(1f).heightIn(
-                    min = if (alignButtons) geometry.posterWidth * 1.5f + actionSlot else 0.dp,
+                    min = if (alignButtons) geometry.posterTopInset + geometry.posterWidth * 1.5f + actionSlot else 0.dp,
                 ),
                 verticalArrangement = if (alignButtons) Arrangement.SpaceBetween else Arrangement.spacedBy(spacing),
             ) {

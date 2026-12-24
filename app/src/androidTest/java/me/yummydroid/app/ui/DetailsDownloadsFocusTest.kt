@@ -49,6 +49,54 @@ class DetailsDownloadsFocusTest {
     @Test fun confirmedResetWithoutVideoRestoresRemainingHeroTarget() = checkReset(hasVideo = false, confirm = true)
     @Test fun cancelledResetKeepsResetActionFocused() = checkReset(hasVideo = true, confirm = false)
 
+    @Test fun longTitleDoesNotPushThePosterDownOrLeaveEmptySpaceAboveIt() {
+        val title = "Вайолет Эвергарден: Вечность и призрак пера"
+        var width by mutableIntStateOf(480)
+        var cutout by mutableStateOf<TopCutout?>(null)
+        lateinit var choose: String
+        compose.setContent {
+            CompositionLocalProvider(LocalAppNavigationController provides remember { AppNavigationController() }) {
+                ShelfTheme {
+                    val base = model(true, false)
+                    choose = uiText(me.yummydroid.app.R.string.ux_choose_status)
+                    Box(Modifier.requiredWidth(width.dp)) {
+                        DetailsHeroLayout(
+                            model = base.copy(
+                                details = base.details.copy(
+                                    title = title, rating = 8.9, views = 211_000L,
+                                    otherTitles = listOf("Violet Evergarden Gaiden: Eien to Jidou Shuki Ningyou",
+                                        "Violet Evergarden I: Eternity and the Auto Memory Doll"),
+                                ),
+                                episodeSummary = "Вышло 1 из 1", showMarkPanel = true,
+                                auth = AuthUiState(profile = UserProfile(1, "Local", "")),
+                                animeMark = LoadState.Ready(UserAnimeMark(list = UserAnimeListMark.Watched)),
+                            ),
+                            actions = actions {}.copy(onJumpEpisodes = {}),
+                            focusGridState = rememberVisualFocusGridState(DETAILS_HERO_FOCUS_GRAPH_SIZE),
+                            geometry = resolveDetailsHeroLayoutGeometry(width.dp, 800.dp, cutout = cutout),
+                        )
+                    }
+                }
+            }
+        }
+        for (size in listOf(480, 390, 320, 411)) {
+            compose.runOnIdle {
+                width = size
+                cutout = if (size == 411) TopCutout(187.dp, 232.dp, 49.dp) else null
+            }
+            val name = compose.onNodeWithText(title).getUnclippedBoundsInRoot()
+            val cover = compose.onNodeWithContentDescription(title).getUnclippedBoundsInRoot()
+            val mark = action(choose).getUnclippedBoundsInRoot()
+            if (size == 320) {
+                org.junit.Assert.assertTrue(name.bottom <= cover.top && name.right > cover.left)
+            } else {
+                assertEquals(name.top.value, cover.top.value, 0.6f)
+                org.junit.Assert.assertTrue(name.right <= cover.left)
+            }
+            assertEquals(8f, (mark.top - cover.bottom).value, 0.6f)
+        }
+    }
+
     @Test fun markAndFavoriteStayAlignedWithPosterAtEveryBreakpoint() {
         var width by mutableIntStateOf(390)
         var status by mutableStateOf<UserAnimeListMark?>(null)

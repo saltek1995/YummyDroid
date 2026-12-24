@@ -2,6 +2,7 @@ package me.yummydroid.app
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
 import android.os.Looper
 import coil.ImageLoader
@@ -31,6 +32,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
+import me.yummydroid.app.ui.gridPosterWidthPx
+import me.yummydroid.app.ui.posterImageRequest
+import me.yummydroid.app.ui.viewerImageRequest
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
@@ -186,6 +190,51 @@ class ImageRetryInterceptorTest {
     }
 
     @Test
+    fun prefetchResizeAndZoomDecodeTheSameFileAtTheRequiredResolution() {
+        val source = context.cacheDir.resolve("quality-fixture.png")
+        // Deliberately differs from a 2:3 card so FIT and FILL decode different bitmaps.
+        source.writeBytes(png(1200, 1600))
+        val url = source.toURI().toString()
+        val loader = ImageLoader.Builder(context).dispatcher(Dispatchers.IO).build()
+        fun load(request: ImageRequest): SuccessResult {
+            assertEquals(CachePolicy.DISABLED, request.networkCachePolicy)
+            val result = loadWhilePumpingMainLooper(loader, request)
+            if (result is ErrorResult) throw AssertionError("Fixture decode failed", result.throwable)
+            return assertIs<SuccessResult>(result)
+        }
+        fun SuccessResult.bitmap() = assertIs<BitmapDrawable>(drawable).bitmap
+        try {
+            val small = posterImageRequest(context, url, gridPosterWidthPx(480f), CachePolicy.DISABLED)
+            val prefetch = small.newBuilder()
+                .setParameter(IMAGE_RETRY_ENABLED_PARAMETER, false, memoryCacheKey = null).build()
+            val first = load(prefetch).bitmap()
+            assertTrue(first.width >= 320 && first.height >= 480)
+            assertEquals(DataSource.MEMORY_CACHE, load(small).dataSource)
+            val large = posterImageRequest(context, url, gridPosterWidthPx(960f), CachePolicy.DISABLED)
+            val card = load(large).bitmap()
+            assertTrue(card.width >= 640 && card.height >= 960)
+            assertTrue(card.width > first.width && card.height > first.height)
+            val preview = load(viewerImageRequest(context, url, 800, CachePolicy.DISABLED, 0)).bitmap()
+            assertTrue(preview.width <= 800 && preview.height <= 800)
+            val full = load(viewerImageRequest(context, url, 2048, CachePolicy.DISABLED, 0)).bitmap()
+            assertEquals(1200, full.width)
+            assertEquals(1600, full.height)
+            val wide = context.cacheDir.resolve("wide-fixture.png")
+            try {
+                wide.writeBytes(png(4096, 512))
+                val frame = load(viewerImageRequest(context, wide.toURI().toString(), 1920, CachePolicy.DISABLED, 0)).bitmap()
+                assertEquals(1920, frame.width)
+                assertEquals(240, frame.height)
+            } finally {
+                wide.delete()
+            }
+        } finally {
+            loader.shutdown()
+            source.delete()
+        }
+    }
+
+    @Test
     fun realCoilLoaderRetriesTwo503ResponsesThenDecodesPng() {
         val pauses = mutableListOf<Long>()
         MockWebServer().use { server ->
@@ -272,8 +321,8 @@ class ImageRetryInterceptorTest {
         return HttpException(response)
     }
 
-    private fun png(): ByteArray = ByteArrayOutputStream().use { output ->
-        val bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+    private fun png(width: Int = 1, height: Int = 1): ByteArray = ByteArrayOutputStream().use { output ->
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         try {
             bitmap.eraseColor(Color.BLACK)
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)

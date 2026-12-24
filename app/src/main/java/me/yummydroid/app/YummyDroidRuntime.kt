@@ -625,9 +625,15 @@ internal class YummyDroidRuntime(
 
     fun resumeFromShelf(animeId: Long) {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val profileId = uiState.value.auth.profile?.id
             resumeShelfEpisode(
                 state = uiState,
                 animeId = animeId,
+                readProgress = {
+                    withContext(Dispatchers.IO) {
+                        playbackProgressStorage.readForProfile(profileId, animeId).maxByOrNull { it.updatedAtMs }
+                    }
+                },
                 open = { openAnime(it) },
                 play = playbackActionRuntime::playVideoAt,
                 unavailable = { playerNoticeRuntime.showTransientNotice(uiString(R.string.preview_resume_unavailable)) },

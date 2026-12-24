@@ -10,6 +10,17 @@ import me.yummydroid.app.InputAction
 
 class ScreenshotViewerPolicyTest {
     @Test
+    fun currentImageHasHeadroomForZoomWithinTheDeviceCacheBudget() {
+        val budget = 96 * 1024 * 1024
+        assertEquals(1920, viewerDecodeEdge(1920, budget, current = false))
+        assertEquals(2880, viewerDecodeEdge(1920, budget, current = true))
+        assertEquals(3840, viewerDecodeEdge(7680, 192 * 1024 * 1024, current = true))
+        val small = 20 * 1024 * 1024
+        val edge = viewerDecodeEdge(2400, small, current = true)
+        assertTrue(edge >= 1280 && edge * edge * 8 <= small)
+    }
+
+    @Test
     fun remoteActionsMapToViewerCommands() {
         assertEquals(ScreenshotViewerCommand.Close, InputAction.Back.toScreenshotViewerCommand())
         assertEquals(ScreenshotViewerCommand.Close, InputAction.Up.toScreenshotViewerCommand())

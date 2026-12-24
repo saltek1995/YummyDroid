@@ -397,7 +397,7 @@ private fun FeaturedTitle(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (!narrow) {
                     val posterSize = if (compact) Modifier.size(39.dp, 52.dp) else Modifier.size(60.dp, 80.dp)
-                    PosterImage(poster, null, posterSize, true, if (compact) 6.dp else 10.dp)
+                    PosterImage(poster, null, posterSize, cornerRadius = if (compact) 6.dp else 10.dp)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     val label = uiText(R.string.preview_continue)

@@ -27,7 +27,8 @@
 
 ## Скриншоты
 
-### Телефон
+<details>
+<summary>Телефон</summary>
 
 <p align="center">
   <img src="screenshots/mobile-catalog.webp" alt="Каталог на телефоне" width="32%">
@@ -39,7 +40,10 @@
   <img src="screenshots/mobile-player.webp" alt="Плеер на телефоне с открытым меню и качеством 1080p" width="36%">
 </p>
 
-### Android TV
+</details>
+
+<details>
+<summary>Android TV</summary>
 
 <p align="center">
   <img src="screenshots/tv-catalog.webp" alt="Каталог на Android TV" width="49%">
@@ -50,6 +54,8 @@
 <p align="center">
   <img src="screenshots/tv-player.webp" alt="Плеер на Android TV с панелью управления и качеством 1080p" width="98%">
 </p>
+
+</details>
 
 ## Для разработчиков
 

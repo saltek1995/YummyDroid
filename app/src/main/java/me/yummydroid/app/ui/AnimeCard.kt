@@ -256,9 +256,10 @@ internal fun posterImageRequest(context: Context, url: String, posterWidthPx: In
         .build()
 
 @Composable
-internal fun BrowsePosterPrefetch(
+internal fun <T> BrowsePosterPrefetch(
     gridState: LazyGridState,
-    posterUrls: List<String>,
+    items: List<T>,
+    posterUrl: (T) -> String,
     columnsCount: Int,
     posterWidthPx: Int,
     enabled: Boolean,
@@ -268,7 +269,8 @@ internal fun BrowsePosterPrefetch(
     val context = LocalContext.current
     val networkPolicy = LocalImageNetworkPolicy.current
     val active = enabled && LocalUiControlEffectsEnabled.current
-    val currentPosterUrls by rememberUpdatedState(posterUrls)
+    val currentItems by rememberUpdatedState(items)
+    val currentPosterUrl by rememberUpdatedState(posterUrl)
     val currentOnNeedMoreItems by rememberUpdatedState(onNeedMoreItems)
     LaunchedEffect(gridState, columnsCount, posterWidthPx, active, leadingItemCount, networkPolicy) {
         if (!active) return@LaunchedEffect
@@ -276,14 +278,15 @@ internal fun BrowsePosterPrefetch(
         val limit = posterPrefetchLimit(posterWidthPx, loader.memoryCache?.maxSize ?: 0)
         val failedUrls = mutableSetOf<String>()
         val prefetch = PosterPrefetchWindow(columnsCount, leadingItemCount)
-        fun currentRange() = prefetch.range(gridState.layoutInfo, currentPosterUrls.size)
-        snapshotFlow { currentRange() to currentPosterUrls }.collect { (range, urls) ->
-            if (!range.isEmpty() && range.last >= urls.size) currentOnNeedMoreItems()
+        fun currentRange() = prefetch.range(gridState.layoutInfo, currentItems.size)
+        snapshotFlow { currentRange() to currentItems }.collect { (range, visibleItems) ->
+            if (!range.isEmpty() && range.last >= visibleItems.size) currentOnNeedMoreItems()
             // One worker warms the same decoded cache as visible cards. A scroll does not
             // restart an overlapping HTTP request; obsolete queued work is skipped instead.
             for (index in range) {
                 if (index - range.first >= limit || index !in currentRange()) break
-                val url = currentPosterUrls.getOrNull(index)?.takeIf(String::isNotBlank) ?: continue
+                val item = currentItems.getOrNull(index) ?: continue
+                val url = currentPosterUrl(item).takeIf(String::isNotBlank) ?: continue
                 if (url in failedUrls) continue
                 if (!loader.prefetchPoster(context, url, posterWidthPx, networkPolicy)) failedUrls += url
             }

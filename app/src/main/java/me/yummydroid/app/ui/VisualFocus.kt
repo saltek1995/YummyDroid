@@ -22,6 +22,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.focus.FocusRequester
@@ -416,7 +417,8 @@ internal val LocalAppNavigationController = staticCompositionLocalOf<AppNavigati
     error("AppNavigationController is not provided")
 }
 
-internal val LocalUiControlEffectsEnabled = staticCompositionLocalOf { true }
+// Opening a modal changes input ownership, not the contents of every card behind it.
+internal val LocalUiControlEffectsEnabled = compositionLocalOf { true }
 
 @Composable
 internal fun rememberModalInputRegistration(owner: Any): (((InputAction) -> Boolean)?) -> Unit {

@@ -31,6 +31,7 @@ import me.yummydroid.app.NextTitleSuggestion
 import me.yummydroid.app.LoadState
 import me.yummydroid.app.R
 import me.yummydroid.app.data.AnimeRatingSummary
+import me.yummydroid.app.data.AppSettings
 import me.yummydroid.app.data.UserAnimeListMark
 import me.yummydroid.app.data.UserAnimeMark
 import me.yummydroid.app.data.VideoSubscription
@@ -65,6 +66,37 @@ class DialogNavigationTest {
     private fun press(key: Int) {
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(key)
         compose.waitForIdle()
+    }
+
+    @Test
+    fun jumpingToLastSettingsSectionFocusesItsFirstControl() {
+        var sections = ""
+        var network = ""
+        var domains = ""
+        show {
+            sections = uiText(R.string.ux_sections)
+            network = uiText(UiStringKey.SettingsNetworkAndUpdates)
+            domains = uiText(UiStringKey.SiteDomains)
+            SettingsDialog(
+                settings = AppSettings(),
+                offlineEntries = LoadState.Ready(emptyList()),
+                appContentCacheSizeBytes = 0L,
+                updateState = LoadState.Ready(null),
+                onSettingsChange = {},
+                onDeleteOfflineVideo = { _, _, _ -> },
+                onDeleteOfflineAnime = {},
+                onRefreshOfflineDownloads = {},
+                onClearAppContentCache = {},
+                onCheckForUpdates = {},
+                onRegisterModalInputActionHandler = {},
+                onDismiss = {},
+            )
+        }
+        compose.onNodeWithContentDescription(sections).performClick()
+        compose.onNodeWithText(network).performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.onNodeWithText(network).assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        compose.onNodeWithText(domains).assertIsDisplayed().assertIsFocused()
     }
 
     @Test

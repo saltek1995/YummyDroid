@@ -117,7 +117,7 @@ internal class YummyDroidRuntime(
     private val updateUiState: ((YummyDroidUiState) -> YummyDroidUiState) -> Unit = { transform ->
         _uiState.update { previous ->
             transform(previous).withContentContextTransition(previous)
-                .withCurrentOfflineVideos(previous).withOfflineDetailsState()
+                .withCurrentOfflineVideos(previous).withOfflineDetailsState(previous)
         }
     }
     private val profilePlaybackHistoryCache = ProfilePlaybackHistoryCache()

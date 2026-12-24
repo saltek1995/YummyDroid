@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -62,8 +63,6 @@ import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -367,14 +366,13 @@ internal fun SettingsDialogContent(
         UiStringKey.SettingsNetworkAndUpdates,
     )
     val targets = remember { List(sections.size) { FocusRequester() } }
-    val offsets = remember { IntArray(sections.size) }
-    val scroll = rememberScrollState()
+    val scroll = rememberLazyListState()
     var choosing by remember(sectionsRequest) { mutableStateOf(sectionsRequest > 0) }
     var jump by remember { mutableStateOf<Int?>(null) }
     if (choosing) SettingsPickerDialog(
         title = uiText(R.string.ux_sections),
         options = sections,
-        selected = sections[sections.indices.lastOrNull { offsets[it] <= scroll.value } ?: 0],
+        selected = sections[scroll.firstVisibleItemIndex],
         optionTitle = { uiText(it) },
         onSelected = { jump = sections.indexOf(it) },
         onDismiss = { choosing = false },
@@ -382,65 +380,48 @@ internal fun SettingsDialogContent(
     LaunchedEffect(jump) {
         val index = jump ?: return@LaunchedEffect
         withFrameNanos { }
-        scroll.scrollTo(offsets[index])
+        scroll.scrollToItem(index)
+        // A newly composed section must be placed before its controls can take D-pad focus.
+        withFrameNanos { }
         targets[index].requestFocusSafely()
         jump = null
     }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(max = 500.dp)
-            .navigationVerticalScroll(scroll),
+    LazyColumn(
+        state = scroll,
+        modifier = Modifier.fillMaxWidth().heightIn(max = 500.dp).navigationScrollRegion(scroll),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Box(Modifier.fillMaxWidth().focusRequester(targets[0]).onGloballyPositioned {
-            offsets[0] = it.positionInParent().y.toInt()
-        }) {
-            InterfaceAndCatalogSettings(
-                settings = settings,
-                onOpenChildDialog = onOpenChildDialog,
-            )
-        }
-        Box(Modifier.fillMaxWidth().focusRequester(targets[1]).onGloballyPositioned {
-            offsets[1] = it.positionInParent().y.toInt()
-        }) {
-            PlayerSettings(
-                settings = settings,
-                displayModeMatchingAvailable = displayModeMatchingAvailable,
-                onSettingsChange = onSettingsChange,
-                onOpenChildDialog = onOpenChildDialog,
-            )
-        }
-        Box(Modifier.fillMaxWidth().focusRequester(targets[2]).onGloballyPositioned {
-            offsets[2] = it.positionInParent().y.toInt()
-        }) {
-            DownloadAndStorageSettings(
-                settings = settings,
-                offlineEntries = offlineEntries,
-                appContentCacheSizeText = appContentCacheSizeText,
-                onSettingsChange = onSettingsChange,
-                onOpenChildDialog = onOpenChildDialog,
-            )
-        }
-        Box(Modifier.fillMaxWidth().focusRequester(targets[3]).onGloballyPositioned {
-            offsets[3] = it.positionInParent().y.toInt()
-        }) {
-            ViewingStatusSettings(settings, onSettingsChange)
-        }
-        Box(Modifier.fillMaxWidth().focusRequester(targets[4]).onGloballyPositioned {
-            offsets[4] = it.positionInParent().y.toInt()
-        }) {
-            NotificationSettings(settings, onSettingsChange)
-        }
-        Box(Modifier.fillMaxWidth().focusRequester(targets[5]).onGloballyPositioned {
-            offsets[5] = it.positionInParent().y.toInt()
-        }) {
-            NetworkAndUpdateSettings(
-                settings = settings,
-                onSettingsChange = onSettingsChange,
-                onOpenChildDialog = onOpenChildDialog,
-                onCheckForUpdates = onCheckForUpdates,
-            )
+        items(sections.size) { index ->
+            Box(Modifier.fillMaxWidth().focusRequester(targets[index])) {
+                when (sections[index]) {
+                    UiStringKey.SettingsInterfaceAndCatalog -> InterfaceAndCatalogSettings(
+                        settings = settings,
+                        onOpenChildDialog = onOpenChildDialog,
+                    )
+                    UiStringKey.SettingsPlayer -> PlayerSettings(
+                        settings = settings,
+                        displayModeMatchingAvailable = displayModeMatchingAvailable,
+                        onSettingsChange = onSettingsChange,
+                        onOpenChildDialog = onOpenChildDialog,
+                    )
+                    UiStringKey.SettingsDownloadsAndStorage -> DownloadAndStorageSettings(
+                        settings = settings,
+                        offlineEntries = offlineEntries,
+                        appContentCacheSizeText = appContentCacheSizeText,
+                        onSettingsChange = onSettingsChange,
+                        onOpenChildDialog = onOpenChildDialog,
+                    )
+                    UiStringKey.SettingsViewingStatuses -> ViewingStatusSettings(settings, onSettingsChange)
+                    UiStringKey.Notifications -> NotificationSettings(settings, onSettingsChange)
+                    UiStringKey.SettingsNetworkAndUpdates -> NetworkAndUpdateSettings(
+                        settings = settings,
+                        onSettingsChange = onSettingsChange,
+                        onOpenChildDialog = onOpenChildDialog,
+                        onCheckForUpdates = onCheckForUpdates,
+                    )
+                    else -> Unit
+                }
+            }
         }
     }
 }

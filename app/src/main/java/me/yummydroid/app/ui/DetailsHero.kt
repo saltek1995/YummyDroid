@@ -195,7 +195,9 @@ internal fun DetailsHeroLayout(
     val measurer = rememberTextMeasurer()
     val style = MaterialTheme.typography.bodyLarge
     val titleStyle = heroTitleStyle(geometry)
-    val alternate = details.alternateHeroTitle(geometry.compact)
+    val alternate = remember(details.otherTitles, details.title, geometry.compact) {
+        details.alternateHeroTitle(geometry.compact)
+    }
     val alternateStyle = if (geometry.compact) MaterialTheme.typography.bodyMedium else style
     val alternateColor = MaterialTheme.colorScheme.onSurfaceVariant
     Column(
@@ -922,7 +924,7 @@ internal fun detailsHeroExternalRatingDisplays(ratingDetails: RatingDetails): Li
 }
 @Composable
 internal fun HeroExternalRatingBadges(ratingDetails: RatingDetails) {
-    detailsHeroExternalRatingDisplays(ratingDetails).forEach { entry ->
+    remember(ratingDetails) { detailsHeroExternalRatingDisplays(ratingDetails) }.forEach { entry ->
         HeroExternalRatingItem(entry = entry)
     }
 }
@@ -1315,6 +1317,7 @@ internal fun HeroRatingBadge(
 ) {
     val shape = YummyRadii.actionShape
     val ratingColor = ratingColorForSiteScale(rating)
+    val ratingText = remember(rating) { formatRating(rating) }
     val textStyle = MaterialTheme.typography.titleLarge.withoutFontPadding()
     val focusModifier = if (enabled && heroFocusGridState != null) {
         Modifier.visualFocusGridItem(
@@ -1331,7 +1334,7 @@ internal fun HeroRatingBadge(
     Surface(
         modifier = Modifier
             .then(focusModifier)
-            .semantics { contentDescription = ratingAccessibilityDescription(formatRating(rating), userRating) }
+            .semantics { contentDescription = ratingAccessibilityDescription(ratingText, userRating) }
             .then(if (enabled) Modifier.dpadClickable(shape, onClick) else Modifier),
         shape = shape,
         color = Color.Transparent,
@@ -1349,7 +1352,7 @@ internal fun HeroRatingBadge(
                 tint = ratingColor,
             )
             Text(
-                text = formatRating(rating),
+                text = ratingText,
                 style = textStyle,
                 fontWeight = FontWeight.Black,
             )

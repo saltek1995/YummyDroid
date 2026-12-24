@@ -190,8 +190,8 @@ private fun EpisodeOfflineBadge() {
 // EpisodePresentation
 @Composable
 internal fun List<VideoVariant>.downloadedEpisodeSummary(): String? {
-    val ranges = remember(this) { downloadedEpisodeRanges() }
-    return ranges.takeIf { it.isNotEmpty() }?.let { "${uiText(UiStringKey.Downloaded)}: ${it.joinToString(", ")}" }
+    val ranges = remember(this) { downloadedEpisodeRanges().joinToString(", ") }
+    return ranges.takeIf { it.isNotEmpty() }?.let { "${uiText(UiStringKey.Downloaded)}: $it" }
 }
 
 internal fun List<VideoVariant>.downloadedEpisodeRanges(): List<String> =

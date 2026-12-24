@@ -259,15 +259,26 @@ internal fun YummyDroidUiState.withCurrentOfflineVideos(previous: YummyDroidUiSt
     val currentVideos = videos.readyDataOrNull() ?: return this
     val animeId = details.readyDataOrNull()?.id ?: return this
     val localVideos = entries.firstOrNull { it.anime.id == animeId }?.videos.orEmpty()
-    return copy(videos = LoadState.Ready(currentVideos.withOfflineDownloads(localVideos))).withOfflineDetailsState()
+    return copy(videos = LoadState.Ready(currentVideos.withOfflineDownloads(localVideos)))
 }
 
-internal fun YummyDroidUiState.withOfflineDetailsState(): YummyDroidUiState {
+internal fun YummyDroidUiState.withOfflineDetailsState(previous: YummyDroidUiState? = null): YummyDroidUiState {
     if (!forcedOfflineMode) return this
-    val playable = videos.readyListOrEmpty().filter(VideoVariant::isOfflineAvailable)
+    // Queue progress can change many times without affecting any episode or selection.
+    val group = if (previous?.forcedOfflineMode == true && videos === previous.videos &&
+        selectedVideoGroup == previous.selectedVideoGroup
+    ) {
+        selectedVideoGroup
+    } else {
+        val variants = videos.readyListOrEmpty()
+        selectedVideoGroup?.takeIf { key -> variants.any { it.isOfflineAvailable && it.groupKey == key } }
+            ?: selectInitialVideoGroup(variants, offlineMode = true)
+    }
+    if (group == selectedVideoGroup && detailsExtras is LoadState.Ready &&
+        animeMark is LoadState.Ready && !playbackHistoryLoading
+    ) return this
     return copy(
-        selectedVideoGroup = selectedVideoGroup?.takeIf { group -> playable.any { it.groupKey == group } }
-            ?: selectInitialVideoGroup(playable, offlineMode = true),
+        selectedVideoGroup = group,
         detailsExtras = LoadState.Ready(detailsExtras.readyDataOrNull() ?: AnimeDetailsExtras()),
         animeMark = LoadState.Ready(animeMark.readyDataOrNull()),
         playbackHistoryLoading = false,

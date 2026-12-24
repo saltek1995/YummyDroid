@@ -15,11 +15,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -235,6 +237,7 @@ internal fun DetailsCommentComposer(
 // DetailsCommentsContent
 internal data class DetailsCommentsContentState(
     val comments: List<AnimeComment>,
+    val renderedCount: Int,
     val totalComments: Long,
     val commentsPaging: PagingUiState,
     val isAuthorized: Boolean,
@@ -290,15 +293,16 @@ internal fun DetailsCommentsContent(
                 focusBlockKey = state.focusBlockKey,
             )
         }
-        state.comments.forEachIndexed { index, comment ->
+        repeat(state.renderedCount) { index ->
             DetailsCommentCard(
-                comment = comment,
+                comment = state.comments[index],
                 focusGridState = state.focusGridState,
                 focusIndex = state.focusIndices.commentsStart + index,
                 focusBlockKey = state.focusBlockKey,
                 blockEntryIndex = state.focusIndices.commentsStart,
             )
         }
+        if (state.renderedCount < state.comments.size) return@Column
         DetailsCommentsPagingFooter(
             commentsPaging = state.commentsPaging,
             onRetry = actions.onLoadMoreAnimeComments,
@@ -390,8 +394,9 @@ internal fun DetailsCommentsSection(
         commentsStart = focusIndexOffset + if (isAuthorized) 3 else 1,
         retry = focusIndexOffset + (if (isAuthorized) 3 else 1) + comments.size,
     )
+    val renderedCount = rememberRenderedCommentCount(animeId, expanded, comments.size)
     DetailsCommentsPagingEffect(
-        expanded = expanded,
+        expanded = expanded && renderedCount == comments.size,
         commentsCount = comments.size,
         commentsPaging = commentsPaging,
         scrollState = scrollState,
@@ -400,6 +405,7 @@ internal fun DetailsCommentsSection(
     DetailsCommentsContent(
         state = DetailsCommentsContentState(
             comments = comments,
+            renderedCount = renderedCount,
             totalComments = totalComments,
             commentsPaging = commentsPaging,
             isAuthorized = isAuthorized,
@@ -421,6 +427,23 @@ internal fun DetailsCommentsSection(
     )
 }
 
+// Keep a restored scroll position valid immediately. On expansion, lay out the
+// first screenful first and spread the remaining text work over subsequent frames.
+@Composable
+internal fun rememberRenderedCommentCount(animeId: Long, expanded: Boolean, count: Int): Int {
+    var prepared by remember(animeId) { mutableIntStateOf(if (expanded) count else 0) }
+    val initial = (currentWindowSizeDp().height / 72.dp).toInt() + 1
+    val rendered = if (expanded) maxOf(initial, prepared).coerceAtMost(count) else 0
+    LaunchedEffect(animeId, expanded, count, initial) {
+        prepared = rendered
+        while (expanded && prepared < count) {
+            withFrameNanos { }
+            prepared = minOf(count, prepared + 4)
+        }
+    }
+    return rendered
+}
+
 @Composable
 private fun DetailsCommentsPagingEffect(
     expanded: Boolean,
@@ -437,13 +460,9 @@ private fun DetailsCommentsPagingEffect(
         commentsPaging.isLoadingMore,
         commentsPaging.error,
     ) {
-        if (!expanded || commentsPaging.error != null) return@LaunchedEffect
-        snapshotFlow { scrollState.value to scrollState.maxValue }
-            .collectLatest { (current, max) ->
-                val nearBottom = max - current < 720
-                if (nearBottom && commentsPaging.canLoadMore && !commentsPaging.isLoadingMore) {
-                    currentOnLoadMore()
-                }
-            }
+        if (!expanded || commentsPaging.error != null || !commentsPaging.canLoadMore ||
+            commentsPaging.isLoadingMore) return@LaunchedEffect
+        snapshotFlow { scrollState.maxValue - scrollState.value < 720 }
+            .collectLatest { nearBottom -> if (nearBottom) currentOnLoadMore() }
     }
 }

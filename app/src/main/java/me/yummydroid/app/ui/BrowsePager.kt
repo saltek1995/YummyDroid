@@ -19,8 +19,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import kotlin.math.abs
-import kotlin.math.roundToInt
-import kotlinx.coroutines.flow.distinctUntilChanged
 import me.yummydroid.app.BrowseSection
 
 // BrowsePagerBinding
@@ -54,13 +52,13 @@ internal fun rememberBrowsePagerBinding(
     onRequestSectionTabsFocus: (BrowseSection, Boolean) -> Boolean,
 ): BrowsePagerBinding {
     val pagerPage = pagerSections.indexOf(effectiveSection).takeIf { it >= 0 } ?: 0
-    val presentation = rememberBrowsePagerPresentation(
-        effectiveSection = effectiveSection,
-        pagerSections = pagerSections,
-        pagerPage = pagerPage,
-        usePager = usePager,
-        runtime = runtime,
-    )
+    // The grid needs to know when focus can move, not which page is passing by.
+    val settledAtTarget by remember(runtime, effectiveSection, pagerSections, pagerPage, usePager) {
+        derivedStateOf {
+            if (usePager && runtime.pagerState.isScrollInProgress) false
+            else isBrowsePagerSettledAtTarget(effectiveSection, pagerSections, pagerPage, usePager, runtime.alignment())
+        }
+    }
     BrowsePagerBindingEffects(
         active = active,
         effectiveSection = effectiveSection,
@@ -69,7 +67,6 @@ internal fun rememberBrowsePagerBinding(
         usePager = usePager,
         dpadFocusEnabled = dpadFocusEnabled,
         runtime = runtime,
-        pagerPosition = presentation.visiblePage.toFloat(),
         onBrowseSectionChange = onBrowseSectionChange,
         onHomeBrowseBackStateChange = onHomeBrowseBackStateChange,
         onRequestSectionTabsFocus = onRequestSectionTabsFocus,
@@ -89,7 +86,7 @@ internal fun rememberBrowsePagerBinding(
         runtime = runtime,
         pagerPage = pagerPage,
         usePager = usePager,
-        presentation = presentation,
+        settledAtTarget = settledAtTarget,
         focusRequestNonce = dpadLayerFocusRequestNonce + runtime.pageFocusRequestNonce,
         pagerSections = pagerSections,
         selectSection = selectSection,
@@ -105,7 +102,6 @@ private fun BrowsePagerBindingEffects(
     usePager: Boolean,
     dpadFocusEnabled: Boolean,
     runtime: BrowsePagerRuntime,
-    pagerPosition: Float,
     onBrowseSectionChange: (BrowseSection) -> Unit,
     onHomeBrowseBackStateChange: (HomeBrowseBackState) -> Unit,
     onRequestSectionTabsFocus: (BrowseSection, Boolean) -> Boolean,
@@ -136,7 +132,6 @@ private fun BrowsePagerBindingEffects(
         pagerPage = pagerPage,
         usePager = usePager,
         runtime = runtime,
-        pagerPosition = pagerPosition,
         onHomeBrowseBackStateChange = onHomeBrowseBackStateChange,
     )
 }
@@ -174,7 +169,7 @@ private fun createBrowsePagerBinding(
     runtime: BrowsePagerRuntime,
     pagerPage: Int,
     usePager: Boolean,
-    presentation: BrowsePagerPresentation,
+    settledAtTarget: Boolean,
     focusRequestNonce: Long,
     pagerSections: List<BrowseSection>,
     selectSection: (BrowseSection, Boolean) -> Boolean,
@@ -183,7 +178,7 @@ private fun createBrowsePagerBinding(
         runtime = runtime,
         pagerPage = pagerPage,
         usePager = usePager,
-        pagerSettledAtTarget = presentation.pagerSettledAtTarget,
+        pagerSettledAtTarget = settledAtTarget,
         focusRequestNonce = focusRequestNonce,
         onSectionSelected = { section -> selectSection(section, true) },
         onHorizontalExit = { page, direction ->
@@ -272,36 +267,6 @@ private fun BrowsePagerRuntime.prepareSectionTransition(
     programmaticScrollTarget = targetPage
     transitionFocusSourcePage = sourcePage.takeIf { requestContentFocus }
     requestContentFocusOnFinish = requestContentFocus
-}
-
-// BrowsePagerPresentation
-internal data class BrowsePagerPresentation(
-    val visiblePage: Int,
-    val pagerSettledAtTarget: Boolean,
-)
-
-@Composable
-internal fun rememberBrowsePagerPresentation(
-    effectiveSection: BrowseSection,
-    pagerSections: List<BrowseSection>,
-    pagerPage: Int,
-    usePager: Boolean,
-    runtime: BrowsePagerRuntime,
-): BrowsePagerPresentation {
-    // Only the indicator needs sub-page motion. Rebuilding the catalog for every
-    // fraction of a swipe can skip the entire transition on a busy first load.
-    val presentation by remember(runtime, effectiveSection, pagerSections, pagerPage, usePager) {
-        derivedStateOf {
-            val alignment = runtime.alignment()
-            BrowsePagerPresentation(
-                visiblePage = (alignment.currentPage + alignment.offset).roundToInt(),
-                pagerSettledAtTarget = isBrowsePagerSettledAtTarget(
-                    effectiveSection, pagerSections, pagerPage, usePager, alignment,
-                ),
-            )
-        }
-    }
-    return presentation
 }
 
 internal fun isBrowsePagerSettledAtTarget(
@@ -493,21 +458,24 @@ internal fun BrowsePagerSettlementEffect(
 ) {
     val latestOnBrowseSectionChange by rememberUpdatedState(onBrowseSectionChange)
     val latestEffectiveSection by rememberUpdatedState(effectiveSection)
-    LaunchedEffect(active, runtime.pagerState, pagerPage, effectiveSection, pagerSections) {
+    LaunchedEffect(active, runtime, pagerPage, effectiveSection, pagerSections, usePager) {
         if (!usePager) return@LaunchedEffect
-        snapshotFlow { runtime.alignment() }
-            .distinctUntilChanged()
-            .collect { alignment ->
-                settleBrowsePagerAlignment(
-                    active = active,
-                    alignment = alignment,
-                    effectiveSection = latestEffectiveSection,
-                    pagerSections = pagerSections,
-                    pagerPage = pagerPage,
-                    runtime = runtime,
-                    onBrowseSectionChange = latestOnBrowseSectionChange,
-                )
-            }
+        // While active, observe just the scroll flag until the final position is available.
+        // Inactive pages still have to snap back immediately, even during a drag.
+        snapshotFlow {
+            if (active && runtime.pagerState.isScrollInProgress) null else runtime.alignment()
+        }.collect { alignment ->
+            if (alignment == null) return@collect
+            settleBrowsePagerAlignment(
+                active = active,
+                alignment = alignment,
+                effectiveSection = latestEffectiveSection,
+                pagerSections = pagerSections,
+                pagerPage = pagerPage,
+                runtime = runtime,
+                onBrowseSectionChange = latestOnBrowseSectionChange,
+            )
+        }
     }
 }
 

@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.text.modifiers.TextAutoSizeLayoutScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -80,6 +81,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
@@ -585,6 +589,26 @@ private data class ScheduleTimedItem(
     val timestampSeconds: Long,
 )
 
+// Returning to Catalog disposes the schedule page. Keep only the grouping on
+// the home screen and defer its first sort until the pager needs the page.
+internal class ScheduleDays(items: List<ScheduleAnime>, zone: ZoneId) {
+    val empty = items.isEmpty()
+    val groups by lazy { items.toScheduleDayGroups(zone) }
+    val keys by lazy { groups.map { it.epochDay } }
+}
+
+@Composable
+internal fun rememberScheduleDays(
+    state: LoadState<List<ScheduleAnime>>,
+    zone: ZoneId = ZoneId.systemDefault(),
+): LoadState<ScheduleDays> = remember(state, zone) {
+    when (state) {
+        LoadState.Loading -> LoadState.Loading
+        is LoadState.Error -> state
+        is LoadState.Ready -> LoadState.Ready(ScheduleDays(state.data, zone))
+    }
+}
+
 internal fun List<ScheduleAnime>.toScheduleDayGroups(zoneId: ZoneId): List<ScheduleDayGroup> {
     return asSequence()
         .mapNotNull { item ->
@@ -797,13 +821,29 @@ internal fun ScheduleMonthInlineChip(
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary,
             fontWeight = FontWeight.SemiBold,
-            autoSize = TextAutoSize.StepBased(7.sp, 14.sp),
+            autoSize = ScheduleMonthSize,
             lineHeight = 1.2.em,
             maxLines = 1,
         )
     }
 }
 
+// Most calendar labels fit at the upper bound. Probe it once before doing the
+// full stepped search. Keep Compose's search for fractional or scaled font grids.
+internal data class ScheduleLabelSize(val min: TextUnit, val max: TextUnit) : TextAutoSize {
+    private val stepped = TextAutoSize.StepBased(min, max)
+
+    override fun TextAutoSizeLayoutScope.getFontSize(constraints: Constraints, text: AnnotatedString): TextUnit {
+        if (fontScale == 1f && density % 1f == 0f && !performLayout(constraints, text, max).hasVisualOverflow) {
+            return max
+        }
+        return with(stepped) { getFontSize(constraints, text) }
+    }
+}
+
+private val ScheduleMonthSize = ScheduleLabelSize(7.sp, 14.sp)
+private val ScheduleDateSize = ScheduleLabelSize(7.sp, 15.sp)
+private val ScheduleCountSize = ScheduleLabelSize(5.sp, 12.sp)
 private val ScheduleTileShape = YummyRadii.actionShape
 internal val ScheduleDayTileHeight = 40.dp
 private val ScheduleDayGap = 6.dp
@@ -1094,7 +1134,7 @@ private fun ScheduleDayTile(
             text = date,
             modifier = Modifier.weight(1f, fill = false),
             style = MaterialTheme.typography.titleSmall,
-            autoSize = TextAutoSize.StepBased(7.sp, 15.sp),
+            autoSize = ScheduleDateSize,
             fontWeight = FontWeight.Bold,
             lineHeight = 1.2.em,
             color = dayColor,
@@ -1116,7 +1156,7 @@ private fun ScheduleCount(count: Int) {
             text = count.toString(),
             style = MaterialTheme.typography.labelMedium,
             lineHeight = 1.1.em,
-            autoSize = TextAutoSize.StepBased(5.sp, 12.sp),
+            autoSize = ScheduleCountSize,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             color = Color(0xFF78E0B0),
@@ -1382,7 +1422,7 @@ internal fun upcomingScheduleItems(
 // BrowseScheduleGrid
 @Composable
 internal fun ScheduleSection(
-    state: LoadState<List<ScheduleAnime>>,
+    state: LoadState<ScheduleDays>,
     gridState: LazyGridState,
     cardSize: PosterCardSize,
     locale: Locale,
@@ -1449,7 +1489,7 @@ internal fun ScheduleReadyContent(
     internalCalendarFocusRequestNonce: Long,
     suppressCalendarFocusAfterBackToTop: Boolean,
 ) {
-    if (params.schedule.isEmpty()) {
+    if (params.schedule.empty) {
         EmptyPane(message = uiText(UiStringKey.ScheduleIsEmpty), modifier = Modifier.fillMaxSize())
         return
     }
@@ -1498,7 +1538,8 @@ private fun ScheduleReadyGrid(
 ) {
     BrowsePosterPrefetch(
         gridState = params.gridState,
-        posterUrls = remember(data.visibleItems) { data.visibleItems.map { it.anime.posterUrl } },
+        items = data.visibleItems,
+        posterUrl = { it.anime.posterUrl },
         columnsCount = layout.columnsCount,
         posterWidthPx = gridPosterWidthPx(layout.focusedGridItemHeightPx),
         enabled = params.contentFocusEnabled,
@@ -1582,7 +1623,7 @@ private fun LazyGridScope.scheduleCards(
             onOpenAnime = params.onOpenAnime,
             modifier = Modifier
                 .focusProperties { canFocus = params.contentFocusEnabled }
-                .focusRequester(layout.itemFocusRequesters[index])
+                .focusRequester(layout.itemFocusRequesters.rememberRequester(index))
                 .navigationKeyPolicy { event ->
                     event.type == KeyEventType.KeyDown && actions.handleGridDirection(index, event.key)
                 }
@@ -1861,6 +1902,7 @@ internal fun ScheduleReadyCoordinator(
     val focusController = browseGridFocusController(
         gridState = params.gridState,
         itemFocusRequesters = layout.itemFocusRequesters,
+        itemCount = data.visibleItems.size,
         columns = layout.columnsCount,
         leadingGridItemCount = layout.leadingGridItemCount,
         currentFocusedIndex = params.currentFocusedIndex,
@@ -1908,7 +1950,7 @@ internal fun ScheduleReadyCoordinator(
 // BrowseScheduleReadySection
 @Composable
 internal fun ScheduleReadySection(
-    schedule: List<ScheduleAnime>,
+    schedule: ScheduleDays,
     gridState: LazyGridState,
     cardSize: PosterCardSize,
     locale: Locale,
@@ -1957,7 +1999,7 @@ internal fun ScheduleReadySection(
 
 // BrowseScheduleReadyState
 internal data class ScheduleReadyParams(
-    val schedule: List<ScheduleAnime>,
+    val schedule: ScheduleDays,
     val gridState: LazyGridState,
     val cardSize: PosterCardSize,
     val locale: Locale,
@@ -1991,7 +2033,7 @@ internal data class ScheduleReadyData(
 internal data class ScheduleReadyLayout(
     val columnsCount: Int,
     val touchOverscrollEnabled: Boolean,
-    val itemFocusRequesters: List<FocusRequester>,
+    val itemFocusRequesters: GridFocusRequesters,
     val focusedGridTopInsetPx: Float,
     val focusedGridBottomInsetPx: Float,
     val focusedGridItemHeightPx: Float,
@@ -2004,14 +2046,11 @@ internal data class ScheduleReadyLayout(
 
 @Composable
 internal fun rememberScheduleReadyData(params: ScheduleReadyParams): ScheduleReadyData {
-    val zoneId = remember { ZoneId.systemDefault() }
     val timeFormatter = remember(params.locale) {
         DateTimeFormatter.ofPattern("HH:mm", params.locale)
     }
-    val dayGroups = remember(params.schedule, zoneId) {
-        params.schedule.toScheduleDayGroups(zoneId)
-    }
-    val dayGroupKeys = remember(dayGroups) { dayGroups.map { group -> group.epochDay } }
+    val dayGroups = params.schedule.groups
+    val dayGroupKeys = params.schedule.keys
     val selectedGroup = remember(dayGroups, params.selectedEpochDay) {
         dayGroups.firstOrNull { group -> group.epochDay == params.selectedEpochDay }
             ?: dayGroups.todayOrClosest()
@@ -2046,10 +2085,10 @@ internal fun rememberScheduleReadyLayout(
     } else {
         24.dp + BrowseFocusedCardBottomGap
     }
-    val itemFocusRequesters = remember(data.scheduleDayKey, data.visibleItems.size, columnsCount) {
-        List(data.visibleItems.size) { FocusRequester() }
+    val itemFocusRequesters = remember(data.scheduleDayKey, columnsCount) {
+        GridFocusRequesters()
     }
-    val touch = LocalInputModeManager.current.inputMode == InputMode.Touch
+    val touch = browseUsesTouchInput()
     return ScheduleReadyLayout(
         horizontalHeight = adaptive.horizontalHeight,
         columnsCount = columnsCount,

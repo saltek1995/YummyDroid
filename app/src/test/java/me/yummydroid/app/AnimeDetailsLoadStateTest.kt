@@ -21,6 +21,37 @@ import me.yummydroid.app.data.toAnimeSummary
 
 class AnimeDetailsLoadStateTest {
     @Test
+    fun unrelatedOfflineUpdatesDoNotRescanEpisodesButSelectionAndDownloadsAreRevalidated() {
+        val local = video().copy(localPlaybackUrl = "file:///episode.mp4")
+        var reads = 0
+        val episodes = object : AbstractList<VideoVariant>() {
+            override val size = 10_000
+            override fun get(index: Int): VideoVariant {
+                reads++
+                return local
+            }
+        }
+        val initial = YummyDroidUiState(
+            forcedOfflineMode = true,
+            videos = LoadState.Ready(episodes),
+            selectedVideoGroup = local.groupKey,
+        ).withOfflineDetailsState()
+        reads = 0
+        val updated = initial.copy(homeFocusResetNonce = initial.homeFocusResetNonce + 1)
+        assertSame(updated, updated.withOfflineDetailsState(initial))
+        assertEquals(0, reads)
+        val loading = updated.copy(playbackHistoryLoading = true, detailsExtras = LoadState.Loading)
+            .withOfflineDetailsState(updated)
+        assertIs<LoadState.Ready<*>>(loading.detailsExtras)
+        assertEquals(false, loading.playbackHistoryLoading)
+        assertEquals(0, reads)
+        val invalid = updated.copy(selectedVideoGroup = "removed").withOfflineDetailsState(updated)
+        assertEquals(local.groupKey, invalid.selectedVideoGroup)
+        val removed = updated.copy(videos = LoadState.Ready(listOf(video()))).withOfflineDetailsState(updated)
+        assertNull(removed.selectedVideoGroup)
+    }
+
+    @Test
     fun aliasResolutionKeepsBackNavigationToDifferentTitles() {
         val home = YummyDroidUiState().navigationEntry()
         val otherTitle = home.copy(route = AppRoute.Details(20))

@@ -777,11 +777,13 @@ internal fun RelatedAnimeOrderRow(
     } else {
         MaterialTheme.colorScheme.primary
     }
-    val meta = listOfNotNull(
-        relatedAnime.type.takeIf { it.isNotBlank() },
-        relatedAnime.relation.takeIf { it.isNotBlank() },
-        relatedAnime.year?.toString(),
-    ).joinToString(", ")
+    val meta = remember(relatedAnime.type, relatedAnime.relation, relatedAnime.year) {
+        listOfNotNull(
+            relatedAnime.type.takeIf { it.isNotBlank() },
+            relatedAnime.relation.takeIf { it.isNotBlank() },
+            relatedAnime.year?.toString(),
+        ).joinToString(", ")
+    }
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -904,7 +906,7 @@ private fun RelatedAnimeRating(rating: Double?) {
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Text(
-                    text = formatRating(it),
+                    text = remember(it) { formatRating(it) },
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                 )

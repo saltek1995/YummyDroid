@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.focusGroup
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
@@ -16,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.delay
@@ -155,15 +158,20 @@ internal fun AppScreenLayers(
     exitingLayers: List<AppScreenLayer>,
     content: @Composable (AppScreenLayer, Boolean, Float, Boolean) -> Unit,
 ) {
+    val opaqueLayers = remember { mutableStateMapOf<Float, Unit>() }
     // One keyed call site preserves each screen's animation and UI state during its exit.
-    (renderedLayers + exitingLayers).forEachIndexed { index, layer ->
-        val visible = index < renderedLayers.size
-        key(layer.key) {
-            content(layer, visible && index == renderedLayers.lastIndex,
-                index.toFloat() + if (visible) 0f else 1_000f, visible)
+    CompositionLocalProvider(LocalOpaqueLayers provides opaqueLayers) {
+        (renderedLayers + exitingLayers).forEachIndexed { index, layer ->
+            val visible = index < renderedLayers.size
+            key(layer.key) {
+                content(layer, visible && index == renderedLayers.lastIndex,
+                    index.toFloat() + if (visible) 0f else 1_000f, visible)
+            }
         }
     }
 }
+
+private val LocalOpaqueLayers = compositionLocalOf<SnapshotStateMap<Float, Unit>?> { null }
 
 @Composable
 private fun AppLayerScreen(
@@ -187,8 +195,19 @@ internal fun AppLayerContainer(
     visible: Boolean,
     active: Boolean,
     scaleFrom: Float = 0.99f,
+    opaque: Boolean = false,
     content: @Composable () -> Unit,
 ) {
+    val layers = LocalOpaqueLayers.current
+    val moving = remember { mutableStateOf(true) }
+    // Keep the underlying screens mounted for Back. Only a fully opaque, settled
+    // detail screen can cover them. Restore drawing as soon as its exit starts.
+    if (opaque && visible && !moving.value && layers != null) {
+        DisposableEffect(layers, zIndex) {
+            layers[zIndex] = Unit
+            onDispose { layers.remove(zIndex) }
+        }
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -196,7 +215,10 @@ internal fun AppLayerContainer(
             .focusProperties { canFocus = active }
             .focusGroup()
             .navigationFocusBoundary(enabled = active)
-            .yummyAppearMotion(visible = visible, scaleFrom = scaleFrom),
+            .drawWithContent {
+                if (layers == null || layers.keys.none { it > zIndex }) drawContent()
+            }
+            .yummyAppearMotion(visible = visible, scaleFrom = scaleFrom, moving = moving),
     ) {
         CompositionLocalProvider(LocalUiControlEffectsEnabled provides active) {
             content()
@@ -454,7 +476,7 @@ internal fun DetailsLayerScreen(
     val layerKey = layer.key as? AppScreenKey.Details ?: return
     val actions = runtime.actions
     val focus = rememberDetailsLayerFocus(layerKey, interactive, runtime)
-    AppLayerContainer(zIndex = zIndex, visible = visible, active = interactive) {
+    AppLayerContainer(zIndex = zIndex, visible = visible, active = interactive, opaque = true) {
         key(layerKey) {
             DetailsScreenModern(
                 state = layer.state,

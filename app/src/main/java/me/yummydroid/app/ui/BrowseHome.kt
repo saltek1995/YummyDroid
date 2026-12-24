@@ -1,10 +1,7 @@
 package me.yummydroid.app.ui
 
-import androidx.compose.runtime.setValue
-
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.runtime.getValue
-
+import android.app.ActivityManager
+import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
@@ -18,6 +15,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,23 +23,26 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import me.yummydroid.app.AuthUiState
 import me.yummydroid.app.BrowseSection
 import me.yummydroid.app.DownloadTaskState
@@ -67,10 +68,15 @@ internal fun BrowseHomeBackStateEffect(
     pagerPage: Int,
     usePager: Boolean,
     runtime: BrowsePagerRuntime,
-    pagerPosition: Float,
     onHomeBrowseBackStateChange: (HomeBrowseBackState) -> Unit,
 ) {
     val pagerState = runtime.pagerState
+    // Keep midpoint changes local to Back handling, including on multi-page jumps.
+    val visiblePage by remember(pagerState, usePager) {
+        derivedStateOf {
+            if (usePager) (pagerState.currentPage + pagerState.currentPageOffsetFraction).roundToInt() else 0
+        }
+    }
     val pagerAwayFromTarget by remember(pagerState, pagerPage, usePager) {
         derivedStateOf {
             usePager && (pagerState.currentPage != pagerPage || abs(pagerState.currentPageOffsetFraction) > 0.001f)
@@ -79,7 +85,7 @@ internal fun BrowseHomeBackStateEffect(
     val backState = resolveHomeBrowseBackState(
         effectiveSection = effectiveSection,
         pagerSections = if (usePager) pagerSections else emptyList(),
-        pagerPosition = pagerPosition,
+        pagerPosition = visiblePage.toFloat(),
         settledAtTarget = !pagerState.isScrollInProgress && !pagerAwayFromTarget,
     )
     LaunchedEffect(active, backState) {
@@ -149,6 +155,7 @@ internal fun BrowseCatalogDialogs(
 
 internal data class BrowseHomeContentModel(
     val state: YummyDroidUiState,
+    val scheduleDays: LoadState<ScheduleDays>,
     val browseCoordinator: BrowseRootUiCoordinator,
     val effectiveSection: BrowseSection,
     val pagerSections: List<BrowseSection>,
@@ -735,14 +742,41 @@ private fun BrowseHorizontalPager(
     state: BrowseHomeLayoutState,
     actions: BrowseHomeLayoutActions,
 ) {
+    val context = LocalContext.current
+    val uiMode = LocalConfiguration.current.uiMode
+    val retainPages = remember(context, uiMode) {
+        val memory = context.getSystemService(ActivityManager::class.java)
+        uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION &&
+            memory != null && !memory.isLowRamDevice && memory.memoryClass > 128
+    }
+    val neighbours = if (retainPages) {
+        rememberTvPagerNeighbours(state.pagerState, state.active, state.pagerSettledAtTarget)
+    } else 1
     HorizontalPager(
         state = state.pagerState,
-        beyondViewportPageCount = 1,
+        beyondViewportPageCount = neighbours,
         userScrollEnabled = state.active,
         modifier = Modifier.fillMaxSize(),
     ) { page ->
         BrowsePagerPage(state, actions, page)
     }
+}
+
+// Do the extra layout after first paint, never halfway through a section animation.
+// Retain the pages across short interruptions, then release them behind details or playback.
+@Composable
+internal fun rememberTvPagerNeighbours(pager: PagerState, active: Boolean, settled: Boolean): Int {
+    var warm by remember(pager) { mutableStateOf(false) }
+    LaunchedEffect(pager, active, settled) {
+        if (!active) {
+            delay(5_000)
+            warm = false
+        } else if (settled && !warm) {
+            delay(500)
+            if (!pager.isScrollInProgress) warm = true
+        }
+    }
+    return if (warm) pager.pageCount - 1 else 1
 }
 
 @Composable
@@ -913,6 +947,7 @@ internal fun BrowseScreenRuntime(
     BrowseHomeContent(
         model = createBrowseHomeContentModel(
             state = state,
+            scheduleDays = rememberScheduleDays(state.schedule),
             config = config,
             environment = environment,
             navigation = navigation,
@@ -1207,6 +1242,7 @@ internal class BrowseRootUiCoordinator(
 // BrowseScreenContentBinding
 internal fun createBrowseHomeContentModel(
     state: YummyDroidUiState,
+    scheduleDays: LoadState<ScheduleDays>,
     config: BrowseScreenRuntimeConfig,
     environment: BrowseScreenEnvironment,
     navigation: BrowseScreenNavigation,
@@ -1217,6 +1253,7 @@ internal fun createBrowseHomeContentModel(
     dpadLayerFocusRequestNonce: Long,
 ): BrowseHomeContentModel = BrowseHomeContentModel(
     state = state,
+    scheduleDays = scheduleDays,
     browseCoordinator = config.browseCoordinator,
     effectiveSection = environment.effectiveSection,
     pagerSections = environment.pagerSections,
@@ -1313,7 +1350,6 @@ internal fun rememberBrowseScreenEnvironment(
             ?.let(onBrowseSectionChange)
     }
     val density = LocalDensity.current
-    val inputModeManager = LocalInputModeManager.current
     val isWide = true
     val pagerPage = pagerSections.indexOf(effectiveSection).takeIf { it >= 0 } ?: 0
     return BrowseScreenEnvironment(
@@ -1324,7 +1360,7 @@ internal fun rememberBrowseScreenEnvironment(
         catalogActionsEnabled = browseCatalogActionsEnabledForSection(effectiveSection, forcedOffline),
         isSearching = state.searchQuery.isNotEmpty(),
         density = density,
-        dpadFocusEnabled = inputModeManager.inputMode != InputMode.Touch,
+        dpadFocusEnabled = !browseUsesTouchInput(),
         isWide = isWide,
         forcedOfflineMode = forcedOffline,
         chromePolicy = resolveBrowseChromePolicy(isWide, forcedOffline),
@@ -1552,6 +1588,8 @@ internal fun BrowseSectionPageContent(
     }
 }
 
+// Keep event callbacks stable across tab selections. Each retained grid reads
+// the latest navigation state on input, instead of rebinding all visible cells.
 @Composable
 private fun BrowseCatalogSectionPage(
     model: BrowseHomeContentModel,
@@ -1564,6 +1602,8 @@ private fun BrowseCatalogSectionPage(
     contentBottomPadding: Dp,
 ) {
     val browseCoordinator = model.browseCoordinator
+    val current by rememberUpdatedState(model)
+    val callbacks by rememberUpdatedState(actions)
     BrowseAnimeGridPage(
         section = BrowseSection.Catalog,
         contentState = contentState,
@@ -1577,16 +1617,16 @@ private fun BrowseCatalogSectionPage(
         pageFocusCurrentRequestNonce = pageFocusCurrentRequestNonce,
         currentFocusedIndex = { browseCoordinator.focusedIndex(BrowseSection.Catalog) },
         onFocusedIndexChange = { browseCoordinator.setFocusedIndex(BrowseSection.Catalog, it) },
-        onRegisterBackToTopHandler = { model.focusActions.updateHomeBackToTopHandler(BrowseSection.Catalog, it) },
+        onRegisterBackToTopHandler = { current.focusActions.updateHomeBackToTopHandler(BrowseSection.Catalog, it) },
         emptyMessage = if (model.isSearching) uiText(UiStringKey.NothingFound) else uiText(UiStringKey.CatalogIsEmpty),
-        onRetry = actions.onRefresh,
-        onLoadMore = actions.onLoadMoreAnime,
-        onHorizontalExit = model.pagerBinding.onHorizontalExit,
-        onRequestSectionTabsFocus = model.sectionTabsFocusRequester(),
-        onRequestTopActionsFocus = model.focusActions.requestTopActionsFocus,
+        onRetry = { callbacks.onRefresh() },
+        onLoadMore = { callbacks.onLoadMoreAnime() },
+        onHorizontalExit = { page, direction -> current.pagerBinding.onHorizontalExit(page, direction) },
+        onRequestSectionTabsFocus = { current.focusActions.requestSectionTabsFocus(current.effectiveSection, it) },
+        onRequestTopActionsFocus = { current.focusActions.requestTopActionsFocus() },
         isWide = currentWindowSizeDp().let { useShelfTopTabs(it.width, it.height) },
         forcedOfflineMode = model.forcedOfflineMode,
-        onOpenAnime = actions.onOpenAnime,
+        onOpenAnime = { callbacks.onOpenAnime(it) },
     )
 }
 
@@ -1600,9 +1640,11 @@ private fun BrowseScheduleSectionPage(
     contentBottomPadding: Dp,
 ) {
     val browseCoordinator = model.browseCoordinator
+    val current by rememberUpdatedState(model)
+    val callbacks by rememberUpdatedState(actions)
     val tvChromeVisible = model.isWide && !model.forcedOfflineMode
     ScheduleSection(
-        state = model.state.schedule,
+        state = model.scheduleDays,
         gridState = browseCoordinator.scheduleGridState,
         cardSize = model.state.settings.posterCardSize,
         locale = model.state.settings.contentLanguage.uiLocale(),
@@ -1612,25 +1654,25 @@ private fun BrowseScheduleSectionPage(
         contentFocusEnabled = pageCanReceiveFocus,
         showCalendarInGrid = tvChromeVisible,
         selectedEpochDay = model.scheduleSelectedEpochDay,
-        onSelectedEpochDayChange = actions.onScheduleSelectedEpochDayChange,
+        onSelectedEpochDayChange = { callbacks.onScheduleSelectedEpochDayChange(it) },
         currentFocusedIndex = { browseCoordinator.focusedIndex(BrowseSection.Schedule) },
         onFocusedIndexChange = { browseCoordinator.setFocusedIndex(BrowseSection.Schedule, it) },
         pinnedTopPadding = LocalShelfInsets.current.calculateTopPadding() + BrowseTvScheduleBlockGap,
         contentBottomPadding = contentBottomPadding,
-        onRegisterBackToTopHandler = { model.focusActions.updateHomeBackToTopHandler(BrowseSection.Schedule, it) },
-        onRetry = actions.onRefresh,
-        onExitHorizontalDirection = { model.pagerBinding.onHorizontalExit(pageIndex, it) },
+        onRegisterBackToTopHandler = { current.focusActions.updateHomeBackToTopHandler(BrowseSection.Schedule, it) },
+        onRetry = { callbacks.onRefresh() },
+        onExitHorizontalDirection = { current.pagerBinding.onHorizontalExit(pageIndex, it) },
         onExitUp = if (tvChromeVisible) {
-            { model.sectionTabsFocusRequester()(true) }
+            { current.focusActions.requestSectionTabsFocus(current.effectiveSection, true) }
         } else {
-            model.focusActions.requestTopActionsFocus
+            { current.focusActions.requestTopActionsFocus() }
         },
         onExitDown = if (tvChromeVisible) {
             { false }
         } else {
-            model.focusActions.requestScheduleCalendarFocus
+            { current.focusActions.requestScheduleCalendarFocus() }
         },
-        onOpenAnime = actions.onOpenAnime,
+        onOpenAnime = { callbacks.onOpenAnime(it) },
     )
 }
 
@@ -1644,6 +1686,8 @@ private fun BrowseHistorySectionPage(
     contentBottomPadding: Dp,
 ) {
     val browseCoordinator = model.browseCoordinator
+    val current by rememberUpdatedState(model)
+    val callbacks by rememberUpdatedState(actions)
     CompositionLocalProvider(LocalHistoryProgress provides model.state.historyProgress) {
         BrowseAnimeGridPage(
             section = BrowseSection.History,
@@ -1658,16 +1702,16 @@ private fun BrowseHistorySectionPage(
             pageFocusCurrentRequestNonce = pageFocusCurrentRequestNonce,
             currentFocusedIndex = { browseCoordinator.focusedIndex(BrowseSection.History) },
             onFocusedIndexChange = { browseCoordinator.setFocusedIndex(BrowseSection.History, it) },
-            onRegisterBackToTopHandler = { model.focusActions.updateHomeBackToTopHandler(BrowseSection.History, it) },
+            onRegisterBackToTopHandler = { current.focusActions.updateHomeBackToTopHandler(BrowseSection.History, it) },
             emptyMessage = uiText(if (model.state.historyBrowseActive) UiStringKey.NothingFound else UiStringKey.HistoryIsEmpty),
-            onRetry = actions.onRefresh,
+            onRetry = { callbacks.onRefresh() },
             onLoadMore = {},
-            onHorizontalExit = model.pagerBinding.onHorizontalExit,
-            onRequestSectionTabsFocus = model.sectionTabsFocusRequester(),
-            onRequestTopActionsFocus = model.focusActions.requestTopActionsFocus,
+            onHorizontalExit = { page, direction -> current.pagerBinding.onHorizontalExit(page, direction) },
+            onRequestSectionTabsFocus = { current.focusActions.requestSectionTabsFocus(current.effectiveSection, it) },
+            onRequestTopActionsFocus = { current.focusActions.requestTopActionsFocus() },
             isWide = currentWindowSizeDp().let { useShelfTopTabs(it.width, it.height) },
             forcedOfflineMode = model.forcedOfflineMode,
-            onOpenAnime = actions.onOpenAnime,
+            onOpenAnime = { callbacks.onOpenAnime(it) },
         )
     }
 }

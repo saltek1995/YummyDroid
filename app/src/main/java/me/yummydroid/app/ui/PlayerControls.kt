@@ -1516,8 +1516,10 @@ private fun PlayerView.commitPendingTimelineScrub(currentPlayer: Player): Boolea
 
 @OptIn(UnstableApi::class)
 internal fun PlayerView.renderTimelineScrubPosition(state: TimelineScrubState) {
-    (findViewById<View>(Media3R.id.exo_progress) as? TimeBar)?.setPosition(state.pendingPositionMs)
-    findViewById<TextView>(Media3R.id.exo_position)?.text = formatPlaybackTime(state.pendingPositionMs)
+    state.render(
+        findViewById<View>(Media3R.id.exo_progress) as? TimeBar,
+        findViewById<TextView>(Media3R.id.exo_position),
+    )
 }
 
 internal fun PlayerView.isTimelineManuallyControlled(): Boolean {
@@ -1528,6 +1530,8 @@ internal fun PlayerView.isTimelineManuallyControlled(): Boolean {
 @OptIn(UnstableApi::class)
 internal fun PlayerView.holdTimelineScrubPosition() {
     if (tagValue<Runnable>(R.id.yummy_player_timeline_hold_runnable) != null) return
+    val bar = findViewById<View>(Media3R.id.exo_progress) as? TimeBar
+    val label = findViewById<TextView>(Media3R.id.exo_position)
     val runnable = object : Runnable {
         override fun run() {
             val latestState = tagValue<TimelineScrubState>(R.id.yummy_player_timeline_scrub_state)
@@ -1535,7 +1539,7 @@ internal fun PlayerView.holdTimelineScrubPosition() {
                 clearTagValue(R.id.yummy_player_timeline_hold_runnable)
                 return
             }
-            renderTimelineScrubPosition(latestState)
+            latestState.render(bar, label)
             postOnAnimation(this)
         }
     }
@@ -1560,6 +1564,22 @@ internal data class TimelineScrubState(
     var commitRunnable: Runnable? = null,
     var clearRunnable: Runnable? = null,
 ) {
+    private var displayedSecond = Long.MIN_VALUE
+    private var formattedPosition = ""
+
+    @OptIn(UnstableApi::class)
+    fun render(bar: TimeBar?, label: TextView?) {
+        bar?.setPosition(pendingPositionMs)
+        if (label == null) return
+        val second = pendingPositionMs / 1_000L
+        if (displayedSecond != second) {
+            displayedSecond = second
+            formattedPosition = formatPlaybackTime(pendingPositionMs)
+        }
+        // Media3 can overwrite the position while the remote still owns the timeline.
+        if (!formattedPosition.contentEquals(label.text)) label.text = formattedPosition
+    }
+
     fun stepMs(durationMs: Long): Long {
         val requestedStep = when {
             repeatedInputCount <= 3 -> PLAYER_TIMELINE_BASE_STEP_MS

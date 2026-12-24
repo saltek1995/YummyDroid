@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -155,7 +156,7 @@ private fun LazyGridScope.animeGridCards(
             },
             modifier = Modifier
                 .focusProperties { canFocus = params.contentFocusEnabled }
-                .focusRequester(layout.itemFocusRequesters[index])
+                .focusRequester(layout.itemFocusRequesters.rememberRequester(index))
                 .navigationKeyPolicy { event ->
                     event.type == KeyEventType.KeyDown && actions.handleGridDirection(index, event.key)
                 }
@@ -454,7 +455,8 @@ internal fun AnimeGridCoordinator(
 
     BrowsePosterPrefetch(
         gridState = params.gridState,
-        posterUrls = remember(animes) { animes.map { it.posterUrl } },
+        items = animes,
+        posterUrl = { it.posterUrl },
         columnsCount = layout.columnsCount,
         posterWidthPx = gridPosterWidthPx(layout.focusedItemHeightPx),
         enabled = params.contentFocusEnabled,
@@ -517,6 +519,7 @@ private fun createAnimeGridRuntime(
     val focusController = browseGridFocusController(
         gridState = params.gridState,
         itemFocusRequesters = layout.itemFocusRequesters,
+        itemCount = animes.size,
         columns = layout.columnsCount,
         leadingGridItemCount = params.leadingItems,
         currentFocusedIndex = params.currentFocusedIndex,
@@ -616,7 +619,7 @@ internal fun AnimeGridSection(
 private fun AnimeGridRoot(params: AnimeGridParams) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val animes = params.contentState.readyListOrEmpty()
-        val layout = rememberAnimeGridLayout(params, animes.size, maxWidth, maxHeight)
+        val layout = rememberAnimeGridLayout(params, maxWidth, maxHeight)
         if (animes.isNotEmpty()) {
             AnimeGridCoordinator(params, animes, layout)
         } else {
@@ -688,7 +691,7 @@ internal data class AnimeGridLayout(
     val horizontalPadding: Dp,
     val topContentPadding: Dp,
     val bottomContentPadding: Dp,
-    val itemFocusRequesters: List<FocusRequester>,
+    val itemFocusRequesters: GridFocusRequesters,
     val pagingRetryFocusRequester: FocusRequester,
     val focusedTopInsetPx: Float,
     val focusedBottomInsetPx: Float,
@@ -699,7 +702,6 @@ internal data class AnimeGridLayout(
 @Composable
 internal fun rememberAnimeGridLayout(
     params: AnimeGridParams,
-    itemCount: Int,
     maxWidth: Dp,
     maxHeight: Dp,
 ): AnimeGridLayout {
@@ -715,11 +717,11 @@ internal fun rememberAnimeGridLayout(
     } else {
         24.dp + BrowseFocusedCardBottomGap
     }
-    val itemFocusRequesters = remember(params.backToTopSection, itemCount, columnsCount) {
-        List(itemCount) { FocusRequester() }
+    val itemFocusRequesters = remember(params.backToTopSection, columnsCount) {
+        GridFocusRequesters()
     }
     val pagingRetryFocusRequester = remember(params.backToTopSection) { FocusRequester() }
-    val touch = LocalInputModeManager.current.inputMode == InputMode.Touch
+    val touch = browseUsesTouchInput()
     return AnimeGridLayout(
         horizontalHeight = adaptive.horizontalHeight,
         columnsCount = columnsCount,
@@ -985,10 +987,28 @@ internal class BrowseGridFocusController(
     }
 }
 
+// Register only composed cells. A move to a new row already retries after layout.
+internal class GridFocusRequesters {
+    private val cells = mutableMapOf<Int, FocusRequester>()
+
+    @Composable
+    fun rememberRequester(index: Int): FocusRequester {
+        val requester = remember { FocusRequester() }
+        DisposableEffect(this, index, requester) {
+            cells[index] = requester
+            onDispose { if (cells[index] === requester) cells.remove(index) }
+        }
+        return requester
+    }
+
+    fun requestFocus(index: Int): Boolean = cells[index]?.requestFocusSafely() ?: false
+}
+
 @Composable
 internal fun browseGridFocusController(
     gridState: LazyGridState,
-    itemFocusRequesters: List<FocusRequester>,
+    itemFocusRequesters: GridFocusRequesters,
+    itemCount: Int,
     columns: Int,
     leadingGridItemCount: Int,
     currentFocusedIndex: () -> Int,
@@ -999,27 +1019,22 @@ internal fun browseGridFocusController(
     focusScope: CoroutineScope,
     focusRequestJob: FocusRequestJobRef,
 ): BrowseGridFocusController {
-    // A page append replaces the requester list while a pending move waits for layout.
+    // A day or column change can replace the registry while a move waits for layout.
     val currentRequesters by rememberUpdatedState(itemFocusRequesters)
     return BrowseGridFocusController(
         gridState = gridState,
-        itemCount = itemFocusRequesters.size,
+        itemCount = itemCount,
         columns = columns,
         leadingGridItemCount = leadingGridItemCount,
         currentFocusedIndex = currentFocusedIndex,
         updateFocusedIndex = updateFocusedIndex,
-        requestItemFocus = { currentRequesters.requestBrowseGridItemFocus(it) },
+        requestItemFocus = { currentRequesters.requestFocus(it) },
         protectedTopPx = protectedTopPx,
         protectedBottomPx = protectedBottomPx,
         focusedItemHeightPx = focusedItemHeightPx,
         focusScope = focusScope,
         focusRequestJob = focusRequestJob,
     )
-}
-
-private fun List<FocusRequester>.requestBrowseGridItemFocus(index: Int): Boolean {
-    val requester = getOrNull(index) ?: return false
-    return requester.requestFocusSafely()
 }
 
 private fun LazyGridState.scrollToItemIfNeeded(index: Int, scrollOffset: Int) {
@@ -1216,17 +1231,22 @@ internal fun BrowseGridScrollLocalProvider(
     touchOverscrollEnabled: Boolean,
     content: @Composable () -> Unit,
 ) {
-    if (touchOverscrollEnabled) {
-        CompositionLocalProvider(
-            LocalBringIntoViewSpec provides BrowseGridNoopBringIntoViewSpec,
-            content = content,
-        )
-    } else {
-        CompositionLocalProvider(
-            LocalBringIntoViewSpec provides BrowseGridNoopBringIntoViewSpec,
-            LocalOverscrollFactory provides null,
-            content = content,
-        )
+    // Keep the grid at one call site so switching between a remote and touch
+    // does not dispose every poster, focus requester and image painter.
+    CompositionLocalProvider(
+        LocalBringIntoViewSpec provides BrowseGridNoopBringIntoViewSpec,
+        LocalOverscrollFactory provides if (touchOverscrollEnabled) LocalOverscrollFactory.current else null,
+        content = content,
+    )
+}
+
+@Composable
+internal fun browseUsesTouchInput(): Boolean {
+    val input = LocalInputModeManager.current
+    if (LocalUiControlEffectsEnabled.current) return input.inputMode == InputMode.Touch
+    // Input in the player or a modal must not relayout the covered catalogue.
+    return remember(input) {
+        Snapshot.withoutReadObservation { input.inputMode == InputMode.Touch }
     }
 }
 

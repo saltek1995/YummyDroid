@@ -81,6 +81,9 @@ internal fun mergeAnimePage(
     )
 }
 
+// Coalesce rapid tab visits. Explicit refresh and storage changes bypass this window.
+private const val OFFLINE_INVENTORY_RECHECK_MS = 5_000L
+
 // BrowseContentCoordinator
 internal data class ScheduleLoadPlan(
     val showLoading: Boolean,
@@ -109,6 +112,7 @@ internal class BrowseContentCoordinator(
     private val searchOperations = LatestStateOperationCoordinator()
     private val scheduleOperations = LatestStateOperationCoordinator()
     private val offlineOperations = LatestStateOperationCoordinator()
+    private var lastInventoryCheckMs: Long? = null
     private val catalogPageCache = mutableMapOf<BrowseFilters, CatalogRouteCache>()
     private var catalogCacheInitialized = false
     private var scheduleCacheInitialized = false
@@ -230,7 +234,10 @@ internal class BrowseContentCoordinator(
         offlineOperations.launchLatest(scope) { lease ->
             runSuspendCatching(fetchOfflineEntries)
                 .onSuccess { entries ->
-                    if (lease.isCurrent) updateState { it.copy(offlineEntries = LoadState.Ready(entries)) }
+                    if (lease.isCurrent) {
+                        lastInventoryCheckMs = monotonicClockMs()
+                        updateState { it.copy(offlineEntries = LoadState.Ready(entries)) }
+                    }
                 }
                 .onFailure { throwable ->
                     if (lease.isCurrent) updateState {
@@ -250,7 +257,7 @@ internal class BrowseContentCoordinator(
             BrowseSection.Catalog -> ensureCatalogLoaded()
             BrowseSection.Schedule -> loadSchedule(force = false)
             BrowseSection.History -> loadHistory(force = false)
-            BrowseSection.Downloads -> loadOfflineEntries()
+            BrowseSection.Downloads -> ensureOfflineEntriesLoaded(recheck = true)
         }
     }
 
@@ -283,6 +290,7 @@ internal class BrowseContentCoordinator(
 
     fun clearCaches() {
         offlineOperations.cancel()
+        lastInventoryCheckMs = null
         clearBrowseCaches()
     }
 
@@ -448,8 +456,11 @@ internal class BrowseContentCoordinator(
         if (lease.isCurrent && currentState().contentContext() == context) onPlaybackHistoryUpdated()
     }
 
-    private fun ensureOfflineEntriesLoaded() {
-        if (!offlineOperations.isActive && currentState().offlineEntries !is LoadState.Ready) loadOfflineEntries()
+    private fun ensureOfflineEntriesLoaded(recheck: Boolean = false) {
+        if (offlineOperations.isActive) return
+        val checked = lastInventoryCheckMs
+        val due = recheck && (checked == null || monotonicClockMs() - checked >= OFFLINE_INVENTORY_RECHECK_MS)
+        if (due || currentState().offlineEntries !is LoadState.Ready) loadOfflineEntries()
     }
 
     private fun ensureCatalogLoaded() {

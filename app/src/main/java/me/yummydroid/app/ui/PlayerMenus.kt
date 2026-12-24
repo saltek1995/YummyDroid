@@ -185,7 +185,7 @@ internal class PopupMenu(
             placementProvider = { playerPopupViewPlacement(playerView, layout) },
         )
         preparedPopup = PreparedPlayerPopup(items, adapter, listView, overlay, layoutKey).also {
-            if (prebuildRows) adapter.prebuildRows()
+            if (prebuildRows) adapter.prebuildRows(layout.height)
             it.prepareSelection()
             overlay.attachAndPreparePlacement()
         }
@@ -225,16 +225,18 @@ internal class PopupMenu(
         val highlighted = active || item.isChecked
         isActivated = active
         isSelected = item.isChecked
-        contentDescription = item.title
+        if (contentDescription != item.title) contentDescription = item.title
         views.marker.alpha = if (item.isChecked) 1f else 0f
         views.label.apply {
-            text = item.title
-            typeface = if (highlighted) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            if (text != item.title) text = item.title
+            val font = if (highlighted) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            if (typeface != font) typeface = font
         }
     }
 
     private fun createListView(adapter: PlayerPopupMenuAdapter): ListView {
         return ListView(context).apply {
+            adapter.list = this
             this.adapter = adapter
             divider = null
             selector = android.graphics.Color.TRANSPARENT.toDrawable()
@@ -360,7 +362,8 @@ internal class PopupMenu(
         private val items: List<PlayerPopupMenuItem>,
         private val rowHeight: Int,
     ) : BaseAdapter() {
-        private val rows = arrayOfNulls<FrameLayout>(items.size)
+        lateinit var list: ListView
+        private val prepared = ArrayDeque<FrameLayout>()
 
         var selectedIndex: Int = playerPopupInitialSelectionIndex(
             itemCount = items.size,
@@ -368,8 +371,10 @@ internal class PopupMenu(
         )
             set(value) {
                 if (field == value) return
+                val previous = field
                 field = value
-                refreshRows()
+                refreshVisibleRow(previous)
+                refreshVisibleRow(value)
             }
 
         override fun getCount(): Int = items.size
@@ -379,21 +384,26 @@ internal class PopupMenu(
         override fun getItemId(position: Int): Long = getItem(position).itemId.toLong()
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-            val row = rows[position] ?: createRow(rowHeight).also { rows[position] = it }
+            val row = convertView as? FrameLayout ?: prepared.removeFirstOrNull() ?: createRow(rowHeight)
             row.bindRow(getItem(position), active = position == selectedIndex)
             return row
         }
 
         fun itemAt(position: Int): PlayerPopupMenuItem? = items.getOrNull(position)
 
-        fun prebuildRows() {
-            items.indices.forEach { position -> getView(position, null, null) }
+        fun prebuildRows(height: Int) {
+            // Only prepare a viewport. ListView recycles these rows as the selection moves.
+            repeat(minOf(items.size, height / rowHeight + 1)) { prepared.addLast(createRow(rowHeight)) }
+        }
+
+        private fun refreshVisibleRow(position: Int) {
+            if (position !in items.indices) return
+            val row = list.getChildAt(position - list.firstVisiblePosition) as? FrameLayout ?: return
+            row.bindRow(getItem(position), active = position == selectedIndex)
         }
 
         fun refreshRows() {
-            rows.forEachIndexed { position, row ->
-                row?.bindRow(getItem(position), active = position == selectedIndex)
-            }
+            repeat(list.childCount) { refreshVisibleRow(list.firstVisiblePosition + it) }
         }
     }
 
@@ -423,11 +433,9 @@ internal class PopupMenu(
                 selectedIndex = adapter.selectedIndex,
                 showing = overlay.isShown,
             )
-            if (adapter.selectedIndex == selectedIndex) {
-                adapter.refreshRows()
-            } else {
-                adapter.selectedIndex = selectedIndex
-            }
+            adapter.selectedIndex = selectedIndex
+            // A checked item can change independently of the D-pad highlight.
+            adapter.refreshRows()
             if (selectedIndex != AdapterView.INVALID_POSITION) {
                 listView.setItemChecked(selectedIndex, true)
                 listView.setSelection(selectedIndex)

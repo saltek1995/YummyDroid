@@ -24,10 +24,9 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.graphicsLayer
 
 // CatalogDisplaySizing
@@ -159,11 +158,11 @@ internal const val YUMMY_FADE_OUT_MS = 220
 internal fun Modifier.yummyAppearMotion(
     visible: Boolean = true,
     scaleFrom: Float = 0.99f,
+    moving: MutableState<Boolean> = remember { mutableStateOf(true) },
 ): Modifier {
     val progress = remember { Animatable(0f) }
-    var layerActive by remember { mutableStateOf(true) }
     LaunchedEffect(visible) {
-        layerActive = true
+        moving.value = true
         progress.animateTo(
             targetValue = if (visible) 1f else 0f,
             animationSpec = tween(
@@ -172,10 +171,10 @@ internal fun Modifier.yummyAppearMotion(
             ),
         )
         if (visible) {
-            layerActive = false
+            moving.value = false
         }
     }
-    if (visible && !layerActive && progress.value >= 0.999f) {
+    if (visible && !moving.value && progress.value >= 0.999f) {
         return this
     }
     return graphicsLayer {

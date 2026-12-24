@@ -56,19 +56,22 @@ internal fun ShelfTheme(content: @Composable () -> Unit) {
     val accent = colorResource(R.color.shelf_accent)
     val base = colorResource(R.color.shelf_base)
     val panel = colorResource(R.color.shelf_panel)
-    MaterialTheme(
-        colorScheme = MaterialTheme.colorScheme.copy(
+    val text = colorResource(R.color.shelf_text)
+    val secondaryText = colorResource(R.color.shelf_secondary_text)
+    val parent = MaterialTheme.colorScheme
+    val scheme = remember(parent, accent, base, panel, text, secondaryText) {
+        parent.copy(
             primary = accent, onPrimary = base, surfaceTint = accent,
             secondary = accent, onSecondary = base,
-            secondaryContainer = Color(0xFF353741), onSecondaryContainer = colorResource(R.color.shelf_text),
+            secondaryContainer = Color(0xFF353741), onSecondaryContainer = text,
             outline = Color(0xFF818693), outlineVariant = Color(0xFF3A3D49),
             primaryContainer = accent.copy(alpha = 0.18f), onPrimaryContainer = accent,
-            background = base, onBackground = colorResource(R.color.shelf_text),
+            background = base, onBackground = text,
             surface = panel, surfaceVariant = panel, surfaceContainerHigh = panel,
-            onSurface = colorResource(R.color.shelf_text), onSurfaceVariant = colorResource(R.color.shelf_secondary_text),
-        ),
-        content = content,
-    )
+            onSurface = text, onSurfaceVariant = secondaryText,
+        )
+    }
+    MaterialTheme(colorScheme = scheme, content = content)
 }
 
 internal class ShelfHeader(

@@ -32,6 +32,30 @@ import org.robolectric.annotation.Config
 @Config(sdk = [28], manifest = Config.NONE)
 class WatchHistoryStartupCacheTest {
     @Test
+    fun homeTabsKeepTheResumeHeaderAndObserveProgressUntilLeavingHome() = runBlocking<Unit> {
+        val first = watchHistoryProgress(1, 10, updatedAtMs = 10)
+        val next = watchHistoryProgress(2, 20, updatedAtMs = 20)
+        val stored = storage().apply { replaceAll(listOf(first)) }
+        val home = MutableStateFlow(YummyDroidUiState())
+        val summaries = HistoryAnimeCacheStorage(RuntimeEnvironment.getApplication())
+        val observer = launch { observeShelfResume(home, stored, summaries) }
+        try {
+            withTimeout(5_000) {
+                home.first { it.shelfResume == first }
+                home.value = home.value.copy(homeSection = BrowseSection.Schedule)
+                stored.save(next)
+                home.first { it.shelfResume == next }
+                home.value = home.value.copy(homeSection = BrowseSection.Catalog)
+                assertEquals(next, home.value.shelfResume)
+                home.value = home.value.copy(route = AppRoute.Details(2))
+                home.first { it.shelfResume == null }
+            }
+        } finally {
+            observer.cancelAndJoin()
+        }
+    }
+
+    @Test
     fun shelfReactsToMarksWithoutAnotherPlaybackSaveAndSkipsOlderEpisodesOfFinishedTitles() = runBlocking<Unit> {
         val older = watchHistoryProgress(1, 10, updatedAtMs = 10)
         val newest = watchHistoryProgress(2, 20, updatedAtMs = 20)

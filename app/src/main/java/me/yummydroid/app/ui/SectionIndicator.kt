@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.withSaveLayer
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -41,38 +42,42 @@ internal fun sectionLiquid(position: Float, count: Int): SectionLiquid {
 
 internal fun Modifier.sectionBackdrop(
     position: () -> Float, count: Int, colors: ColorScheme, gap: SectionGap? = null,
-) = drawWithCache {
-    val liquid = sectionLiquid(position(), count)
+) = graphicsLayer().drawWithCache {
     val space = gap?.width?.roundToPx()?.toFloat() ?: 0f
     val step = (size.width - space) / count
     fun center(index: Float): Float = (index + 0.5f) * step +
         if (gap == null) 0f else space * (index - gap.before + 1f).coerceIn(0f, 1f)
     val radius = SectionButtonSize.toPx() / 2f
     val corner = YummyRadii.action.toPx()
-    val curve = (corner + (radius - corner) * liquid.roundness) / radius
     val y = size.height / 2f
     val border = Stroke(1.dp.toPx())
     val background = colors.surface.copy(alpha = 0.87f)
     val outline = colors.onSurface.copy(alpha = 0.1f)
-    val a = center(liquid.left)
-    val b = center(liquid.right)
-    val r1 = radius * liquid.leftRadius
-    val r2 = radius * liquid.rightRadius
-    val tangent = 1f - curve * (1f - 0.7071f)
-    val bridge = if (b - a > (r1 + r2) * tangent) liquidBridge(a, b, y, r1, r2, tangent) else null
     val direction = if (layoutDirection == LayoutDirection.Rtl) -1f else 1f
     val layer = Paint()
-    fun DrawScope.drop(x: Float, r: Float, color: Color, mode: BlendMode) {
-        drawRoundRect(color, Offset(x - r, y - r), Size(r * 2, r * 2), CornerRadius(r * curve), blendMode = mode)
-    }
-    fun DrawScope.drawLiquid(color: Color, mode: BlendMode) {
-        scale(direction, 1f) {
-            drop(a, r1, color, mode)
-            if (r2 > 0f) drop(b, r2, color, mode)
-            if (bridge != null) drawPath(bridge, color, blendMode = mode)
-        }
-    }
+    val bounds = size.toRect()
+    val bridge = Path()
     onDrawWithContent {
+        // Reading the offset here keeps the drawing cache alive across pager frames.
+        val liquid = sectionLiquid(position(), count)
+        val curve = (corner + (radius - corner) * liquid.roundness) / radius
+        val a = center(liquid.left)
+        val b = center(liquid.right)
+        val r1 = radius * liquid.leftRadius
+        val r2 = radius * liquid.rightRadius
+        val tangent = 1f - curve * (1f - 0.7071f)
+        val connected = b - a > (r1 + r2) * tangent
+        if (connected) bridge.liquidBridge(a, b, y, r1, r2, tangent)
+        fun DrawScope.drop(x: Float, r: Float, color: Color, mode: BlendMode) {
+            drawRoundRect(color, Offset(x - r, y - r), Size(r * 2, r * 2), CornerRadius(r * curve), blendMode = mode)
+        }
+        fun DrawScope.drawLiquid(color: Color, mode: BlendMode) {
+            scale(direction, 1f) {
+                drop(a, r1, color, mode)
+                if (r2 > 0f) drop(b, r2, color, mode)
+                if (connected) drawPath(bridge, color, blendMode = mode)
+            }
+        }
         scale(direction, 1f) {
             repeat(count) { index ->
                 val origin = Offset(center(index.toFloat()) - radius, y - radius)
@@ -85,7 +90,7 @@ internal fun Modifier.sectionBackdrop(
         }
         drawLiquid(colors.primary, BlendMode.SrcOver)
         // Tint only the part of each icon actually covered by the moving shape.
-        drawContext.canvas.withSaveLayer(size.toRect(), layer) {
+        drawContext.canvas.withSaveLayer(bounds, layer) {
             drawContent()
             drawLiquid(colors.onPrimary, BlendMode.SrcAtop)
         }
@@ -93,7 +98,7 @@ internal fun Modifier.sectionBackdrop(
 }
 
 // The 45-degree tangent moves with the corner radius during the transition.
-private fun liquidBridge(a: Float, b: Float, y: Float, r1: Float, r2: Float, tangent: Float): Path {
+private fun Path.liquidBridge(a: Float, b: Float, y: Float, r1: Float, r2: Float, tangent: Float) {
     val start = r1 * tangent
     val end = r2 * tangent
     val x1 = a + start
@@ -103,13 +108,12 @@ private fun liquidBridge(a: Float, b: Float, y: Float, r1: Float, r2: Float, tan
     val reach = (x2 - x1) * 0.35f
     val c1 = minOf(start - neck, reach)
     val c2 = minOf(end - neck, reach)
-    return Path().apply {
-        moveTo(x1, y - start)
-        cubicTo(x1 + c1, y - start + c1, mid - reach * 0.5f, y - neck, mid, y - neck)
-        cubicTo(mid + reach * 0.5f, y - neck, x2 - c2, y - end + c2, x2, y - end)
-        lineTo(x2, y + end)
-        cubicTo(x2 - c2, y + end - c2, mid + reach * 0.5f, y + neck, mid, y + neck)
-        cubicTo(mid - reach * 0.5f, y + neck, x1 + c1, y + start - c1, x1, y + start)
-        close()
-    }
+    rewind()
+    moveTo(x1, y - start)
+    cubicTo(x1 + c1, y - start + c1, mid - reach * 0.5f, y - neck, mid, y - neck)
+    cubicTo(mid + reach * 0.5f, y - neck, x2 - c2, y - end + c2, x2, y - end)
+    lineTo(x2, y + end)
+    cubicTo(x2 - c2, y + end - c2, mid + reach * 0.5f, y + neck, mid, y + neck)
+    cubicTo(mid - reach * 0.5f, y + neck, x1 + c1, y + start - c1, x1, y + start)
+    close()
 }

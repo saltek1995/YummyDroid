@@ -92,8 +92,11 @@ private data class ShelfRequest(
     val downloads: List<OfflineAnimeEntry>?,
 )
 
+// The pager keeps Catalog alive during a tab change. Removing its header mid-scroll
+// also moves every visible poster and forces a history read on the return trip.
 private fun YummyDroidUiState.canShowShelf() =
-    route == AppRoute.Home && homeSection == BrowseSection.Catalog && (auth.profile == null || cardAnimeMarksReady)
+    route == AppRoute.Home && (!forcedOfflineMode || homeSection == BrowseSection.Catalog) &&
+        (auth.profile == null || cardAnimeMarksReady)
 
 private fun YummyDroidUiState.shelfRequest(revision: Long): ShelfRequest? {
     if (!canShowShelf()) return null

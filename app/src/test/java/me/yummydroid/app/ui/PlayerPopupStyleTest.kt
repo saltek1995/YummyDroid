@@ -11,6 +11,7 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.ListView
 import android.widget.TextView
+import androidx.core.widget.doAfterTextChanged
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
 import kotlin.test.Test
@@ -31,6 +32,60 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [28], application = Application::class, qualifiers = "w640dp-h360dp-land-mdpi")
 @androidx.annotation.OptIn(UnstableApi::class)
 class PlayerPopupStyleTest {
+    @Test
+    fun scrubbingOnlyRewritesTheLabelWhenNeededAndRestoresMedia3Changes() {
+        val label = TextView(org.robolectric.RuntimeEnvironment.getApplication())
+        var updates = 0
+        label.doAfterTextChanged { updates++ }
+        val state = TimelineScrubState(65_000)
+        repeat(60) { frame ->
+            state.pendingPositionMs = 65_000L + frame
+            state.render(null, label)
+        }
+        assertEquals(1, updates)
+        assertEquals("01:05", label.text.toString())
+        label.text = "00:08"
+        state.render(null, label)
+        assertEquals("01:05", label.text.toString())
+        state.pendingPositionMs = 3_600_000L
+        state.render(null, label)
+        assertEquals("1:00:00", label.text.toString())
+        assertEquals(4, updates)
+    }
+
+    @Test
+    fun episodeMenuReusesRowsAndResetsEveryMarker() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        try {
+            val activity = controller.get()
+            val themed = ContextThemeWrapper(activity, R.style.Theme_YummyDroid_Player)
+            val player = LayoutInflater.from(themed).inflate(R.layout.yummy_player_view, null) as PlayerView
+            activity.setContentView(player)
+            player.showPlayerControls()
+            player.measure(View.MeasureSpec.makeMeasureSpec(640, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY))
+            player.layout(0, 0, 640, 360)
+            val popup = PopupMenu(themed, player.findViewById(R.id.yummy_player_source), prebuildRows = false)
+            repeat(1_000) { popup.menu.add(0, it, it, "Episode $it").isChecked = it == 300 }
+            popup.show(500)
+            val host = player.ensurePlayerPopupHost()
+            val list = (0 until host.childCount).map { host.getChildAt(it) }.filterIsInstance<ListView>().single()
+            val row = list.adapter.getView(0, null, list) as FrameLayout
+            val label = row.getChildAt(1) as TextView
+            for (position in (0..999) + (999 downTo 0)) {
+                assertTrue(list.adapter.getView(position, row, list) === row)
+                assertEquals("Episode $position", label.text.toString())
+                assertEquals(label.text, row.contentDescription)
+                assertEquals(position == 500, row.isActivated)
+                assertEquals(position == 300 || position == 500, label.typeface.isBold)
+                assertEquals(if (position == 300) 1f else 0f, row.getChildAt(0).alpha)
+            }
+            popup.dispose()
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
     @Test fun longListReservesScrollbarGutterAndCompactSelectionMarker() = verifyStyle()
 
     @Test

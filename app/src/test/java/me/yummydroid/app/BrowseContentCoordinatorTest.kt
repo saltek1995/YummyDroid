@@ -17,6 +17,38 @@ import kotlin.test.assertNull
 
 class BrowseContentCoordinatorTest {
     @Test
+    fun rapidDownloadsVisitsReuseInventoryButRefreshAndStorageChangesStillWin() = runBlocking {
+        val state = StateHolder(YummyDroidUiState(homeSection = BrowseSection.Downloads))
+        val pending = CompletableDeferred<List<OfflineAnimeEntry>>()
+        var calls = 0
+        var now = 0L
+        val coordinator = coordinator(this, state, monotonicClockMs = { now }, fetchOfflineEntries = {
+            if (++calls == 1) pending.await() else emptyList()
+        })
+        coordinator.ensureLoaded(BrowseSection.Downloads)
+        yield()
+        coordinator.ensureLoaded(BrowseSection.Downloads)
+        yield()
+        assertEquals(1, calls)
+        pending.complete(emptyList())
+        yield()
+        now = 1_000L
+        coordinator.ensureLoaded(BrowseSection.Downloads)
+        yield()
+        assertEquals(1, calls)
+        coordinator.reload()
+        yield()
+        assertEquals(2, calls)
+        coordinator.loadOfflineEntries()
+        yield()
+        assertEquals(3, calls)
+        now += 5_000L
+        coordinator.ensureLoaded(BrowseSection.Downloads)
+        yield()
+        assertEquals(4, calls)
+    }
+
+    @Test
     fun offlineStartupReusesInventoryAcrossProfileRestorationAndSectionChanges() = runBlocking {
         val state = StateHolder(YummyDroidUiState(forcedOfflineMode = true, homeSection = BrowseSection.Downloads))
         val pending = CompletableDeferred<List<OfflineAnimeEntry>>()

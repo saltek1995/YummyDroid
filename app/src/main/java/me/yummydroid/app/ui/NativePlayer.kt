@@ -1195,7 +1195,10 @@ internal fun NativeVideoPlayerRuntime(incomingBinding: NativeVideoPlayerRuntimeB
     val statusFocus = remember(retryFocus) { PlayerShellFocusBridge(retryFocus) }
     val session = rememberNativeVideoPlayerRuntimeSession(binding.copy(statusFocus = statusFocus.takeIf { binding.playbackError != null }))
     val isRemotePlayback = session.castSession.isRemotePlayback.value
-    val controllerBinding = rememberNativeVideoPlayerControllerBinding(binding, session)
+    val controllerInput = (session.playbackPlayer as? YummyPlayer)?.let { player ->
+        binding.copy(currentVideo = player.controllerVideo(binding.currentVideo))
+    } ?: binding
+    val controllerBinding = rememberNativeVideoPlayerControllerBinding(controllerInput, session)
     val loadingVisible = rememberNativePlayerLoadingVisible(
         player = session.playbackPlayer,
         resolving = binding.playbackSelectionResolving,

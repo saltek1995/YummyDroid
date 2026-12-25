@@ -1,5 +1,6 @@
 package me.yummydroid.app.ui
 
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
@@ -12,9 +13,12 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import me.yummydroid.app.LoadState
+import me.yummydroid.app.R
 import me.yummydroid.app.data.AppSettings
 import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.ResolvedVideoStream
+import me.yummydroid.app.data.VideoSkipKind
+import me.yummydroid.app.data.VideoSkipSegment
 import me.yummydroid.app.data.VideoStreamResolver
 import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.ui.theme.YummyDroidTheme
@@ -30,6 +34,60 @@ import org.junit.runner.RunWith
 @androidx.annotation.OptIn(UnstableApi::class)
 class YummyPlayerTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun frameHidesItsOwnControlsBeforePlaybackAndKeepsTimingParameters() {
+        compose.runOnIdle {
+            val url = "https://yummyplayer.me/player/1/1?default_audio=84&opening=20-110&ending=1200-1290" +
+                "&chrome=visible&enable=segmentSkip,autoSkip&parent_origin=*"
+            val player = YummyPlayer(url, 1, 0, null, false, PreferredQuality.Auto, 1f)
+            val frame = player.frameUrl()
+            val hidden = frame.queryParameter("hide").orEmpty().split(',')
+            val disabled = frame.queryParameter("disable").orEmpty().split(',')
+            assertEquals("hidden", frame.queryParameter("chrome"))
+            assertTrue(hidden.containsAll(listOf("controlBar", "centerPlayButton", "loadingOverlay", "mobileSeekOverlay")))
+            assertTrue(disabled.containsAll(listOf("autoSkip", "segmentSkip", "autoplay")))
+            assertEquals(null, frame.queryParameter("enable"))
+            assertEquals("84", frame.queryParameter("default_audio"))
+            assertEquals("20-110", frame.queryParameter("opening"))
+            assertEquals("1200-1290", frame.queryParameter("ending"))
+            player.release()
+        }
+    }
+
+    @Test
+    fun lateSegmentsOverrideOnlyMatchingCatalogueKindsAndIgnoreAds() {
+        compose.runOnIdle {
+            val url = "https://yummyplayer.me/player/1/1"
+            val ending = VideoSkipSegment(VideoSkipKind.Ending, 510000, 590000)
+            val video = VideoVariant(
+                1, 1, "Yummy", 12, "Test", "1", url, 1, 600, 0,
+                skipSegments = listOf(VideoSkipSegment(VideoSkipKind.Opening, 0, 90000), ending),
+            )
+            val player = YummyPlayer(url, 1, 0, null, true, PreferredQuality.Auto, 1f)
+            player.receive("""{"type":"state","ready":true,"duration":600}""")
+            assertEquals(video, player.controllerVideo(video))
+            player.receive("""{"type":"state","ready":true,"segments":[
+                {"kind":"opening","start":15.25,"end":105.75},
+                {"kind":"opening","start":15.25,"end":105.75},
+                {"kind":"ending","start":580,"end":570},
+                {"kind":"ending","start":-1,"end":5},
+                {"kind":"ending","start":610,"end":700},
+                {"kind":"recap","start":1,"end":10},null]}""")
+            val opening = VideoSkipSegment(VideoSkipKind.Opening, 15250, 105750)
+            assertEquals(listOf(opening, ending), player.controllerVideo(video).skipSegments)
+            player.receive("""{"type":"ad","phase":"started"}""")
+            player.receive("""{"type":"state","ready":true,"segments":[]}""")
+            player.receive("""{"type":"ad","phase":"ended"}""")
+            player.receive("""{"type":"state","ready":true}""")
+            assertEquals(listOf(opening, ending), player.controllerVideo(video).skipSegments)
+            player.receive("""{"type":"state","ready":true,"segments":[{"kind":"ending","start":520,"end":610}]}""")
+            assertEquals(VideoSkipSegment(VideoSkipKind.Ending, 520000, 600000), player.controllerVideo(video).skipSegments.last())
+            player.receive("""{"type":"state","ready":true,"segments":[]}""")
+            assertEquals(video, player.controllerVideo(video))
+            player.release()
+        }
+    }
 
     @Test
     fun stateUsesMillisecondsAndRejectsLateEvents() {
@@ -163,8 +221,10 @@ class YummyPlayerTest {
             }
         }
         awaitPosition(22000)
+        compose.runOnUiThread { player().pause() }
+        // Let the frame process the pause before sending another command.
+        android.os.SystemClock.sleep(750)
         compose.runOnUiThread {
-            player().pause()
             player().seekTo(60000)
             player().setPlaybackSpeed(1.25f)
             assertFalse(player().isPlaying)
@@ -185,6 +245,27 @@ class YummyPlayerTest {
             assertTrue("No video frame visible", samples.distinct().size > 15)
         } finally {
             bitmap.recycle()
+        }
+        if (InstrumentationRegistry.getArguments().getString("yummyCheckSkips") == "true") {
+            val ranges = compose.runOnUiThread {
+                checkNotNull(view().tagValue<PlayerControllerBinding>(R.id.yummy_player_controller_binding))
+                    .currentVideo.skipSegments
+            }
+            assertEquals("Frame timings: $ranges", VideoSkipKind.entries.toSet(), ranges.map { it.kind }.toSet())
+            for (range in ranges) {
+                compose.runOnUiThread { player().seekTo(range.startMs + 1000) }
+                compose.waitUntil(5000) {
+                    compose.runOnUiThread {
+                        view().getTag(R.id.yummy_player_active_skip_key) == range.key &&
+                            view().findViewById<View>(R.id.yummy_skip_skip).isShown
+                    }
+                }
+                compose.runOnUiThread {
+                    assertTrue(view().findViewById<View>(R.id.yummy_skip_skip).performClick())
+                    assertEquals(range.endMs, player().currentPosition)
+                }
+                awaitPosition(range.endMs)
+            }
         }
         val file = java.io.File(instrumentation.targetContext.cacheDir, "yummy-switch.mp4")
         instrumentation.context.assets.open("media/realtime-buffer/av-180s.mp4").use { input ->

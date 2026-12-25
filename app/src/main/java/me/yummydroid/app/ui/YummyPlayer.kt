@@ -34,8 +34,14 @@ import me.yummydroid.app.data.KNOWN_YUMMY_SITE_DOMAINS
 import me.yummydroid.app.data.PlayerWebPolicy
 import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.SourceQuality
+import me.yummydroid.app.data.VideoSkipKind
+import me.yummydroid.app.data.VideoSkipSegment
+import me.yummydroid.app.data.VideoVariant
+import me.yummydroid.app.data.normalizedSkipSegments
 import me.yummydroid.app.data.urlOrigin
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** The site player owns decoding and track selection. Media3 owns the application controls. */
@@ -80,7 +86,29 @@ internal class YummyPlayer(
     private var parameters = PlaybackParameters(speed)
     private var selected by mutableStateOf(quality)
     private var heights by mutableStateOf(emptyList<Int>())
+    private var segments by mutableStateOf(emptyList<VideoSkipSegment>())
     private var seekPendingUntil = 0L
+
+    // The frame knows the timings for this cut. Keep catalogue timings for missing kinds.
+    fun controllerVideo(video: VideoVariant): VideoVariant {
+        if (segments.isEmpty()) return video
+        val fallback = video.skipSegments.filter { entry -> segments.none { it.kind == entry.kind } }
+        val timings = if (fallback.isEmpty()) segments else (segments + fallback).normalizedSkipSegments()
+        return video.copy(skipSegments = timings)
+    }
+
+    private fun JSONArray.skipSegments(): List<VideoSkipSegment> {
+        val limit = duration.takeIf { it > 0 } ?: Long.MAX_VALUE
+        return buildList {
+            for (index in 0 until length()) {
+                val range = optJSONObject(index) ?: continue
+                val kind = VideoSkipKind.entries.find { it.title == range.optString("kind") } ?: continue
+                val start = range.milliseconds("start") ?: continue
+                val end = range.milliseconds("end") ?: continue
+                add(VideoSkipSegment(kind, start, end.coerceAtMost(limit)))
+            }
+        }.normalizedSkipSegments()
+    }
 
     override fun getState(): State = State.Builder()
         .setAvailableCommands(COMMANDS)
@@ -265,6 +293,7 @@ internal class YummyPlayer(
                         .filter { it > 0 && PreferredQuality.fromHeight(it) != null }.distinct().sortedDescending()
                 }
                 event.milliseconds("duration")?.takeIf { it > 0 }?.let { duration = it }
+                event.optJSONArray("segments")?.let { segments = it.skipSegments() }
                 if (!ready) {
                     ready = true
                     if (seekPendingUntil != 0L) sendSeek()
@@ -300,19 +329,28 @@ internal class YummyPlayer(
         return Futures.immediateVoidFuture()
     }
 
-    private fun frameHtml(): String {
+    internal fun frameUrl(): HttpUrl {
         val source = url.toHttpUrl()
-        val target = source.newBuilder().query(null).fragment(null).apply {
-            for (name in listOf("default_audio", "default_subs")) {
+        return source.newBuilder().query(null).fragment(null).apply {
+            for (name in listOf("default_audio", "default_subs", "opening", "openings", "ending", "endings")) {
                 source.queryParameter(name)?.let { addQueryParameter(name, it) }
             }
             addQueryParameter("parent_origin", siteOrigin)
             addQueryParameter("chrome", "hidden")
-            val disabled = "autoNextEpisode,autoSkip,hotkeys,pip,previewScreen"
+            // chrome only controls the bottom bar. Disable overlays before the first frame.
+            addQueryParameter(
+                "hide",
+                "controlBar,centerPlayButton,loadingOverlay,mobileSeekOverlay,emptyState," +
+                    "audioSelector,episodeSelector,autoNextToggle",
+            )
+            val disabled = "autoNextEpisode,autoSkip,segmentSkip,hotkeys,pip,previewScreen"
             addQueryParameter("disable", if (wanted) disabled else "$disabled,autoplay")
             if (wanted) addQueryParameter("enable", "autoplay")
             addQueryParameter("start_from", (position / 1000.0).toString())
         }.build()
+    }
+
+    private fun frameHtml(): String {
         return """
             <!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
             <style>body{margin:0;background:#000}iframe{position:fixed;inset:0;width:100%;height:100%;border:0;pointer-events:none}</style>
@@ -335,13 +373,13 @@ internal class YummyPlayer(
               } else if (type === 'state' && data && event.data.id === String(generation)) {
                 const {ready, paused, buffering, time, duration, buffered, quality} = data;
                 YummyEvents.postMessage(JSON.stringify({type, ready, paused, buffering, time, duration,
-                  buffered, audio: data.audio && data.audio.label, height: quality && quality.height,
+                  buffered, segments: data.segments, audio: data.audio && data.audio.label, height: quality && quality.height,
                   heights: quality && quality.available}));
               } else if (['ready','error','ended'].includes(type)) {
                 YummyEvents.postMessage(JSON.stringify({type}));
               }
             });
-            player.src = ${JSONObject.quote(target.toString())};
+            player.src = ${JSONObject.quote(frameUrl().toString())};
             </script>
         """.trimIndent()
     }

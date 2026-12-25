@@ -1,10 +1,13 @@
 package me.yummydroid.app.data
 
-enum class PlaybackProvider { Unknown, Alloha, Cvh, Kodik, Aksor, Sibnet, Vk }
+enum class PlaybackProvider { Unknown, Alloha, Cvh, Kodik, Aksor, Sibnet, Vk, Yummy }
 
 fun VideoVariant.playbackProvider(): PlaybackProvider {
     val name = player.cleanVideoSourceLabel().lowercase()
     return when {
+        name == "yummy" || name == "yummyplayer" ||
+            url.startsWith("https://yummyplayer.me/", ignoreCase = true) ||
+            url.startsWith("//yummyplayer.me/", ignoreCase = true) -> PlaybackProvider.Yummy
         "alloha" in name -> PlaybackProvider.Alloha
         "cvh" in name || "cdnvideohub" in name -> PlaybackProvider.Cvh
         "kodik" in name -> PlaybackProvider.Kodik

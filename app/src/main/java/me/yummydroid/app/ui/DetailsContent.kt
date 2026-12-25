@@ -76,6 +76,7 @@ import me.yummydroid.app.data.RelatedAnime
 import me.yummydroid.app.data.UserAnimeListMark
 import me.yummydroid.app.data.UserAnimeMark
 import me.yummydroid.app.data.VideoVariant
+import me.yummydroid.app.data.supportsDownload
 import me.yummydroid.app.data.canShowVideoSubscriptions
 import me.yummydroid.app.data.downloadPlanVoiceKey
 import me.yummydroid.app.data.matchingDubbingTitle
@@ -206,6 +207,7 @@ internal data class DetailsContentActions(
 internal data class DetailsContentPresentation(
     val readyVideos: List<VideoVariant>,
     val episodeCatalog: EpisodeCatalog?,
+    val downloadVideos: List<VideoVariant>,
     val downloadedSummary: String?,
     val episodeAvailabilitySummary: String?,
     val episodeSummary: String,
@@ -246,6 +248,7 @@ internal fun rememberDetailsContentPresentation(model: DetailsContentModel): Det
     return DetailsContentPresentation(
         readyVideos = readyVideos,
         episodeCatalog = catalog,
+        downloadVideos = remember(playableVideos) { playableVideos.filter(VideoVariant::supportsDownload) },
         downloadedSummary = downloadedVideos.downloadedEpisodeSummary(),
         episodeAvailabilitySummary = available?.takeIf { it != model.details.episodeAired }?.let { count ->
             uiText(
@@ -370,7 +373,7 @@ private fun DetailsContentModel.toDetailsHeroModel(
     activeFocusRequestNonce = activeFocusRequestNonce,
     watchVideo = presentation.watchVideo,
     resumeTarget = presentation.resumeTarget,
-    downloadVideos = presentation.playableVideos,
+    downloadVideos = presentation.downloadVideos,
     downloadedSummary = presentation.downloadedSummary,
     episodeAvailabilitySummary = presentation.episodeAvailabilitySummary,
     episodeSummary = presentation.episodeSummary,

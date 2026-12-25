@@ -158,7 +158,14 @@ internal fun EpisodeVoiceSelector(
     val voices = remember(videos) { videos.groupBy(VideoVariant::downloadPlanVoiceKey) }
     val active = voices[selectedVoice] ?: voices.values.first()
     var open by remember { mutableStateOf(false) }
-    val label = active.first().matchingVoiceTitle + " · " + active.first().downloadVoiceSubtitle(active)
+    @Composable
+    fun voiceLabel(variants: List<VideoVariant>): String {
+        val first = variants.first()
+        val external = remember(variants) { variants.all { it.isExternalYouTube } }
+        return first.matchingVoiceTitle + " · " + first.downloadVoiceSubtitle(variants) +
+            if (external) " · YouTube ↗" else ""
+    }
+    val label = voiceLabel(active)
     if (voices.size > 1) {
         val description = uiText(R.string.ux_voice, label)
         Row(modifier.background(yummyActionSurfaceColor(), YummyRadii.actionShape)
@@ -171,10 +178,7 @@ internal fun EpisodeVoiceSelector(
         }
         if (open) SettingsPickerDialog(
             title = uiText(UiStringKey.ChooseVoice), options = voices.keys.toList(), selected = selectedVoice,
-            optionTitle = { key ->
-                val variants = voices.getValue(key)
-                variants.first().matchingVoiceTitle + " · " + variants.first().downloadVoiceSubtitle(variants)
-            },
+            optionTitle = { key -> voiceLabel(voices.getValue(key)) },
             onSelected = { key -> if (key != selectedVoice) onSelectGroup(voices.getValue(key).first().groupKey) },
             onDismiss = { open = false },
         )

@@ -108,8 +108,10 @@ internal class CastEpisodeIndex(binding: PlayerControllerBinding) {
 
 internal fun PlayerControllerBinding.toCastControllerBinding(context: Context): PlayerCastControllerBinding {
     val index = castSession.episodeIndexFor(this)
-    val voiceOptionsByKey = voiceOptions.associateBy(PlayerVoiceSelectionOption::key)
-    val sourceOptionsByKey = sourceOptions.associateBy(SourceOption::key)
+    // External links are local UI actions and cannot be sent to a Cast receiver.
+    val voiceOptionsByKey = voiceOptions.filterNot { it.replacement?.isExternalYouTube == true }
+        .associateBy(PlayerVoiceSelectionOption::key)
+    val sourceOptionsByKey = sourceOptions.filterNot { it.video.isExternalYouTube }.associateBy(SourceOption::key)
     val castQualityOptions = qualityOptions
         .filter { option ->
             option.localFile != null ||
@@ -154,12 +156,12 @@ internal fun PlayerControllerBinding.toCastControllerBinding(context: Context): 
             ),
             voice = CastSelectionGroup(
                 title = texts.voice,
-                options = voiceOptions.map { option -> CastSelectionOption(option.key, option.label) },
+                options = voiceOptionsByKey.values.map { option -> CastSelectionOption(option.key, option.label) },
                 selectedKey = selectedKey,
             ),
             source = CastSelectionGroup(
                 title = texts.source,
-                options = sourceOptions.map { option -> CastSelectionOption(option.key, option.label) },
+                options = sourceOptionsByKey.values.map { option -> CastSelectionOption(option.key, option.label) },
                 selectedKey = selectedSourceKey,
             ),
             quality = CastSelectionGroup(

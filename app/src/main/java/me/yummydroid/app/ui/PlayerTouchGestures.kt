@@ -309,7 +309,7 @@ internal class PlayerTouchGestures(
     private fun localDecoder(): ExoPlayer? {
         val binding = view.tagValue<PlayerControllerBinding>(R.id.yummy_player_controller_binding)
         if (binding?.isRemotePlayback == true) return null
-        return binding?.player ?: (owner as? ExoPlayer)
+        return (binding?.player ?: owner) as? ExoPlayer
     }
 
     private fun startSample(player: ExoPlayer) {

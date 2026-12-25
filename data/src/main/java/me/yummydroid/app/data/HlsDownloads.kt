@@ -187,7 +187,11 @@ fun Iterable<VideoVariant>.knownSourceQualityHeights(): List<Int> {
         .sortedDescending()
 }
 
+fun VideoVariant.supportsDownload(): Boolean =
+    !isExternalYouTube && (playbackProvider() != PlaybackProvider.Yummy || url.trim().mimeTypeFromUrl() != null)
+
 fun VideoVariant.canMaybeProvideDownloadQuality(preferredQuality: PreferredQuality): Boolean {
+    if (!supportsDownload()) return false
     val height = preferredQuality.height ?: return true
     val qualities = sourceQualities
     return qualities.isEmpty() || qualities.any { it.height == height }
@@ -218,7 +222,7 @@ fun List<VideoVariant>.downloadCandidatesFor(requested: VideoVariant): List<Vide
         .filter { candidate -> candidate.matchingVoiceKey == requestedVoiceKey }
         .ifEmpty { listOf(requested) }
 
-    return sameVoiceEpisode.sortedWith(
+    return sameVoiceEpisode.filter(VideoVariant::supportsDownload).sortedWith(
         compareByDescending<VideoVariant> { it.id == requested.id }
             .thenBy { it.index },
     )
@@ -232,6 +236,7 @@ fun List<VideoVariant>.downloadQualityCandidatesFor(
     val requestedVoiceKey = requested.matchingVoiceKey
     return filter { candidate ->
         candidate.animeId == requested.animeId &&
+            candidate.supportsDownload() &&
             candidate.matchingVoiceKey == requestedVoiceKey
     }.ifEmpty { downloadCandidatesFor(requested) }
 }

@@ -830,7 +830,7 @@ internal class PlaybackSourceCoordinator(
         val sameVoice = sameEpisode.filter { it.hasSameVoiceAs(requested) }
         return sameVoice
             .ifEmpty { listOf(requested) }
-            .filterNot { it.playbackSourceKey in excludedSourceKeys }
+            .filterNot { it.isExternalYouTube || it.playbackSourceKey in excludedSourceKeys }
             .sortedForPlaybackSource(
                 requested = requested,
                 manualSourceKey = manualSourceKey(requested),
@@ -1403,7 +1403,7 @@ private fun playbackFallbackCandidatePool(
         .mapTo(mutableSetOf()) { candidate -> candidate.playbackSourceKey }
     val excludedSourceKeys = blockedSourceKeys + failedVideo.playbackSourceKey + failedSourceKeys
     val candidates = sameEpisodeCandidates
-        .filterNot { candidate -> candidate.playbackSourceKey in excludedSourceKeys }
+        .filterNot { candidate -> candidate.isExternalYouTube || candidate.playbackSourceKey in excludedSourceKeys }
         .filterNot { candidate -> candidate.hasSamePlaybackSourceAs(failedVideo) }
     return candidates
         .takeIf { it.isNotEmpty() }

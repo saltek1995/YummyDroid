@@ -1,5 +1,7 @@
 package me.yummydroid.app.ui
 
+import android.content.Intent
+import android.content.IntentFilter
 import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
 import android.view.View
@@ -110,6 +112,7 @@ class PausedPlaybackSelectionTest {
             assertSpeedBindingRecoversFromLoadingCarryover(fixture)
 
             pauseAtThirtySeconds(requireNotNull(session).player)
+            assertExternalSourceKeepsSession(fixture)
             selectSourceWithNativePopup(fixture)
             compose.waitUntil { fixture.sourceTarget != null }
             assertEquals(fixture.allohaVoiceOne, fixture.sourceTarget)
@@ -155,6 +158,32 @@ class PausedPlaybackSelectionTest {
             assertTrue(fixture.playerView.handlePlayerPopupInput(InputAction.Confirm))
         }
         compose.waitUntil { fixture.settings.value.playerSpeed != AppSettings().playerSpeed }
+    }
+
+    private fun assertExternalSourceKeepsSession(fixture: Fixture) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val filter = IntentFilter(Intent.ACTION_VIEW).apply { addDataScheme("https") }
+        // Consume the intent before Android starts another app. No provider traffic in this test.
+        val monitor = instrumentation.addMonitor(filter, null, true)
+        try {
+            onMain {
+                assertTrue(fixture.source.performClick())
+                repeat(2) { assertTrue(fixture.playerView.handlePlayerPopupInput(InputAction.Down)) }
+                assertTrue(fixture.playerView.handlePlayerPopupInput(InputAction.Confirm))
+            }
+            compose.waitUntil(5_000) { onMain { monitor.hits == 1 } }
+            onMain {
+                assertFalse(fixture.session.selectionLoading.value)
+                assertFalse(fixture.resolving.value)
+                assertEquals(null, fixture.sourceTarget)
+                assertEquals(1L, loadRequests(fixture.session.player))
+                assertNearThirtySeconds(fixture.session.player.currentPosition)
+                assertEquals(fixture.cvhVoiceOne, fixture.savedProgress?.first)
+                assertNearThirtySeconds(requireNotNull(fixture.savedProgress).second)
+            }
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
     }
 
     private fun selectSourceWithNativePopup(fixture: Fixture) = onMain {
@@ -233,11 +262,15 @@ class PausedPlaybackSelectionTest {
         val sourceOptions = listOf(
             SourceOption("cvh", "CVH", cvhVoiceOne),
             SourceOption("alloha", "Alloha", allohaVoiceOne),
+            SourceOption("youtube", "YouTube", video(4, "YouTube", "Voice one").copy(
+                url = "https://youtube.com/embed/abcdefghijk",
+            )),
         )
         val settings = mutableStateOf(AppSettings(autoplayNextEpisode = false, skipOpeningsAndEndings = false))
         val resolving = mutableStateOf(false)
         val failures = mutableListOf<String>()
         var sourceTarget: VideoVariant? = null
+        var savedProgress: Pair<VideoVariant, Long>? = null
         var sourcePositionMs: Long? = null
         var voiceTarget: VideoVariant? = null
         var voicePositionMs: Long? = null
@@ -289,7 +322,7 @@ class PausedPlaybackSelectionTest {
             onPlaybackFailed = { _, positionMs, failure -> failures += "$failure@$positionMs" },
             onPlaybackStarted = {},
             onPlaybackEnded = {},
-            onPlaybackProgress = { _, _, _ -> },
+            onPlaybackProgress = { current, position, _ -> savedProgress = current to position },
             canUsePictureInPicture = false,
             isInPictureInPicture = false,
             onEnterPictureInPicture = {},

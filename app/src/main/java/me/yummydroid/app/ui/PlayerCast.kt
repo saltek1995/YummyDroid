@@ -227,6 +227,14 @@ internal class PlayerCastSession private constructor(
     }
 
     companion object {
+        fun localOnly(player: Player) = PlayerCastSession(
+            localPlayer = player,
+            castPlayer = null,
+            mediaItemConverter = null,
+            connectionObserver = null,
+            playbackReturn = CastPlaybackReturnCoordinator(),
+        )
+
         fun create(
             context: Context,
             localPlayer: Player,
@@ -235,13 +243,7 @@ internal class PlayerCastSession private constructor(
         ): PlayerCastSession {
             val appContext = context.applicationContext
             if (!appContext.supportsCastSender()) {
-                return PlayerCastSession(
-                    localPlayer = localPlayer,
-                    castPlayer = null,
-                    mediaItemConverter = null,
-                    connectionObserver = null,
-                    playbackReturn = CastPlaybackReturnCoordinator(),
-                )
+                return localOnly(localPlayer)
             }
             return try {
                 val mediaItemConverter = LocalCastMediaItemConverter(
@@ -271,13 +273,7 @@ internal class PlayerCastSession private constructor(
                 )
             } catch (error: RuntimeException) {
                 AppLog.w(CAST_LOG_TAG, "Cast sender initialization failed", error)
-                PlayerCastSession(
-                    localPlayer = localPlayer,
-                    castPlayer = null,
-                    mediaItemConverter = null,
-                    connectionObserver = null,
-                    playbackReturn = CastPlaybackReturnCoordinator(),
-                )
+                localOnly(localPlayer)
             }
         }
     }

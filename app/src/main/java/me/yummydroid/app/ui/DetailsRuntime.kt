@@ -31,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.composed
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.KeyEventType
@@ -313,6 +314,7 @@ internal fun DetailsScreenModern(
             onRetry = onRefresh,
             emptyMessage = uiText(UiStringKey.AnimeCardNotFound),
         ) { details ->
+            val context = LocalContext.current
             DetailsContentRuntime(
                 model = DetailsContentModel(
                     details = details,
@@ -339,9 +341,15 @@ internal fun DetailsScreenModern(
                     onStudioFilterSelected = onStudioFilterSelected,
                     onCreatorFilterSelected = onCreatorFilterSelected,
                     onSelectVideoGroup = onSelectVideoGroup,
-                    onPlayVideo = onPlayVideo,
-                    onPlayVideoWithResumeChoice = onPlayVideoWithResumeChoice,
-                    onPlayVideoAt = onPlayVideoAt,
+                    onPlayVideo = { video ->
+                        if (video.isExternalYouTube) context.openYouTube(video) else onPlayVideo(video)
+                    },
+                    onPlayVideoWithResumeChoice = { video, position ->
+                        if (video.isExternalYouTube) context.openYouTube(video) else onPlayVideoWithResumeChoice(video, position)
+                    },
+                    onPlayVideoAt = { video, position ->
+                        if (video.isExternalYouTube) context.openYouTube(video) else onPlayVideoAt(video, position)
+                    },
                     onSelectAnimeListMark = onSelectAnimeListMark,
                     onToggleFavorite = onToggleFavorite,
                     onSetAnimeRating = onSetAnimeRating,

@@ -20,6 +20,8 @@ import me.yummydroid.app.baseUiDensityDpi
 import me.yummydroid.app.data.DEFAULT_SITE_BASE_URL
 import me.yummydroid.app.data.PosterCardSize
 import me.yummydroid.app.data.UserProfile
+import me.yummydroid.app.data.VideoVariant
+import me.yummydroid.app.data.youtubeWatchUrl
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -110,13 +112,20 @@ internal fun sitePageUrl(siteBaseUrl: String, path: String): String {
 }
 
 internal fun Context.openUrl(url: String) {
-    val normalized = url.trim()
-    if (normalized.isBlank()) return
-    runCatching {
-        startActivity(Intent(Intent.ACTION_VIEW, normalized.toUri()))
-    }.onFailure {
-        Toast.makeText(this, getString(R.string.ui_could_not_open_the_site), Toast.LENGTH_SHORT).show()
-    }
+    if (url.isNotBlank()) tryOpenUrl(url.trim())
+}
+
+private fun Context.tryOpenUrl(url: String?): Boolean {
+    val opened = url != null && runCatching {
+        startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+    }.isSuccess
+    if (!opened) Toast.makeText(this, getString(R.string.ui_could_not_open_the_site), Toast.LENGTH_SHORT).show()
+    return opened
+}
+
+// Only called by explicit UI actions. Invalid links and missing handlers must not start a player load.
+internal fun Context.openYouTube(video: VideoVariant, onOpened: () -> Unit = {}) {
+    if (tryOpenUrl(video.youtubeWatchUrl())) onOpened()
 }
 
 // WindowSize

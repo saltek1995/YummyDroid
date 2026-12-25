@@ -198,7 +198,7 @@ internal fun findAdjacentPlayerVideos(
     allVideos: List<VideoVariant>,
     selectedGroup: String?,
 ): Pair<VideoVariant?, VideoVariant?> {
-    val videos = allVideos.ifEmpty { listOf(currentVideo) }
+    val videos = allVideos.filterNot { it.isExternalYouTube }.ifEmpty { listOf(currentVideo) }
     val preferredVoiceKey = selectedGroup
         ?.let { groupKey -> videos.firstOrNull { it.groupKey == groupKey }?.matchingVoiceKey }
         ?: currentVideo.matchingVoiceKey

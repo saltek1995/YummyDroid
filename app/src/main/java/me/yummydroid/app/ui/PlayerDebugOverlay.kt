@@ -17,6 +17,7 @@ import androidx.media3.common.Format
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import java.util.Locale
 import me.yummydroid.app.R
@@ -145,12 +146,16 @@ private fun PlayerView.buildPlayerDebugOverlayText(binding: PlayerControllerBind
     val selectedAudioFormats = player.currentTracks.selectedFormats(C.TRACK_TYPE_AUDIO)
     val media3SubtitleFormats = player.currentTracks.supportedFormats(C.TRACK_TYPE_TEXT)
     val selectedSubtitleFormats = player.currentTracks.selectedFormats(C.TRACK_TYPE_TEXT)
-    val videoFormat = player.videoFormat ?: selectedVideoFormats.firstOrNull()
+    val videoFormat = (player as? ExoPlayer)?.videoFormat ?: selectedVideoFormats.firstOrNull()
     val audioFormat = selectedAudioFormats.firstOrNull()
     return buildString {
         appendLine("YummyDroid player debug")
         appendLine("state: ${player.playbackState.debugPlaybackState()} playing=${player.isPlaying} ready=${player.playWhenReady} loading=${player.isLoading}")
-        appendLine(player.playbackLoadDiagnosticsText())
+        if (player is YummyPlayer) {
+            appendLine("YummyPlayer: ${player.currentHeight}p ${player.audioLabel.orEmpty()}")
+        } else {
+            appendLine(player.playbackLoadDiagnosticsText())
+        }
         appendLine(
             "time: pos=${player.currentPosition.safeMs()} buf=${player.bufferedPosition.safeMs()} " +
                 "dur=${player.duration.safeDurationMs()} buffered=${player.totalBufferedDuration.safeMs()}",

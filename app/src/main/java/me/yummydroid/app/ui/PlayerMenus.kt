@@ -23,7 +23,7 @@ import androidx.annotation.OptIn
 import androidx.core.graphics.drawable.toDrawable
 import androidx.core.view.isVisible
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.common.Player
 import androidx.media3.ui.PlayerView
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntRect
@@ -1132,7 +1132,7 @@ private val PlayerMenuTextColors = ColorStateList(
 @OptIn(UnstableApi::class)
 internal fun prepareQualityPopup(
     anchor: View,
-    player: ExoPlayer,
+    player: Player,
     options: List<QualityOption>,
     selectedQualityKey: String?,
     onSelectedQualityKeyChange: (String) -> Unit,
@@ -1142,7 +1142,7 @@ internal fun prepareQualityPopup(
     onRememberPlayerControlFocus: (Int) -> Unit = {},
     selectionPending: Boolean = false,
 ): PopupMenu {
-    val effectiveSelectedQualityKey = anchor.tagValue<String>(R.id.yummy_player_quality)
+    val effectiveSelectedQualityKey = anchor.tagValue<String>(R.id.yummy_player_quality).takeUnless { player is YummyPlayer }
         ?: selectedQualityKey
         ?: player.currentQualityKey()
     val popup = anchor.qualityPopupItems(options, effectiveSelectedQualityKey)
@@ -1185,7 +1185,7 @@ private fun View.qualityPopupItems(
 @OptIn(UnstableApi::class)
 private fun PopupMenu.bindQualitySelection(
     anchor: View,
-    player: ExoPlayer,
+    player: Player,
     options: List<QualityOption>,
     selectionPending: Boolean,
     onRememberPlayerControlFocus: (Int) -> Unit,
@@ -1256,12 +1256,19 @@ internal fun prepareEpisodePopup(
 }
 
 // PlayerSourcePopupMenu
+private fun View.openExternalSelection(video: VideoVariant?, onOpened: () -> Unit): Boolean {
+    if (video == null || !video.isExternalYouTube) return false
+    post { context.openYouTube(video, onOpened) }
+    return true
+}
+
 internal fun prepareSourcePopup(
     anchor: View,
     options: List<SourceOption>,
     selectedSourceKey: String?,
     onPlaybackSelectionStarted: () -> Unit = {},
     onRememberPlayerControlFocus: (Int) -> Unit = {},
+    onExternalOpened: () -> Unit = {},
     onSelectSource: (VideoVariant) -> Unit,
 ): PopupMenu {
     val popup = anchor.cachedPlayerPopupMenu(
@@ -1284,6 +1291,7 @@ internal fun prepareSourcePopup(
         val option = options.getOrNull(item.itemId) ?: return@setOnMenuItemClickListener false
         anchor.rememberPlayerControlFocus(onRememberPlayerControlFocus)
         if (option.key == selectedSourceKey) return@setOnMenuItemClickListener true
+        if (anchor.openExternalSelection(option.video, onExternalOpened)) return@setOnMenuItemClickListener true
         onPlaybackSelectionStarted()
         anchor.post { onSelectSource(option.video) }
         true
@@ -1328,7 +1336,7 @@ internal fun prepareSpeedPopup(
 @OptIn(UnstableApi::class)
 internal fun prepareSubtitlePopup(
     anchor: View,
-    player: ExoPlayer,
+    player: Player,
     options: List<SubtitleOption>,
     selectedSubtitleKey: String,
     texts: PlayerControlTexts,
@@ -1391,7 +1399,7 @@ private fun View.subtitlePopupItems(
 @OptIn(UnstableApi::class)
 private fun PopupMenu.bindSubtitleSelection(
     anchor: View,
-    player: ExoPlayer,
+    player: Player,
     options: List<SubtitleOption>,
     retry: (() -> Unit)?,
     onRememberPlayerControlFocus: (Int) -> Unit,
@@ -1449,7 +1457,8 @@ internal fun playerVoiceSelectionOptions(
         }
         PlayerVoiceSelectionOption(
             key = entry.key,
-            label = "$voiceTitle (${entry.value.availableEpisodeLabel(titleEpisodeCount)})$downloadedSuffix",
+            label = "$voiceTitle (${entry.value.availableEpisodeLabel(titleEpisodeCount)})$downloadedSuffix" +
+                if (summary.replacement?.isExternalYouTube == true) " · YouTube ↗" else "",
             groupKey = summary.replacement?.groupKey ?: summary.fallbackGroupKey ?: entry.key,
             replacement = summary.replacement,
         )
@@ -1539,6 +1548,7 @@ internal fun prepareVoicePopup(
     selectedKey: String?,
     onPlaybackSelectionStarted: () -> Unit = {},
     onRememberPlayerControlFocus: (Int) -> Unit = {},
+    onExternalOpened: () -> Unit = {},
     onSelectGroup: (String, VideoVariant?) -> Unit,
 ): PopupMenu {
     val popup = anchor.cachedPlayerPopupMenu(
@@ -1562,6 +1572,7 @@ internal fun prepareVoicePopup(
         val option = options.getOrNull(item.itemId) ?: return@setOnMenuItemClickListener false
         anchor.rememberPlayerControlFocus(onRememberPlayerControlFocus)
         if (option.key == selectedKey) return@setOnMenuItemClickListener true
+        if (anchor.openExternalSelection(option.replacement, onExternalOpened)) return@setOnMenuItemClickListener true
         onPlaybackSelectionStarted()
         anchor.post { onSelectGroup(option.groupKey, option.replacement) }
         true

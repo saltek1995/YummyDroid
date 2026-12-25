@@ -27,8 +27,8 @@ android {
         manifestPlaceholders["verifyLinks"] = (!uiPreview).toString()
         minSdk = 26
         targetSdk = 37
-        versionCode = 530
-        versionName = "1.5.15"
+        versionCode = 531
+        versionName = "1.5.16"
         buildConfigField("String", "CAST_RECEIVER_APP_ID", "\"$castReceiverAppId\"")
     }
 
@@ -112,6 +112,7 @@ dependencies {
     implementation("androidx.media3:media3-datasource-okhttp:1.11.1")
     implementation("androidx.media3:media3-cast:1.11.1")
     implementation("androidx.media3:media3-ui:1.11.1")
+    implementation("androidx.webkit:webkit:1.18.0")
     implementation("androidx.fragment:fragment-ktx:1.9.1")
     implementation("androidx.core:core-ktx:1.19.1")
     implementation("com.github.hCaptcha.hcaptcha-android-sdk:sdk:5.0.1")

@@ -18,7 +18,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
-private fun Throwable.throwIfResolutionStopped() {
+internal fun Throwable.throwIfResolutionStopped() {
     throwIfCancellation()
     if (this is DownloadSourceCoolingDown || this is SourceHttpRestricted) throw this
 }
@@ -33,7 +33,8 @@ internal class GenericStreamResolver(
         sourceUrl: String,
         siteBaseUrl: String,
     ): ResolvedVideoStream {
-        if (sourceUrl.isDirectStreamUrl()) {
+        if (PlayerWebPolicy.isAdvertising(sourceUrl)) throw IOException("Advertising URL is not an episode")
+        if (sourceUrl.mimeTypeFromUrl() != null) {
             return directStream(sourceUrl, siteBaseUrl)
         }
 
@@ -42,17 +43,31 @@ internal class GenericStreamResolver(
             .headers(playbackRequestHeaders.iframe(sourceUrl, siteBaseUrl).toOkHttpHeaders())
             .build()
         return client.withCancellableResponse(request) { response ->
-            val body = response.body.string()
-            if (!response.isSuccessful) {
-                throw IOException("Player returned HTTP ${response.code}")
+            if (!response.isSuccessful) throw IOException("Player returned HTTP ${response.code}")
+            val pageUrl = response.request.url.toString()
+            if (PlayerWebPolicy.isAdvertising(pageUrl)) throw IOException("Player redirected to advertising")
+            val type = response.body.contentType()
+            if (type?.type == "video" && type.subtype == "mp4") {
+                return@withCancellableResponse directStream(sourceUrl, siteBaseUrl).copy(mimeType = "video/mp4")
             }
+            val body = response.body.string()
             if (body.isHlsManifestBody()) {
                 return@withCancellableResponse hlsManifestStream(sourceUrl, siteBaseUrl, body)
             }
-            body.extractDirectStreamUrl(sourceUrl)?.let { streamUrl ->
-                return@withCancellableResponse staticStream(sourceUrl, siteBaseUrl, streamUrl, body)
+            if (body.isDashManifestBody()) {
+                val tracks = subtitleMetadataParser.extractDashEmbeddedTracks(body)
+                return@withCancellableResponse directStream(sourceUrl, siteBaseUrl).copy(
+                    mimeType = "application/dash+xml",
+                    maxVideoHeight = body.detectVideoHeight(),
+                    availableQualities = body.detectSourceQualities(),
+                    embeddedSubtitles = tracks,
+                    hasEmbeddedSubtitles = tracks.isNotEmpty(),
+                )
             }
-            throw IOException("Generic: HLS/MP4/DASH stream was not found")
+            body.pageStreamUrl(pageUrl)?.let { streamUrl ->
+                return@withCancellableResponse staticStream(pageUrl, siteBaseUrl, streamUrl, body)
+            }
+            throw body.noPlayerStream("Generic: HLS/MP4/DASH stream was not found")
         }
     }
 
@@ -468,9 +483,11 @@ internal class VideoStreamResolveRuntime(
         preferredQuality: PreferredQuality = PreferredQuality.Auto,
         waitForRuntimeSubtitles: Boolean = true,
     ): ResolvedVideoStream {
+        if (video.isExternalYouTube) throw IOException("YouTube videos open externally")
+        val url = video.url.trim().let { if (it.startsWith("//")) "https:$it" else it }
         // Site reachability probes have their own HTTP semantics (including reachable 403).
         val resolveStartedNanos = System.nanoTime()
-        val siteBaseUrls = siteDomainResolver.orderedBaseUrlsFor(video.url)
+        val siteBaseUrls = siteDomainResolver.orderedBaseUrlsFor(url)
         val domainsReadyNanos = System.nanoTime()
         val policy = currentCoroutineContext()[HttpRequestPolicy] ?: PlaybackResolveRequestPolicy(
             // Other providers may recover through a site mirror or their browser player.
@@ -483,6 +500,8 @@ internal class VideoStreamResolveRuntime(
             } else null
             withSubtitlePreparation(subtitlePreparation) {
                 val stream = resolveInternal(video, preferredQuality, waitForRuntimeSubtitles, siteBaseUrls)
+                // An interactive frame owns its media session. Never probe its HTML as a manifest.
+                if (stream.isYummyFrame) return@withSubtitlePreparation stream
                 val streamReadyNanos = System.nanoTime()
                 val processed = streamPostProcessor.process(
                     stream, validateSubtitles = waitForRuntimeSubtitles || stream.runtimeMetadataResolved,
@@ -520,7 +539,7 @@ internal class VideoStreamResolveRuntime(
                     preferredQuality = preferredQuality,
                     waitForRuntimeSubtitles = waitForRuntimeSubtitles,
                 )
-                siteDomainResolver.markAvailable(siteBaseUrl)
+                if (!stream.isYummyFrame) siteDomainResolver.markAvailable(siteBaseUrl)
                 return@withContext stream
             } catch (throwable: Throwable) {
                 throwable.throwIfResolutionStopped()
@@ -538,56 +557,43 @@ internal class VideoStreamResolveRuntime(
         preferredQuality: PreferredQuality,
         waitForRuntimeSubtitles: Boolean,
     ): ResolvedVideoStream {
-        return when {
-            sourceUrl.isVkIframeUrl() -> webViewStreamResolver.resolve(
-                sourceUrl, siteBaseUrl, preferredQuality, waitForRuntimeSubtitles,
-            )
-            sourceUrl.isCvhIframeUrl() -> resolveCvhWithRuntimeFallback(
-                video = video,
-                sourceUrl = sourceUrl,
-                siteBaseUrl = siteBaseUrl,
-                preferredQuality = preferredQuality,
-                waitForRuntimeSubtitles = waitForRuntimeSubtitles,
-            )
-            sourceUrl.isAllohaIframeUrl() -> try {
-                allohaBootstrapResolver.resolve(sourceUrl, siteBaseUrl, preferredQuality)
-            } catch (_: UnsupportedAllohaBootstrap) {
-                // A changed provider program is rejected BEFORE its metadata/session POST.
-                // Retain the compatible discovery path rather than guessing credentials.
-                webViewStreamResolver.resolve(sourceUrl, siteBaseUrl, preferredQuality, waitForRuntimeSubtitles = true)
-            }
-            sourceUrl.isKodikIframeUrl() ->
-                providerStreamResolver.resolveKodik(sourceUrl, siteBaseUrl, preferredQuality)
-            sourceUrl.isAksorIframeUrl() ->
-                providerStreamResolver.resolveAksor(sourceUrl, siteBaseUrl, preferredQuality)
-            sourceUrl.isSibnetIframeUrl() -> providerStreamResolver.resolveSibnet(sourceUrl, siteBaseUrl)
-            else -> genericStreamResolver.resolve(
-                sourceUrl = sourceUrl,
-                siteBaseUrl = siteBaseUrl,
-            )
-        }
+        val route = playbackRoute(sourceUrl, video.playbackProvider(), siteDomainResolver::isKnownSiteHost)
+        suspend fun discover() = webViewStreamResolver.resolve(
+            sourceUrl, siteBaseUrl, preferredQuality,
+            waitForRuntimeSubtitles = waitForRuntimeSubtitles || route == PlaybackRoute.Alloha,
+        )
+        return route.resolveAdaptively(
+            browserAvailable = appContext != null,
+            primary = {
+                when (route) {
+                    PlaybackRoute.Direct, PlaybackRoute.Page -> genericStreamResolver.resolve(sourceUrl, siteBaseUrl)
+                    PlaybackRoute.YummyFrame -> resolveYummyFrame(sourceUrl)
+                    PlaybackRoute.Vk -> discover()
+                    PlaybackRoute.Cvh -> providerStreamResolver.resolveCvh(sourceUrl, video, siteBaseUrl, preferredQuality)
+                    PlaybackRoute.Alloha -> allohaBootstrapResolver.resolve(sourceUrl, siteBaseUrl, preferredQuality)
+                    PlaybackRoute.Kodik -> providerStreamResolver.resolveKodik(sourceUrl, siteBaseUrl, preferredQuality)
+                    PlaybackRoute.Aksor -> providerStreamResolver.resolveAksor(sourceUrl, siteBaseUrl, preferredQuality)
+                    PlaybackRoute.Sibnet -> providerStreamResolver.resolveSibnet(sourceUrl, siteBaseUrl)
+                }
+            },
+            discover = ::discover,
+        )
     }
 
-    private suspend fun resolveCvhWithRuntimeFallback(
-        video: VideoVariant,
-        sourceUrl: String,
-        siteBaseUrl: String,
-        preferredQuality: PreferredQuality,
-        waitForRuntimeSubtitles: Boolean,
-    ): ResolvedVideoStream {
-        val cvhFailure = try {
-            return providerStreamResolver.resolveCvh(sourceUrl, video, siteBaseUrl, preferredQuality)
-        } catch (throwable: Throwable) {
-            throwable.throwIfResolutionStopped()
-            throwable
-        }
-        return try {
-            webViewStreamResolver.resolve(sourceUrl, siteBaseUrl, preferredQuality, waitForRuntimeSubtitles)
-        } catch (runtimeFailure: Throwable) {
-            runtimeFailure.throwIfResolutionStopped()
-            cvhFailure.addSuppressed(runtimeFailure)
-            throw cvhFailure
-        }
+    private fun resolveYummyFrame(sourceUrl: String): ResolvedVideoStream {
+        val iframe = sourceUrl.toHttpUrlOrNull()
+        if (iframe == null || !iframe.isHttps || iframe.host != "yummyplayer.me" || iframe.port != 443 ||
+            iframe.username.isNotEmpty() || iframe.password.isNotEmpty() ||
+            !YUMMY_EPISODE_PATH.matches(iframe.encodedPath)
+        ) throw IOException("YummyPlayer: invalid episode URL")
+        return ResolvedVideoStream(
+            url = iframe.toString(),
+            mimeType = "text/html",
+            headers = playbackRequestHeaders.iframe(iframe.toString()),
+            provider = PlaybackProvider.Yummy,
+            skipPlaybackProbe = true,
+            runtimeMetadataResolved = true,
+        )
     }
 
     private fun String.normalizeVideoUrl(siteBaseUrl: String): String {
@@ -607,19 +613,6 @@ internal class VideoStreamResolveRuntime(
             else -> value
         }
     }
-
-    private fun String.isCvhIframeUrl(): Boolean {
-        val url = toHttpUrlOrNull() ?: return false
-        return siteDomainResolver.isKnownSiteHost(url.host) &&
-            url.encodedPath.contains("iframeCVH", ignoreCase = true)
-    }
-
-    private fun String.isVkIframeUrl(): Boolean {
-        val url = toHttpUrlOrNull() ?: return false
-        return siteDomainResolver.isKnownSiteHost(url.host) &&
-            url.encodedPath.equals("/iframeVK.html", ignoreCase = true)
-    }
-
 }
 
 // VideoStreamUrlParsing
@@ -693,6 +686,8 @@ internal fun String.rewriteKnownSiteHost(siteBaseUrl: String): String {
     }.getOrDefault(this)
 }
 
+private val YUMMY_EPISODE_PATH = Regex("""/player/[0-9]+/[0-9]+(?:[.,][0-9]+)?/?""")
+
 internal fun String.isKodikIframeUrl(): Boolean {
     val host = toHttpUrlOrNull()?.host.orEmpty()
     return host.equals("kodikplayer.com", ignoreCase = true) ||
@@ -762,7 +757,8 @@ internal fun String.isCapturedPlaybackUrl(): Boolean {
     val lower = lowercase()
     return isDirectStreamUrl() &&
         "blank.mp4" !in lower &&
-        "cdn.plyr.io" !in lower
+        "cdn.plyr.io" !in lower &&
+        !PlayerWebPolicy.isAdvertising(this)
 }
 
 internal fun String.isProgressivePlaybackUrl(): Boolean {
@@ -914,8 +910,8 @@ internal class ProviderStreamResolver(
     suspend fun resolveSibnet(sourceUrl: String, siteBaseUrl: String): ResolvedVideoStream {
         val html = getText(sourceUrl, playbackRequestHeaders.iframe(sourceUrl, siteBaseUrl))
         val streamUrl = html.extractSibnetStreamUrl(sourceUrl)
-            ?: html.extractDirectStreamUrl(sourceUrl)
-            ?: throw IOException("Sibnet: HLS/MP4/DASH stream was not found")
+            ?: html.pageStreamUrl(sourceUrl)
+            ?: throw html.noPlayerStream("Sibnet: HLS/MP4/DASH stream was not found")
 
         return ResolvedVideoStream(
             url = streamUrl,

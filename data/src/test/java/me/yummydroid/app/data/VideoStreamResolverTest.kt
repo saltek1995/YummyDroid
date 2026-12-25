@@ -20,6 +20,77 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 
 class VideoStreamResolverTest {
     @Test
+    fun youtubeOpensTheEpisodeAndPlaylistWithoutProbingOrDownloadingIt() = runBlocking {
+        val video = timeoutVideo("Плеер YouTube", "https://youtube.com/embed/m5CO8P0E-RM?list=PLabc_12&autoplay=1")
+        val watch = "https://www.youtube.com/watch?v=m5CO8P0E-RM"
+        assertEquals("$watch&list=PLabc_12", video.youtubeWatchUrl())
+        assertEquals(watch, video.copy(player = "", url = "//youtu.be/m5CO8P0E-RM").youtubeWatchUrl())
+        assertEquals(watch, video.copy(url = watch).youtubeWatchUrl())
+        assertFalse(video.supportsDownload())
+        assertTrue(listOf(video).downloadCandidatesFor(video).isEmpty())
+        val resolver = VideoStreamResolver(client = OkHttpClient.Builder().addInterceptor { error("Network") }.build())
+        assertFailsWith<java.io.IOException> { resolver.resolve(video) }
+        val downloaded = video.copy(localPlaybackUrl = "file:///local.mp4")
+        assertFalse(downloaded.isExternalYouTube)
+        assertNull(downloaded.youtubeWatchUrl())
+    }
+
+    @Test
+    fun youtubeOnlyOpensValidatedVideoLinks() {
+        for (url in listOf(
+            "https://youtube.com.evil.test/embed/m5CO8P0E-RM",
+            "https://youtube.com@other.test/embed/m5CO8P0E-RM",
+            "https://youtube.com/redirect?q=https://other.test/",
+            "https://youtube.com/embed/m5CO8P0E-RM%26v=abcdefghijk",
+            "https://www.youtube.com:8443/watch?v=m5CO8P0E-RM",
+            "intent://youtube.com/watch?v=m5CO8P0E-RM",
+        )) assertNull(timeoutVideo("YouTube", url).youtubeWatchUrl(), url)
+        assertFalse(timeoutVideo("Kodik", "https://cdn.test/episode.mp4?ref=youtube.com").isExternalYouTube)
+    }
+
+    @Test
+    fun yummyRetainsStudioAndSubtitleSelectionWithoutProbingTheIframeAsMedia() = runBlocking {
+        val client = OkHttpClient.Builder().addInterceptor { error("Unexpected network request") }.build()
+        val resolver = VideoStreamResolver(client = client)
+        val url = "//yummyplayer.me/player/5029/1?default_audio=original&default_subs=84&parent_origin=*"
+        val video = timeoutVideo("Плеер Yummy", url)
+        val stream = resolver.resolve(video)
+        assertEquals(PlaybackProvider.Yummy, video.playbackProvider())
+        assertEquals(PlaybackProvider.Yummy, stream.provider)
+        assertEquals("https:$url", stream.url)
+        assertEquals("text/html", stream.mimeType)
+        assertTrue(stream.runtimeMetadataResolved)
+        assertTrue(stream.availableQualities.isEmpty())
+        val other = video.copy(id = 9, player = "Kodik", url = "https://example.test/other")
+        assertEquals(listOf(other), listOf(video, other).downloadCandidatesFor(video))
+        assertTrue(listOf(video).downloadQualityCandidatesFor(video, true).isEmpty())
+        assertEquals(other, listOf(video, other).siteDefaultVideo())
+    }
+
+    @Test
+    fun nativeMediaWinsEvenIfTheProviderNormallyUsesAnIframe() = runBlocking {
+        val resolver = VideoStreamResolver(client = OkHttpClient.Builder().addInterceptor { error("Network") }.build())
+        val video = timeoutVideo("YummyPlayer", "//cdn.example.test/episode.m3u8?access=1")
+        val stream = resolver.resolve(video)
+        assertFalse(stream.isYummyFrame)
+        assertEquals("https://cdn.example.test/episode.m3u8?access=1", stream.url)
+        assertEquals("application/x-mpegURL", stream.mimeType)
+        assertTrue(video.supportsDownload())
+    }
+
+    @Test
+    fun yummyOnlyLoadsTrustedEpisodeFrames() = runBlocking {
+        val resolver = VideoStreamResolver(client = OkHttpClient.Builder().addInterceptor { error("Network") }.build())
+        for (url in listOf(
+            "http://yummyplayer.me/player/1/1", "https://yummyplayer.me:8443/player/1/1",
+            "https://yummyplayer.me.example.org/player/1/1", "https://yummyplayer.me/player/?url=other",
+            "https://yummyplayer.me@other.test/player/1/1",
+        )) {
+            assertFailsWith<java.io.IOException> { resolver.resolve(timeoutVideo("YummyPlayer", url)) }
+        }
+    }
+
+    @Test
     fun unavailableSiteRootsAreNotAdvertisedAsVerifiedMirrors() = runBlocking {
         val requests = mutableListOf<String>()
         val client = OkHttpClient.Builder().addInterceptor { chain ->

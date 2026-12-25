@@ -442,6 +442,9 @@ data class ResolvedVideoStream(
     val cvhRequestRecovery: CvhMediaRequestRecovery? = null,
     val subtitleValidationFailed: Boolean = false,
 ) {
+    val isYummyFrame: Boolean
+        get() = provider == PlaybackProvider.Yummy && mimeType == "text/html"
+
     val hasResolvedSubtitles: Boolean
         get() = subtitles.isNotEmpty() || embeddedSubtitles.isNotEmpty()
 
@@ -491,6 +494,7 @@ internal class PlayerMetadataInspector(
         siteBaseUrl: String,
         preferredQuality: PreferredQuality,
     ): PlayerMetadataCapture {
+        if (PlayerWebPolicy.isAdvertising(document.url) || document.body.isAdPlaylist()) return PlayerMetadataCapture()
         val playback = document.capturedPlayback(sourceUrl, siteBaseUrl, preferredQuality)
         val subtitleDetection = document.capturedSubtitles(sourceUrl, siteBaseUrl)
         return PlayerMetadataCapture(
@@ -507,6 +511,7 @@ internal class PlayerMetadataInspector(
         preferredQuality: PreferredQuality,
     ): CapturedPlayback? {
         val runtimeStreams = body.extractAllohaRuntimeStreams(url)
+            .filterNot { PlayerWebPolicy.isAdvertising(it.url) }
             .sortedForPreferredQuality(preferredQuality)
         val runtimeStream = runtimeStreams.firstOrNull()
         val isRuntimeStatePayload = body.isAllohaRuntimeStatePayload()
@@ -565,7 +570,7 @@ internal class PlayerMetadataInspector(
         if (bodyIsHlsManifest || bodyIsDashManifest) return url
         runtimeStream?.url?.let { return it }
         if (!isRuntimeStatePayload) {
-            body.extractDirectStreamUrl(url)?.let { return it }
+            body.pageStreamUrl(url)?.let { return it }
         }
         return null
     }
@@ -744,6 +749,7 @@ fun sourceProviderRank(player: String): Int {
         normalized == "vk" || normalized == "\u0432\u043a" || "vkvideo" in normalized -> 3
         "alloha" in normalized -> 4
         "sibnet" in normalized -> 5
+        normalized == "yummy" || normalized == "yummyplayer" -> 6
         else -> 10
     }
 }
@@ -792,6 +798,9 @@ internal val whitespaceRegex = Regex("""\s+""")
 private val voiceKeySeparatorRegex = Regex("""(?:[\s./|\u2022:_-]+|\u0432\u0452\u045e)""")
 
 private val knownVideoPlayerLabelKeys = setOf(
+    "yummy",
+    "yummyplayer",
+    "youtube",
     "vk",
     "\u0432\u043a",
     "vkvideo",
@@ -876,6 +885,7 @@ private class SourceLabels(player: String, dubbing: String) {
     val subscriptionVoice = dubbing.subscriptionVoiceKey()
     val subscriptionTitle = dubbing.subscriptionVoiceTitle()
     val rank = sourceProviderRank(player)
+    val youtube = player.cleanVideoSourceLabel().equals("YouTube", ignoreCase = true)
     val source = listOf(player.cleanVideoSourceLabel(), key).joinToString("|").normalizedVoiceKey()
 }
 
@@ -914,6 +924,7 @@ data class VideoVariant(
     @Transient private val labels = SourceLabelCache.labels(player, dubbing)
     val groupKey: String = labels.group
     val groupTitle: String = labels.title
+    @Transient val isExternalYouTube: Boolean = (labels.youtube || url.isYouTubeUrl()) && !isOfflineAvailable
     val providerRank: Int get() = labels.rank
     internal val voiceKey: String get() = labels.key
     internal val voiceTitle: String get() = labels.voice
@@ -1047,23 +1058,23 @@ internal fun String.kodikParams(): KodikParams {
     }
     val type = extractKodikValue("type")
         ?: extractKodikVInfoValue("type")
-        ?: throw IOException("Kodik: type was not found")
+        ?: throw PlayerLayoutChanged("Kodik: type was not found")
     val id = extractKodikVInfoValue("id")
         ?: extractKodikValue("videoId")
-        ?: throw IOException("Kodik: id was not found")
+        ?: throw PlayerLayoutChanged("Kodik: id was not found")
     val hash = extractKodikVInfoValue("hash")
-        ?: throw IOException("Kodik: hash was not found")
+        ?: throw PlayerLayoutChanged("Kodik: hash was not found")
 
     return KodikParams(
         type = type,
         id = id,
         hash = hash,
-        domain = extractKodikValue("domain") ?: throw IOException("Kodik: domain was not found"),
-        domainSign = extractKodikValue("d_sign") ?: throw IOException("Kodik: d_sign was not found"),
+        domain = extractKodikValue("domain") ?: throw PlayerLayoutChanged("Kodik: domain was not found"),
+        domainSign = extractKodikValue("d_sign") ?: throw PlayerLayoutChanged("Kodik: d_sign was not found"),
         playerDomain = extractKodikValue("pd") ?: "kodikplayer.com",
-        playerDomainSign = extractKodikValue("pd_sign") ?: throw IOException("Kodik: pd_sign was not found"),
+        playerDomainSign = extractKodikValue("pd_sign") ?: throw PlayerLayoutChanged("Kodik: pd_sign was not found"),
         referer = extractKodikValue("ref") ?: DEFAULT_SITE_BASE_URL,
-        refererSign = extractKodikValue("ref_sign") ?: throw IOException("Kodik: ref_sign was not found"),
+        refererSign = extractKodikValue("ref_sign") ?: throw PlayerLayoutChanged("Kodik: ref_sign was not found"),
     )
 }
 

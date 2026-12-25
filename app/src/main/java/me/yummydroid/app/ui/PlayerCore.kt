@@ -195,7 +195,7 @@ private fun View.containsRawPoint(rawX: Float, rawY: Float): Boolean {
 
 @OptIn(UnstableApi::class)
 internal fun PlayerView.applyVideoZoom(state: VideoZoomGestureState) {
-    val surface = videoSurfaceView ?: return
+    val surface = (player as? YummyPlayer)?.videoView ?: videoSurfaceView ?: return
     val scale = state.scale.coerceIn(1f, 4f)
     val maxOffsetX = surface.width * (scale - 1f) / 2f
     val maxOffsetY = surface.height * (scale - 1f) / 2f
@@ -218,7 +218,7 @@ internal fun PlayerView.resetVideoZoom() {
         state.offsetY = 0f
         touchGestures?.cancel()
     }
-    videoSurfaceView?.apply {
+    ((player as? YummyPlayer)?.videoView ?: videoSurfaceView)?.apply {
         scaleX = 1f
         scaleY = 1f
         translationX = 0f

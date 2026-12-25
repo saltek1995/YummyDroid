@@ -296,7 +296,7 @@ private fun VideoVariant.sourceOptionFor(labelContext: SourceOptionLabelContext)
     val suffix = suffixParts.takeIf { it.isNotEmpty() }?.joinToString(", ", prefix = " (", postfix = ")").orEmpty()
     return SourceOption(
         key = sourceSelectionKey,
-        label = "${playbackSourceLabel(false)}$suffix",
+        label = "${playbackSourceLabel(false)}$suffix" + if (isExternalYouTube) " ↗" else "",
         video = this,
     )
 }
@@ -506,7 +506,7 @@ internal fun String.isSideLoadedSubtitleMimeType(): Boolean {
 
 // PlayerSubtitleTracks
 @OptIn(UnstableApi::class)
-internal fun ExoPlayer.selectSubtitle(option: SubtitleOption) {
+internal fun Player.selectSubtitle(option: SubtitleOption) {
     trackSelectionParameters = trackSelectionParameters
         .buildUpon()
         .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
@@ -516,7 +516,7 @@ internal fun ExoPlayer.selectSubtitle(option: SubtitleOption) {
 }
 
 @OptIn(UnstableApi::class)
-internal fun ExoPlayer.disableSubtitles() {
+internal fun Player.disableSubtitles() {
     trackSelectionParameters = trackSelectionParameters
         .buildUpon()
         .clearOverridesOfType(C.TRACK_TYPE_TEXT)

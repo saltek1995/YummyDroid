@@ -17,7 +17,6 @@ import androidx.media3.common.C
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.DefaultTimeBar
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.R as Media3R
@@ -291,7 +290,7 @@ private fun PlayerView.playerSpeedControlNeedsRestore(): Boolean {
 
 // PlayerControllerBinding
 internal class PlayerControllerBinding(
-    val player: ExoPlayer,
+    val player: Player,
     val playbackPlayer: Player,
     val castSession: PlayerCastSession,
     val isRemotePlayback: Boolean,
@@ -335,6 +334,7 @@ internal class PlayerControllerBinding(
     val selectedVideo: VideoVariant = currentVideo,
     val selectionPending: Boolean = false,
     val onPauseForSelection: () -> Unit = onPausePlayback,
+    val onExternalOpened: () -> Unit = onPausePlayback,
     val onPlayerControlSeek: (Long) -> Unit = {},
     val retrySubtitles: (() -> Unit)? = null,
 )
@@ -947,6 +947,7 @@ internal fun PlayerView.bindPlayerVoiceControl(binding: PlayerControllerBinding)
                 options = voiceOptions,
                 selectedKey = binding.selectedKey,
                 onPlaybackSelectionStarted = binding.onPlaybackSelectionStarted,
+                onExternalOpened = binding.onExternalOpened,
                 onRememberPlayerControlFocus = binding.onRememberPlayerControlFocus,
                 onSelectGroup = { groupKey, replacement ->
                     binding.onPauseForSelection()
@@ -976,6 +977,7 @@ internal fun PlayerView.bindPlayerSourceControl(binding: PlayerControllerBinding
                 options = binding.sourceOptions,
                 selectedSourceKey = binding.selectedSourceKey,
                 onPlaybackSelectionStarted = binding.onPlaybackSelectionStarted,
+                onExternalOpened = binding.onExternalOpened,
                 onRememberPlayerControlFocus = binding.onRememberPlayerControlFocus,
                 onSelectSource = { source ->
                     binding.onPauseForSelection()

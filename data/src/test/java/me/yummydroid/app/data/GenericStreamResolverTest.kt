@@ -50,6 +50,48 @@ class GenericStreamResolverTest {
     }
 
     @Test
+    fun extensionlessDashKeepsManifestInsteadOfInitializationSegment() = runBlocking {
+        val url = "https://player.test/manifest"
+        val body = """<MPD><Period><AdaptationSet><Representation height="720">
+            <BaseURL>https://cdn.test/init.mp4</BaseURL></Representation></AdaptationSet></Period></MPD>"""
+        val stream = resolver { response(it, body, "application/dash+xml") }.resolve(url, TEST_SITE_BASE_URL)
+        assertEquals(url, stream.url)
+        assertEquals("application/dash+xml", stream.mimeType)
+        assertEquals(720, stream.maxVideoHeight)
+    }
+
+    @Test
+    fun extensionlessMp4UsesResponseType() = runBlocking {
+        val url = "https://player.test/stream?file=1"
+        val stream = resolver { response(it, "binary", "video/mp4") }.resolve(url, TEST_SITE_BASE_URL)
+        assertEquals(url, stream.url)
+        assertEquals("video/mp4", stream.mimeType)
+    }
+
+    @Test
+    fun pagePrefersRelativeVideoSourceOverScriptAdAndQueryExtension() = runBlocking {
+        val html = """<script>var ad = "https://cdn.test/other.mp4"</script>
+            <video><source src="media/main.m3u8?a=1&amp;b=2"></video>"""
+        val stream = resolver { response(it, html, "text/html") }
+            .resolve("https://player.test/watch/1?ad=clip.mp4", TEST_SITE_BASE_URL)
+        assertEquals("https://player.test/watch/media/main.m3u8?a=1&b=2", stream.url)
+    }
+
+    @Test
+    fun onlyDynamicPagesSuggestBrowserDiscovery() = runBlocking {
+        val html = """<script src="/player.js"></script><video src="/ads/video.mp4"></video>
+            <iframe src="/embed?poster=clip.mp4"></iframe>"""
+        val url = "https://player.test/episode"
+        assertFailsWith<PlayerLayoutChanged> {
+            resolver { response(it, html, "text/html") }.resolve(url, TEST_SITE_BASE_URL)
+        }
+        val failure = assertFailsWith<java.io.IOException> {
+            resolver { response(it, html, "text/html").newBuilder().code(403).build() }.resolve(url, TEST_SITE_BASE_URL)
+        }
+        assertEquals("Player returned HTTP 403", failure.message)
+    }
+
+    @Test
     fun unknownHtmlWithoutDirectStreamFailsInsteadOfUsingRuntimeFallback() {
         val resolver = resolver(
             responseFor = { request -> response(request, "<html></html>", "text/html") },

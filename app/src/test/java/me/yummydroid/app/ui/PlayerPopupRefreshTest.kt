@@ -1,6 +1,9 @@
 package me.yummydroid.app.ui
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.ContextWrapper
+import android.content.Intent
 import android.os.Looper
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -29,6 +32,52 @@ import kotlin.test.assertTrue
 @Config(sdk = [28], manifest = Config.NONE)
 @LooperMode(LooperMode.Mode.PAUSED)
 class PlayerPopupRefreshTest {
+    @Test
+    fun missingYoutubeHandlerLeavesPlaybackAlone() = withPlayer { player ->
+        val context = object : ContextWrapper(player.context) {
+            override fun startActivity(intent: Intent) = throw ActivityNotFoundException()
+        }
+        val video = cvhSourceVideo().copy(player = "YouTube", url = "https://youtu.be/m5CO8P0E-RM")
+        context.openYouTube(video) { error("Do not pause after launch failure") }
+        assertEquals(context.getString(R.string.ui_could_not_open_the_site),
+            org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test
+    fun youtubeMenuSelectionsOpenExternalLinkWithoutStartingInternalSelection() = withPlayer { player ->
+        val current = cvhSourceVideo()
+        val external = current.copy(player = "Плеер YouTube", url = "https://youtube.com/embed/m5CO8P0E-RM?list=PLabc")
+        val activity = shadowOf(player.context as Activity)
+        var opened = 0
+        val unexpected = { error("External link must not start a player load") }
+        fun selectSecond() {
+            assertTrue(player.handleRemoteInputAction(InputActionEvent(InputAction.Down)))
+            assertTrue(player.handleRemoteInputAction(InputActionEvent(InputAction.Confirm)))
+            shadowOf(Looper.getMainLooper()).idle()
+            val intent = checkNotNull(activity.nextStartedActivity)
+            assertEquals(Intent.ACTION_VIEW, intent.action)
+            assertEquals("https://www.youtube.com/watch?v=m5CO8P0E-RM&list=PLabc", intent.dataString)
+            assertEquals(null, intent.`package`)
+            assertEquals(null, activity.nextStartedActivity)
+        }
+        prepareSourcePopup(
+            player.findViewById(R.id.yummy_player_source),
+            listOf(SourceOption("cvh", "CVH", current), SourceOption("yt", "YouTube", external)),
+            "cvh", onPlaybackSelectionStarted = unexpected, onExternalOpened = { opened++ },
+        ) { unexpected() }.show()
+        selectSecond()
+        prepareVoicePopup(
+            player.findViewById(R.id.yummy_player_voice),
+            listOf(
+                PlayerVoiceSelectionOption("a", "Voice A", current.groupKey, current),
+                PlayerVoiceSelectionOption("b", "Voice B", external.groupKey, external),
+            ),
+            "a", onPlaybackSelectionStarted = unexpected, onExternalOpened = { opened++ },
+        ) { _, _ -> unexpected() }.show()
+        selectSecond()
+        assertEquals(2, opened)
+    }
+
     @Test
     fun hardwarePauseAndPlayLeaveOpenMenuIntact() = withPlayer { player ->
         val popup = PopupMenu(player.context, player.findViewById<View>(R.id.yummy_player_source))

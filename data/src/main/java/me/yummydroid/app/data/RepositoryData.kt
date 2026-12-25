@@ -995,7 +995,8 @@ internal fun List<SourceResolveAttempt>.downloadPlaybacks(preferredQuality: Pref
     val preferredHeight = preferredQuality.height
     return successfulPlaybacks()
         .filter { (_, playback) ->
-            preferredHeight == null || playback.stream.hasExactDownloadQuality(preferredHeight)
+            !playback.stream.isYummyFrame &&
+                (preferredHeight == null || playback.stream.hasExactDownloadQuality(preferredHeight))
         }
         .sortedWith(
             compareByDescending<Pair<Int, ResolvedPlayback>> { (_, playback) ->

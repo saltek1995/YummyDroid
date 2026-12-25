@@ -20,6 +20,19 @@ import me.yummydroid.app.data.withoutLocalPlayback
 
 class PlaybackSourceCoordinatorTest {
     @Test
+    fun youtubeIsExcludedFromAutomaticResolutionAndFallback() {
+        val current = sourceVideo(1, "Kodik")
+        val external = sourceVideo(2, "YouTube", "https://youtube.com/embed/m5CO8P0E-RM")
+        val videos = listOf(external, current)
+        val coordinator = coordinator()
+        assertEquals(listOf(current), coordinator.candidates(current, videos, emptySet()))
+        assertNull(coordinator.fallbackPlan(
+            current, current, PlaybackFailure(PlaybackFailureKind.PlayerError, "failed"),
+            "failed", videos, PreferredQuality.Auto, null,
+        ))
+    }
+
+    @Test
     fun selectingOnlineSourceDoesNotReuseAttachedDownload() = runBlocking {
         val downloaded = sourceVideo(id = 1, player = "CVH").copy(localPlaybackUrl = "file:///episode.mp4")
         val online = downloaded.withoutLocalPlayback()

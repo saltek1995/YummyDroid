@@ -81,6 +81,7 @@ private class Bootstrap(
     fun start() {
         continuation.invokeOnCancellation { if (termination.tryTerminate()) handler.post(::cleanup) }
         if (!continuation.isActive) return cleanup()
+        PlayerWebPolicy.configure(view)
         view.settings.javaScriptEnabled = true
         view.settings.domStorageEnabled = true
         view.settings.mediaPlaybackRequiresUserGesture = true
@@ -88,6 +89,9 @@ private class Bootstrap(
         CookieManager.getInstance().setAcceptThirdPartyCookies(view, true)
         view.addJavascriptInterface(Bridge(), "YummyBootstrapBridge")
         view.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
+                PlayerWebPolicy.blockNavigation(request)
+
             override fun onRenderProcessGone(v: WebView?, detail: RenderProcessGoneDetail?): Boolean {
                 rendererGone = true
                 finish(Result.failure(IOException("Alloha browser renderer stopped")))

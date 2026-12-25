@@ -103,6 +103,7 @@ private class WebViewCaptureSession(
     private val capturedEmbeddedSubtitleTracks = linkedSetOf<ResolvedEmbeddedSubtitleTrack>()
     private val isAllohaIframe = sourceUrl.isAllohaIframeUrl()
     private val isVkIframe = sourceUrl.toUri().path.equals("/iframeVK.html", ignoreCase = true)
+    private val isCvhIframe = sourceUrl.toUri().path.orEmpty().contains("iframeCVH", ignoreCase = true)
 
     private val termination = WebViewSessionTermination(continuation.context)
     private val subtitleCacheGeneration = SubtitleCacheAccess.generation()
@@ -135,7 +136,8 @@ private class WebViewCaptureSession(
     private fun canStart(): Boolean = continuation.isActive && !termination.isTerminated
 
     private fun configureAndLoadWebView() {
-        installJavascriptBridge()
+        // Only Alloha installs a document script. Other frames need no JavaScript interface.
+        if (isAllohaIframe) installJavascriptBridge()
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
         configureWebViewSettings()
@@ -150,6 +152,7 @@ private class WebViewCaptureSession(
 
     @SuppressLint("SetJavaScriptEnabled") // The embedded provider loads its playback manifest via JavaScript.
     private fun configureWebViewSettings() {
+        PlayerWebPolicy.configure(webView)
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -174,7 +177,7 @@ private class WebViewCaptureSession(
     }
 
     private fun muteEmbeddedAudioIfSupported() {
-        if ((isAllohaIframe || isVkIframe) && WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) {
             WebViewCompat.setAudioMuted(webView, true)
         }
     }
@@ -225,6 +228,7 @@ private class WebViewCaptureSession(
             ?.takeIf { it.isNotBlank() }
             ?.normalizeAgainst(sourceUrl)
             ?: return
+        if (isBlockedRequest(url)) return
         val body = rawBody?.takeIf { it.isNotBlank() } ?: return
         if (
             !playerMetadataInspector.isInspectableUrl(url) &&
@@ -290,6 +294,9 @@ private class WebViewCaptureSession(
 
     private fun installRequestInterceptor() {
         webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
+                PlayerWebPolicy.blockNavigation(request)
+
             override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
                 rendererGone = true
                 finish(Result.failure(IOException("Player browser renderer stopped")))
@@ -305,6 +312,7 @@ private class WebViewCaptureSession(
 
             override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, errorResponse: WebResourceResponse?) {
                 val url = request?.url?.toString().orEmpty()
+                if (isBlockedRequest(url)) return
                 val policy = continuation.context[HttpRequestPolicy] ?: return
                 // Subtitle playlists also end in .m3u8; they are not the video source.
                 if (policy is PlaybackResolveRequestPolicy && isOptionalSubtitleRequest(url)) {
@@ -327,9 +335,12 @@ private class WebViewCaptureSession(
         }
     }
 
+    private fun isBlockedRequest(url: String): Boolean =
+        PlayerWebPolicy.isAdvertising(url) || (isAllohaIframe && isAllohaAdvertisingRequest(url, sourceUrl))
+
     private fun interceptRequest(request: WebResourceRequest?): WebResourceResponse? {
         if (termination.isTerminated) return emptyInterceptedResponse()
-        if (isAllohaIframe && isAllohaAdvertisingRequest(request?.url?.toString().orEmpty(), sourceUrl)) {
+        if (isBlockedRequest(request?.url?.toString().orEmpty())) {
             return WebResourceResponse("text/plain", "UTF-8", 410, "Gone", emptyMap(), ByteArrayInputStream(ByteArray(0)))
         }
         return try {
@@ -477,7 +488,10 @@ private class WebViewCaptureSession(
         playbackHeaders: Map<String, String>,
     ): WebResourceResponse? {
         if (isAllohaIframe) return null
-        if (!url.isCapturedPlaybackUrl()) return null
+        if (url == sourceUrl || !url.isCapturedPlaybackUrl()) return null
+        // A nested player can itself have a URL like ?preview=clip.mp4.
+        // Preserve the established VK and CVH handling of extensionless CDN requests.
+        if (!isVkIframe && !isCvhIframe && url.mimeTypeFromUrl() == null) return null
         handler.post {
             capturePlayback(
                 CapturedPlayback(
@@ -544,7 +558,7 @@ private class WebViewCaptureSession(
     private fun urlMimeTypeFallback(): String = "application/json"
 
     private fun capturePlayback(playback: CapturedPlayback) {
-        if (termination.isTerminated) return
+        if (termination.isTerminated || isBlockedRequest(playback.url)) return
         knownPlaybackUrls.add(playback.url)
         knownPlaybackUrls.addAll(playback.fallbackUrls)
         val enrichedPlayback = if (isAllohaIframe) playback.withCapturedAllohaPlaybackHeaders() else playback
@@ -773,7 +787,7 @@ private class WebViewCaptureSession(
                 <head><meta name="referrer" content="no-referrer-when-downgrade"></head>
                 <body style="margin:0;background:#000">
                     <iframe
-                        src="$sourceUrl"
+                        src="${android.text.TextUtils.htmlEncode(sourceUrl)}"
                         width="1280"
                         height="720"
                         allow="accelerometer *; autoplay *; clipboard-write *; encrypted-media *; gyroscope *; picture-in-picture *; fullscreen *"
@@ -800,6 +814,9 @@ internal fun CapturedPlayback.mergeWith(newer: CapturedPlayback): CapturedPlayba
     if (url != newer.url) {
         return when {
             skipPlaybackProbe && !newer.skipPlaybackProbe -> this
+            // A DASH/HLS player can request initialization fragments immediately after the manifest.
+            !newer.skipPlaybackProbe && newer.url.isProgressivePlaybackUrl() &&
+                url.looksLikeAdaptiveStreamUrl(mimeType) -> this
             else -> newer
         }
     }

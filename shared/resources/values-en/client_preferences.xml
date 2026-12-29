@@ -1,0 +1,20 @@
+<resources>
+    <string name="settings_show_continue">Show “Continue”</string>
+    <string name="settings_show_continue_hint">Resume the last episode directly from the catalog</string>
+    <string name="settings_show_backdrop">Anime page background</string>
+    <string name="settings_show_backdrop_hint">Show an image behind the description</string>
+    <string name="settings_reset_order">Reset order</string>
+    <string name="settings_confirm_clear_history">Delete local history for the current viewer? History on the site will be kept.</string>
+    <string name="settings_receive_history">Load history from the site</string>
+    <string name="settings_receive_history_hint">Show views from other devices. Turning this off also stops sending progress.</string>
+    <string name="settings_send_progress">Send progress to the site</string>
+    <string name="settings_send_progress_hint">Save progress from new views on this device to your account</string>
+    <string name="settings_enable_history_first">First enable loading history from the site</string>
+    <string name="settings_save_failed">Could not save this setting. Try again.</string>
+    <string name="settings_cache_size">The image cache uses %1$s.</string>
+    <string name="settings_cache_size_failed">Could not determine the cache size.</string>
+    <string name="settings_cache_cleared">Image cache cleared.</string>
+    <string name="settings_cache_computing">Calculating cache size…</string>
+    <string name="settings_cache_clear_hint">Posters and screenshots will be downloaded again. Downloaded episodes will stay on this computer.</string>
+    <string name="settings_cache_clear_failed">Could not clear the cache. Try again.</string>
+</resources>

@@ -1,0 +1,6 @@
+<resources>
+    <string name="auto_export_mp4">Автоматично експортувати нові завантаження в MP4</string>
+    <string name="auto_export_folder">Папка для MP4</string>
+    <string name="auto_export_folder_error">Немає постійного доступу до папки. Виберіть папку з дозволом на запис.</string>
+    <string name="auto_export_failed">Завантаження готове, але зберегти MP4 не вдалося. Перевірте папку й вільне місце або експортуйте файл вручну.</string>
+</resources>

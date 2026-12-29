@@ -1,0 +1,22 @@
+<resources>
+    <string name="home_community">Community</string>
+    <string name="home_shortcuts">Menu</string>
+    <string name="site_menu_home">Home</string>
+    <string name="site_menu_refresh_catalog">Refresh catalog</string>
+    <string name="site_menu_ongoing">Ongoing</string>
+    <string name="site_menu_top">Top 100</string>
+    <string name="site_menu_random">Random</string>
+    <string name="site_menu_about">About us</string>
+    <string name="site_menu_videos">Videos</string>
+    <string name="site_menu_users">Users</string>
+    <string name="site_menu_load_failed">Could not load titles.</string>
+    <string name="site_menu_random_failed">Could not pick a random title.</string>
+    <string name="home_continue_hide">Hide from Continue</string>
+    <string name="home_continue_undo">Restore last title to Continue</string>
+    <string name="home_continue_hidden">Hidden titles · %1$d</string>
+    <string name="home_continue_reset">Restore all hidden titles</string>
+    <string name="home_continue_reset_hint">Show all titles hidden from Continue for this profile on this device? Your watch history will stay unchanged.</string>
+    <string name="home_continue_restore">Restore</string>
+    <string name="home_upcoming">Upcoming titles</string>
+    <string name="home_upcoming_failed">Could not load upcoming titles.</string>
+</resources>

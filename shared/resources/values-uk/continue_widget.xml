@@ -1,0 +1,5 @@
+<resources>
+    <string name="continue_widget_title">Продовжити перегляд</string>
+    <string name="continue_widget_description">Відкрийте картку аніме, яке ви дивилися останнім.</string>
+    <string name="continue_widget_empty">Відкрити застосунок</string>
+</resources>

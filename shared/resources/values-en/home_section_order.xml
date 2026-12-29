@@ -1,0 +1,5 @@
+<resources>
+    <string name="home_section_order">Section order</string>
+    <string name="home_section_move_up">Move %1$s up</string>
+    <string name="home_section_move_down">Move %1$s down</string>
+</resources>

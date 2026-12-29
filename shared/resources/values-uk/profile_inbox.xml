@@ -1,0 +1,7 @@
+<resources>
+    <string name="profile_inbox_read_account">Усі сповіщення цього облікового запису буде позначено як прочитані, навіть якщо вони ще не завантажені.</string>
+    <string name="profile_inbox_delete_one">Сповіщення буде видалено із цього облікового запису. Відновити його буде неможливо.</string>
+    <string name="profile_inbox_delete_permanently">Видалити назавжди</string>
+    <string name="profile_inbox_edit_categories">Змінити категорії</string>
+    <string name="profile_inbox_hidden_count">Приховано категорій %1$d</string>
+</resources>

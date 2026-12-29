@@ -1,0 +1,23 @@
+<resources>
+    <string name="tv_pairing_receive">Войти с телефона</string>
+    <string name="tv_pairing_send">Сканировать QR</string>
+    <string name="tv_pairing_preparing">Подготовка подключения…</string>
+    <string name="tv_pairing_tv_help">Подключите телефон к той же локальной сети, что и телевизор. В профиле YummyDroid на телефоне выберите «Сканировать QR» и наведите камеру на код.</string>
+    <string name="tv_pairing_qr">QR-код для входа с телефона</string>
+    <string name="tv_pairing_qr_unavailable">Не удалось показать QR-код. Повторите попытку.</string>
+    <string name="tv_pairing_scan_prompt">Наведите камеру на QR-код YummyDroid на ТВ или ПК.</string>
+    <string name="tv_pairing_camera_denied">Камера недоступна. Разрешите доступ к камере в настройках Android и повторите попытку.</string>
+    <string name="tv_pairing_scan_cancelled">Сканирование отменено.</string>
+    <string name="tv_pairing_network_permission">Разрешите YummyDroid доступ к локальной сети в настройках Android и повторите попытку.</string>
+    <string name="tv_pairing_invalid">Это не QR-код для входа. Отсканируйте код из YummyDroid на ТВ или ПК.</string>
+    <string name="tv_pairing_compare">Сверьте код с экраном ТВ или ПК. Подтвердите вход, только если все шесть цифр совпадают.</string>
+    <string name="tv_pairing_await_phone">Сверьте код с телефоном. Если цифры совпадают, подтвердите вход на телефоне.</string>
+    <string name="tv_pairing_match">Подтвердить вход</string>
+    <string name="tv_pairing_mismatch">Отменить</string>
+    <string name="tv_pairing_waiting">Выполняется вход на ТВ или ПК…</string>
+    <string name="tv_pairing_countdown">Осталось %1$d:%2$02d</string>
+    <string name="tv_pairing_declined">Вход отменён. Чтобы начать заново, получите новый код на ТВ или ПК.</string>
+    <string name="tv_pairing_failed">Не удалось подключиться. Убедитесь, что оба устройства в одной локальной сети, и начните заново на ТВ или ПК.</string>
+    <string name="tv_pairing_expired">Время подключения истекло. Получите новый код на ТВ или ПК.</string>
+    <string name="tv_pairing_success">Вход на ТВ или ПК выполнен.</string>
+</resources>

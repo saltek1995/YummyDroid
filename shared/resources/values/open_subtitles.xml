@@ -1,0 +1,27 @@
+<resources>
+    <string name="open_subtitles_search">Найти на OpenSubtitles</string>
+    <string name="open_subtitles_remaining">OpenSubtitles · Осталось загрузок: %1$d</string>
+    <string name="open_subtitles_pick">Выберите файл, чтобы скачать и включить субтитры. У OpenSubtitles есть суточный лимит загрузок.</string>
+    <string name="open_subtitles_edit">Изменить запрос</string>
+    <string name="open_subtitles_downloads">Загрузок: %1$d</string>
+    <string name="open_subtitles_previous">Назад</string>
+    <string name="open_subtitles_next">Далее</string>
+    <string name="open_subtitles_privacy">При поиске OpenSubtitles получит название, язык и выбранные параметры серии. Видео и ссылки на него не отправляются.</string>
+    <string name="open_subtitles_title">Название</string>
+    <string name="open_subtitles_movie">Фильм</string>
+    <string name="open_subtitles_series">Сериал</string>
+    <string name="open_subtitles_season">Сезон</string>
+    <string name="open_subtitles_language">Код языка, например ru или ja</string>
+    <string name="open_subtitles_manage">Управление ключом API</string>
+    <string name="open_subtitles_key_hint">Создайте свой ключ API в разделе API Consumers на opensubtitles.com. Ключ хранится на этом устройстве в зашифрованном виде. Сохранение не запускает поиск.</string>
+    <string name="open_subtitles_key">Ключ API OpenSubtitles</string>
+    <string name="open_subtitles_forget">Удалить ключ</string>
+    <string name="open_subtitles_save">Сохранить ключ</string>
+    <string name="open_subtitles_key_error">Проверьте ключ API и доступ к OpenSubtitles.</string>
+    <string name="open_subtitles_storage_error">Защищённое хранилище ключей недоступно. Попробуйте ещё раз или сохраните новый ключ.</string>
+    <string name="open_subtitles_quota">Суточный лимит загрузок OpenSubtitles исчерпан. Дождитесь его обновления.</string>
+    <string name="open_subtitles_wait">Слишком много запросов. Повторите через %1$d с.</string>
+    <string name="open_subtitles_rate">Слишком много запросов. Попробуйте позже.</string>
+    <string name="open_subtitles_file_error">Не удалось прочитать субтитры. Выберите другой файл размером до 2 МБ.</string>
+    <string name="open_subtitles_error">Не удалось получить ответ от OpenSubtitles. Проверьте соединение и попробуйте ещё раз.</string>
+</resources>

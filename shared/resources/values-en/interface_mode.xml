@@ -1,0 +1,6 @@
+<resources>
+    <string name="interface_mode_title">Layout and controls</string>
+    <string name="interface_mode_auto">Automatic</string>
+    <string name="interface_mode_phone">Phone</string>
+    <string name="interface_mode_tv">TV</string>
+</resources>

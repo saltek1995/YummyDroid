@@ -1,0 +1,23 @@
+<resources>
+    <string name="first_steps_title">Первые шаги</string>
+    <string name="first_steps_progress">%1$d из %2$d · %3$s</string>
+    <string name="first_steps_try">Выберите кнопку, чтобы увидеть подсказку. Это учебные примеры.</string>
+    <string name="first_steps_search">Как найти аниме</string>
+    <string name="first_steps_query">В «Каталоге» нажмите лупу вверху. Введите хотя бы два символа названия и откройте карточку из результатов.</string>
+    <string name="first_steps_filters">В «Каталоге» нажмите «Фильтры» рядом с лупой. Раскройте «Жанры», выберите интересующий жанр и нажмите «Применить».</string>
+    <string name="first_steps_library">Библиотека и серии</string>
+    <string name="first_steps_favorites">Войдите в аккаунт и нажмите сердечко в карточке аниме. Чтобы найти его позже, откройте «Профиль» → «Библиотека» → «Любимые».</string>
+    <string name="first_steps_menu">Меню серии</string>
+    <string name="first_steps_episode_actions">После входа с включённой историей сайта удерживайте серию, чтобы отметить её просмотренной или снять отметку. На ТВ можно нажать «Меню» на пульте.</string>
+    <string name="first_steps_community">Сообщество</string>
+    <string name="first_steps_collections">Откройте «Меню» → «Сообщество» → «Коллекции». Выберите подборку, а затем аниме, чтобы открыть его карточку. После входа ваши подборки доступны на вкладке «Мои коллекции».</string>
+    <string name="first_steps_people">Откройте «Меню» → «Сообщество» → «Пользователи». Введите начало никнейма и выберите человека в результатах, чтобы открыть его профиль.</string>
+    <string name="first_steps_player">Управление плеером</string>
+    <string name="first_steps_touch">На экране</string>
+    <string name="first_steps_tv">С пульта</string>
+    <string name="first_steps_gestures">Откройте серию и коснитесь видео, чтобы показать панель управления. Двойное касание у левого края перематывает назад, у правого — вперёд.</string>
+    <string name="first_steps_remote">Нажмите стрелку, чтобы показать панель. Перейдите к шкале времени, выберите позицию стрелками влево и вправо и нажмите ОК. «Назад» скроет панель.</string>
+    <string name="first_steps_offline">Просмотр без интернета</string>
+    <string name="first_steps_download">Пока есть интернет, нажмите «Скачать» в карточке аниме. Выберите озвучку, источник видео, серии и качество. Нажмите «Скачать» ещё раз. Источник Yummy не поддерживает скачивание.</string>
+    <string name="first_steps_downloads">Откройте «Загрузки» и дождитесь завершения скачивания. Выберите аниме и запустите скачанную серию. Она доступна на этом устройстве и без сети.</string>
+</resources>

@@ -1,0 +1,18 @@
+<resources>
+    <string name="session_catalog_load_failed">Не удалось загрузить каталог.</string>
+    <string name="session_site_section_load_failed">Не удалось загрузить раздел «%1$s».</string>
+    <string name="session_title_open_failed">Не удалось открыть тайтл.</string>
+    <string name="session_library_load_failed">Не удалось загрузить библиотеку.</string>
+    <string name="session_site_history_load_failed">Не удалось загрузить историю с сайта.</string>
+    <string name="session_login_failed">Не удалось войти. Проверьте логин и пароль.</string>
+    <string name="session_profile_load_failed">Не удалось загрузить профиль.</string>
+    <string name="session_captcha_required">Сервис требует пройти проверку CAPTCHA.</string>
+    <string name="session_storage_open_failed">Не удалось открыть сохранённые входы. Проверьте доступ к файлам и повторите попытку.</string>
+    <string name="session_saved_changed">Сохранённый вход изменился. Обновите список аккаунтов.</string>
+    <string name="session_legacy_notice">Прежний вход ещё не подтверждён. Откройте «Аккаунты» и повторите вход.</string>
+    <string name="session_saved_rejected">Сохранённый вход больше не действует. Войдите заново.</string>
+    <string name="session_wrong_viewer">Сайт вернул другой профиль. Войдите заново.</string>
+    <string name="session_validation_retry">Не удалось проверить вход. Проверьте подключение и повторите попытку.</string>
+    <string name="session_account_changed">Аккаунт уже изменился.</string>
+    <string name="session_ended">Сеанс завершён. Войдите заново.</string>
+</resources>

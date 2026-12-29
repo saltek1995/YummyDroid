@@ -1,333 +1,122 @@
 ---
-title: Application Ownership Boundaries
+title: Границы ответственности YummyDroid
 status: active
 ---
 
-# ADR-0001: Application Ownership Boundaries
+# ADR-0001. Единая база приложения
 
-## Context
+Оба клиента передают общему `ClientConnectionMonitor` признаки активности и доступности сети. Монитор подтверждает потерю связи, проверяет доступность сайта и отбрасывает запоздалый результат. Доступ каталога зависит от `ContentContext`, владельца страницы и наличия репозитория. Смена сети обновляет страницы, но сохраняет текущий сеанс проигрывания. Локальная карточка не меняет доступ остального приложения.
 
-YummyDroid serves phone, tablet and TV layouts from one application while
-coordinating network, storage, downloads, playback and D-pad focus. These
-lifecycles must not acquire competing state owners as the project evolves.
+Создание заданий пакета, резервирование серий при смене идентификатора, ожидание повторной попытки и выбор локального качества находятся в общих модулях. Платформа хранит состояние в своём формате и передаёт движку выбранный файл. При подготовке изображения профиля оба декодера выполняют один `ProfileImagePlan`.
 
-## Decision
+[Карта приложения](../APP_MAP.md) · [Диагностика](../DIAGNOSTICS.md) · [Плеер и источники](../PLAYBACK.md)
 
-Code under `app/src/main/java/me/yummydroid/app` is organized around one
-application runtime and one UI action/focus control path, with domain
-coordinators owning asynchronous work and stale-result guards. Code under
-`data/src/main/java/me/yummydroid/app/data` owns transport, persistence,
-serialization and provider resolution. Compose code renders state and dispatches
-actions; it does not become an alternate I/O or navigation owner. The ownership
-map and behavioral invariants below are mandatory refactoring boundaries.
+## Решение
 
-## Rationale
+У каждого сценария один владелец. Команды, доступ, переходы, обработка ответов и состояние экрана задаются в общей части. Платформа передаёт события и предоставляет системные службы. Две копии одного сценария расходятся при первой независимой правке. Общий код должен участвовать в обеих сборках непосредственно.
 
-Central ownership makes cancellation, Back handling, focus relocation, fallback
-state and optimistic rollback consistent across screens. Domain-specific
-presentation and policy modules can evolve independently without duplicating
-runtime controllers or coupling UI code to storage and network details.
-
-## Consequences
-
-- New behavior must be assigned to an existing owner or a clearly isolated
-  domain coordinator.
-- Cross-screen input and focus scheduling remain centralized; screens provide
-  policy arguments instead of creating independent controllers.
-- Large owners keep cohesive policies and coordinators in the same domain file;
-  an additional production file requires an independent responsibility.
-  Stable facades and runtime class names preserve callers and defect history.
-- Git history records completed refactor steps; Repowise owns current metrics.
-
-## Structural Constraints
-
-1. Keep the production/indexed file count below 100.
-2. Consolidate code by domain responsibility, not by equal file size.
-3. Add a production file only when no existing owner can contain the behavior
-   without mixing unrelated domains.
-4. Tests stay under `src/test`; they are debug verification and are not shipped
-   or included in the production health score.
-5. Health measures the current code under `.repowise/health-rules.json`.
-   On 2026-09-05 the owner explicitly authorized excluding Git-history signals
-   from the 9+ target. Keep Git history intact and disable only those historical
-   detectors; structural, duplication and error-handling findings remain active.
-   Further production exclusions require an explicit change to this decision.
-
-## Ownership Map
-
-| Domain | Primary owners | Responsibility |
+| Слой | Исходники | Ответственность |
 | --- | --- | --- |
-| Android entry and system integration | `MainActivity.kt`, `YummyDroidApplicationRuntime.kt`, `YummyDroidRuntime.kt` | Activity lifecycle, input bridge, platform services, app-wide runtime wiring |
-| State and navigation | `AppState.kt`, `AppNavigation.kt`, `YummyDroidViewModel.kt`, `ui/AppLayers.kt`, `ui/YummyDroidApp.kt`, `ui/DialogSupport.kt` | Stable UI facade, route state, layer stack, modal input and Back policy |
-| Browse | `BrowseRuntime.kt`, `ui/BrowseHome.kt`, `ui/BrowseGrid.kt`, `ui/BrowsePager.kt`, `ui/BrowseFilters.kt`, `ui/BrowseSearch.kt`, `ui/ScheduleCalendar.kt` | Catalog, search, filters, schedule, paging, focus restoration, browse chrome |
-| Anime details | `AnimeDetails.kt`, `ui/DetailsRuntime.kt`, `ui/DetailsContent.kt`, `ui/DetailsHero.kt`, `ui/DetailsComments.kt` | Details loading, account mark state, hero/actions, episodes, extras, comments, focus graph |
-| Playback | `Playback.kt`, `PictureInPicture.kt`, `ui/NativePlayer.kt`, `ui/PlayerScreen.kt`, `ui/PlayerCore.kt`, `ui/PlayerControls.kt`, `ui/PlayerInput.kt`, `ui/PlayerMenus.kt`, `ui/PlayerTracks.kt` | Session and source coordination, Media3 lifecycle, controls, tracks, skip markers, PiP |
-| Downloads | `DownloadCenter.kt`, `DownloadServiceRuntime.kt`, `DownloadPlan.kt`, `DownloadQueue.kt`, `DownloadMedia.kt`, `ui/DownloadPlan.kt`, `ui/DownloadScreen.kt`, `ui/DownloadSelection.kt` | Plan construction, queue/service state, source fallback, progress, pause/resume/cancel, download UI |
-| Account and notifications | `AuthStateRuntime.kt`, `ProfileNotifications.kt`, `SubscriptionNotifications.kt`, `VideoSubscriptions.kt`, `WatchHistory.kt` | Profile state, subscriptions, notification sync, history and progress publication |
-| Repository and API | `data/RepositoryData.kt`, `data/YummyAnimeApi.kt`, `data/YummyAnimeClient.kt`, `data/YummyAnimeContracts.kt`, `data/AnimeData.kt`, `data/FilterData.kt` | Public data boundary, HTTP API, DTO conversion, catalog and anime models |
-| Streams and subtitles | `data/StreamResolvers.kt`, `data/PlaybackData.kt`, `data/SubtitleParsing.kt`, `data/SubtitleTracks.kt` | Provider resolution, request context, stream metadata, subtitle parsing and selection |
-| Offline media | `data/DirectDownloads.kt`, `data/HlsDownloads.kt`, `data/OfflineData.kt` | Direct/HLS transfer mechanics, downloaded-file metadata and offline playback inputs |
-| Settings and storage | `data/SettingsData.kt`, `data/LocalStorage.kt`, `ui/SettingsDialog.kt` | Persistent settings and caches, settings grouping, pickers and validation |
-| Shared UI | `ui/UiEnvironment.kt`, `ui/UiLocalization.kt`, `ui/UiFeedback.kt`, `ui/VisualFocus.kt`, `ui/theme/*`, `ui/components/*` | Responsive environment, localized text, motion, focus policy, feedback and reusable surfaces |
+| `:client-data` | [shared/data](../../shared/data/src/main/kotlin) | Модели, протоколы сайта и QR, запросы, разбор ответов, правила фильтрации и форматы хранения |
+| `:client-player` | [shared/player](../../shared/player) | Состояние видеодвижка, выбор источника и озвучки, позиция, зеркала, лимиты повторов и смена источника при ошибке. Зависит от `:client-data` |
+| `:client-core` | [shared/core](../../shared/core/src/main/kotlin) | Зависит от `:client-player`. Маршруты, команды, переходы состояний, история, график, очереди и пагинация |
+| Compose | [shared/ui](../../shared/ui) · [shared/test](../../shared/test) | [Корневая сборка](../../build.gradle.kts) подключает одни исходники и Compose каждой цели. Общие переводы и значок берутся из [shared/resources](../../shared/resources). `ClientApp` задаёт тему, настройки и окружение зрителя |
+| Android | [app](../../platforms/android/app/src/main) · [data](../../platforms/android/data/src/main) | Жизненный цикл, системный ввод, разрешения, уведомления, WebView, хранилище, фоновые службы и Media3. Телефон, планшет и ТВ используют одни маршруты |
+| ПК | [desktop](../../platforms/windows/src/main) · [Windows](../../platforms/windows/src/windowsMain) | Окно Compose и ввод. `DesktopPlatform` предоставляет системные пути, защиту аккаунтов, значок, размещение окна и вывод кадров LibVLC |
 
-Paths beginning with `data/` in the table are relative to
-`data/src/main/java/me/yummydroid/app/`; UI paths are relative to
-`app/src/main/java/me/yummydroid/app/`.
+[Настройки сборки](../../settings.gradle.kts) подключают общие JVM-модули и клиент ПК. Параметр `-PdesktopOnly` исключает Android. Сейчас реализована Windows x64. Для новой ОС нужны реализация `DesktopPlatform`, защищённое хранилище, проигрыватель, нативные зависимости и упаковка. Платформенные импорты и выбор ОС остаются за пределами общей части.
 
-## Runtime Flow
+## Граница между клиентом и платформой
 
-```mermaid
-flowchart TD
-    Activity[MainActivityRuntime]
-    Runtime[YummyDroidRuntime]
-    ViewModel[YummyDroidViewModel]
-    State[App state and navigation]
-    UI[Compose screen layers]
-    Repository[YummyAnimeRepository]
-    API[YummyAnimeApiRuntime]
-    Resolver[VideoStreamResolver]
-    Player[Playback session and Media3]
-    Downloads[Download plan and service]
-    Storage[Settings, cache, offline metadata]
+Обе сборки используют общий код проверки адресов, выбора источника, восстановления после сбоя, подбора метаданных и субтитров, проверки загружаемого файла и проекции локальной истории. При повторе загрузки клиент передаёт свежий список вариантов. Воспроизведение использует выбранную серию, озвучку и источник. Движок передаёт фактические события и возможности, включая сведения о дорожках и полученных данных.
 
-    Activity --> Runtime
-    Runtime --> ViewModel
-    ViewModel --> State
-    State --> UI
-    ViewModel --> Repository
-    Repository --> API
-    Repository --> Resolver
-    ViewModel --> Player
-    Player --> Resolver
-    ViewModel --> Downloads
-    Downloads --> Repository
-    Downloads --> Storage
-    ViewModel --> Storage
-```
+Для нового обращения из интерфейса к платформе укажите системную причину в этом документе и проверьте обе реализации. [Автоматическая проверка](../../tools/client-check/src/test/java/ClientBoundaryTest.java) сопоставляет набор точек входа и вызовы общих модулей. Для проверки конкретного поведения нужны сценарии с одинаковыми исходными данными и проверкой результата в обоих клиентах.
 
-The ViewModel is the stable UI facade. Coordinators inside the application
-domain own asynchronous jobs and stale-result guards. Repository and resolver
-code owns network, parsing and provider behavior. Compose renders state and
-dispatches actions; it must not become an alternate I/O owner.
+Обе платформы подключают `ClientApp` и `ClientRoot`. Первый передаёт тему и параметры зрителя. Второй собирает дерево экранов, восстанавливает состояние страниц и задаёт порядок показа плеера и диалогов. `ClientDialogs` выбирает получателя ввода, `ClientBack` обрабатывает один переход за нажатие. Хост сообщает о системном вводе и доступной прокрутке. Порядок экранов для возврата и показа задаёт `ClientScreenPath`. Оба хоста передают снимок текущего экрана. Общий корень удерживает снимки родителей, сразу освобождает закрытый плеер и убирает уходящую карточку по завершении анимации. Закрывающаяся страница использует последний показанный маршрут. Удаление её из стека не превращает список в пустую карточку.
 
-## Behavioral Invariants
+`ClientAccountNavigation` ведёт путь от меню или профиля до вложенной страницы, переписки и публикаций автора. Действия `ClientProfileRoot`, `ClientPersonPage` и `ClientChatPage` передают ему типизированный адрес. При повторном переходе используется уже открытая страница с тем же собеседником. Для полноэкранных списков порядок возврата задаёт `CatalogNavigation`. Восстановление пути не запускает этот переход повторно. Хосты предоставляют сессию, хранение черновика и сигнал активности окна. Выбор обсуждения и действия в публикации принадлежит общему экрану чтения. Отправкой сообщения и сменой черновика управляет `ChatConversation`. Оба способа входа в обсуждение используют `ClientCommentBackend`.
 
-### Platform and layout
+Таблица описывает ответственность модулей. Точки входа в исходники приведены ниже.
 
-- Manifest services, receivers, activities, providers and WorkManager workers
-  are runtime entry points even when a static import graph reports them unused.
-- Phone, tablet and TV classification uses unscaled device/window geometry.
-  Reducing UI scale must never switch a portrait phone into the TV layout.
-- App typography is normalized independently of Android system font scaling.
-- UI scale remains bounded to 50-130 percent in 10-percent steps.
-- Offline mode renders one interaction model for the active device class; phone
-  and TV navigation chrome must not appear together.
+| Связанные сценарии | Ответственность общего клиента | Что остаётся у хоста |
+| --- | --- | --- |
+| Запуск, меню, профиль, вкладки, Back | Восстановление данных страниц и привязка диалогов при возврате, старт сеанса и управление фокусом | Жизненный цикл, системное окно, размеры и события ввода |
+| Ленты, сообщения, обсуждения | Восстановление черновиков, очистка отправленной версии, повтор после проверки пользователя и доступ к сохранённым обсуждениям | Показ CAPTCHA, защита локальных данных, доставка системных уведомлений, сетевые события, ввод, декодирование изображений |
+| Сеанс, каталог, библиотека и история | Смена зрителя, запись и отзыв входа, очередь отметок, восстановление библиотеки, журнал прогресса, возобновление и передача позиции плееру | Защищённое хранилище, файлы и атомарная запись |
+| Тайтл и плеер | Дополнения карточки, автоматические статусы, подбор файла и потока, объединение вариантов качества, восстановление, переходы, меню и чтение субтитров, поиск дорожек и команды Cast | Media3, LibVLC, WebView, соединение Cast и вывод кадров |
+| Загрузки | План, результат пакета, качество, индекс файлов, очередь, параллелизм, общий лимит скорости, повторы, докачка, группировка, запуск и автоматический экспорт | Фоновая служба, системные пути, доступ к сети и сборка контейнера |
+| Настройки и перенос | Единый состав меню по работающим возможностям, локаль, форматирование, сценарии импорта и экспорта | Разрешения, выбор папок, установка обновлений |
 
-### Navigation and focus
+Публичные разделы заданы в `SiteMenuAction`. Для возврата `ProfileArea.siteEntry` находит исходный пункт по той же записи. Личные действия задаёт `ProfileMenuEntry`. После смены зрителя `ProfileMenuModel` проверяет доступность действия и выбирает строку для фокуса.
 
-- `AppNavigationController` in `ui/VisualFocus.kt` owns application input,
-  active modal/player adapters, focus scopes and cancellable UI operations.
-  `MainActivityInputRouter` only translates Android events; `AppNavigationBinding`
-  connects the controller to route actions. Neither introduces another mutable
-  navigation owner. Screens declare policies through `navigationKeyPolicy`.
-- Compose focus targets register inside `navigationFocusBoundary`; dialogs and
-  inline overlays have their own scope. Disabled, inactive and detached targets
-  cannot receive traversal. Native player keys use the same normalized actions,
-  without per-button key listeners or a second platform focus search.
-- Left/Right traverse the current visual row using live layout coordinates.
-  Reflow, scaling, translation and orientation changes invalidate assumed rows.
-  Up/Down visit the next row, including a partially filled final grid row.
-  Explicit episode paging and browse-section changes at horizontal grid edges
-  remain intentional page transitions (confirmed by the owner on 2026-09-06).
-- Every vertical scroll container declares `navigationScrollRegion` (or uses
-  `navigationVerticalScroll`). With no further focus target, Up/Down scroll the
-  remaining content to its actual edge without changing focus. Nested regions
-  drain from inside out; a dialog can never scroll the background page.
-- Text-field Left/Right belong to cursor editing only while that field is focused
-  and the IME is visible. Otherwise they navigate between controls. Space remains
-  text input. Sliders retain Left/Right value adjustment and Up/Down traversal.
-- One consumed key-down owns its matching key-up. Repeated media toggles cannot
-  execute twice; joystick directions follow the same dispatch path as D-pad keys.
-- Registration cleanup may remove only its own modal/player adapter. Delayed
-  focus materialization is invalidated by pointer input or a layer/modal change.
-  Popup dismissal restores its anchor synchronously before another key can arrive.
-- Back closes the top modal before changing a route or leaving the app.
-- Returning from details restores the exact catalog item and its visual focus,
-  not the first item in the preceding row.
-- Touch, keyboard and D-pad use the same action model. Focus request retries must
-  stop when touch input is active.
-- Responsive decisions use stable dimensions so text, badges and controls do not
-  resize or overlap when content changes.
-- Catalog and schedule columns also respect the actual scaled content width after
-  padding and gaps; increased scale must not truncate numeric card badges.
-- Schedule episode numbers may include zero. Captions describe the episode number,
-  not an inferred count of released episodes.
-- Catalog, history and schedule warm one viewport of posters beyond the visible
-  rows, using actual grid dimensions and excluding calendar/footer items. The
-  catalog requests its next data page before that buffer runs out. One image
-  worker shares the visible cards' decode size/cache key and skips obsolete work;
-  inactive screens stop prefetch and offline image policy is preserved.
+При переносе правила его прежние реализации и переключатели хостов удаляются вместе. Общий тест должен проверять наблюдаемое поведение. Проверки устройства нужны для интеграции с его API.
 
-### Playback
+## Где менять поведение
 
-- A player route has one session owner. Its Cast wrapper, when present, also
-  releases the local player; the local instance must not be released twice.
-  Removed player routes never enter the separately composed exit-animation list.
-  Loading and ready presentations reuse one native view tree until geometry changes.
-- A manual quality selection, including Auto, overrides the global default for
-  subsequent episodes of that anime during the current app process. Local files
-  use the same quality fallback ordering as online playback.
-- Provider, voice, episode and quality selection operate on canonical video
-  variants and shared matching helpers.
-- Automatic fallback updates both the active stream and the provider shown by
-  the UI. The displayed source must describe the stream actually in use.
-- Initial playback and source replacement use the same aspect-ratio policy.
-  Changing source, quality or voice must not be required to correct video scale.
-- Player controls adapt to shallow and unusual aspect ratios without stretching
-  across the whole surface or covering the video.
-- Replacing a stream may recreate the Media3 surface, but it must preserve player
-  chrome state, position, selected tracks and skip-control behavior.
-- Alloha requests retain the resolver's cookies, referer/origin and request
-  context through Media3; browser success must not degrade into an app-only 403.
+В истории `WatchHistoryRefreshState` управляет допуском, заменой и отменой запросов, интервалом обновления, доступом к сети и актуальностью ответа. `refreshAccountHistory` согласует полную выдачу с ожидающими изменениями и подтверждённым переносом гостевых данных. `AccountHistorySync.prepare` возвращает снимок и подтверждения журнала. Адаптер сохраняет их вместе, проверяя актуальность зрителя и предыдущего снимка под блокировкой. Публикация возможна после сохранения. `recordForHistory` и `SiteHistoryMode.position` задают единые правила для онлайн-просмотра и скачанных серий. `resolveShelfResume` проверяет сохранённый прогресс перед запуском. `ClientHistoryBrowse` управляет поиском внутри истории. Адаптеры читают и записывают снимки в доступном хранилище, учитывая изменения прогресса во время запроса.
 
-### Downloads and offline data
+В каталоге, истории, графике и библиотеке `ClientBrowseGrid` связывает карточку с ключом тайтла или выпуска. `BrowseGridNavigation` обрабатывает стрелки, переходы через край и восстановление после открытия. `BrowseGridFocusController` прокручивает сетку к цели и повторяет запрос после разметки. В подборках и коллекциях `rememberClientGridFocus` восстанавливает фокус по идентификатору, учитывает заголовки и даёт приоритет переходу через край вкладки. `GridTabFocus` завершает переход при подтверждении фокуса целевой карточкой. `LibraryGridViewport` хранит положение и последнюю видимую карточку, пока не загружена соответствующая страница. `RetainedShelfPages` запрещает скрытым страницам перехватывать ввод. `ClientNumbers` использует общие переводы для просмотров, размеров файлов и числа серий.
 
-- New plans choose exactly one voice, one source and one quality, in the order
-  voice -> source -> episodes -> quality. Probe one selected episode only after
-  the first three steps. Returning to the same selection reuses its result.
-- The selected source is persisted with plan items and restricts both batch and
-  individual resume/fallback. Existing saved plans retain their stored priorities.
-- Source fallback updates the persisted task and visible source immediately; the
-  queue must never keep showing a failed initial provider after switching.
-- Download rows use localized episode/source/voice text and never expose mojibake.
-- Pause, resume, cancel, retry and process restart preserve queue and summary
-  consistency. Foreground-service notification state follows the same task state.
-- Intermediate transfer progress is published at most four times per second per
-  attempt. Source/voice/quality changes and completion bypass that interval. Reads,
-  cancellation checks and terminal task transitions remain immediate; resume
-  offsets continue to come from the actual partial file.
-- After process interruption, queued/running work is distinct from a manual pause.
-  Opening the app resumes eligible work through batch summaries once, subject to
-  network settings. An Android-rejected start must retain the previous queue state.
-- A delivered resume command must still refer to an existing runnable queue entry;
-  clearing/removing an entry prevents an older resume intent from recreating it.
-- A plan child is identified by plan and episode, independent of provider video ID.
-  Resuming through a different provider reuses its row and updates source metadata.
-- Direct downloads validate response offsets before appending. HTTP 416 only
-  completes a partial file when the server confirms its exact final size.
-- Completed media replaces its destination atomically. An absent replacement must
-  not delete an existing valid artifact.
-- Downloaded media remains tied to anime, episode, voice, quality and actual
-  provider so offline playback can select the correct file.
+`ClientInputProvider` подключает адаптер и в отдельном окне, и в основном приложении. `ClientInput` сообщает о способе ввода, доступной памяти и готовности окна принять фокус. Поля используют один интерфейс регистрации фокуса и общие сочетания клавиш. `ClientList` в `ClientScroll.kt` задаёт прокрутку списков и статей и сохраняет ограничения высоты при загрузке. Хост при необходимости рисует системную полосу.
 
-- Cache cleanup cancels and drains queued commands and actual writers before
-  clearing the queue, saved plans and files. The transaction finishes even when
-  its initiating screen closes. New commands wait for maintenance to finish.
-- The APK update writer participates in cache maintenance. Partial downloads never
-  replace a valid APK, and cancelled/superseded requests cannot launch installation.
-- Android foreground-service timeouts stop the foreground service promptly and
-  drain its work. Active episode tasks become interrupted, preserving progress
-  for the approved next-open resume; manual pauses remain manual pauses.
-- Batch results distinguish cancellations from failures. Completed/cancelled
-  episodes leave the retry plan; unavailable requested episodes remain errors.
-- Deleting an anime/episode cancels only related work, excludes that episode from
-  active and persisted plans, and preserves unrelated downloads. Source variants
-  are matched by episode identity as well as video ID.
-- One live concurrency limiter applies settings to ordinary and batch downloads.
-  Lowering the limit lets existing writers finish; increasing it admits waiters.
-- A download-source HTTP 403 suspends that provider across the queue for five
-  minutes, persisted across restarts. Try alternatives first; otherwise wait without
-  holding a writer slot or consuming an error retry. Pause/cancel/network policy
-  remains active during waiting. Do not stress real providers to test this branch.
-- Provider cooldown propagates through resolver and manifest fallbacks immediately;
-  it must not invalidate a healthy catalog domain or become missing metadata.
-- Offline indexes and content/source-quality caches have shared ownership across
-  repository instances. A completed artifact remains protected until indexed;
-  JSON replacement never exposes a partially written document. Image caches are
-  cleared through Coil rather than deleting its live journal behind its back.
+В плеере `ClientPlaybackSurface`, `PlaybackGestures` и `PlayerOverlay` управляют вводом и меню. Android подключает `AndroidMedia3Engine` и поверхность Media3 без штатных элементов управления. Меню пульта Cast относится к сеансу внешнего устройства. Оно использует общие `playerEpisodeQueue` и `PlayerChoices`. Шаг перемотки хранит `AppSettings`, получатель Cast читает его из сообщения отправителя. `playerSelection` определяет вид смены, позицию и паузу. `playbackTarget` удерживает прежний поток при замене. Панель управляет выбранной серией, события от старого кадра не обновляют её историю. Windows подключает LibVLC к тому же интерфейсу `VideoEngine`. В общем коде `PlaybackRequest` определяет тип источника, `PlaybackMirrors` выбирает запасной адрес, а `PlaybackRecovery` и `PlaybackFallbacks` ограничивают повторы и выбирают замену с учётом ручного выбора. Динамические страницы требуют платформенного веб-движка. `PlaybackSelections` сохраняет выбор отдельно для каждого зрителя и тайтла. `ClientPlaybackSelection` восстанавливает его при открытии карточки. Если источник недоступен, сначала подбирается та же озвучка. Без сохранённого выбора учитываются история и приоритет источников на сайте. Обработчик движка передаёт естественное окончание в `finishPlayback` до смены серии или закрытия сеанса. Для истории сайта `sitePositions` выбирает источники одной серии и озвучки, а `sendPendingPosition` проверяет разрешение до и после каждой отправки.
 
+`ClientShelf` собирает панель, вкладки и строку запроса для основных и вложенных экранов. `ClientShelfPage` определяет, доступны ли поиск, фильтры и обновление истории. Горячая клавиша поиска использует то же решение. `ClientHomePager` и `BrowsePagerBinding` ведут переход от жеста, кнопки или края сетки до остановки страницы. Они определяют положение индикатора, видимую вкладку для возврата, передачу фокуса и право сетки запрашивать следующую страницу. Адаптеры передают данные страниц, границы окна, цели фокуса и системные кнопки.
 
-### Data and concurrency
+`ClientHomeContent` направляет вход, обновление и подгрузку в нужную вкладку. В каталоге и поиске `ClientCatalogLoader` управляет запросами, отбрасывает ответы после изменения отметок и возвращает сохранённые выдачи вместе с состоянием повтора. При синхронизации нескольких правок он обновляет зависимую выдачу один раз после завершения отправки. `ClientCatalogPage` выбирает смещение, удерживает данные при обновлении и отбрасывает устаревшие ответы. В `CatalogPageLoader` выбирается источник первой страницы. `OfflineCatalog` фильтрует сохранённые тайтлы и ограничивает поиск в истории её идентификаторами. При подгрузке сохраняется источник первой страницы. Обновление с начала допускает повторную попытку через сайт. У подборок сайта свой курсор. `SiteSelectionSession` живёт до закрытия страницы и при ошибке повторяет запрос с прежнего смещения. Адаптеры подключают репозиторий, состояние экрана и прокрутку.
 
-- Network, disk, manifest parsing and stream resolution stay off the main thread.
-- Coroutine-owned HTTP reads close their call on cancellation and drain the reader
-  before returning, including body reads and writes that follow response headers.
-- Cancellation propagates. A cancelled request is not converted into stale empty
-  data or applied to a newer route/session.
-- Explicit logout and rejected/restored-missing authentication share session
-  cleanup: cancel account operations before clearing profile state, then reload
-  guest content after credentials are cleared. A network failure alone retains
-  the cached profile. Local downloads and watch progress survive logout.
-- A successful login publishes token and profile together. Background session
-  refreshes and rejection cleanup compare the expected token; notification counts
-  update only their field for the active profile, never rewrite an old profile.
-- Optimistic account mutations retain the exact previous state for rollback.
-  Notification reads and edits share one queue so a stale refresh cannot replace
-  a pending edit; system notification state follows backend confirmation.
-- Comment submission has one pending operation state. Keep its draft on failure,
-  clear only the acknowledged text on success, and reject duplicate pending sends.
-  Editing a draft during sending must preserve the new text. Completion and captcha
-  retries remain bound to the original account/anime; logout invalidates old work.
-- Background notification results belong to the token/profile captured before the
-  request. Session validation and local publication/cleanup are one transaction.
-  Notification initialization, seen events and unread snapshots belong to an account;
-  switching accounts cannot transfer or erase another account's history.
-- Cache fallback may serve stale data only where the owning coordinator explicitly
-  allows it and must preserve the online follow-up load.
-- Content requests retain their original account/language and cache generation.
-  Late responses cannot populate another account/language or recreate cleared data.
-- Offline fallback belongs to each content response, not a repository-wide mutable
-  flag. Concurrent catalog/details requests cannot change each other's origin.
-- Connectivity belongs to AppContentRefreshRuntime and the current application
-  state, never to cached routes. A cached response cannot exit offline mode.
-  Network loss cancels remote detail/history/stream metadata work; recovery must
-  confirm site reachability before enabling online operations again. Offline
-  playback resolves local files directly and never probes providers or subtitles.
-- Offline storage publishes a durable revision after media changes. Details merge
-  the latest local snapshot into every new/restored video list; queue task removal
-  must not lose a completion or require refetching remote anime metadata.
-- Subtitle cache cleanup and publication share a generation guard, including late
-  JavaScript/WebView captures. WebView intercepted HTTP calls belong to the capture
-  session and are cancelled/drained when it ends. Relevant native WebView 403s also
-  enter the download provider cooldown.
-- Settings decode one preference snapshot with typed fallbacks. A malformed field
-  cannot prevent startup or erase otherwise valid settings.
-- AppSettingsRuntime is the single settings writer. Persist the complete snapshot;
-  Activity recreation observes the saved language/scale and compares them with
-  the configuration attached to that Activity. Screens must not write individual
-  preferences or recreate from an intermediate, unsaved snapshot.
+`ClientBrowsePane` показывает загрузку, ошибку и пустой ответ. Когда карточки уже видны, `ClientBrowseGrid` оставляет их на месте и выводит состояние запроса под списком. В графике `ClientScheduleLoader` выбирает первую загрузку, ручное обновление с сохранением данных или тихую проверку. При ошибке ручного обновления `ScheduleUpdate` сохраняет последний успешный результат того же зрителя. Для каждого ответа `ScheduleListing` связывает доступные фильтры, видимые даты и календарь. Из него `SchedulePage` выбирает день, карточки, подписи и время выпуска. До смены страницы календарь и сетка используют один снимок, включая отложенный показ на ТВ.
 
-## Refactor Procedure
+Имена в таблице — точки входа для поиска по классу, функции или имени файла. Колонки Android и ПК показывают, откуда подключается сценарий. `BrowseRuntime` и `DesktopState` подключают разделы к хранилищам состояния разных форматов. Правило выбора раздела, курсора или действия при повторе меняется в общем контроллере. При переносе других правил оставляйте в адаптере только применение результата и вызовы системных служб.
 
-1. Query Repowise context, risk and health for the intended owner.
-2. Characterize branch order, fallback order and boundary values in an existing
-   test file before changing behavior-heavy code.
-3. Refactor one domain responsibility per commit. Tests may accompany the owner,
-   but unrelated production files must not be bundled into the same commit.
-4. Prefer a private policy/result type when several UI or runtime branches derive
-   from the same inputs. Keep one source of truth for those decisions.
-5. Reuse an existing domain owner before creating another file. Do not merge code
-   merely to reduce file count when the result would mix unrelated lifecycles.
-6. Recalculate health after the commit. A clean build without a measurable design
-   improvement is verification, not proof that the refactor helped.
+| Узлы карты | Общие точки входа | Android | ПК |
+| --- | --- | --- | --- |
+| home, more, возврат | `ClientScreenPath`, `ClientScreenNavigator`, `ClientRoutes`, `ClientNavigation`, `ClientRoot`, `ClientDialogs`, `ClientBack`, `ClientRootBack`, `SiteMenuRoute`, `ClientSiteMenu` | `AppLayers`, `YummyDroidApp`, `AppNavigation` | `DesktopState`, `DesktopNavigation` |
+| Панель, фокус и сетка | `ClientShelf`, `ClientWindowLayout`, `ClientToolbarLayout`, `ShelfToolbar`, `ClientInput`, `ClientList`, `ClientBrowseFocus`, `ClientBrowseGrid`, `ClientBrowsePane`, `BrowseResults`, `SchedulePosterRows`, `AnimeCard`, `ControlFocus`, `RetainedTabPages`, `BrowseGridNavigation`, `ClientHomePager`, `BrowsePager` | `AndroidInput`, `AdaptiveInterface`, `BrowseGrid` | `DesktopInput`, `DesktopContent` |
+| catalog, history, schedule | `ClientHomeContent`, `ClientBrowseSession`, `ClientSearchPreferences`, `ClientSearchForm`, `CatalogFiltersDialog`, `OfflineCatalog`, `CatalogPageLoader`, `ClientCatalogRequests`, `ClientCatalogLoader`, `ClientCatalogPage`, `ClientCatalogCache`, `CatalogPaging`, `ClientHistoryBrowse`, `PlaybackHistory`, `PendingPlaybackChange`, `HistoryCriteria`, `ClientScheduleLoader`, `ScheduleUpdate`, `ScheduleAccess`, `ScheduleListing`, `SchedulePage`, `ScheduleDays.selectDay`, `ScheduleScope`, `BrowseStatus` | `BrowseRuntime`, `BrowseHome` | `DesktopCatalog`, `DesktopHistoryBrowse` |
+| Выдачи, feed, library | `ClientCatalogRoute`, `ClientCatalog`, `ClientSiteCatalog`, `SiteSelectionSession`, `PersonalFeedScreen`, `PersonalFeedSession`, `LibraryBrowse`, `LibraryTabPages`, `ClientLibraryTransfer`, `LibraryTransferClient`, `LibraryTransfer`, `LibraryGridPosition`, `LibraryGridViewport`, `RecommendationsScreen`, `ClientCollectionList`, `ClientCollectionDetail`, `CollectionLookup`, `CollectionEditor`, `collectionEditSaver` | `CatalogPages`, `LibraryDialog`, `LibraryTransferDialog` | `DesktopContent`, `DesktopShelf`, `DesktopLibraryTransfer` |
+| profile, auth, qr, alerts, people | `ClientProfileRoot`, `ClientAccountNavigation`, `ClientPeopleContent`, `ProfileMenuModel`, `ProfileArea`, `ClientLoginAccount`, `ClientSavedAccounts`, `ClientSavedAccountPolicy`, `ClientVerification`, `CaptchaResponses`, `PairingReceiverDialog`, `ProfileNotificationCoordinator`, `NotificationInboxController`, `NotificationInboxSnapshot`, `ProfileNotificationPage`, `NotificationInboxScreen`, `ClientNotificationRoute`, `ClientSubscriptionInbox`, `SubscriptionInboxState`, `SubscriptionsScreen`, `PeopleDialog` | `AuthStateRuntime`, `ProfileDialog`, `AndroidProfileNotificationRuntime`, `TvPairingDialog` | `DesktopAccountSessions`, `DesktopProfile`, `DesktopNotificationInbox`, `DesktopPhoneLogin` |
+| Сеанс, история и перенос | `ClientStartup`, `ClientSessionValidation`, `ClientViewer`, `GuestHistorySession`, `SiteHistoryMode`, `WatchHistoryRefresh`, `AccountHistoryRefresh`, `AccountHistorySync`, `ClientHistoryBrowse`, `ClientHistoryCommands`, `ClientHistoryWrite`, `WatchHistoryMerge` | `WatchHistory`, `RepositoryData` | `DesktopShelf`, `DesktopState` |
+| title, series, marks, subscriptions | `ClientTitle`, `titleCatalogFilters`, `enterTitleCatalog`, `TitleControls`, `TitleSections`, `ClientTitleMaterials`, `ClientTitleEpisodeDialog`, `ClientEpisodePicker`, `ClientEpisodeActions`, `ClientEpisodeProgress`, `EpisodeHistoryEdit`, `AnimePageLink`, `ClientCardMarks`, `ClientTitleMarkController`, `ClientTitleRatings`, `ClientVoiceSubscriptions`, `RecommendationsApi`, `ImageRequests` | `AnimeDetails`, `DetailsContent` | `DesktopDetailsScreen`, `DesktopTitleMarks` |
+| reading, reviews, comments, saved, messages | `ChatInbox`, `ChatConversation`, `ChatScreen`, `ChatMessages`, `ReadingScreen`, `ReadingImage`, `ArtworkViewer`, `ReadingBrowserState`, `ReadingUpdates`, `ReadingWriter`, `ClientCommentBackend`, `CommentScreen`, `CommentState`, `SavedThreads`, `SavedThreadSettings` | `CommunityMessages`, `CommunityReading`, `ScreenshotViewer` | `DesktopMessages`, `DesktopNews`, `DesktopTitleReviews`, `DesktopImages` |
+| downloads | `ClientDownloadSelection`, `DownloadSelectionPlan`, `DownloadResolution`, `ClientDownloadQueue`, `ClientDownloadTransitions`, `DownloadExecutionLimits`, `DownloadRetrySources`, `DownloadSourcePolicy`, `OfflinePlaybackFiles`, `DownloadSpeedLimiter`, `DownloadQualityInfo`, `DownloadQueueState`, `OfflineTitle`, `canOpenSavedTitle`, `prepareSavedTitle`, `ClientAutoExportPolicy`, `ClientAutoExport`, `ClientDownloads`, `ClientDownloadStorage`, `ClientDirectTransfer`, `ClientHlsTransfer`, `DashManifest` | `DownloadCenter`, `DownloadServiceRuntime`, `AutoExportFolder` | `DesktopDownloadQueue`, `DesktopDownloads`, `DesktopExportFolder` |
+| player, resume | `ClientVideoPlayer`, `PlayerSubtitles`, `PlaybackSourceResolver`, `PlaybackWatchdog`, `ClientHlsSubtitles`, `SubtitleParsing`, `OpenSubtitles`, `PlayerChoices`, `PlaybackSelections`, `ClientPlaybackSelection`, `ClientEpisodeQueue`, `ClientPlaybackProgress`, `ClientProgressDelivery`, `finishPlayback`, `sitePositions`, `sendPendingPosition`, `ClientNextTitle`, `FeaturedTitle`, `ResumeVisibility` | `Playback`, `NativePlayer`, `PlayerCore` | `DesktopPlayback`, `DesktopPlaybackSession` |
+| Настройки | `AppSettings`, `AppSettingsPreferences`, `ClientSettings`, `WatchedPolicySettings`, `SettingsMenu`, `ClientAutoExportSettings`, `ClientHelp`, `FirstStepsDialog`, `ClientHelpAbout`, `ClientHelpShortcuts` | `SettingsDialog`, `AppSettingsRuntime` | `DesktopSettings`, `DesktopPreferences` |
 
-## Verification Matrix
+## Переходы и ввод
 
-| Change area | Required evidence |
-| --- | --- |
-| Pure selector, formatter or policy | Focused unit tests for every branch and boundary |
-| Browse/details focus or Back | Existing focus/navigation scenarios plus full `check` |
-| Player source, tracks or geometry | Player unit tests, full `check`, then an isolated runtime check when explicitly required |
-| Download plan or service | Plan/source/task tests, full `check`, and release compilation for a requested release |
-| Storage or serialization | Round-trip, migration and malformed-input tests plus full `check` |
-| Manifest/runtime entry point | Manifest inspection, compile/lint and a runtime check where available |
-| Release | Clean tree, full `check`, `assembleRelease`, APK version/hash verification, tagged push and empty release body |
+- `ClientBrowseSession` выбирает область поиска, проверяет запрос и управляет применением фильтров. `ClientSearchPreferences` изолирует запросы и фильтры по зрителю и разделу. В истории поиска восемь записей, видимы шесть. Отмена удаления возвращает запрос на прежнее место. Явная отправка отменяет отложенный поиск. При смене зрителя запрос очищается, фильтры восстанавливаются для нового владельца.
+- `ClientScreenNavigator` выбирает родителя и проверяет пригодность сохранённой карточки по зрителю, сеансу, языку и доступности офлайн. `ClientRoot` показывает активный экран или страницу. Источником порядка служит история переходов, включая переходы между двумя кадрами отрисовки. Повторный визит сохраняет исходную цепочку, одновременно у каждого тайтла есть только один слой. В истории хранится до 40 экранов вместе с текущим. При переполнении сохраняются исходная вкладка и последние переходы. `CatalogNavigation` идентифицирует страницу по родителю, разделу, объекту и типу списка. Повторный выбор возвращает к существующей записи. При переходе из списка к родительскому тайтлу список остаётся в памяти до возврата. Удаление маршрута освобождает его состояние. Действия выполняются только для текущего экземпляра страницы. Закрытая страница не получает доступ к следующему открытию по тому же маршруту.
+- Регистрацию ввода снимает только её владелец. Обработанный `key-down` забирает соответствующий `key-up`. Удержание не повторяет переключение паузы. Направление внутри строки определяется актуальными координатами. Курсор сфокусированного поля и вложенные области прокрутки имеют приоритет. На Android границы задают `navigationFocusBoundary` и `navigationScrollRegion`.
+- Класс устройства определяем по исходной геометрии, сетку — по доступной ширине после отступов и масштаба. Масштаб Android 50–130% с шагом 10%. `ShelfOverlay` и `ShelfScrollViewport` учитывают измеренную высоту панели в текущем кадре. Фокус восстанавливается после размещения элемента, без бесконечных повторов.
 
-The project-wide gate is:
+## Владелец данных и сеанса
 
-```powershell
-.\gradlew.bat check --no-build-cache --console=plain
-```
+- `ClientVerification` связывает подтверждение с прерванным действием. Ответ на CAPTCHA подходит только для повтора исходного запроса и расходуется один раз. Android открывает встроенную проверку. На ПК при необходимости проверки клиент сохраняет черновик и предлагает продолжить на сайте. Переход на сайт сам по себе не подтверждает отправку.
 
-Runtime player checks must always exit the player before the verification session
-ends. A runtime check must never leave video playing on an emulator or device.
+`CommunityVotes` хранит ожидающие действия и последние подтверждения текущего зрителя. На диск попадают только ожидающие действия. `ClientVoteStatus` применяет подтверждение к более старым данным при каждом открытии, в том числе после возврата к скрытой строке. Платформа подключает источник сеанса и запуск повторной отправки.
+
+1. **Запрос.** Захватить зрителя, версию сеанса, язык, параметры и поколение ресурса. Сеть, диск и тяжёлый разбор выполнять вне главного потока. Отмена закрывает HTTP-вызов и незавершённое чтение тела. Поздний результат не меняет чужие данные, ошибку или индикатор загрузки. У каждой выдачи собственные признаки кэша и офлайна.
+2. **Вход.** `signInWithPassword` и вход по ключу передают в хранилище `ClientAuthSession` только после получения корректного профиля. `resolveClientSession` при сбое сети может восстановить только ранее активного зрителя с тем же ID. Несовпадение профиля и подтверждённый 401 отзывают только проверяемый сеанс. Ответ 403, неполный профиль и ошибки сети сохраняют учётные данные. Токены хранятся защищённо. После успешной записи `activateClientViewer` переключает историю и загрузки до публикации профиля и ключа. Для удаления сохранённого входа при отказе сверяем владельца и саму проверенную сессию. Гость и добавление аккаунта используют `ClientAccountPage.SignIn` и одну `ProfileLoginForm`. Способы подтверждения и запись входа предоставляет хост. `ClientAccountForm` управляет проверками полей, отправкой и обработкой ошибок регистрации, восстановления и смены пароля. `ClientAccountRequests` обрабатывает подтверждение сайта. Если новый ключ отсутствует или некорректен, вызывается завершение только изменённой сессии. Если ключ пригоден, его замена затрагивает лишь соответствующий сохранённый вход.
+3. **Смена зрителя.** Отменить прежние операции, очистить личные отметки, результаты, стек и плеер. Сохранить активную вкладку или ID тайтла и заново получить данные с новыми правами. Выход сохраняет файлы и прогресс прежнего владельца. Списки, «Любимые», подписки, оценки и ручные отметки принадлежат сайту.
+4. **Изменения.** При оптимистическом обновлении сохранять предыдущее значение для отката. Сбой чтения после подтверждённой записи не отменяет её. Обновление уведомлений и операции с ними упорядочены в одной очереди. Счётчик меняется только у исходного владельца. Отказ сайта сохраняет непрочитанное уведомление. После подтверждённой отписки повтор обновляет список без повторной отправки команды удаления. При отправке комментария блокируется повтор. Подтверждение очищает отправленный текст, новая редакция и черновик после ошибки сохраняются.
+5. **Настройки.** Разбирать типизированный снимок с запасным значением для каждого повреждённого поля. Писать весь снимок через владельца настроек. `UiLanguagePreference` определяет язык подписей и форматирования. Ресурсы Android и таблица `GenerateDesktopStrings` собираются из одних XML. Язык данных задаёт заголовок `Lang` и входит в `ContentContext`. При пересоздании Android Activity сопоставлять применённые язык и масштаб с сохранёнными.
+
+При повторном входе в тайтл `ClientTitleCache` выдаёт снимок только для того же `ContentContext`. В рабочем наборе храним не больше `APP_LAYER_STACK_LIMIT` тайтлов. Явное обновление сбрасывает запись. Для псевдонима и сохранённых файлов сначала нужно разрешить цель. Положение прокрутки принадлежит конкретному переходу.
+
+Карточка хранит страницу и фильтр серий в пределах пары зритель и тайтл. Окно серий запрашивает позицию до передачи команды движку. Закрытие возвращает фокус на «Серии», запуск передаёт фокус плееру. Платформа предоставляет получателей переходов из материалов, текущий каталог серий и команды воспроизведения.
+
+## История и офлайн
+
+- При смене зрителя `ClientSavedAccountPolicy` сверяет проверенный вход с сохранённым. Хост применяет решение к защищённому хранилищу. Ключи черновиков в `SocialDraftStorage` учитывают владельца и получателя или обсуждение.
+- `ClientAccountEditRuntime` согласует прямые и отложенные изменения. `ClientOfflineAccountActions` хранит последние значения полей зрителя. `recoverOfflineLibrary` накладывает их на доступные данные библиотеки. Восстановленная страница не заменяет подтверждённый ответ сайта.
+- `automaticPlaybackMark` выбирает статус при воспроизведении. `ClientTitleMarkController` упорядочивает его с ручными изменениями. `offlinePlaybackCandidates` подбирает файл, `mergePlaybackQualities` объединяет доступные разрешения. `DownloadPlanProgress` считает результат по заданиям, включая повторные попытки.
+
+- `ResumeVisibility` хранит скрытые тайтлы зрителя до следующего просмотра. Скрытие и его отмена не меняют прогресс. Для открытия из «Загрузок» `canOpenSavedTitle` сверяет текущий экран и запись зрителя. `prepareSavedTitle` строит карточку из локальных файлов.
+- `exportCompletedDownload` обрабатывает новые готовые серии выбранного зрителя. Ошибка копирования не затрагивает оригинал и не запускает повторную загрузку. Адаптеры предоставляют выбор папки, запись и очистку временного файла.
+
+- Записи без `video_id` участвуют в истории. Для продолжения подбирается совпадающая серия этого тайтла. Повторы сводятся к последнему просмотру. Пересмотр ранней серии меняет позицию продолжения, но для «Моей недели» максимальный известный номер сохраняется до сброса.
+- После явного входа `GuestHistorySession` предлагает перенос только пригодных для сайта гостевых записей. Согласие относится к показанным аккаунту и набору, расходуется на одно обновление. Восстановление сеанса, отказ, закрытие, ошибка или повторный вход не дают разрешения. После получения полной истории сначала обрабатываются ожидающие изменения аккаунта, затем только неизменившиеся и актуальные подтверждённые просмотры гостя.
+- `SiteHistoryMode` задаёт права по зрителю. Новые просмотры получают адресатов для отправки только при включённой синхронизации. Перенос гостевых данных и явные отметки серий имеют отдельное подтверждение. Смена режима не даёт разрешения задним числом.
+- Позиция и `PendingPlaybackChange` сохраняются вместе. Повтор отправки требует разрешения и совпадения зрителя и эпизода. После неудачного сброса дождаться полной истории и учесть более поздний пересмотр. Пока сброс не подтверждён, отправка позиции тайтла отложена. Удалённые на сайте подтверждённые просмотры не восстанавливать из кэша.
+- Потеря сети останавливает удалённые операции. Выход из автономного режима требует доступности сайта. Локальная серия открывается без запроса к источнику. После изменения файлов публикуется новая версия индекса. Она учитывается и при восстановлении карточки. Очистка кэша изображений сохраняет историю, аккаунты и скачанные серии. Отдельная команда удаления данных Android после подтверждения отменяет и очищает очередь, удаляет скачанные серии, кэш и локальный прогресс. Аккаунт и авторизация сохраняются.

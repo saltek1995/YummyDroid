@@ -1,0 +1,16 @@
+<resources>
+    <string name="saved_threads_summary">До 20 гілок на 7 днів · Лише завантажені відповіді</string>
+    <string name="saved_threads_all_titles">Очищення стосується всіх аніме.</string>
+    <string name="saved_threads_disable_title">Вимкнути збереження?</string>
+    <string name="saved_threads_remove_title">Видалити всі копії?</string>
+    <string name="saved_threads_remove_guest">З пристрою буде видалено копії обговорень усіх аніме для гостьового режиму. Коментарі на сайті залишаться.</string>
+    <string name="saved_threads_remove_profile">З пристрою буде видалено копії обговорень усіх аніме для цього профілю. Коментарі на сайті залишаться.</string>
+    <string name="saved_threads_keep_saving">Нові обговорення й надалі зберігатимуться.</string>
+    <string name="saved_threads_stop_saving">Нові обговорення більше не зберігатимуться.</string>
+    <string name="saved_threads_turn_off">Вимкнути й видалити</string>
+    <string name="saved_threads_empty_title">Збережених обговорень ще немає.</string>
+    <string name="saved_threads_empty_hint">Відкрийте гілку з відповідями за наявності інтернету.</string>
+    <string name="saved_threads_load_failed">Не вдалося прочитати збережені обговорення.</string>
+    <string name="saved_threads_enable_failed">Не вдалося ввімкнути збереження обговорень.</string>
+    <string name="saved_threads_remove_failed">Не вдалося видалити всі копії обговорень.</string>
+</resources>

@@ -1,0 +1,9 @@
+<resources>
+    <string name="sign_out_confirm_title">Выйти из аккаунта?</string>
+    <string name="sign_out_confirm_message">Аккаунт исчезнет из списка сохранённых на этом устройстве. Для повторного входа понадобится интернет.</string>
+    <string name="account_edit_failed">Не удалось сохранить изменение на устройстве</string>
+    <string name="account_sync_failed">Не удалось синхронизировать изменения библиотеки</string>
+    <string name="account_sync_active">Синхронизация библиотеки…</string>
+    <string name="account_sync_saved">Изменений в очереди — %1$d. Отправим, когда появится связь.</string>
+    <string name="account_sync_retry">Повторить отправку</string>
+</resources>

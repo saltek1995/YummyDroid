@@ -1,0 +1,19 @@
+<resources>
+    <string name="session_transfer_save">Перенести вхід на інший пристрій</string>
+    <string name="session_transfer_find">Знайти дані для входу</string>
+    <string name="session_transfer_hint">Google Block Store · без хмарної копії</string>
+    <string name="session_transfer_clear">Видалити копію для перенесення</string>
+    <string name="session_transfer_restore">Відновити вхід</string>
+    <string name="session_transfer_save_confirm">Зберегти вхід до облікового запису %1$s для перенесення під час налаштування нового пристрою? Сервіси Google Play зашифрують дані входу й замінять попередню копію на цьому пристрої. Після перенесення можна буде ввійти без пароля. Вихід з облікового запису видалить копію на цьому пристрої.</string>
+    <string name="session_transfer_clear_confirm">Видалити дані для перенесення з Google Block Store на цьому пристрої? Поточний сеанс і збережені облікові записи не зміняться.</string>
+    <string name="session_transfer_restore_confirm">Увійти до облікового запису №%1$d? Застосунок перевірить дані входу на сервері та відкриє профіль, списки й історію переглядів.</string>
+    <string name="session_transfer_save_action">Зберегти копію</string>
+    <string name="session_transfer_restore_action">Увійти</string>
+    <string name="session_transfer_forget">Копію для перенесення цього облікового запису також буде видалено.</string>
+    <string name="session_transfer_saved">Дані входу збережено. Під час налаштування нового пристрою перенесіть дані напряму, потім відкрийте «Облікові записи на пристрої» й виберіть «Знайти дані для входу».</string>
+    <string name="session_transfer_cleared">Копію для перенесення видалено.</string>
+    <string name="session_transfer_missing">На цьому пристрої немає копії для перенесення.</string>
+    <string name="session_transfer_unavailable">Google Block Store недоступний. Перевірте сервіси Google Play і блокування екрана, потім повторіть спробу.</string>
+    <string name="session_transfer_changed">Обліковий запис або дані для перенесення змінилися. Повторіть спробу.</string>
+    <string name="session_transfer_error">Не вдалося завершити перенесення. Повторіть спробу.</string>
+</resources>

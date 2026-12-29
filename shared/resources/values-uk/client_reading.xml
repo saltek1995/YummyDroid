@@ -1,0 +1,19 @@
+<resources>
+    <string name="reading_article">Новина</string>
+    <string name="reading_anime_news">Новини про аніме</string>
+    <string name="reading_empty_category">У цій категорії немає публікацій</string>
+    <string name="reading_empty_posts">У користувача ще немає публікацій</string>
+    <string name="reading_empty_news">Новин поки немає</string>
+    <string name="reading_empty_approved">Немає опублікованих рецензій</string>
+    <string name="reading_empty_waiting">Немає рецензій на перевірці</string>
+    <string name="reading_empty_declined">Немає відхилених рецензій</string>
+    <string name="reading_post_id">Публікація №%1$d</string>
+    <string name="reading_best_first">Спочатку найкращі</string>
+    <string name="reading_rejected">Відхилено</string>
+    <string name="reading_review_status">Статус рецензій</string>
+    <string name="reading_review_no_text">У рецензії немає тексту</string>
+    <string name="reading_post_sent">Допис надіслано для публікації</string>
+    <string name="reading_review_sent">Рецензію надіслано на перевірку</string>
+    <string name="reading_delete_failed">Не вдалося видалити рецензію. Спробуйте ще раз.</string>
+    <string name="reading_discard_warning">Незбережені зміни буде втрачено.</string>
+</resources>

@@ -101,7 +101,7 @@ function Build-DebugApk {
 }
 
 function Resolve-DebugApk {
-    $outputDirectory = Join-Path $repoRoot "app\build\outputs\apk\debug"
+    $outputDirectory = Join-Path $repoRoot "platforms\android\app\build\outputs\apk\debug"
     $metadataPath = Join-Path $outputDirectory "output-metadata.json"
     if (-not (Test-Path -LiteralPath $metadataPath)) {
         throw "output-metadata.json was not found. Run without -SkipBuild."

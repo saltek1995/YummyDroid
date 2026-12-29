@@ -1,0 +1,18 @@
+<resources>
+    <string name="episode_menu_label">Дії із серією %1$s</string>
+    <string name="episode_menu_tv">Утримуйте ОК на серії, щоб відкрити меню.</string>
+    <string name="episode_mark_scope">Змінити позначку перегляду</string>
+    <string name="episode_mark_current">Ця серія</string>
+    <string name="episode_mark_earlier">Попередні (%1$d)</string>
+    <string name="episode_mark_through">До цієї серії включно (%1$d)</string>
+    <string name="episode_filter_title">Фільтр серій</string>
+    <string name="episode_filter_unwatched">Не переглянуто</string>
+    <string name="episode_filter_no_watched">Поки немає переглянутих серій.</string>
+    <string name="episode_filter_no_unwatched">Усі серії переглянуто.</string>
+    <string name="episode_filter_show_all">Показати всі серії</string>
+    <string name="episode_mark_all">Усі (%1$d)</string>
+    <string name="episode_mark_watched">Позначити перегляд</string>
+    <string name="episode_mark_unwatched">Зняти позначку перегляду</string>
+    <string name="episode_mark_confirm">Позначити вибрані серії як переглянуті?</string>
+    <string name="episode_reset_confirm">Позначити вибрані серії як непереглянуті й скинути їхній прогрес?</string>
+</resources>

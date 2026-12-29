@@ -1,0 +1,6 @@
+<resources>
+    <string name="notification_load_more">Load more notifications</string>
+    <string name="notification_load_empty">No notifications on this page.</string>
+    <string name="notification_cache_missing">No saved notifications. Open this profile’s notifications while online to save a copy.</string>
+    <string name="notification_cache_as_of">Saved %1$s. Read-only. This copy may be out of date.</string>
+</resources>

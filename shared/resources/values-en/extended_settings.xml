@@ -1,0 +1,6 @@
+<resources>
+    <string name="tv_channel_enabled">Update the Continue watching channel on TV</string>
+    <string name="tv_channel_add">Add channel to the home screen</string>
+    <string name="tv_channel_no_request">The channel is already on the home screen or is unavailable on this device.</string>
+    <string name="tv_channel_unavailable">Could not open channel settings on this device.</string>
+</resources>

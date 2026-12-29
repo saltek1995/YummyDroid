@@ -1,0 +1,5 @@
+<resources>
+    <string name="title_add_to_collection">До колекції</string>
+    <string name="title_open_on_site">Відкрити на сайті</string>
+    <string name="title_reload_lists">Завантажити списки знову</string>
+</resources>

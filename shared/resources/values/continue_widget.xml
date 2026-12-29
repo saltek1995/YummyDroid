@@ -1,0 +1,5 @@
+<resources>
+    <string name="continue_widget_title">Продолжить просмотр</string>
+    <string name="continue_widget_description">Откройте карточку аниме, которое вы смотрели последним.</string>
+    <string name="continue_widget_empty">Открыть приложение</string>
+</resources>

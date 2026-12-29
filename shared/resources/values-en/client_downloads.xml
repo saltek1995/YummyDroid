@@ -1,0 +1,11 @@
+<resources>
+    <string name="client_downloads_refresh">Refresh list</string>
+    <string name="client_downloads_legacy">Downloads from older versions that are not linked to a profile also appear here.</string>
+    <string name="client_downloads_pause">Pause</string>
+    <string name="client_downloads_resume">Resume download</string>
+    <string name="client_downloads_retry">Retry</string>
+    <string name="client_downloads_remove">Remove from queue</string>
+    <string name="client_downloads_restart">Download will restart from the beginning</string>
+    <string name="client_downloads_progress">%1$s of %2$s</string>
+    <string name="client_downloads_saved">Saved %1$s</string>
+</resources>

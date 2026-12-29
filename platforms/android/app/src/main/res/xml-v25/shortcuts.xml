@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="search"
+        android:icon="@drawable/ic_search_shortcut"
+        android:shortcutShortLabel="@string/ui_search"
+        android:shortcutLongLabel="@string/search_hint">
+        <intent
+            android:action="me.yummydroid.app.action.OPEN_SEARCH"
+            android:targetClass="me.yummydroid.app.MainActivity"
+            android:targetPackage="@string/search_shortcut_package" />
+    </shortcut>
+</shortcuts>

@@ -1,0 +1,35 @@
+<resources>
+    <string name="edit_my_profile">Редагувати профіль</string>
+    <string name="profile_edit_about">Про себе</string>
+    <string name="profile_edit_list_visibility">Хто бачить мої списки</string>
+    <string name="profile_edit_everyone">Усі</string>
+    <string name="profile_edit_signed_in">Ті, хто ввійшов</string>
+    <string name="profile_edit_friends">Лише друзі</string>
+    <string name="profile_edit_only_me">Лише я</string>
+    <string name="profile_edit_public_links">Показувати посилання у профілі</string>
+    <string name="profile_edit_save">Зберегти</string>
+    <string name="profile_edit_load_error">Не вдалося завантажити налаштування профілю.</string>
+    <string name="profile_edit_save_error">Не вдалося зберегти зміни. Спробуйте ще раз.</string>
+    <string name="profile_edit_refresh_error">Зміни збережено. Не вдалося завантажити оновлений профіль.</string>
+    <string name="profile_images">Зображення профілю</string>
+    <string name="profile_avatar">Аватар</string>
+    <string name="profile_banner">Обкладинка</string>
+    <string name="profile_choose_avatar">Вибрати аватар</string>
+    <string name="profile_choose_banner">Вибрати обкладинку</string>
+    <string name="profile_delete_avatar">Видалити аватар</string>
+    <string name="profile_delete_banner">Видалити обкладинку</string>
+    <string name="profile_image_picker_unavailable">На пристрої немає застосунку для вибору фотографій.</string>
+    <string name="profile_image_invalid">Не вдалося відкрити зображення. Виберіть інше фото.</string>
+    <string name="profile_confirm_images">Зберегти зміни профілю?</string>
+    <string name="profile_upload_avatar">Завантажити аватар %1$d × %2$d</string>
+    <string name="profile_upload_banner">Завантажити обкладинку %1$d × %2$d</string>
+    <string name="profile_edit_partial_error">Частину змін збережено. Повторіть спробу, щоб зберегти решту, або закрийте редактор, щоб оновити профіль.</string>
+    <string name="profile_avatar_undo">Скасувати зміну аватара</string>
+    <string name="profile_banner_undo">Скасувати зміну обкладинки</string>
+    <string name="profile_edit_loading">Завантаження профілю…</string>
+    <string name="profile_edit_saving">Збереження змін…</string>
+    <string name="profile_edit_partial_discard">Уже збережені зміни залишаться на сайті. Скасувати решту?</string>
+    <string name="profile_image_preparing">Підготовка зображення…</string>
+    <string name="profile_avatar_removed">Аватар буде видалено</string>
+    <string name="profile_banner_removed">Обкладинку буде видалено</string>
+</resources>

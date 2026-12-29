@@ -1,0 +1,5 @@
+<resources>
+    <string name="gallery_previous">Previous screenshot</string>
+    <string name="gallery_next">Next screenshot</string>
+    <string name="gallery_position">%1$d of %2$d</string>
+</resources>

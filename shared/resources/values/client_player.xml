@@ -1,0 +1,4 @@
+<resources>
+    <string name="client_player_failed">Не удалось воспроизвести видео. Выберите другой источник или повторите попытку.</string>
+    <string name="client_player_browser">Открыть в браузере</string>
+</resources>

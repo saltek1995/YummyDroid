@@ -1,0 +1,18 @@
+<resources>
+    <string name="episode_menu_label">Actions for episode %1$s</string>
+    <string name="episode_menu_tv">Hold OK on an episode to open its menu.</string>
+    <string name="episode_mark_scope">Change watch status</string>
+    <string name="episode_mark_current">This episode</string>
+    <string name="episode_mark_earlier">Earlier (%1$d)</string>
+    <string name="episode_mark_through">Through this episode (%1$d)</string>
+    <string name="episode_filter_title">Filter episodes</string>
+    <string name="episode_filter_unwatched">Unwatched</string>
+    <string name="episode_filter_no_watched">No episodes watched yet.</string>
+    <string name="episode_filter_no_unwatched">All episodes watched.</string>
+    <string name="episode_filter_show_all">Show all episodes</string>
+    <string name="episode_mark_all">All (%1$d)</string>
+    <string name="episode_mark_watched">Mark as watched</string>
+    <string name="episode_mark_unwatched">Mark as unwatched</string>
+    <string name="episode_mark_confirm">Mark the selected episodes as watched?</string>
+    <string name="episode_reset_confirm">Mark the selected episodes as unwatched and reset their progress?</string>
+</resources>

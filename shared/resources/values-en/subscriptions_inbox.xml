@@ -1,0 +1,7 @@
+<resources>
+    <string name="subscriptions_search">Search subscriptions</string>
+    <string name="subscriptions_search_hint">Title, voice track or player</string>
+    <string name="subscriptions_no_results">No matching subscriptions</string>
+    <string name="list_tools_close_search">Close search</string>
+    <string name="list_tools_clear_search">Clear search</string>
+</resources>

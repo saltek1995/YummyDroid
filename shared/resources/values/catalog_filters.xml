@@ -1,0 +1,6 @@
+<resources>
+    <string name="history_filters">Фильтры истории</string>
+    <string name="filter_history_order">По дате просмотра</string>
+    <string name="filter_range_reversed">Начало диапазона больше конца</string>
+    <string name="filter_range_bounds">Укажите значение от %1$d до %2$d</string>
+</resources>

@@ -1,0 +1,16 @@
+<resources>
+    <string name="client_pairing_network_help">Подключите телефон и компьютер к одной локальной сети.</string>
+    <string name="client_pairing_scan_help">В профиле YummyDroid на телефоне выберите «Сканировать QR» и наведите камеру на код.</string>
+    <string name="client_pairing_remember">Запомнить на этом компьютере</string>
+    <string name="client_pairing_another_network">Другая сеть</string>
+    <string name="client_pairing_new_code">Получить новый код</string>
+    <string name="client_pairing_compare">Сверьте код на обоих экранах</string>
+    <string name="client_pairing_confirm_phone">Если коды совпадают, подтвердите вход на телефоне.</string>
+    <string name="client_pairing_verifying">Проверяем аккаунт…</string>
+    <string name="client_pairing_no_network">Нет подключения к локальной сети. Подключите ПК к Wi-Fi или Ethernet.</string>
+    <string name="client_pairing_account_mismatch">Сайт не подтвердил аккаунт с телефона. Повторите вход.</string>
+    <string name="client_pairing_expired">Время подключения истекло. Получите новый код.</string>
+    <string name="client_pairing_disconnected">Вход отменён или связь с телефоном прервана.</string>
+    <string name="client_pairing_verification_failed">Не удалось проверить аккаунт или сохранить вход. Повторите попытку.</string>
+    <string name="client_pairing_network_access">Не удалось подключиться. Проверьте общую сеть и доступ YummyDroid к ней на обоих устройствах.</string>
+</resources>

@@ -1,0 +1,33 @@
+<resources>
+    <string name="filter_catalog_failed">Не удалось загрузить фильтры.</string>
+
+    <string name="client_downloads_folder_error">Не удалось открыть папку загрузок</string>
+    <string name="client_downloads_guest_hint">Выберите серию для загрузки в карточке аниме.</string>
+    <string name="client_downloads_account_hint">Выберите серию в карточке аниме. Загрузки из прежних версий доступны в гостевом режиме.</string>
+    <string name="client_downloads_unsupported">Формат не поддерживается. Выберите другой источник</string>
+    <string name="client_downloads_failed">Не удалось скачать серию</string>
+    <string name="client_downloads_switched">Пауза при смене профиля</string>
+    <string name="client_downloads_paused">На паузе</string>
+    <string name="client_downloads_preparing">Подготовка видео</string>
+
+    <string name="profile_image_invalid_bounds">Не удалось открыть изображение. Выберите PNG, JPEG или WebP до 20 МБ и 24 Мп.</string>
+
+    <string name="desktop_login_captcha_required">Для входа сайт требует пройти проверку CAPTCHA.</string>
+    <string name="desktop_login_failed">Не удалось войти. Проверьте подключение, логин и пароль.</string>
+    <string name="desktop_community_load_failed">Не удалось загрузить данные</string>
+    <string name="desktop_share_qr_description">QR-код со ссылкой на аниме</string>
+    <string name="desktop_share_link_copied">Ссылка скопирована</string>
+    <string name="desktop_share_copy_link">Скопировать ссылку</string>
+    <string name="desktop_share_clipboard_unavailable">Буфер обмена недоступен. Попробуйте ещё раз.</string>
+    <string name="desktop_saved_votes_open_failed">Не удалось открыть сохранённые голоса.</string>
+
+    <string name="saved_accounts_remember_computer">Запомнить меня на этом компьютере</string>
+
+    <string name="notification_sign_in">Войдите в аккаунт, чтобы открыть уведомления</string>
+    <string name="subscriptions_removed">Подписка отменена · %1$s · %2$s</string>
+
+    <string name="update_windows_unavailable">Для последней стабильной версии пока нет пакета для Windows x64.</string>
+    <string name="update_windows_unpacked">Обновления доступны в готовой сборке YummyDroid для Windows.</string>
+    <string name="update_prepare_failed">Не удалось загрузить или проверить обновление. Повторите попытку.</string>
+    <string name="update_restart_failed">Не удалось запустить установку обновления. Повторите попытку.</string>
+</resources>

@@ -1,0 +1,4 @@
+<resources>
+    <string name="mobile_synopsis_expand">Читать полностью</string>
+    <string name="mobile_synopsis_collapse">Свернуть</string>
+</resources>

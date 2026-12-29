@@ -1,0 +1,9 @@
+<resources>
+    <string name="schedule_broadcast">Broadcast</string>
+    <string name="schedule_from_library">In my library</string>
+    <string name="schedule_my_week">My week</string>
+    <string name="schedule_library_loading">Loading your library…</string>
+    <string name="schedule_library_incomplete">Incomplete library. Some episodes may be missing.</string>
+    <string name="schedule_my_week_empty">No new episodes for you this week. Start watching a title or add it to Watching or Planned.</string>
+    <string name="schedule_library_empty">No anime from your library are on the schedule</string>
+</resources>

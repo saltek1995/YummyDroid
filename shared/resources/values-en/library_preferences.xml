@@ -1,0 +1,16 @@
+<resources>
+    <string name="library_incomplete">Some titles in the library are unavailable.</string>
+    <string name="library_tab_position">Position of “%1$s”</string>
+    <string name="library_tab_number">%1$d of %2$d</string>
+    <string name="library_tab_first">1. First tab</string>
+    <string name="library_tab_after">%1$d. After “%2$s”</string>
+    <string name="library_sort_order">Sort order</string>
+    <string name="library_rank">Rank</string>
+    <string name="library_date_added">Date added</string>
+    <string name="library_vote_count">Number of votes</string>
+    <string name="library_high_rank">Highest rank first</string>
+    <string name="library_low_rank">Lowest rank first</string>
+    <string name="library_a_z">A to Z</string>
+    <string name="library_z_a">Z to A</string>
+    <string name="library_descending">Descending order</string>
+</resources>

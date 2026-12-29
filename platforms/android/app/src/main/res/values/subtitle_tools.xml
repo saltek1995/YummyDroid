@@ -1,0 +1,4 @@
+<resources>
+    <item name="yummy_subtitle_tools" type="id" />
+    <item name="yummy_local_subtitle_selected" type="id" />
+</resources>

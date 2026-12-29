@@ -1,0 +1,8 @@
+<resources>
+    <string name="episode_watched_threshold">Считать серию просмотренной после</string>
+    <string name="episode_watched_by_time">Считать серию просмотренной по времени до конца</string>
+    <string name="episode_watched_time_hint">Серия считается просмотренной, если просмотрено не менее %1$d%% и до конца осталось не больше указанного времени (мин:сек). 00:00 — только в самом конце.</string>
+    <string name="episode_watched_short">Короткие серии (меньше 10 мин)</string>
+    <string name="episode_watched_regular">Обычные серии (от 10 до 60 мин)</string>
+    <string name="episode_watched_feature">Полнометражные (от 60 мин)</string>
+</resources>

@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_functions_assistants">Системні асистенти</string>
+    <string name="app_functions_history">Дозволити системним асистентам бачити останній недоглянутий тайтл і серію цього профілю</string>
+    <string name="app_functions_failed">Не вдалося оновити доступ асистентів Android</string>
+</resources>

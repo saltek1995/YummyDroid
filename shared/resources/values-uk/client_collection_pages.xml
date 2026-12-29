@@ -1,0 +1,14 @@
+<resources>
+    <string name="collection_pages_loaded">Завантажено · %1$d</string>
+    <string name="collection_pages_matches">Знайдено · %1$d із %2$d</string>
+    <string name="collection_pages_no_match">Серед завантажених нічого не знайдено</string>
+    <string name="collection_pages_hidden">На цій сторінці немає доступних колекцій</string>
+    <string name="collection_pages_add">Додати до колекції</string>
+    <string name="collection_pages_title">Колекція</string>
+    <string name="collection_pages_added">Додано до колекції</string>
+    <string name="collection_pages_already">Уже в колекції</string>
+    <string name="collection_pages_forbidden">У цю колекцію не можна додавати аніме.</string>
+    <string name="collection_pages_picker">До колекції</string>
+    <string name="collection_pages_filter">Пошук серед завантажених</string>
+    <string name="collection_pages_create">Створити</string>
+</resources>

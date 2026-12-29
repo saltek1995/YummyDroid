@@ -1,0 +1,27 @@
+<resources>
+    <string name="open_subtitles_search">Search OpenSubtitles</string>
+    <string name="open_subtitles_remaining">OpenSubtitles · Downloads left: %1$d</string>
+    <string name="open_subtitles_pick">Choose a file to download and show subtitles. OpenSubtitles has a daily download limit.</string>
+    <string name="open_subtitles_edit">Edit search</string>
+    <string name="open_subtitles_downloads">Downloads: %1$d</string>
+    <string name="open_subtitles_previous">Previous</string>
+    <string name="open_subtitles_next">Next</string>
+    <string name="open_subtitles_privacy">Searching sends the title, language and episode details to OpenSubtitles. Your video and its URL stay private.</string>
+    <string name="open_subtitles_title">Title</string>
+    <string name="open_subtitles_movie">Movie</string>
+    <string name="open_subtitles_series">Series</string>
+    <string name="open_subtitles_season">Season</string>
+    <string name="open_subtitles_language">Language code, e.g. en or ja</string>
+    <string name="open_subtitles_manage">Manage API key</string>
+    <string name="open_subtitles_key_hint">Create your API key under API Consumers on opensubtitles.com. The key is encrypted on this device. Saving it does not start a search.</string>
+    <string name="open_subtitles_key">OpenSubtitles API key</string>
+    <string name="open_subtitles_forget">Remove key</string>
+    <string name="open_subtitles_save">Save key</string>
+    <string name="open_subtitles_key_error">Check your API key and OpenSubtitles access.</string>
+    <string name="open_subtitles_storage_error">Secure storage is unavailable. Try again or save a new key.</string>
+    <string name="open_subtitles_quota">The daily OpenSubtitles download limit has been reached. Wait for it to reset.</string>
+    <string name="open_subtitles_wait">Too many requests. Try again in %1$d s.</string>
+    <string name="open_subtitles_rate">Too many requests. Try again later.</string>
+    <string name="open_subtitles_file_error">Could not read the subtitles. Choose another file up to 2 MB.</string>
+    <string name="open_subtitles_error">Could not get a response from OpenSubtitles. Check your connection and try again.</string>
+</resources>

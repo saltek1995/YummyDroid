@@ -1,0 +1,7 @@
+<resources>
+    <string name="subscriptions_search">Поиск по подпискам</string>
+    <string name="subscriptions_search_hint">Название, озвучка или плеер</string>
+    <string name="subscriptions_no_results">Подходящих подписок нет</string>
+    <string name="list_tools_close_search">Закрыть поиск</string>
+    <string name="list_tools_clear_search">Очистить поиск</string>
+</resources>

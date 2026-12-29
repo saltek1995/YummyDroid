@@ -1,0 +1,3 @@
+<resources>
+    <bool name="app_functions_enabled">false</bool>
+</resources>

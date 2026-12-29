@@ -1,0 +1,18 @@
+<resources>
+    <string name="subtitle_style_title">Subtitle appearance</string>
+    <string name="subtitle_style_size">Text size</string>
+    <string name="subtitle_style_bottom_margin">Bottom margin</string>
+    <string name="subtitle_style_foreground">Text color</string>
+    <string name="subtitle_style_background">Background</string>
+    <string name="subtitle_style_edge">Text effect</string>
+    <string name="subtitle_style_white">White</string>
+    <string name="subtitle_style_yellow">Yellow</string>
+    <string name="subtitle_style_cyan">Cyan</string>
+    <string name="subtitle_style_transparent">Transparent</string>
+    <string name="subtitle_style_translucent">Translucent</string>
+    <string name="subtitle_style_black">Black</string>
+    <string name="subtitle_style_outline">Outline</string>
+    <string name="subtitle_style_shadow">Shadow</string>
+    <string name="subtitle_style_no_edge">None</string>
+    <string name="subtitle_style_sample">Good evening!</string>
+</resources>

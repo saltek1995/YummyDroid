@@ -1,0 +1,16 @@
+<resources>
+    <string name="comment_load_failed">Не вдалося завантажити коментарі.</string>
+    <string name="comment_send_failed">Не вдалося надіслати коментар. Текст залишився в полі вводу.</string>
+    <string name="comment_voters">Хто голосував</string>
+    <string name="comment_history">Історія змін</string>
+    <string name="comment_no_votes">Поки ніхто не голосував</string>
+    <string name="comment_no_edits">Коментар ще не змінювали</string>
+    <string name="comment_info_unavailable">Ці дані недоступні</string>
+    <string name="comment_revision">До зміни\n%1$s\n\nПісля зміни\n%2$s</string>
+    <string name="comment_report">Поскаржитися на коментар</string>
+    <string name="comment_report_confirm">Надіслати модераторам скаргу на коментар користувача %1$s?</string>
+    <string name="comment_report_send">Надіслати скаргу</string>
+    <string name="comment_reported">Скаргу надіслано</string>
+    <string name="comment_report_unavailable">Не вдалося підтвердити надсилання скарги. Можна відкрити сторінку аніме й поскаржитися на коментар на сайті.</string>
+    <string name="comment_open_title">Відкрити аніме на сайті</string>
+</resources>

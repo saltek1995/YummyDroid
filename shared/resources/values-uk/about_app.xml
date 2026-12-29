@@ -1,0 +1,7 @@
+<resources>
+    <string name="about_app_title">Про застосунок</string>
+    <string name="about_app_summary">Неофіційний застосунок YummyAnime для телефонів, планшетів, телевізорів і ПК.</string>
+    <string name="about_app_version">Версія %1$s · збірка %2$d</string>
+    <string name="about_app_source">Вихідний код на GitHub</string>
+    <string name="about_app_report">Повідомити про проблему</string>
+</resources>

@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_functions_assistants">System assistants</string>
+    <string name="app_functions_history">Let system assistants see this profile’s most recent unfinished title and episode</string>
+    <string name="app_functions_failed">Could not update Android assistant access</string>
+</resources>

@@ -1,0 +1,9 @@
+<resources>
+    <string name="personal_feed_latest">Нещодавно додані</string>
+    <string name="personal_feed_customize">Налаштувати стрічку</string>
+    <string name="personal_feed_on_launch">Відкривати стрічку під час запуску</string>
+    <string name="personal_feed_show">Показати розділ «%1$s»</string>
+    <string name="personal_feed_hide">Приховати розділ «%1$s»</string>
+    <string name="personal_feed_failed">Не вдалося завантажити розділ</string>
+    <string name="personal_feed_sign_in">Увійдіть, щоб побачити свої списки</string>
+</resources>

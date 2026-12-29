@@ -1,0 +1,26 @@
+<resources>
+    <string name="library_continue">Continue watching</string>
+    <string name="library_empty">Add anime to a list or your favorites to see it here.</string>
+    <string name="library_favorites_empty">You have no favorites yet.</string>
+    <string name="history_unfinished">Unfinished</string>
+    <string name="library_list_empty">This list is empty.</string>
+    <string name="library_transfer">Import and export lists</string>
+    <string name="library_transfer_scope">Only list statuses with verified anime IDs are transferred. Favorites, ratings and viewing history stay unchanged.</string>
+    <string name="library_import">Open MAL XML, XML.GZ or Shikimori JSON</string>
+    <string name="library_export">Export to %1$s</string>
+    <string name="library_apply">Apply changes (%1$d)</string>
+    <string name="library_save_file">Save file</string>
+    <string name="library_import_summary">New %1$d · Conflicts %2$d\nUnchanged %3$d · Skipped %4$d</string>
+    <string name="library_export_summary">To export %1$d · Skipped %2$d</string>
+    <string name="library_skipped_reason">Duplicates, unknown statuses and entries without a unique ID match are skipped.</string>
+    <string name="library_replace">Replace my statuses where they conflict</string>
+    <string name="library_conflict">%1$s · %2$s → %3$s</string>
+    <string name="library_more_conflicts">Show more (%1$d)</string>
+    <string name="library_applied_count">Changes applied so far %1$d</string>
+    <string name="library_stop">Stop import</string>
+    <string name="library_stopping">Finishing the current entry…</string>
+    <string name="library_stopped">Import stopped. Changes saved %1$d.</string>
+    <string name="library_exported">Entries saved to file %1$d</string>
+    <string name="library_imported">Applied %1$d · Skipped because the status changed after preview %2$d</string>
+    <string name="library_transfer_failed">Transfer interrupted. Confirmed changes %1$d. Check the file, connection and list before trying again.</string>
+</resources>

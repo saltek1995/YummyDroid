@@ -1,0 +1,15 @@
+<resources>
+    <string name="browse_history_hint">Тут з’явиться аніме, яке ви почнете дивитися.</string>
+    <string name="browse_search_hint">Спробуйте ввести частину назви або написати її інакше.</string>
+    <string name="browse_edit_filters">Змінити фільтри</string>
+    <string name="browse_catalog_failed">Не вдалося завантажити каталог</string>
+    <string name="browse_history_failed">Не вдалося завантажити історію</string>
+    <string name="browse_connection_hint">Перевірте з’єднання та повторіть спробу.</string>
+    <string name="browse_downloads_hint">Щоб переглянути серію без інтернету, завантажте її з картки аніме.</string>
+    <string name="browse_history_filter_failed">Не вдалося відфільтрувати історію</string>
+    <string name="browse_library_failed">Не вдалося завантажити бібліотеку</string>
+    <string name="browse_schedule_failed">Не вдалося завантажити розклад</string>
+    <string name="browse_show_all">Показати всі</string>
+    <string name="browse_history_device_empty">На пристрої немає історії</string>
+    <string name="browse_history_device_hint">Завантаження переглядів можна ввімкнути в налаштуваннях у розділі «Історія на сайті».</string>
+</resources>

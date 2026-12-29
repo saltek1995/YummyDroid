@@ -1,0 +1,14 @@
+<resources>
+    <string name="collection_pages_loaded">Loaded · %1$d</string>
+    <string name="collection_pages_matches">Found · %1$d of %2$d</string>
+    <string name="collection_pages_no_match">Nothing found</string>
+    <string name="collection_pages_hidden">No collections are available on this page</string>
+    <string name="collection_pages_add">Add to collection</string>
+    <string name="collection_pages_title">Collection</string>
+    <string name="collection_pages_added">Added to collection</string>
+    <string name="collection_pages_already">Already in this collection</string>
+    <string name="collection_pages_forbidden">You cannot add anime to this collection.</string>
+    <string name="collection_pages_picker">Choose a collection</string>
+    <string name="collection_pages_filter">Search loaded collections</string>
+    <string name="collection_pages_create">Create</string>
+</resources>

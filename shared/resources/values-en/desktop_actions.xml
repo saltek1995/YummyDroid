@@ -1,0 +1,4 @@
+<resources>
+    <string name="desktop_captcha_required">The site requires CAPTCHA verification. Continue on the site.</string>
+    <string name="desktop_image_illustration">Illustration</string>
+</resources>

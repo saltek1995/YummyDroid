@@ -1,0 +1,11 @@
+<resources>
+    <string name="notification_filter_title">Категорії сповіщень</string>
+    <string name="notification_filter_hint">Виберіть, які сповіщення показувати в профілі та на пристрої. Налаштування діє лише для цього облікового запису.</string>
+    <string name="notification_filter_episodes">Нові серії</string>
+    <string name="notification_filter_comments">Коментарі та відповіді</string>
+    <string name="notification_filter_messages">Особисті повідомлення</string>
+    <string name="notification_filter_news">Новини й оголошення</string>
+    <string name="notification_filter_other">Інше</string>
+    <string name="notification_filter_empty">У вибраних категоріях немає сповіщень</string>
+    <string name="notification_filter_mark_all">Приховані сповіщення також буде позначено як прочитані. Продовжити?</string>
+</resources>

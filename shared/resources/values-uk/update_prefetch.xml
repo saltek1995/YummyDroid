@@ -1,0 +1,5 @@
+<resources>
+    <string name="update_prefetch">Завантажувати оновлення заздалегідь</string>
+    <string name="update_verification_failed">Файл оновлення не пройшов перевірку. Встановлення скасовано.</string>
+    <string name="update_prefetch_hint">Лише через безлімітну мережу Wi-Fi або Ethernet. Встановлення ви запускаєте вручну після перевірки оновлень.</string>
+</resources>

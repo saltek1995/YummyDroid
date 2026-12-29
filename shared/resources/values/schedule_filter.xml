@@ -1,0 +1,9 @@
+<resources>
+    <string name="schedule_broadcast">Эфир</string>
+    <string name="schedule_from_library">Из библиотеки</string>
+    <string name="schedule_my_week">Моя неделя</string>
+    <string name="schedule_library_loading">Загружаем отметки из библиотеки…</string>
+    <string name="schedule_library_incomplete">Библиотека загружена частично. Возможны пропуски.</string>
+    <string name="schedule_my_week_empty">На этой неделе нет новых серий для вас. Начните смотреть аниме или добавьте его в список «Смотрю» или «В планах».</string>
+    <string name="schedule_library_empty">В расписании нет аниме из вашей библиотеки</string>
+</resources>

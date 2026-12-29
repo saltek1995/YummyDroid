@@ -1,0 +1,22 @@
+<resources>
+    <string name="home_community">Спільнота</string>
+    <string name="home_shortcuts">Меню</string>
+    <string name="site_menu_home">Головна</string>
+    <string name="site_menu_refresh_catalog">Оновити каталог</string>
+    <string name="site_menu_ongoing">Онґоїнги</string>
+    <string name="site_menu_top">ТОП 100</string>
+    <string name="site_menu_random">Випадкове</string>
+    <string name="site_menu_about">Про нас</string>
+    <string name="site_menu_videos">Відео</string>
+    <string name="site_menu_users">Користувачі</string>
+    <string name="site_menu_load_failed">Не вдалося завантажити тайтли.</string>
+    <string name="site_menu_random_failed">Не вдалося вибрати випадковий тайтл.</string>
+    <string name="home_continue_hide">Приховати з «Продовжити»</string>
+    <string name="home_continue_undo">Повернути останній тайтл у «Продовжити»</string>
+    <string name="home_continue_hidden">Приховано тайтлів · %1$d</string>
+    <string name="home_continue_reset">Повернути всі приховані тайтли</string>
+    <string name="home_continue_reset_hint">Знову показувати всі приховані тайтли в розділі «Продовжити» для цього профілю на пристрої? Історія переглядів залишиться без змін.</string>
+    <string name="home_continue_restore">Повернути</string>
+    <string name="home_upcoming">Скоро вийдуть</string>
+    <string name="home_upcoming_failed">Не вдалося завантажити список анонсів.</string>
+</resources>

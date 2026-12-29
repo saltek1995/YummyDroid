@@ -1,0 +1,19 @@
+<resources>
+    <string name="settings_application">App</string>
+    <string name="settings_home">Home screen</string>
+    <string name="settings_home_summary">Sections and Continue watching</string>
+    <string name="settings_details">Anime page</string>
+    <string name="settings_details_summary">Background and section order</string>
+    <string name="settings_playback_speed">Playback speed</string>
+    <string name="settings_seek_step">Seek interval</string>
+    <string name="settings_subtitle_size">Subtitle size</string>
+    <string name="settings_start_fullscreen">Start in full screen</string>
+    <string name="settings_image_cache">Image cache</string>
+    <string name="settings_image_cache_summary">Posters and screenshots</string>
+    <string name="settings_site_history">Site history</string>
+    <string name="settings_sync_summary">History and progress sharing</string>
+    <string name="settings_clear_history">Clear history</string>
+    <string name="settings_local_history_summary">For the current viewer on this device</string>
+    <string name="settings_about_summary">Version and controls</string>
+    <string name="settings_best_quality">Best</string>
+</resources>

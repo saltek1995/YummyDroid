@@ -1,0 +1,7 @@
+<resources>
+    <string name="asset_statements" translatable="false">[{\"include\":\"https://api.yani.tv/.well-known/assetlinks.json\"}]</string>
+    <string name="passkey_sign_in">Войти с ключом доступа</string>
+    <string name="passkey_unavailable">Вход с ключом доступа недоступен. Войдите с паролем.</string>
+    <string name="passkey_expired">Время подтверждения истекло. Повторите вход с ключом доступа.</string>
+    <string name="passkey_failed">Не удалось войти с ключом доступа. Повторите попытку или введите пароль.</string>
+</resources>

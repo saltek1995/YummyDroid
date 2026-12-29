@@ -1,0 +1,11 @@
+<resources>
+    <string name="notification_filter_title">Notification categories</string>
+    <string name="notification_filter_hint">Choose which notifications to show in your profile and on this device. These settings apply only to this account.</string>
+    <string name="notification_filter_episodes">New episodes</string>
+    <string name="notification_filter_comments">Comments and replies</string>
+    <string name="notification_filter_messages">Private messages</string>
+    <string name="notification_filter_news">News and announcements</string>
+    <string name="notification_filter_other">Other</string>
+    <string name="notification_filter_empty">No notifications in the selected categories</string>
+    <string name="notification_filter_mark_all">This will also mark hidden notifications as read. Continue?</string>
+</resources>

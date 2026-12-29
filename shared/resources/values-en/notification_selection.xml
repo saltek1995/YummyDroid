@@ -1,0 +1,10 @@
+<resources>
+    <string name="notification_select">Select notifications</string>
+    <string name="notification_selected_count">Selected %1$d</string>
+    <string name="notification_select_visible">Select all shown</string>
+    <string name="notification_delete_selected">Delete selected</string>
+    <string name="notification_delete_confirm">Delete the selected notifications (%1$d) from this account? This cannot be undone.</string>
+    <string name="notification_delete_failed">Could not delete %1$d. They remain selected so you can try again.</string>
+    <string name="notification_delete_rejected">Could not delete this notification. Refresh the list and try again.</string>
+    <string name="notification_category_counts">Counts show unread notifications in the loaded list.</string>
+</resources>

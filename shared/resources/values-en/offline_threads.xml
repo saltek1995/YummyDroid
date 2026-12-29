@@ -1,0 +1,15 @@
+<resources>
+    <string name="saved_threads_title">Saved discussions</string>
+    <string name="saved_threads_enable">Save discussions I open</string>
+    <string name="saved_threads_policy">Keep up to 20 recent discussions on this device for 7 days. Turning this off removes the copies.</string>
+    <string name="saved_threads_guest">Anyone using guest mode on this device can read these copies.</string>
+    <string name="saved_threads_profile">Only this profile can open these copies.</string>
+    <string name="saved_threads_read_only">Read only</string>
+    <string name="saved_threads_clear">Clear saved discussions</string>
+    <string name="saved_threads_cleared">Copies removed</string>
+    <string name="saved_threads_error">Could not read or save discussions on this device.</string>
+    <string name="saved_threads_time">Saved %1$s · Read only</string>
+    <string name="saved_threads_truncated">Only part of this long discussion was saved.</string>
+    <string name="saved_threads_anime">Anime #%1$d</string>
+    <string name="saved_threads_spoiler">Spoiler hidden</string>
+</resources>

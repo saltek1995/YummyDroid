@@ -1,0 +1,33 @@
+<resources>
+    <string name="filter_catalog_failed">Could not load filters.</string>
+
+    <string name="client_downloads_folder_error">Could not open the downloads folder</string>
+    <string name="client_downloads_guest_hint">Select an episode to download on the anime page.</string>
+    <string name="client_downloads_account_hint">Select an episode on the anime page. Downloads from older versions are available in guest mode.</string>
+    <string name="client_downloads_unsupported">Unsupported format. Choose another source</string>
+    <string name="client_downloads_failed">Could not download the episode</string>
+    <string name="client_downloads_switched">Paused after a profile switch</string>
+    <string name="client_downloads_paused">Paused</string>
+    <string name="client_downloads_preparing">Preparing video</string>
+
+    <string name="profile_image_invalid_bounds">Could not open this picture. Choose a PNG, JPEG or WebP up to 20 MB and 24 MP.</string>
+
+    <string name="desktop_login_captcha_required">The site requires CAPTCHA verification to sign in.</string>
+    <string name="desktop_login_failed">Could not sign in. Check your connection, login and password.</string>
+    <string name="desktop_community_load_failed">Could not load data</string>
+    <string name="desktop_share_qr_description">QR code with a link to the anime</string>
+    <string name="desktop_share_link_copied">Link copied</string>
+    <string name="desktop_share_copy_link">Copy link</string>
+    <string name="desktop_share_clipboard_unavailable">Clipboard is unavailable. Please try again.</string>
+    <string name="desktop_saved_votes_open_failed">Could not open saved votes.</string>
+
+    <string name="saved_accounts_remember_computer">Remember me on this computer</string>
+
+    <string name="notification_sign_in">Sign in to open notifications</string>
+    <string name="subscriptions_removed">Unsubscribed · %1$s · %2$s</string>
+
+    <string name="update_windows_unavailable">The latest stable release has no Windows x64 package yet.</string>
+    <string name="update_windows_unpacked">Updates are available in the packaged Windows version of YummyDroid.</string>
+    <string name="update_prepare_failed">Could not download or verify the update. Try again.</string>
+    <string name="update_restart_failed">Could not start the update installer. Try again.</string>
+</resources>

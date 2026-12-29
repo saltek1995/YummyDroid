@@ -1,0 +1,14 @@
+<resources>
+    <string name="window_minimize">Minimize</string>
+    <string name="window_restore">Restore</string>
+    <string name="window_maximize">Maximize</string>
+    <string name="window_close">Close window</string>
+    <string name="window_hide">Dismiss</string>
+    <string name="window_open_failed">Could not open the browser.</string>
+    <string name="window_no_data">No data</string>
+    <string name="user_public_collections">User collections</string>
+    <string name="download_batch_queued">Episodes queued — %1$d</string>
+    <string name="download_one_queued">Episode added to the download queue.</string>
+    <string name="download_none_queued">Selected episodes are already downloaded or queued.</string>
+    <string name="download_remove_failed">Could not remove downloaded files. The list has been refreshed.</string>
+</resources>

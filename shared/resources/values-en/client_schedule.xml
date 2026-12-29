@@ -1,0 +1,9 @@
+<resources>
+    <string name="schedule_previous_day">Previous day</string>
+    <string name="schedule_next_day">Next day</string>
+    <string name="schedule_local_time">Local time</string>
+    <string name="schedule_refresh">Refresh schedule</string>
+    <string name="schedule_choose_scope">Choose schedule view</string>
+    <string name="schedule_choose_day">Choose day</string>
+    <string name="schedule_tomorrow">Tomorrow</string>
+</resources>

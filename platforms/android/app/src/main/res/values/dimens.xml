@@ -1,0 +1,5 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <dimen name="yummy_action_corner_radius">14dp</dimen>
+    <!-- The custom timeline is a row, rather than the stock overlay above the buttons. -->
+    <dimen name="exo_styled_progress_margin_bottom" tools:override="true">0dp</dimen>
+</resources>

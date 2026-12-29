@@ -1,0 +1,21 @@
+<resources>
+    <string name="client_comment_new">Newest</string>
+    <string name="client_comment_old">Oldest</string>
+    <string name="client_comment_guest">Sign in to leave a comment</string>
+    <string name="client_comment_empty">No comments yet</string>
+    <string name="client_comment_thread">Comment thread</string>
+    <string name="client_comment_actions">Comment actions</string>
+    <string name="client_comment_spoiler">Comment with a spoiler</string>
+    <string name="client_comment_contains_spoiler">This comment contains a spoiler</string>
+    <string name="client_comment_add_spoiler">Mark as spoiler</string>
+    <string name="client_comment_clear_spoiler">Remove spoiler flag</string>
+    <string name="client_comment_reply_spoiler">Reply with a spoiler to %1$s</string>
+    <string name="client_comment_edit">Edit comment</string>
+    <string name="client_comment_delete">Delete this comment?</string>
+    <string name="client_comment_sent">Comment sent</string>
+    <string name="client_comment_send_failed">Could not post the comment</string>
+    <string name="client_comment_change_failed">Could not save your changes</string>
+    <string name="client_comment_vote_failed">Could not submit your vote</string>
+    <string name="client_comment_report_failed">Could not confirm your report</string>
+    <string name="client_comment_snapshot_failed">Could not save a copy of the discussion</string>
+</resources>

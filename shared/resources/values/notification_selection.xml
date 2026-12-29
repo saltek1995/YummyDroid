@@ -1,0 +1,10 @@
+<resources>
+    <string name="notification_select">Выбрать уведомления</string>
+    <string name="notification_selected_count">Выбрано %1$d</string>
+    <string name="notification_select_visible">Выбрать все показанные</string>
+    <string name="notification_delete_selected">Удалить выбранные</string>
+    <string name="notification_delete_confirm">Из этого аккаунта будут удалены выбранные уведомления (%1$d). Восстановить их нельзя.</string>
+    <string name="notification_delete_failed">Осталось удалить %1$d. Выбор сохранён, можно повторить попытку.</string>
+    <string name="notification_delete_rejected">Не удалось удалить уведомление. Обновите список и попробуйте ещё раз.</string>
+    <string name="notification_category_counts">Числа показывают непрочитанные уведомления среди загруженных.</string>
+</resources>

@@ -1,0 +1,37 @@
+<resources>
+    <string name="community_messages">Сообщения</string>
+    <string name="messages_sign_in">Войдите в аккаунт, чтобы открыть сообщения</string>
+    <string name="messages_new">Новый диалог</string>
+    <string name="messages_cancel_reply">Отменить ответ</string>
+    <string name="messages_empty">У вас пока нет диалогов</string>
+    <string name="messages_more">Ещё диалоги</string>
+    <string name="messages_older">Предыдущие сообщения</string>
+    <string name="messages_start">Напишите первое сообщение</string>
+    <string name="messages_input">Сообщение</string>
+    <string name="messages_you">Вы</string>
+    <string name="messages_deleted">Сообщение удалено</string>
+    <string name="messages_edit">Изменить сообщение</string>
+    <string name="messages_remove">Удалить сообщение</string>
+    <string name="messages_confirm_delete">Удалить это сообщение?</string>
+    <string name="messages_restore">Восстановить сообщение</string>
+    <string name="messages_confirm_restore">Восстановить сообщение?</string>
+    <string name="messages_restore_hint">Восстановить удалённое сообщение в диалоге с «%1$s»?</string>
+    <string name="messages_restore_action">Восстановить</string>
+    <string name="messages_change_failed">Не удалось изменить сообщение. Попробуйте ещё раз.</string>
+    <string name="messages_block">Заблокировать</string>
+    <string name="messages_unblock">Разблокировать</string>
+    <string name="messages_block_title">Заблокировать %1$s?</string>
+    <string name="messages_unblock_title">Разблокировать %1$s?</string>
+    <string name="messages_block_hint">Собеседник не сможет отправлять вам сообщения в этом диалоге.</string>
+    <string name="messages_unblock_hint">Собеседник снова сможет отправлять вам сообщения в этом диалоге.</string>
+    <string name="messages_blocked">Собеседник заблокирован</string>
+    <string name="messages_block_status_failed">Не удалось проверить блокировку собеседника.</string>
+    <string name="messages_report">Пожаловаться на сообщение</string>
+    <string name="messages_report_title">Отправить жалобу на это сообщение модераторам?</string>
+    <string name="messages_report_send">Отправить жалобу</string>
+    <string name="messages_reported">Жалоба отправлена</string>
+    <string name="messages_safety_failed">Не удалось выполнить действие. Попробуйте ещё раз.</string>
+    <string name="messages_load_failed">Не удалось загрузить переписку.</string>
+    <string name="messages_read_failed">Не удалось отметить сообщения как прочитанные. Обновите диалог.</string>
+    <string name="messages_send_failed">Не удалось отправить сообщение. Попробуйте ещё раз.</string>
+</resources>

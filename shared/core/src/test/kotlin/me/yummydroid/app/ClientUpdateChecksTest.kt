@@ -1,0 +1,150 @@
+package me.yummydroid.app
+
+import java.io.IOException
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
+import me.yummydroid.app.data.AppUpdateInfo
+import me.yummydroid.app.data.UpdatePackageUnavailableException
+
+class ClientUpdateChecksTest {
+    private val release = AppUpdateInfo(
+        version = "v2.0", title = "YummyDroid 2.0", body = "", pageUrl = "", publishedAt = "",
+        apkUrl = "https://example.invalid/YummyDroid-2.0.apk",
+    )
+
+    @Test
+    fun startupIsSilentExceptForANewerStablePackage() = runBlocking {
+        val silent = listOf<suspend () -> AppUpdateInfo>(
+            { release.copy(version = "1.0.0") },
+            { release.copy(version = "0.9") },
+            { release.copy(prerelease = true) },
+            { release.copy(version = "v2.0-rc1") },
+            { release.copy(apkUrl = "") },
+            { throw UpdatePackageUnavailableException() },
+            { throw IOException() },
+        )
+        val events = mutableListOf<UpdateCheck>()
+        for (latest in silent) {
+            val checks = ClientUpdateChecks(this, "1.0", latest) { events += it }
+            checks.checkOnStartup(true)?.join()
+        }
+        assertTrue(events.isEmpty())
+        val checks = ClientUpdateChecks(this, "1.0", { release }) { events += it }
+        checks.checkOnStartup(true)?.join()
+        assertEquals(release, events.single().prompt)
+        checks.dismissPrompt()
+        assertEquals<UpdateCheck>(UpdateCheck.Idle, events.last())
+        assertNull(checks.checkOnStartup(true))
+    }
+
+    @Test
+    fun disabledOfflineAndUnpackagedChecksRespectNetworkAccess() = runBlocking {
+        var online = false
+        var requests = 0
+        val latest = suspend { requests++; release }
+        var state: UpdateCheck = UpdateCheck.Idle
+        val disabled = ClientUpdateChecks(this, "1.0", latest) { state = it }
+        val offline = ClientUpdateChecks(this, "1.0", latest, { online }) { state = it }
+        val unpackaged = ClientUpdateChecks(this, null, latest) { state = it }
+        assertNull(disabled.checkOnStartup(false))
+        assertNull(offline.checkOnStartup(true))
+        assertNull(unpackaged.checkOnStartup(true))
+        assertEquals<UpdateCheck>(UpdateCheck.Idle, state)
+        unpackaged.checkManually()
+        assertEquals<UpdateCheck>(UpdateCheck.Failure.Unpackaged, state)
+        offline.checkManually()
+        assertEquals<UpdateCheck>(UpdateCheck.Failure.Offline, state)
+        online = true
+        offline.checkManually()
+        online = false
+        yield()
+        assertEquals<UpdateCheck>(UpdateCheck.Failure.Offline, state)
+        assertEquals(0, requests)
+        disabled.checkManually()
+        yield()
+        assertEquals(1, requests)
+        assertEquals<UpdateCheck>(UpdateCheck.Available(release, automatic = false), state)
+        assertNull(state.prompt)
+    }
+
+    @Test
+    fun manualResultDistinguishesCurrentUnavailableAndRetryableFailure() = runBlocking {
+        val events = mutableListOf<UpdateCheck>()
+        var attempt = 0
+        val checks = ClientUpdateChecks(this, "2.0", {
+            when (++attempt) {
+                1 -> throw IOException()
+                2 -> throw UpdatePackageUnavailableException()
+                else -> release
+            }
+        }) { events += it }
+        repeat(3) {
+            checks.checkManually()
+            yield()
+        }
+        assertEquals(
+            listOf(
+                UpdateCheck.Checking, UpdateCheck.Failure.RequestFailed,
+                UpdateCheck.Checking, UpdateCheck.Failure.PackageUnavailable,
+                UpdateCheck.Checking, UpdateCheck.Current,
+            ),
+            events,
+        )
+        assertNull(checks.checkOnStartup(true))
+    }
+
+    @Test
+    fun manualCheckTakesOverWithoutWaitingForAnUncooperativeStartupRequest() = runBlocking {
+        val finish = CompletableDeferred<Unit>()
+        val events = mutableListOf<UpdateCheck>()
+        var attempts = 0
+        val checks = ClientUpdateChecks(this, "1.0", {
+            if (++attempts == 1) withContext(NonCancellable) { finish.await() }
+            release
+        }) { events += it }
+        val startup = checkNotNull(checks.checkOnStartup(true))
+        yield()
+        checks.checkManually()
+        checks.dismissPrompt()
+        yield()
+        val beforeStartupFinished = events.toList()
+        finish.complete(Unit)
+        startup.join()
+        assertTrue(startup.isCancelled)
+        assertEquals(listOf(UpdateCheck.Checking, UpdateCheck.Available(release, false)), beforeStartupFinished)
+        assertEquals(beforeStartupFinished, events)
+    }
+
+    @Test
+    fun closeRetryAndOfflineDiscardLateReplies() = runBlocking {
+        for (action in listOf("close", "retry", "offline")) {
+            val finish = CompletableDeferred<Unit>()
+            val events = mutableListOf<UpdateCheck>()
+            var requests = 0
+            val checks = ClientUpdateChecks(this, "1.0", {
+                if (++requests == 1) {
+                    withContext(NonCancellable) { finish.await() }
+                    release
+                } else release.copy(version = "1.0")
+            }) { events += it }
+            checks.checkManually()
+            yield()
+            val expected = when (action) {
+                "close" -> UpdateCheck.Idle.also { checks.closeManual() }
+                "retry" -> UpdateCheck.Current.also { checks.checkManually() }
+                else -> UpdateCheck.Failure.Offline.also { checks.offline() }
+            }
+            finish.complete(Unit)
+            yield()
+            assertEquals<UpdateCheck>(expected, events.last())
+            assertTrue(events.none { it is UpdateCheck.Available })
+        }
+    }
+}

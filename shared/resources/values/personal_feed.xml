@@ -1,0 +1,9 @@
+<resources>
+    <string name="personal_feed_latest">Недавно добавленные</string>
+    <string name="personal_feed_customize">Настроить ленту</string>
+    <string name="personal_feed_on_launch">Открывать ленту при запуске</string>
+    <string name="personal_feed_show">Показать раздел «%1$s»</string>
+    <string name="personal_feed_hide">Скрыть раздел «%1$s»</string>
+    <string name="personal_feed_failed">Не удалось загрузить раздел</string>
+    <string name="personal_feed_sign_in">Войдите, чтобы увидеть свои списки</string>
+</resources>

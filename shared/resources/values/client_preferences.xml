@@ -1,0 +1,20 @@
+<resources>
+    <string name="settings_show_continue">Показывать «Продолжить»</string>
+    <string name="settings_show_continue_hint">Вернуться к просмотру последней серии прямо из каталога</string>
+    <string name="settings_show_backdrop">Фон страницы аниме</string>
+    <string name="settings_show_backdrop_hint">Показывать изображение за описанием</string>
+    <string name="settings_reset_order">Сбросить порядок</string>
+    <string name="settings_confirm_clear_history">Удалить локальную историю текущего зрителя? История на сайте сохранится.</string>
+    <string name="settings_receive_history">Загружать историю с сайта</string>
+    <string name="settings_receive_history_hint">Показывать просмотры с других устройств. При отключении отправка прогресса тоже остановится.</string>
+    <string name="settings_send_progress">Отправлять прогресс на сайт</string>
+    <string name="settings_send_progress_hint">Сохранять в аккаунте прогресс новых просмотров на этом устройстве</string>
+    <string name="settings_enable_history_first">Сначала включите загрузку истории с сайта</string>
+    <string name="settings_save_failed">Не удалось сохранить настройку. Попробуйте ещё раз.</string>
+    <string name="settings_cache_size">Кэш изображений занимает %1$s.</string>
+    <string name="settings_cache_size_failed">Не удалось определить размер кэша.</string>
+    <string name="settings_cache_cleared">Кэш изображений очищен.</string>
+    <string name="settings_cache_computing">Вычисляем размер кэша…</string>
+    <string name="settings_cache_clear_hint">После очистки постеры и кадры загрузятся заново. Скачанные серии останутся на компьютере.</string>
+    <string name="settings_cache_clear_failed">Не удалось очистить кэш. Попробуйте ещё раз.</string>
+</resources>

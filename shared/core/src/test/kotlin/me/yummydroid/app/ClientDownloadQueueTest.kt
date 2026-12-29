@@ -1,0 +1,116 @@
+package me.yummydroid.app
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import me.yummydroid.app.data.PreferredQuality
+import me.yummydroid.app.data.VideoVariant
+import me.yummydroid.app.data.decodeAppJsonOrNull
+import me.yummydroid.app.data.encodeAppJson
+
+class ClientDownloadQueueTest {
+    private val row = DownloadTaskUi(id = 1, animeId = 42, videoId = 7, title = "Title", episodeTitle = "1")
+
+    @Test
+    fun retriesFollowTheOriginalPlanPositionWithoutMergingAnotherVoice() {
+        val old = row.copy(planId = "plan", episodeKey = "index:1", voiceKey = "a", state = DownloadTaskState.Paused)
+        val other = old.copy(id = 2, voiceKey = "b", state = DownloadTaskState.Running)
+        val video = VideoVariant(
+            id = 100, animeId = 42, player = "Mirror", dubbing = "A", episode = "1",
+            url = "", index = 1, durationSeconds = null, views = 0,
+        )
+        val replacement = DownloadPlanMember("plan", DownloadPlanSlot("1", "a"), 2, 0)
+            .request(video, PreferredQuality.P720, "Title", completed = 1)
+        assertEquals(PreferredQuality.P720.name, replacement.identity.preferredQualityName)
+        assertEquals(1, replacement.batchCompleted)
+        assertEquals(
+            DownloadAdmission.Resume(old, emptyList()),
+            listOf(other, old).admitDownload(replacement.identity, resumeStopped = true),
+        )
+        assertEquals(
+            DownloadAdmission.New,
+            listOf(other, old).admitDownload(replacement.identity.copy(animeId = 43), resumeStopped = true),
+        )
+    }
+
+    @Test
+    fun pickerReservesOnlyUnfinishedEpisodesOfThisViewerAndDoesNotBlockTheSamePlanOnResume() {
+        val entries = listOf(
+            row.copy(planId = "resuming", state = DownloadTaskState.Paused),
+            row.copy(videoId = 8, planId = "other", state = DownloadTaskState.Failed),
+            row.copy(videoId = 9, state = DownloadTaskState.Running),
+            row.copy(videoId = 10, state = DownloadTaskState.Cancelled),
+            row.copy(videoId = 11, state = DownloadTaskState.Completed),
+            row.copy(videoId = null, isBatchSummary = true),
+            row.copy(animeId = 43, videoId = 12),
+        )
+        val snapshot = DownloadQueueSnapshot(entries, profileId = 5)
+        assertEquals(setOf(7L, 8L, 9L), snapshot.queuedVideoIds(42, 5))
+        assertEquals(emptySet(), snapshot.queuedVideoIds(42, null))
+        assertEquals(emptySet(), snapshot.queuedVideoIds(42, 6))
+        assertEquals(setOf(12L), snapshot.copy(profileId = null).queuedVideoIds(43, null))
+        assertEquals(setOf(8L, 9L), entries.queuedVideoIds(42, resumingPlanId = "resuming"))
+    }
+
+    @Test
+    fun finishedRowsReleaseTheirSlotAndRetriesRespectActiveWriters() {
+        for (state in DownloadTaskState.entries) {
+            val entry = row.copy(state = state)
+            val queued = listOf(entry)
+            val decision = queued.admitDownload(row.identity, resumeStopped = true)
+            when (state) {
+                DownloadTaskState.Queued, DownloadTaskState.Running ->
+                    assertEquals(DownloadAdmission.Keep(entry), decision)
+                DownloadTaskState.Paused, DownloadTaskState.Interrupted, DownloadTaskState.Failed -> {
+                    assertEquals(DownloadAdmission.Resume(entry, emptyList()), decision)
+                    assertEquals(DownloadAdmission.Keep(entry), queued.admitDownload(row.identity, resumeStopped = false))
+                }
+                else -> assertEquals(DownloadAdmission.New, decision)
+            }
+        }
+    }
+
+    @Test
+    fun standaloneRequestsKeepDifferentTitlesGroupsAndQualitiesIndependent() {
+        val existing = listOf(row)
+        for (request in listOf(
+            row.identity.copy(animeId = 1),
+            row.identity.copy(videoId = null),
+            row.identity.copy(groupKey = "another"),
+            row.identity.copy(preferredQualityName = PreferredQuality.P720.name),
+            row.identity.copy(planId = "plan"),
+        )) {
+            assertEquals(DownloadAdmission.New, existing.admitDownload(request, resumeStopped = true))
+        }
+    }
+
+    @Test
+    fun aPlanCanReclaimLegacyDuplicatesButCannotStartASecondWriter() {
+        val legacy = row.copy(planId = "p", state = DownloadTaskState.Interrupted)
+        val same = legacy.copy(id = 2, episodeKey = "1", videoId = 8, groupKey = "new source")
+        val unrelated = legacy.copy(id = 3, episodeKey = "2")
+        val request = same.identity.copy(compatibleVideoIds = setOf(7, 8))
+        val queue = listOf(legacy, unrelated, same)
+        assertEquals(DownloadAdmission.Resume(legacy, listOf(same)), queue.admitDownload(request, resumeStopped = true))
+        val running = same.copy(state = DownloadTaskState.Running)
+        assertEquals(
+            DownloadAdmission.Keep(running),
+            listOf(legacy, running).admitDownload(request, resumeStopped = true),
+        )
+    }
+
+    @Test
+    fun persistedRowsWithoutEpisodeKeysRemainResumableAndOnlyStoreTheirOriginalFields() {
+        val saved = """[{"id":1,"animeId":42,"videoId":7,"title":"Title","episodeTitle":"1","state":"Interrupted"}]"""
+        val entry = assertNotNull(saved.decodeAppJsonOrNull<List<DownloadTaskUi>>()).single()
+        assertTrue(entry.canResume)
+        assertEquals("", entry.episodeKey)
+        val written = listOf(entry).encodeAppJson()
+        assertTrue("\"state\":\"Interrupted\"" in written)
+        assertFalse("\"identity\"" in written)
+        assertFalse("\"queueState\"" in written)
+        assertEquals(listOf(entry), written.decodeAppJsonOrNull<List<DownloadTaskUi>>())
+    }
+}

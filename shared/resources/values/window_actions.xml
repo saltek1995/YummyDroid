@@ -1,0 +1,5 @@
+<resources>
+    <string name="gallery_previous">Предыдущий кадр</string>
+    <string name="gallery_next">Следующий кадр</string>
+    <string name="gallery_position">%1$d из %2$d</string>
+</resources>

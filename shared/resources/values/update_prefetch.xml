@@ -1,0 +1,5 @@
+<resources>
+    <string name="update_prefetch">Загружать обновления заранее</string>
+    <string name="update_verification_failed">Файл обновления не прошёл проверку. Установка отменена.</string>
+    <string name="update_prefetch_hint">Только по безлимитному Wi-Fi или Ethernet. Установку вы запускаете вручную после проверки обновлений.</string>
+</resources>

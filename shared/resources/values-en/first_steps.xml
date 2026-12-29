@@ -1,0 +1,23 @@
+<resources>
+    <string name="first_steps_title">First steps</string>
+    <string name="first_steps_progress">%1$d of %2$d · %3$s</string>
+    <string name="first_steps_try">Select a sample button to see how it works. Nothing here changes your data.</string>
+    <string name="first_steps_search">Find an anime</string>
+    <string name="first_steps_query">In Catalog, select the magnifying glass at the top. Enter at least two characters of the title and open a match from the results.</string>
+    <string name="first_steps_filters">In Catalog, select Filters next to the magnifying glass. Expand Genres, choose a genre and select Apply.</string>
+    <string name="first_steps_library">Library and episodes</string>
+    <string name="first_steps_favorites">Sign in and select the heart on an anime page. To find the title again, open Profile → Library → Favorites.</string>
+    <string name="first_steps_menu">Episode menu</string>
+    <string name="first_steps_episode_actions">When signed in with site history enabled, press and hold an episode to mark it as watched or unwatched. On TV, you can also press Menu on the remote.</string>
+    <string name="first_steps_community">Community</string>
+    <string name="first_steps_collections">Open Menu → Community → Collections. Choose a collection, then a title to see its details. Sign in to see your own lists under My collections.</string>
+    <string name="first_steps_people">Open Menu → Community → Users. Type the first few letters of a nickname and select a match to open their profile.</string>
+    <string name="first_steps_player">Player controls</string>
+    <string name="first_steps_touch">Touchscreen</string>
+    <string name="first_steps_tv">TV remote</string>
+    <string name="first_steps_gestures">Open an episode and tap the video to show the controls. Double-tap the left edge of the video to rewind or the right edge to skip ahead.</string>
+    <string name="first_steps_remote">Press an arrow to show the controls. Move to the timeline, press Left or Right to seek, then OK to confirm. Back hides the controls.</string>
+    <string name="first_steps_offline">Watch offline</string>
+    <string name="first_steps_download">While online, select Download on the anime page. Choose a voice, video source, episodes and quality. Select Download again. The Yummy source does not support downloads.</string>
+    <string name="first_steps_downloads">Open Downloads and wait for the download to finish. Choose the title and play the downloaded episode. You can now watch it offline on this device.</string>
+</resources>

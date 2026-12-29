@@ -1,0 +1,8 @@
+<resources>
+    <string name="update_check_offline">Go online to check for updates</string>
+    <string name="update_incompatible">The update package or version is incompatible.</string>
+    <string name="update_check_failed">Could not check for updates. Check your internet connection and try again.</string>
+    <string name="update_verifying">Verifying and preparing the update…</string>
+    <string name="update_restart_prompt">The update is ready. Restart YummyDroid to install it?</string>
+    <string name="update_restart">Restart</string>
+</resources>

@@ -1,0 +1,16 @@
+<resources>
+    <string name="controls_navigation">Navigation</string>
+    <string name="controls_move_focus">Move focus</string>
+    <string name="controls_next">Next item</string>
+    <string name="controls_previous">Previous item</string>
+    <string name="controls_select">Select</string>
+    <string name="controls_secondary_click">Right mouse button</string>
+    <string name="controls_episode_pages">Episode list pages</string>
+    <string name="controls_pause_resume">Pause / resume</string>
+    <string name="controls_space">Space</string>
+    <string name="controls_seek">Seek by %1$d s</string>
+    <string name="controls_volume">Volume down / up</string>
+    <string name="controls_mute">Mute / unmute</string>
+    <string name="controls_change_episode">Change episode</string>
+    <string name="controls_fullscreen">Full screen</string>
+</resources>

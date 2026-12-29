@@ -1,0 +1,8 @@
+<resources>
+    <string name="title_studios">Студії</string>
+    <string name="title_directors">Режисери</string>
+    <string name="title_genres">Жанри</string>
+    <string name="mobile_title_expand">Повна назва</string>
+    <string name="mobile_titles_expand">Усі назви</string>
+    <string name="mobile_titles_collapse">Згорнути назви</string>
+</resources>

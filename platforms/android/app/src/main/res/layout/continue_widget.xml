@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/continue_widget_card"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/cast_dialog_background"
+    android:gravity="center_vertical"
+    android:orientation="vertical"
+    android:paddingHorizontal="16dp"
+    android:paddingVertical="10dp">
+
+    <!-- RemoteViews inflates a framework TextView, which requires platform drawable attributes. -->
+    <TextView
+        android:id="@+id/continue_widget_header"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:drawableStart="@drawable/ic_notification_yummydroid"
+        android:drawablePadding="6dp"
+        android:drawableTint="@color/shelf_accent"
+        android:ellipsize="end"
+        android:fontFamily="sans-serif-medium"
+        android:gravity="center_vertical"
+        android:maxLines="1"
+        android:text="@string/continue_widget_title"
+        android:textColor="@color/shelf_accent"
+        android:textSize="13sp"
+        tools:ignore="UseCompatTextViewDrawableXml" />
+
+    <TextView
+        android:id="@+id/continue_widget_anime"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:ellipsize="end"
+        android:fontFamily="sans-serif-medium"
+        android:maxLines="1"
+        android:text="@string/app_name"
+        android:textColor="@color/shelf_text"
+        android:textSize="18sp" />
+
+    <TextView
+        android:id="@+id/continue_widget_position"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text="@string/continue_widget_empty"
+        android:textColor="@color/shelf_secondary_text"
+        android:textSize="13sp" />
+
+    <ProgressBar
+        android:id="@+id/continue_widget_progress"
+        style="@android:style/Widget.Material.ProgressBar.Horizontal"
+        android:layout_width="match_parent"
+        android:layout_height="6dp"
+        android:layout_marginTop="6dp"
+        android:progressBackgroundTint="@color/shelf_base"
+        android:progressTint="@color/shelf_accent"
+        android:visibility="gone" />
+</LinearLayout>

@@ -1,0 +1,4 @@
+<resources>
+    <string name="desktop_captcha_required">Сайт вимагає пройти перевірку CAPTCHA. Продовжте на сайті.</string>
+    <string name="desktop_image_illustration">Ілюстрація</string>
+</resources>

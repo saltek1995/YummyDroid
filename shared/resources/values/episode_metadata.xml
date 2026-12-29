@@ -1,0 +1,5 @@
+<resources>
+    <string name="episode_kind_filler">Филлер</string>
+    <string name="episode_kind_recap">Рекап</string>
+    <string name="episode_kind_special">Спешл</string>
+</resources>

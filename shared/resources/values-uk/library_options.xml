@@ -1,0 +1,7 @@
+<resources>
+    <string name="library_actions">Дії бібліотеки</string>
+    <string name="library_options">Налаштування бібліотеки</string>
+    <string name="library_sections">Усі вкладки бібліотеки</string>
+    <string name="library_reopen">Запам’ятовувати відкриту вкладку</string>
+    <string name="library_sync_required">Імпорт стане доступним після синхронізації змін цього профілю. Поточний список із сайту можна зберегти у файл.</string>
+</resources>

@@ -1,0 +1,11 @@
+<resources>
+    <string name="subtitle_track_error">Could not enable this subtitle track. Try again or choose another track.</string>
+    <string name="subtitle_search">Name or language</string>
+    <string name="subtitle_open_file">Open subtitle file</string>
+    <string name="subtitle_local_file">Local file</string>
+    <string name="subtitle_file_error">Could not open subtitles. Choose an SRT, VTT, ASS or SSA file up to 2 MB.</string>
+    <string name="subtitle_delay">Subtitle delay</string>
+    <string name="subtitle_milliseconds">%1$s ms</string>
+    <string name="subtitle_earlier">Earlier</string>
+    <string name="subtitle_later">Later</string>
+</resources>

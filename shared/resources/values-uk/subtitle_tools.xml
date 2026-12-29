@@ -1,0 +1,11 @@
+<resources>
+    <string name="subtitle_track_error">Не вдалося ввімкнути цю доріжку субтитрів. Спробуйте ще раз або виберіть іншу.</string>
+    <string name="subtitle_search">Назва або мова</string>
+    <string name="subtitle_open_file">Відкрити файл субтитрів</string>
+    <string name="subtitle_local_file">Локальний файл</string>
+    <string name="subtitle_file_error">Не вдалося відкрити субтитри. Виберіть файл SRT, VTT, ASS або SSA розміром до 2 МБ.</string>
+    <string name="subtitle_delay">Затримка субтитрів</string>
+    <string name="subtitle_milliseconds">%1$s мс</string>
+    <string name="subtitle_earlier">Раніше</string>
+    <string name="subtitle_later">Пізніше</string>
+</resources>

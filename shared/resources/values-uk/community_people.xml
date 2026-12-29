@@ -1,0 +1,16 @@
+<resources>
+    <string name="people_find">Знайти</string>
+    <string name="people_choose_list">Вибрати список</string>
+    <string name="people_none_found">Користувачів не знайдено</string>
+    <string name="people_blocked_status">Заблоковано</string>
+    <string name="people_section_unavailable">Цей розділ вам недоступний</string>
+    <string name="people_anime_lists">Списки аніме</string>
+    <string name="people_anime_lists_empty">Списки поки порожні</string>
+    <string name="people_anime_total">Усього аніме · %1$d</string>
+    <string name="people_anime_list_count">У списку «%1$s» — %2$d аніме</string>
+    <string name="people_anime_unavailable">Немає доступних тайтлів</string>
+    <string name="people_remove_prompt">Видалити «%1$s» із друзів?</string>
+    <string name="people_decline_prompt">Відхилити заявку в друзі від «%1$s»?</string>
+    <string name="people_cancel_request_prompt">Скасувати заявку в друзі користувачу «%1$s»?</string>
+    <string name="people_unfollow_prompt">Відписатися від «%1$s»?</string>
+</resources>

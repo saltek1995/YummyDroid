@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<me.yummydroid.app.ui.YummyPlayerView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/yummy_player_view"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    app:auto_show="false"
+    app:resize_mode="fit"
+    app:show_buffering="never"
+    app:surface_type="texture_view"
+    app:use_controller="false" />

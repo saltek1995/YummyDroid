@@ -1,0 +1,26 @@
+<resources>
+    <string name="watch_next_on_tv">Show the last unfinished episode on the TV home screen</string>
+    <string name="social_my_page">My profile</string>
+    <string name="yummy_id_sessions">Profiles and sessions on the website</string>
+    <string name="yummy_id_scan">Scan the QR code with your phone camera to manage profiles and sessions in your browser.</string>
+    <string name="social_site_profile">Profile on the website</string>
+    <string name="social_thread">Discussion</string>
+    <string name="social_reply">Reply</string>
+    <string name="social_replies">Replies · %1$d</string>
+    <string name="social_reply_to">Reply to %1$s</string>
+    <string name="social_author">View profile</string>
+    <string name="social_removed">Comment deleted</string>
+    <string name="social_remove">Delete comment?</string>
+    <string name="social_edit">Edit</string>
+    <string name="social_save">Save</string>
+    <string name="social_spoiler">Reveal spoiler</string>
+    <string name="social_hide">Hide spoiler</string>
+    <string name="social_like">Like</string>
+    <string name="social_dislike">Dislike</string>
+    <string name="social_new">Newest first</string>
+    <string name="social_old">Oldest first</string>
+    <string name="social_top">Most popular</string>
+    <string name="social_discuss">All discussions</string>
+    <string name="social_more">Load more</string>
+    <string name="social_guest">Sign in to reply and vote.</string>
+</resources>

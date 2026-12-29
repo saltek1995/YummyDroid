@@ -1,0 +1,8 @@
+<resources>
+    <string name="voice_subscriptions_load_failed">Could not load subscriptions.</string>
+    <string name="voice_subscriptions_empty">No sources are available for subscription.</string>
+    <string name="voice_subscriptions_player">Player #%1$d</string>
+    <string name="voice_subscriptions_subscribe">Subscribe</string>
+    <string name="voice_subscriptions_retry_subscribe">Could not subscribe. Retry</string>
+    <string name="voice_subscriptions_retry_unsubscribe">Could not unsubscribe. Retry</string>
+</resources>

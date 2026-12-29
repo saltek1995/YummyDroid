@@ -1,0 +1,18 @@
+<resources>
+    <string name="registration_username">Никнейм</string>
+    <string name="registration_create">Создать аккаунт</string>
+    <string name="registration_reset_title">Сброс пароля</string>
+    <string name="registration_reset_hint">Укажите почту, с которой вы зарегистрировались. На неё придёт ссылка для сброса пароля.</string>
+    <string name="registration_send_link">Отправить ссылку</string>
+    <string name="registration_open_site">Продолжить на сайте</string>
+    <string name="registration_check_email">Проверьте почту</string>
+    <string name="registration_sent">Мы отправили письмо на %1$s. Подтвердите регистрацию по ссылке в письме, затем войдите в аккаунт.</string>
+    <string name="registration_reset_sent">Мы отправили письмо на %1$s. Перейдите по ссылке в письме, чтобы задать новый пароль.</string>
+    <string name="registration_invalid_email">Введите действительный адрес электронной почты.</string>
+    <string name="registration_missing_username">Введите никнейм.</string>
+    <string name="registration_missing_password">Введите пароль.</string>
+    <string name="registration_rejected">Не удалось зарегистрироваться. Проверьте адрес почты, никнейм и пароль.</string>
+    <string name="registration_reset_failed">Не удалось отправить ссылку. Проверьте адрес почты и повторите попытку.</string>
+    <string name="registration_captcha_failed">Проверка не пройдена. Попробуйте ещё раз или продолжите на сайте.</string>
+    <string name="registration_rate_limited">Слишком много запросов. Попробуйте позже.</string>
+</resources>

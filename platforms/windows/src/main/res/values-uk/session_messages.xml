@@ -1,0 +1,18 @@
+<resources>
+    <string name="session_catalog_load_failed">Не вдалося завантажити каталог.</string>
+    <string name="session_site_section_load_failed">Не вдалося завантажити розділ «%1$s».</string>
+    <string name="session_title_open_failed">Не вдалося відкрити тайтл.</string>
+    <string name="session_library_load_failed">Не вдалося завантажити бібліотеку.</string>
+    <string name="session_site_history_load_failed">Не вдалося завантажити історію із сайту.</string>
+    <string name="session_login_failed">Не вдалося ввійти. Перевірте логін і пароль.</string>
+    <string name="session_profile_load_failed">Не вдалося завантажити профіль.</string>
+    <string name="session_captcha_required">Сервіс вимагає пройти перевірку CAPTCHA.</string>
+    <string name="session_storage_open_failed">Не вдалося відкрити збережені входи. Перевірте доступ до файлів і спробуйте ще раз.</string>
+    <string name="session_saved_changed">Збережений вхід змінився. Оновіть список облікових записів.</string>
+    <string name="session_legacy_notice">Попередній вхід ще не підтверджено. Відкрийте «Облікові записи» та повторіть вхід.</string>
+    <string name="session_saved_rejected">Збережений вхід більше не дійсний. Увійдіть знову.</string>
+    <string name="session_wrong_viewer">Сайт повернув інший профіль. Увійдіть знову.</string>
+    <string name="session_validation_retry">Не вдалося перевірити вхід. Перевірте з’єднання та спробуйте ще раз.</string>
+    <string name="session_account_changed">Обліковий запис уже змінився.</string>
+    <string name="session_ended">Сеанс завершено. Увійдіть знову.</string>
+</resources>

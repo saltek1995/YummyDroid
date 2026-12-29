@@ -1,0 +1,34 @@
+<resources>
+    <string name="saved_accounts_title">Accounts on this device</string>
+    <string name="saved_accounts_short_title">Accounts</string>
+    <string name="saved_accounts_login">Username or email</string>
+    <string name="saved_accounts_sign_in">Sign in</string>
+    <string name="saved_accounts_current">Current account</string>
+    <string name="saved_accounts_current_saved">Current account · Saved</string>
+    <string name="saved_accounts_empty">No saved accounts yet. Sign in to save an account on this device.</string>
+    <string name="saved_accounts_privacy">Anyone who uses this device can open a saved account without a password.</string>
+    <string name="saved_accounts_remember">Save this account</string>
+    <string name="saved_accounts_add">Add account</string>
+    <string name="saved_accounts_switch">Switch</string>
+    <string name="saved_accounts_switch_named">Switch to %1$s?</string>
+    <string name="saved_accounts_switch_confirm">You will see the lists and watch history for this account.</string>
+    <string name="saved_accounts_forget_named">Forget %1$s</string>
+    <string name="saved_accounts_forget">Forget</string>
+    <string name="saved_accounts_forget_current">This removes the saved sign-in from this device. You will stay signed in until you sign out or switch accounts.</string>
+    <string name="saved_accounts_forget_other">This removes the saved sign-in from this device. To use this account again, you will need to sign in.</string>
+    <string name="saved_accounts_unsaved">You will need to sign in again to return to %1$s after switching. If you save this account, anyone using this device can open it without a password.</string>
+    <string name="saved_accounts_skip">Continue without saving</string>
+    <string name="saved_accounts_save_continue">Save and continue</string>
+    <string name="saved_accounts_expired">This saved sign-in has expired. Sign in to the account again.</string>
+    <string name="saved_accounts_switch_error">Could not switch accounts. Try again.</string>
+    <string name="saved_accounts_offline">You need an internet connection to sign in. Check your connection and try again.</string>
+    <string name="saved_accounts_save_error">Could not update saved accounts. Try again.</string>
+    <string name="saved_accounts_replace">Saving the current sign-in for %1$s will replace the previous one.</string>
+    <string name="saved_accounts_guest">Guest</string>
+    <string name="saved_accounts_enter_guest">Switch to guest mode</string>
+    <string name="saved_accounts_guest_hint">Saved accounts will stay on this device</string>
+    <string name="saved_accounts_legacy">Confirm your previous sign-in to add it to the accounts on this device.</string>
+    <string name="saved_accounts_restore_legacy">Try signing in again</string>
+    <string name="saved_accounts_forget_legacy">Forget previous sign-in</string>
+    <string name="saved_accounts_remove_legacy">Your previous sign-in will be removed from this device.</string>
+</resources>

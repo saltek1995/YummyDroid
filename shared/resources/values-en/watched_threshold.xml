@@ -1,0 +1,8 @@
+<resources>
+    <string name="episode_watched_threshold">Count an episode as watched after</string>
+    <string name="episode_watched_by_time">Count episodes as watched by time remaining</string>
+    <string name="episode_watched_time_hint">An episode counts as watched once you reach %1$d%% and the time left is at or below the limit (min:sec). Set 00:00 to require the very end.</string>
+    <string name="episode_watched_short">Short episodes (under 10 min)</string>
+    <string name="episode_watched_regular">Regular episodes (10 to under 60 min)</string>
+    <string name="episode_watched_feature">Feature-length videos (60 min or more)</string>
+</resources>

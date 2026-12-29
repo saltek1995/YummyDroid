@@ -1,0 +1,15 @@
+<resources>
+    <string name="saved_threads_title">Сохранённые обсуждения</string>
+    <string name="saved_threads_enable">Сохранять открытые обсуждения</string>
+    <string name="saved_threads_policy">На устройстве хранится до 20 последних обсуждений за 7 дней. Отключение удалит эти копии.</string>
+    <string name="saved_threads_guest">Копии доступны всем, кто пользуется гостевым режимом на этом устройстве.</string>
+    <string name="saved_threads_profile">Копии доступны только в этом профиле.</string>
+    <string name="saved_threads_read_only">Только чтение</string>
+    <string name="saved_threads_clear">Очистить обсуждения</string>
+    <string name="saved_threads_cleared">Копии удалены</string>
+    <string name="saved_threads_error">Не удалось прочитать или сохранить обсуждения на устройстве.</string>
+    <string name="saved_threads_time">Копия от %1$s · Только чтение</string>
+    <string name="saved_threads_truncated">Сохранена только часть длинного обсуждения.</string>
+    <string name="saved_threads_anime">Аниме №%1$d</string>
+    <string name="saved_threads_spoiler">Спойлер скрыт</string>
+</resources>

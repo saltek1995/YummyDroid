@@ -1,0 +1,6 @@
+<resources>
+    <string name="tv_channel_enabled">Оновлювати канал «Продовжити перегляд» на ТБ</string>
+    <string name="tv_channel_add">Додати канал на головний екран</string>
+    <string name="tv_channel_no_request">Канал уже на головному екрані або недоступний на цьому пристрої.</string>
+    <string name="tv_channel_unavailable">Не вдалося відкрити налаштування каналів на цьому пристрої.</string>
+</resources>

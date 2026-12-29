@@ -1,0 +1,4 @@
+<resources>
+    <string name="offline_comment_draft">Comment draft</string>
+    <string name="offline_comment_draft_hint">Your draft is saved on this device. When you’re back online, open Comments and choose Send to post it.</string>
+</resources>

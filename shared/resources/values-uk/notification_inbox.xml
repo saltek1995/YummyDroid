@@ -1,0 +1,6 @@
+<resources>
+    <string name="notification_load_more">Завантажити ще сповіщення</string>
+    <string name="notification_load_empty">На цій сторінці немає сповіщень.</string>
+    <string name="notification_cache_missing">Немає збережених сповіщень. Відкрийте сповіщення цього профілю за наявності інтернету.</string>
+    <string name="notification_cache_as_of">Копія від %1$s. Лише для читання. Дані могли застаріти.</string>
+</resources>

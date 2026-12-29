@@ -1,0 +1,11 @@
+<resources>
+    <string name="playback_timing">Пропуск і автовідтворення</string>
+    <string name="playback_timing_immediately">Одразу</string>
+    <string name="playback_timing_seconds">%1$d с</string>
+    <string name="playback_timing_summary">Пропуск · %1$s   Далі · %2$s</string>
+    <string name="playback_timing_skip">До пропуску</string>
+    <string name="playback_timing_next">До наступної серії</string>
+    <string name="playback_timing_markers">Показувати вступи й титри на шкалі часу</string>
+    <string name="playback_timing_countdown">Наступна серія через %1$d с</string>
+    <string name="playback_timing_start">Дивитися зараз</string>
+</resources>

@@ -1,0 +1,21 @@
+<resources>
+    <string name="client_comment_new">Нові</string>
+    <string name="client_comment_old">Старі</string>
+    <string name="client_comment_guest">Увійдіть в обліковий запис, щоб залишити коментар</string>
+    <string name="client_comment_empty">Коментарів ще немає</string>
+    <string name="client_comment_thread">Гілка коментарів</string>
+    <string name="client_comment_actions">Дії з коментарем</string>
+    <string name="client_comment_spoiler">Коментар зі спойлером</string>
+    <string name="client_comment_contains_spoiler">Коментар містить спойлер</string>
+    <string name="client_comment_add_spoiler">Позначити як спойлер</string>
+    <string name="client_comment_clear_spoiler">Зняти позначку спойлера</string>
+    <string name="client_comment_reply_spoiler">Відповідь зі спойлером для %1$s</string>
+    <string name="client_comment_edit">Редагування коментаря</string>
+    <string name="client_comment_delete">Видалити цей коментар?</string>
+    <string name="client_comment_sent">Коментар надіслано</string>
+    <string name="client_comment_send_failed">Не вдалося надіслати коментар</string>
+    <string name="client_comment_change_failed">Не вдалося зберегти зміни</string>
+    <string name="client_comment_vote_failed">Не вдалося оцінити коментар</string>
+    <string name="client_comment_report_failed">Не вдалося підтвердити надсилання скарги</string>
+    <string name="client_comment_snapshot_failed">Не вдалося зберегти копію обговорення</string>
+</resources>

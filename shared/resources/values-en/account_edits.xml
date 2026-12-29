@@ -1,0 +1,9 @@
+<resources>
+    <string name="sign_out_confirm_title">Sign out?</string>
+    <string name="sign_out_confirm_message">This account will be removed from the saved accounts on this device. You’ll need an internet connection to sign in again.</string>
+    <string name="account_edit_failed">Could not save this change on the device</string>
+    <string name="account_sync_failed">Could not sync library changes</string>
+    <string name="account_sync_active">Syncing library…</string>
+    <string name="account_sync_saved">Pending changes — %1$d. They will sync when you reconnect.</string>
+    <string name="account_sync_retry">Retry sync</string>
+</resources>

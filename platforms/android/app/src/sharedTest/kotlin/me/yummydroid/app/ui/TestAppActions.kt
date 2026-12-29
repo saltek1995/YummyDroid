@@ -1,0 +1,29 @@
+package me.yummydroid.app.ui
+
+import me.yummydroid.app.InputActionEvent
+
+internal fun noOpActions(
+    refresh: () -> Unit = {},
+    resume: (Long) -> Unit = {},
+    register: (((InputActionEvent) -> Boolean)?) -> Unit = {},
+    exit: () -> Unit = {},
+    repository: me.yummydroid.app.data.YummyAnimeRepository? = null,
+    back: () -> Unit = {},
+) = YummyDroidAppActions(
+    communityRepository = repository,
+    onQueryChange = {}, onSearchSubmitted = {}, onSearchHistorySelected = {}, onRefresh = refresh, onResumeFromShelf = resume, onRefreshFilterCatalog = {}, onLoadMoreAnime = {},
+    onBrowseSectionChange = {}, onFiltersChange = {}, onResetFilters = {}, onSettingsChange = {}, onOpenAnime = {}, onOpenAnimeTarget = {},
+    onTitleCatalog = { _, _ -> null },
+    onSelectVideoGroup = {}, onPlayVideo = {}, onPlayVideoAt = { _, _ -> },
+    onSelection = {}, onChoosePlayerResumePosition = {}, onRetryVideo = {},
+    onPlaybackFailed = { _, _, _ -> }, onPlaybackStarted = {}, onPlaybackEnded = {}, onPlaybackProgress = { _, _, _ -> },
+    onResetAnimeWatchProgress = {}, onEnterPictureInPicture = {}, onLogin = { _, _, _ -> }, onCaptchaSolved = {}, onCaptchaCanceled = {},
+    onLogout = {}, onGuestHistoryAnswer = { _, _ -> }, onSelectAnimeListMark = {},
+    onToggleFavorite = {}, onSetAnimeRating = {}, onAddAnimeComment = {}, onToggleVideoSubscription = {},
+    onTogglePlayerVideoSubscription = {}, onUnsubscribeVideoSubscription = {}, onRefreshVideoSubscriptions = {}, onRefreshProfileNotifications = {},
+    onMarkProfileNotificationRead = {}, onMarkAllProfileNotificationsRead = {}, onDeleteProfileNotification = {},
+    onResolveSampledDownloadQualities = { _, _ -> emptyMap() }, onDownloadAllVideos = {}, onDeleteOfflineVideo = { _, _, _ -> },
+    onDeleteOfflineAnime = {}, onClearAppContentCache = {}, onRefreshAppContentCacheSize = {}, onRefreshOfflineDownloads = {},
+    onClearDownloadHistory = {}, onCancelDownload = {}, onPauseDownload = {}, onResumeDownload = {}, onCheckForUpdates = {},
+    onConsumePlayerNotice = {}, onBack = back, onExitApp = exit, onProfileNotificationsRequestConsumed = {}, registerInputActionHandler = register,
+)

@@ -1,0 +1,5 @@
+<resources>
+    <string name="client_unnamed_voice">Без названия</string>
+    <string name="client_episode_missing">Серия не найдена</string>
+    <string name="client_episode_resume">Продолжить с %1$s</string>
+</resources>

@@ -1,0 +1,105 @@
+package me.yummydroid.app
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.joinAll
+import me.yummydroid.app.data.PlaybackProgress
+import me.yummydroid.app.data.progressSyncKey
+
+private typealias DeliverPosition = suspend (StateOperationLease) -> Unit
+
+/**
+ * Only one sender per title. Merge samples for an episode and voice until dispatch,
+ * without cancelling an upload that already reached the server. A reset, manual
+ * edit or viewer change invalidates both the running request and queued samples.
+ */
+class ClientProgressDelivery {
+    private val deliveries = mutableSetOf<Job>()
+    private val coordinators = mutableMapOf<Long, LatestStateOperationCoordinator>()
+    private val queues = mutableMapOf<Long, LinkedHashMap<String, DeliverPosition>>()
+
+    @Synchronized
+    fun record(progress: PlaybackProgress, scope: CoroutineScope, deliver: DeliverPosition) {
+        val key = progress.animeId
+        val slot = progress.progressSyncKey()
+        val pending = queues[key]
+        if (pending != null) {
+            pending[slot] = deliver
+            return
+        }
+        val queue = linkedMapOf(slot to deliver)
+        queues[key] = queue
+        launch(key, scope, queue) { lease ->
+            while (lease.isCurrent) {
+                delay(250)
+                val slots = synchronized(this) { queue.keys.toList() }
+                for (slot in slots) {
+                    val send = synchronized(this) {
+                        if (queues[key] !== queue) return@launch
+                        queue.remove(slot)
+                    }
+                    if (!lease.isCurrent) return@launch
+                    send?.invoke(lease)
+                }
+                synchronized(this) {
+                    if (queues[key] !== queue) return@launch
+                    if (queue.isEmpty()) {
+                        queues.remove(key)
+                        return@launch
+                    }
+                }
+            }
+        }
+    }
+
+    // A delayed CAPTCHA answer can join an existing queue, but must never
+    // replace a player sample in the same slot or cancel an active reset.
+    @Synchronized
+    fun retry(progress: PlaybackProgress, scope: CoroutineScope, deliver: DeliverPosition) {
+        val queue = queues[progress.animeId]
+        if (queue == null && coordinators[progress.animeId]?.isActive == true) return
+        if (queue?.containsKey(progress.progressSyncKey()) == true) return
+        record(progress, scope, deliver)
+    }
+
+    // A refresh must not retry a journal entry that the player is still sending.
+    suspend fun awaitRecorded() {
+        synchronized(this) { deliveries.toList() }.joinAll()
+    }
+
+    @Synchronized
+    fun launchLatest(key: Long, scope: CoroutineScope, block: DeliverPosition) {
+        queues.remove(key)
+        launch(key, scope, null, block)
+    }
+
+    private fun launch(
+        key: Long, scope: CoroutineScope, queue: LinkedHashMap<String, DeliverPosition>?, block: DeliverPosition,
+    ) {
+        val coordinator = coordinators.getOrPut(key) { LatestStateOperationCoordinator() }
+        val job = coordinator.launchLatest(scope, block)
+        if (queue != null) deliveries.add(job)
+        job.invokeOnCompletion {
+            synchronized(this) {
+                deliveries.remove(job)
+                if (queues[key] === queue) queues.remove(key)
+                if (coordinators[key] === coordinator && !coordinator.isActive) coordinators.remove(key)
+            }
+        }
+    }
+
+    @Synchronized
+    fun cancel(key: Long) {
+        queues.remove(key)
+        coordinators.remove(key)?.cancel()
+    }
+
+    @Synchronized
+    fun cancelAll() {
+        queues.clear()
+        val pending = coordinators.values.toList()
+        coordinators.clear()
+        pending.forEach(LatestStateOperationCoordinator::cancel)
+    }
+}

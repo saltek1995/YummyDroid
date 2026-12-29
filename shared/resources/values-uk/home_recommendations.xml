@@ -1,0 +1,7 @@
+<resources>
+    <string name="home_recommendations">Рекомендації</string>
+    <string name="home_recommendations_site">Вибір сайту</string>
+    <string name="home_recommendations_based_on">Схоже на «%1$s» з вашої історії</string>
+    <string name="home_recommendations_failed">Не вдалося завантажити рекомендації.</string>
+    <string name="home_recommendations_empty">Поки немає рекомендацій</string>
+</resources>

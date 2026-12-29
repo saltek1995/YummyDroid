@@ -1,0 +1,6 @@
+<resources>
+    <string name="passkey_sign_in">Sign in with a passkey</string>
+    <string name="passkey_unavailable">Passkey sign-in is unavailable. Use your password instead.</string>
+    <string name="passkey_expired">The sign-in request expired. Try signing in with your passkey again.</string>
+    <string name="passkey_failed">Couldn’t sign in with a passkey. Try again or use your password.</string>
+</resources>

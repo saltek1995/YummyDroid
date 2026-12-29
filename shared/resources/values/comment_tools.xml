@@ -1,0 +1,16 @@
+<resources>
+    <string name="comment_load_failed">Не удалось загрузить комментарии.</string>
+    <string name="comment_send_failed">Не удалось отправить комментарий. Текст остался в поле ввода.</string>
+    <string name="comment_voters">Кто голосовал</string>
+    <string name="comment_history">История изменений</string>
+    <string name="comment_no_votes">Пока никто не голосовал</string>
+    <string name="comment_no_edits">Комментарий ещё не меняли</string>
+    <string name="comment_info_unavailable">Эти данные недоступны</string>
+    <string name="comment_revision">До изменения\n%1$s\n\nПосле изменения\n%2$s</string>
+    <string name="comment_report">Пожаловаться на комментарий</string>
+    <string name="comment_report_confirm">Отправить модераторам жалобу на комментарий пользователя %1$s?</string>
+    <string name="comment_report_send">Отправить жалобу</string>
+    <string name="comment_reported">Жалоба отправлена</string>
+    <string name="comment_report_unavailable">Не удалось подтвердить отправку жалобы. Можно открыть страницу аниме и пожаловаться на комментарий на сайте.</string>
+    <string name="comment_open_title">Открыть аниме на сайте</string>
+</resources>

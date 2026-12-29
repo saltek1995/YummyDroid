@@ -1,0 +1,15 @@
+<resources>
+    <string name="saved_threads_title">Збережені обговорення</string>
+    <string name="saved_threads_enable">Зберігати відкриті обговорення</string>
+    <string name="saved_threads_policy">На пристрої зберігається до 20 останніх обговорень за 7 днів. Вимкнення видалить ці копії.</string>
+    <string name="saved_threads_guest">Копії доступні всім, хто користується гостьовим режимом на цьому пристрої.</string>
+    <string name="saved_threads_profile">Копії доступні лише в цьому профілі.</string>
+    <string name="saved_threads_read_only">Лише читання</string>
+    <string name="saved_threads_clear">Очистити збережені обговорення</string>
+    <string name="saved_threads_cleared">Копії видалено</string>
+    <string name="saved_threads_error">Не вдалося прочитати або зберегти обговорення на пристрої.</string>
+    <string name="saved_threads_time">Копія від %1$s · Лише читання</string>
+    <string name="saved_threads_truncated">Збережено лише частину довгого обговорення.</string>
+    <string name="saved_threads_anime">Аніме №%1$d</string>
+    <string name="saved_threads_spoiler">Спойлер приховано</string>
+</resources>

@@ -1,0 +1,5 @@
+<resources>
+    <string name="vote_pending">Saved on this device. Your choice will be sent when online.</string>
+    <string name="vote_rejected">Your vote could not be sent. Please vote again.</string>
+    <string name="vote_storage_failed">Could not access saved votes.</string>
+</resources>

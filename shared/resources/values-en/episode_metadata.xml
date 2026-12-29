@@ -1,0 +1,5 @@
+<resources>
+    <string name="episode_kind_filler">Filler</string>
+    <string name="episode_kind_recap">Recap</string>
+    <string name="episode_kind_special">Special</string>
+</resources>

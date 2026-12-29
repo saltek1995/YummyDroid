@@ -1,0 +1,6 @@
+<resources>
+    <string name="reading_category_failed">Не вдалося завантажити категорії.</string>
+    <string name="reading_anime_count">Аніме · %1$d</string>
+    <string name="reading_post_delete_failed">Не вдалося видалити допис. Спробуйте ще раз.</string>
+    <string name="reading_vote_failed">Не вдалося зберегти голос. Спробуйте ще раз.</string>
+</resources>

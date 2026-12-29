@@ -1,0 +1,5 @@
+<resources>
+    <string name="continue_widget_title">Continue watching</string>
+    <string name="continue_widget_description">Open the last anime you were watching.</string>
+    <string name="continue_widget_empty">Open the app</string>
+</resources>

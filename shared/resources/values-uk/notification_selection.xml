@@ -1,0 +1,10 @@
+<resources>
+    <string name="notification_select">Вибрати сповіщення</string>
+    <string name="notification_selected_count">Вибрано %1$d</string>
+    <string name="notification_select_visible">Вибрати всі показані</string>
+    <string name="notification_delete_selected">Видалити вибрані</string>
+    <string name="notification_delete_confirm">Видалити вибрані сповіщення (%1$d) із цього облікового запису? Відновити їх буде неможливо.</string>
+    <string name="notification_delete_failed">Залишилося видалити %1$d. Вибір збережено, можна спробувати ще раз.</string>
+    <string name="notification_delete_rejected">Не вдалося видалити сповіщення. Оновіть список і спробуйте ще раз.</string>
+    <string name="notification_category_counts">Числа показують непрочитані сповіщення серед завантажених.</string>
+</resources>

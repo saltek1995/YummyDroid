@@ -1,0 +1,5 @@
+<resources>
+    <string name="vote_pending">Вибір збережено на пристрої. Надішлемо після підключення.</string>
+    <string name="vote_rejected">Не вдалося надіслати голос. Проголосуйте ще раз.</string>
+    <string name="vote_storage_failed">Не вдалося відкрити збережені голоси.</string>
+</resources>

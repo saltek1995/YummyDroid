@@ -1,0 +1,37 @@
+<resources>
+    <string name="community_messages">Messages</string>
+    <string name="messages_sign_in">Sign in to open your messages</string>
+    <string name="messages_new">New conversation</string>
+    <string name="messages_cancel_reply">Cancel reply</string>
+    <string name="messages_empty">No conversations yet</string>
+    <string name="messages_more">More conversations</string>
+    <string name="messages_older">Earlier messages</string>
+    <string name="messages_start">Send the first message</string>
+    <string name="messages_input">Message</string>
+    <string name="messages_you">You</string>
+    <string name="messages_deleted">Message deleted</string>
+    <string name="messages_edit">Edit message</string>
+    <string name="messages_remove">Delete message</string>
+    <string name="messages_confirm_delete">Delete this message?</string>
+    <string name="messages_restore">Restore message</string>
+    <string name="messages_confirm_restore">Restore message?</string>
+    <string name="messages_restore_hint">Restore the deleted message in your conversation with %1$s?</string>
+    <string name="messages_restore_action">Restore</string>
+    <string name="messages_change_failed">Could not update the message. Try again.</string>
+    <string name="messages_block">Block user</string>
+    <string name="messages_unblock">Unblock user</string>
+    <string name="messages_block_title">Block %1$s?</string>
+    <string name="messages_unblock_title">Unblock %1$s?</string>
+    <string name="messages_block_hint">This person will no longer be able to send you messages in this conversation.</string>
+    <string name="messages_unblock_hint">This person will be able to send you messages in this conversation again.</string>
+    <string name="messages_blocked">User blocked</string>
+    <string name="messages_block_status_failed">Could not check whether this user is blocked.</string>
+    <string name="messages_report">Report message</string>
+    <string name="messages_report_title">Report this message to the moderators?</string>
+    <string name="messages_report_send">Send report</string>
+    <string name="messages_reported">Report sent</string>
+    <string name="messages_safety_failed">Could not complete the action. Try again.</string>
+    <string name="messages_load_failed">Could not load messages.</string>
+    <string name="messages_read_failed">Could not mark messages as read. Refresh the conversation to try again.</string>
+    <string name="messages_send_failed">Could not send your message. Try again.</string>
+</resources>

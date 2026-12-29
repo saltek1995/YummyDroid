@@ -1,0 +1,14 @@
+<resources>
+    <string name="window_minimize">Свернуть</string>
+    <string name="window_restore">Восстановить</string>
+    <string name="window_maximize">Развернуть</string>
+    <string name="window_close">Закрыть окно</string>
+    <string name="window_hide">Скрыть</string>
+    <string name="window_open_failed">Не удалось открыть браузер.</string>
+    <string name="window_no_data">Нет данных</string>
+    <string name="user_public_collections">Коллекции пользователя</string>
+    <string name="download_batch_queued">В очередь добавлено серий — %1$d</string>
+    <string name="download_one_queued">Серия добавлена в очередь загрузок.</string>
+    <string name="download_none_queued">Выбранные серии уже скачаны или добавлены в очередь.</string>
+    <string name="download_remove_failed">Не удалось удалить скачанные файлы. Список обновлён.</string>
+</resources>

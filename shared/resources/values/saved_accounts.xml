@@ -1,0 +1,34 @@
+<resources>
+    <string name="saved_accounts_title">Аккаунты на устройстве</string>
+    <string name="saved_accounts_short_title">Аккаунты</string>
+    <string name="saved_accounts_login">Логин или email</string>
+    <string name="saved_accounts_sign_in">Войти</string>
+    <string name="saved_accounts_current">Текущий аккаунт</string>
+    <string name="saved_accounts_current_saved">Текущий аккаунт · сохранён</string>
+    <string name="saved_accounts_empty">Сохранённых аккаунтов пока нет. Войдите в аккаунт, чтобы добавить его на этом устройстве.</string>
+    <string name="saved_accounts_privacy">Любой, кто пользуется этим устройством, сможет войти в сохранённый аккаунт без пароля.</string>
+    <string name="saved_accounts_remember">Сохранить этот аккаунт</string>
+    <string name="saved_accounts_add">Добавить аккаунт</string>
+    <string name="saved_accounts_switch">Переключиться</string>
+    <string name="saved_accounts_switch_named">Переключиться на %1$s?</string>
+    <string name="saved_accounts_switch_confirm">После переключения откроются списки и история просмотров выбранного аккаунта.</string>
+    <string name="saved_accounts_forget_named">Забыть аккаунт %1$s</string>
+    <string name="saved_accounts_forget">Забыть</string>
+    <string name="saved_accounts_forget_current">Аккаунт исчезнет из сохранённых на этом устройстве. Вы останетесь в нём до выхода или смены аккаунта.</string>
+    <string name="saved_accounts_forget_other">Аккаунт исчезнет из сохранённых на этом устройстве. Чтобы вернуться к нему, нужно будет войти заново.</string>
+    <string name="saved_accounts_unsaved">Аккаунт %1$s не сохранён. Чтобы вернуться к нему после переключения, придётся войти заново. Если сохранить аккаунт, любой на этом устройстве сможет войти без пароля.</string>
+    <string name="saved_accounts_skip">Продолжить без сохранения</string>
+    <string name="saved_accounts_save_continue">Сохранить и продолжить</string>
+    <string name="saved_accounts_expired">Сохранённый вход больше не действует. Войдите в этот аккаунт заново.</string>
+    <string name="saved_accounts_switch_error">Не удалось переключить аккаунт. Попробуйте ещё раз.</string>
+    <string name="saved_accounts_offline">Для входа нужен интернет. Проверьте подключение и попробуйте ещё раз.</string>
+    <string name="saved_accounts_save_error">Не удалось обновить сохранённые аккаунты. Попробуйте ещё раз.</string>
+    <string name="saved_accounts_replace">Если запомнить текущий вход в «%1$s», он заменит ранее сохранённый.</string>
+    <string name="saved_accounts_guest">Гость</string>
+    <string name="saved_accounts_enter_guest">Перейти в гостевой режим</string>
+    <string name="saved_accounts_guest_hint">Сохранённые аккаунты останутся на устройстве</string>
+    <string name="saved_accounts_legacy">Подтвердите прежний вход, чтобы добавить его в список аккаунтов на этом устройстве.</string>
+    <string name="saved_accounts_restore_legacy">Повторить вход</string>
+    <string name="saved_accounts_forget_legacy">Забыть прежний вход</string>
+    <string name="saved_accounts_remove_legacy">Данные прежнего входа будут удалены с этого устройства.</string>
+</resources>

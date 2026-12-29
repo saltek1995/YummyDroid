@@ -1,0 +1,11 @@
+<resources>
+    <string name="playback_timing">Пропуск и автовоспроизведение</string>
+    <string name="playback_timing_immediately">Сразу</string>
+    <string name="playback_timing_seconds">%1$d с</string>
+    <string name="playback_timing_summary">Пропуск · %1$s   Дальше · %2$s</string>
+    <string name="playback_timing_skip">До пропуска</string>
+    <string name="playback_timing_next">До следующей серии</string>
+    <string name="playback_timing_markers">Показывать вступления и титры на шкале времени</string>
+    <string name="playback_timing_countdown">Следующая серия через %1$d с</string>
+    <string name="playback_timing_start">Смотреть сейчас</string>
+</resources>

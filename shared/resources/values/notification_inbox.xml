@@ -1,0 +1,6 @@
+<resources>
+    <string name="notification_load_more">Загрузить ещё уведомления</string>
+    <string name="notification_load_empty">На этой странице нет уведомлений.</string>
+    <string name="notification_cache_missing">Нет сохранённых уведомлений. Откройте уведомления в этом профиле при подключении к сети.</string>
+    <string name="notification_cache_as_of">Копия от %1$s. Только для чтения. Данные могли устареть.</string>
+</resources>

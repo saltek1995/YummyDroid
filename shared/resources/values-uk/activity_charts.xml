@@ -1,0 +1,11 @@
+<resources>
+    <string name="activity_open_profile">Моя сторінка та статистика</string>
+    <string name="activity_last_70_days">Активність за 70 днів</string>
+    <string name="activity_online_streak">Днів поспіль онлайн</string>
+    <string name="activity_time_by_format">Час перегляду за форматами</string>
+    <string name="activity_episodes">Серій</string>
+    <string name="activity_other_formats">Інші формати</string>
+    <string name="activity_hours">год</string>
+    <string name="activity_minutes">хв</string>
+    <string name="activity_seconds">с</string>
+</resources>

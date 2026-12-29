@@ -1,0 +1,9 @@
+<resources>
+    <string name="schedule_previous_day">Предыдущий день</string>
+    <string name="schedule_next_day">Следующий день</string>
+    <string name="schedule_local_time">Местное время</string>
+    <string name="schedule_refresh">Обновить расписание</string>
+    <string name="schedule_choose_scope">Выбрать раздел графика</string>
+    <string name="schedule_choose_day">Выбрать день</string>
+    <string name="schedule_tomorrow">Завтра</string>
+</resources>

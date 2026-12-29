@@ -1,0 +1,6 @@
+<resources>
+    <string name="interface_mode_title">Інтерфейс і керування</string>
+    <string name="interface_mode_auto">Автоматично</string>
+    <string name="interface_mode_phone">Телефон</string>
+    <string name="interface_mode_tv">Телевізор</string>
+</resources>

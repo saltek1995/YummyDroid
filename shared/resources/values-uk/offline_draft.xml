@@ -1,0 +1,4 @@
+<resources>
+    <string name="offline_comment_draft">Чернетка коментаря</string>
+    <string name="offline_comment_draft_hint">Чернетка зберігається на цьому пристрої. Коли з’явиться інтернет, відкрийте «Коментарі» й натисніть «Надіслати».</string>
+</resources>

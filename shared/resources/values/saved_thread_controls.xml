@@ -1,0 +1,16 @@
+<resources>
+    <string name="saved_threads_summary">До 20 веток на 7 дней · Только загруженные ответы</string>
+    <string name="saved_threads_all_titles">Очистка затронет все аниме.</string>
+    <string name="saved_threads_disable_title">Отключить сохранение?</string>
+    <string name="saved_threads_remove_title">Удалить все копии?</string>
+    <string name="saved_threads_remove_guest">С устройства будут удалены копии обсуждений всех аниме для гостевого режима. Комментарии на сайте останутся.</string>
+    <string name="saved_threads_remove_profile">С устройства будут удалены копии обсуждений всех аниме для этого профиля. Комментарии на сайте останутся.</string>
+    <string name="saved_threads_keep_saving">Новые обсуждения продолжат сохраняться.</string>
+    <string name="saved_threads_stop_saving">Новые обсуждения больше не будут сохраняться.</string>
+    <string name="saved_threads_turn_off">Отключить и удалить</string>
+    <string name="saved_threads_empty_title">Сохранённых обсуждений пока нет.</string>
+    <string name="saved_threads_empty_hint">Откройте ветку с ответами при подключении к сети.</string>
+    <string name="saved_threads_load_failed">Не удалось прочитать сохранённые обсуждения.</string>
+    <string name="saved_threads_enable_failed">Не удалось включить сохранение обсуждений.</string>
+    <string name="saved_threads_remove_failed">Не удалось удалить все копии обсуждений.</string>
+</resources>

@@ -1,0 +1,16 @@
+<resources>
+    <string name="controls_navigation">Навігація</string>
+    <string name="controls_move_focus">Перемістити фокус</string>
+    <string name="controls_next">Наступний елемент</string>
+    <string name="controls_previous">Попередній елемент</string>
+    <string name="controls_select">Вибрати</string>
+    <string name="controls_secondary_click">Права кнопка миші</string>
+    <string name="controls_episode_pages">Сторінки списку серій</string>
+    <string name="controls_pause_resume">Пауза / продовжити</string>
+    <string name="controls_space">Пробіл</string>
+    <string name="controls_seek">Перемотування на %1$d с</string>
+    <string name="controls_volume">Тихіше / гучніше</string>
+    <string name="controls_mute">Увімкнути / вимкнути звук</string>
+    <string name="controls_change_episode">Змінити серію</string>
+    <string name="controls_fullscreen">На весь екран</string>
+</resources>

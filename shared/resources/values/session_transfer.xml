@@ -1,0 +1,19 @@
+<resources>
+    <string name="session_transfer_save">Перенести вход на другое устройство</string>
+    <string name="session_transfer_find">Найти данные для входа</string>
+    <string name="session_transfer_hint">Google Block Store · без облачной копии</string>
+    <string name="session_transfer_clear">Удалить копию для переноса</string>
+    <string name="session_transfer_restore">Восстановить вход</string>
+    <string name="session_transfer_save_confirm">Сохранить вход в аккаунт %1$s для переноса при настройке нового устройства? Сервисы Google Play зашифруют данные входа и заменят предыдущую копию на этом устройстве. После переноса можно будет войти без пароля. При выходе из аккаунта копия на этом устройстве удаляется.</string>
+    <string name="session_transfer_clear_confirm">Удалить данные для переноса из Google Block Store на этом устройстве? Текущий вход и сохранённые аккаунты не изменятся.</string>
+    <string name="session_transfer_restore_confirm">Войти в аккаунт №%1$d? Приложение проверит данные входа на сервере и откроет профиль, списки и историю просмотров.</string>
+    <string name="session_transfer_save_action">Сохранить копию</string>
+    <string name="session_transfer_restore_action">Войти</string>
+    <string name="session_transfer_forget">Копия для переноса этого аккаунта тоже будет удалена.</string>
+    <string name="session_transfer_saved">Данные входа сохранены. При настройке нового устройства перенесите данные напрямую, затем откройте «Аккаунты на устройстве» и выберите «Найти данные для входа».</string>
+    <string name="session_transfer_cleared">Копия для переноса удалена.</string>
+    <string name="session_transfer_missing">На этом устройстве нет копии для переноса.</string>
+    <string name="session_transfer_unavailable">Google Block Store недоступен. Проверьте сервисы Google Play и блокировку экрана, затем повторите попытку.</string>
+    <string name="session_transfer_changed">Аккаунт или данные для переноса изменились. Повторите попытку.</string>
+    <string name="session_transfer_error">Не удалось завершить перенос. Повторите попытку.</string>
+</resources>

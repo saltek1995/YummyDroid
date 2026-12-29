@@ -1,0 +1,35 @@
+<resources>
+    <string name="edit_my_profile">Edit profile</string>
+    <string name="profile_edit_about">About me</string>
+    <string name="profile_edit_list_visibility">Who can see my lists</string>
+    <string name="profile_edit_everyone">Everyone</string>
+    <string name="profile_edit_signed_in">Signed-in users</string>
+    <string name="profile_edit_friends">Friends only</string>
+    <string name="profile_edit_only_me">Only me</string>
+    <string name="profile_edit_public_links">Show links on my profile</string>
+    <string name="profile_edit_save">Save</string>
+    <string name="profile_edit_load_error">Could not load profile settings.</string>
+    <string name="profile_edit_save_error">Could not save changes. Please try again.</string>
+    <string name="profile_edit_refresh_error">Changes saved. Could not load the updated profile.</string>
+    <string name="profile_images">Profile pictures</string>
+    <string name="profile_avatar">Avatar</string>
+    <string name="profile_banner">Banner</string>
+    <string name="profile_choose_avatar">Choose avatar</string>
+    <string name="profile_choose_banner">Choose banner</string>
+    <string name="profile_delete_avatar">Delete avatar</string>
+    <string name="profile_delete_banner">Delete banner</string>
+    <string name="profile_image_picker_unavailable">No photo picker is available on this device.</string>
+    <string name="profile_image_invalid">Could not open this picture. Choose another photo.</string>
+    <string name="profile_confirm_images">Save profile changes?</string>
+    <string name="profile_upload_avatar">Upload avatar at %1$d × %2$d</string>
+    <string name="profile_upload_banner">Upload banner at %1$d × %2$d</string>
+    <string name="profile_edit_partial_error">Some changes were saved. Retry to save the rest, or close the editor to refresh your profile.</string>
+    <string name="profile_avatar_undo">Undo avatar change</string>
+    <string name="profile_banner_undo">Undo banner change</string>
+    <string name="profile_edit_loading">Loading profile…</string>
+    <string name="profile_edit_saving">Saving changes…</string>
+    <string name="profile_edit_partial_discard">Changes already saved will stay on the site. Discard the rest?</string>
+    <string name="profile_image_preparing">Preparing picture…</string>
+    <string name="profile_avatar_removed">The avatar will be deleted</string>
+    <string name="profile_banner_removed">The banner will be deleted</string>
+</resources>

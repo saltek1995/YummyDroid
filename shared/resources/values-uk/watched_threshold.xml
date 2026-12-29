@@ -1,0 +1,8 @@
+<resources>
+    <string name="episode_watched_threshold">Вважати серію переглянутою після</string>
+    <string name="episode_watched_by_time">Вважати серію переглянутою за часом до кінця</string>
+    <string name="episode_watched_time_hint">Серія вважається переглянутою, якщо переглянуто щонайменше %1$d%% і до кінця залишилося не більше вказаного часу (хв:с). 00:00 — лише в самому кінці.</string>
+    <string name="episode_watched_short">Короткі серії (менше 10 хв)</string>
+    <string name="episode_watched_regular">Звичайні серії (від 10 до 60 хв)</string>
+    <string name="episode_watched_feature">Повнометражні (від 60 хв)</string>
+</resources>

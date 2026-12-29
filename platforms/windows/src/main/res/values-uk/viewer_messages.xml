@@ -1,0 +1,28 @@
+<resources>
+    <string name="viewer_title_not_saved">Тайтл не збережено.</string>
+    <string name="viewer_password_changed_sign_in_again">Пароль змінено. Увійдіть знову.</string>
+    <string name="viewer_password_changed_saved_login_failed">Пароль змінено. Не вдалося оновити збережений вхід на цьому комп’ютері.</string>
+    <string name="viewer_profile_updated_name_save_failed">Профіль оновлено. Не вдалося зберегти нове ім’я на цьому комп’ютері.</string>
+    <string name="viewer_local_history_read_failed">Не вдалося прочитати локальну історію.</string>
+    <string name="viewer_history_load_failed">Не вдалося отримати історію із сайту. Спробуйте ще раз.</string>
+    <string name="viewer_local_history_updated_sign_in">Локальну історію оновлено. Увійдіть в обліковий запис для синхронізації.</string>
+    <string name="viewer_local_history_updated_site_disabled">Локальну історію оновлено. Завантаження із сайту вимкнено в налаштуваннях.</string>
+    <string name="viewer_history_updated">Історію оновлено.</string>
+    <string name="viewer_watched_mark_failed">Не вдалося змінити позначку перегляду.</string>
+    <string name="viewer_watched_reset_local_failed">Не вдалося скинути перегляд на цьому комп’ютері.</string>
+    <string name="viewer_reset_unconfirmed">Сайт не підтвердив скидання. Повторимо під час оновлення історії.</string>
+    <string name="viewer_site_offline">Немає підключення до сайту</string>
+    <string name="viewer_downloaded_episodes_unavailable">Завантажені серії недоступні.</string>
+    <string name="viewer_data_load_failed">Не вдалося завантажити дані.</string>
+    <string name="viewer_library_position_save_failed">Не вдалося зберегти позицію в бібліотеці.</string>
+    <string name="viewer_schedule_load_failed">Не вдалося завантажити розклад.</string>
+    <string name="viewer_library_settings_save_failed">Не вдалося зберегти налаштування бібліотеки.</string>
+    <string name="viewer_playback_position_changed">Позиція перегляду змінилася. Виберіть серію знову.</string>
+    <string name="viewer_previous_source_unavailable">Попереднє джерело недоступне. Виберіть озвучення.</string>
+    <string name="viewer_downloaded_episode_unavailable">Завантажена серія недоступна.</string>
+    <string name="viewer_position_save_failed">Не вдалося зберегти позицію.</string>
+    <string name="viewer_position_save_incomplete">Не вдалося повністю зберегти позицію.</string>
+    <string name="viewer_position_save_unconfirmed">Сайт не підтвердив збереження. Повторимо під час оновлення історії.</string>
+    <string name="viewer_player_already_open">Плеєр уже відкрито.</string>
+    <string name="viewer_video_open_failed">Не вдалося відкрити відео. Перевірте джерело та встановлення плеєра.</string>
+</resources>

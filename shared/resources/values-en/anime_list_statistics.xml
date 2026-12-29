@@ -1,0 +1,5 @@
+<resources>
+    <string name="anime_list_statistics">Viewer lists</string>
+    <string name="anime_list_statistics_empty">No list data yet</string>
+    <string name="anime_list_statistics_error">Could not load list statistics</string>
+</resources>

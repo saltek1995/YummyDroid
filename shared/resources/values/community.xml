@@ -1,0 +1,26 @@
+<resources>
+    <string name="watch_next_on_tv">Показывать недосмотренную серию на главном экране ТВ</string>
+    <string name="social_my_page">Моя страница</string>
+    <string name="yummy_id_sessions">Профили и сеансы на сайте</string>
+    <string name="yummy_id_scan">Наведите камеру телефона на QR-код, чтобы управлять профилями и сеансами в браузере.</string>
+    <string name="social_site_profile">Профиль на сайте</string>
+    <string name="social_thread">Обсуждение</string>
+    <string name="social_reply">Ответить</string>
+    <string name="social_replies">Ответы · %1$d</string>
+    <string name="social_reply_to">Ответ для %1$s</string>
+    <string name="social_author">Открыть профиль</string>
+    <string name="social_removed">Комментарий удалён</string>
+    <string name="social_remove">Удалить комментарий?</string>
+    <string name="social_edit">Изменить</string>
+    <string name="social_save">Сохранить</string>
+    <string name="social_spoiler">Показать спойлер</string>
+    <string name="social_hide">Скрыть спойлер</string>
+    <string name="social_like">Нравится</string>
+    <string name="social_dislike">Не нравится</string>
+    <string name="social_new">Сначала новые</string>
+    <string name="social_old">Сначала старые</string>
+    <string name="social_top">Популярные</string>
+    <string name="social_discuss">Все обсуждения</string>
+    <string name="social_more">Загрузить ещё</string>
+    <string name="social_guest">Войдите, чтобы отвечать и голосовать.</string>
+</resources>

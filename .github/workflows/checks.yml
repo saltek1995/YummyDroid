@@ -1,0 +1,47 @@
+name: Unit tests
+
+"on":
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Android JVM fixtures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Ensure Android SDK 37.2 is installed
+        run: |
+          if [[ ! -f "$ANDROID_HOME/platforms/android-37.2/android.jar" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-37.2"
+          fi
+      - name: Run offline client tests
+        run: >-
+          bash ./gradlew --no-daemon -PrunRealtimePlaybackTests=false
+          :verifyClientBoundaries :client-check:test :client-data:test :client-player:test :client-core:test
+          :data:testDebugUnitTest :app:testDebugUnitTest
+
+  windows:
+    name: Windows desktop fixtures
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Run desktop Compose and API fixtures
+        run: .\gradlew.bat --no-daemon -PdesktopOnly :desktop:test

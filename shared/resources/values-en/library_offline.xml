@@ -1,0 +1,5 @@
+<resources>
+    <string name="library_offline_partial">Offline. This list only includes data saved for this profile and may be incomplete.</string>
+    <string name="library_offline_copy">Offline. Showing a saved copy of this section.</string>
+    <string name="library_offline_empty">No titles in this section are saved for this profile.</string>
+</resources>

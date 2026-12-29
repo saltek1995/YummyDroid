@@ -1,0 +1,11 @@
+<resources>
+    <string name="client_downloads_refresh">Оновити список</string>
+    <string name="client_downloads_legacy">Тут також видно завантаження з попередніх версій без прив’язки до профілю.</string>
+    <string name="client_downloads_pause">Поставити на паузу</string>
+    <string name="client_downloads_resume">Відновити завантаження</string>
+    <string name="client_downloads_retry">Повторити</string>
+    <string name="client_downloads_remove">Вилучити з черги</string>
+    <string name="client_downloads_restart">Завантаження почнеться спочатку</string>
+    <string name="client_downloads_progress">%1$s із %2$s</string>
+    <string name="client_downloads_saved">Збережено %1$s</string>
+</resources>

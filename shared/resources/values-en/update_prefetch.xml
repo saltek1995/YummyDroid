@@ -1,0 +1,5 @@
+<resources>
+    <string name="update_prefetch">Download updates in advance</string>
+    <string name="update_verification_failed">The update file failed verification. Installation was cancelled.</string>
+    <string name="update_prefetch_hint">Only on unmetered Wi-Fi or Ethernet. You choose when to install after checking for updates.</string>
+</resources>

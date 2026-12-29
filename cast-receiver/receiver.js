@@ -248,6 +248,8 @@ const skipButton = document.getElementById('skip-segment');
 const watchButton = document.getElementById('watch-segment');
 const previousButton = document.getElementById('previous');
 const nextButton = document.getElementById('next');
+const seekBackButton = document.getElementById('seek-back');
+const seekForwardButton = document.getElementById('seek-forward');
 const captionsButton = document.getElementById('captions');
 const playPauseButton = document.getElementById('play-pause');
 const selectionMenu = document.getElementById('selection-menu');
@@ -400,6 +402,12 @@ function bufferedPosition(total) {
     return total > 0 && ranges.length ? Math.min(total, ranges.end(ranges.length - 1)) : 0;
 }
 
+function canSeek(total) {
+    if (!playerData.media || playbackPhase !== 'active' || !Number.isFinite(total) || total <= 0) return false;
+    const commands = playerManager.getSupportedMediaCommands?.() ?? RECEIVER_SUPPORTED_COMMANDS;
+    return (commands & cast.framework.messages.Command.SEEK) !== 0;
+}
+
 function updateTimeline(current, total) {
     if (timelineSeeking) return;
     const progress = total > 0 ? Math.round((current / total) * 1000) : 0;
@@ -409,7 +417,6 @@ function updateTimeline(current, total) {
         : 0;
     const clampedBuffered = Math.max(0, Math.min(1000, buffered));
     timeline.value = String(clampedProgress);
-    timeline.disabled = total <= 0;
     timeline.style.setProperty('--timeline-progress', `${clampedProgress / 10}%`);
     timeline.style.setProperty('--timeline-buffered', `${clampedBuffered / 10}%`);
 }
@@ -437,7 +444,8 @@ function updateSelectionControls() {
 function receiverPlaybackPresentation() {
     const state = playerData.state || cast.framework.ui.State.LAUNCHING;
     const hasMedia = Boolean(playerData.media);
-    const total = Number(playerData.duration) || 0;
+    const durationSeconds = Number(playerData.duration);
+    const total = Number.isFinite(durationSeconds) && durationSeconds > 0 ? durationSeconds : 0;
     const interactive = hasInteractiveSender();
     const needsSelection = playbackNeedsSelection(state, hasMedia, total, interactive);
     const isIdle = !interactive && (
@@ -505,7 +513,12 @@ function updateInterface() {
     if (showControls) restoreAvailableControlFocus(presentation);
 }
 
-function updatePlaybackControls(payload, { hasMedia, needsSelection, isPlaying }) {
+function seekStepSeconds(payload = playbackPayload()) {
+    const step = payload?.seekSeconds;
+    return Number.isSafeInteger(step) && step > 0 && step <= 60 ? step : 10;
+}
+
+function updatePlaybackControls(payload, { hasMedia, needsSelection, isPlaying, total }) {
     const episodes = episodeAvailability(payload);
     previousButton.hidden = !episodes.previous || !activeSenderId;
     previousButton.disabled = previousButton.hidden;
@@ -517,6 +530,14 @@ function updatePlaybackControls(payload, { hasMedia, needsSelection, isPlaying }
     captionsButton.disabled = !subtitles.available;
     captionsButton.setAttribute('aria-pressed', String(subtitles.active));
 
+    const seekable = canSeek(total);
+    timeline.disabled = !seekable;
+    const step = seekStepSeconds(payload);
+    setText(document.getElementById('seek-step'), String(step));
+    seekBackButton.setAttribute('aria-label', `Назад на ${step} с`);
+    seekForwardButton.setAttribute('aria-label', `Вперёд на ${step} с`);
+    seekBackButton.disabled = !seekable;
+    seekForwardButton.disabled = !seekable;
     playPauseButton.disabled = !hasMedia || needsSelection;
     const playLabel = isPlaying ? 'Пауза' : 'Воспроизвести';
     playPauseButton.setAttribute('aria-label', playLabel);
@@ -529,6 +550,8 @@ function restoreAvailableControlFocus({ isLoading, needsSelection, interactive }
         focusPrimaryControl();
         return;
     }
+    // A seek can briefly buffer. Keep the remote on the selected step button.
+    if (active === seekBackButton || active === seekForwardButton) return;
     const centerControlUnavailable = (isLoading || needsSelection) && availableCenterButtons().includes(active);
     const focusMissing = active === document.body && interactive;
     if (centerControlUnavailable || focusMissing) {
@@ -562,7 +585,7 @@ function controlsAreVisible() {
 }
 
 function availableCenterButtons() {
-    return [previousButton, playPauseButton, nextButton]
+    return [previousButton, seekBackButton, playPauseButton, seekForwardButton, nextButton]
         .filter((button) => !button.hidden && !button.disabled);
 }
 
@@ -643,7 +666,7 @@ function moveFocus(key) {
     }
     if (key === 'ArrowLeft' || key === 'ArrowRight') {
         const offset = key === 'ArrowLeft' ? -1 : 1;
-        if (active === timeline) seekBy(offset * 15);
+        if (active === timeline) seekBy(offset * seekStepSeconds());
         else moveFocusInRow(row.controls, active, offset);
     } else {
         row[key]?.focus();
@@ -719,7 +742,7 @@ function showSeekPreview(target, total) {
 }
 
 function seekToTarget(target, total) {
-    if (!(total > 0) || !Number.isFinite(target)) return;
+    if (!canSeek(total) || !Number.isFinite(target)) return;
     timelineSeeking = false;
     seekTarget = Math.max(0, Math.min(total, target));
     showSeekPreview(seekTarget, total);
@@ -756,6 +779,7 @@ function normalizeSelectionGroup(value, fallbackTitle) {
 function applySelectionState(message) {
     selectionDirty = true;
     playbackOverrides = {};
+    if (Number.isSafeInteger(message.seekSeconds)) playbackOverrides.seekSeconds = message.seekSeconds;
     for (const key of ['skipOpeningsAndEndings', 'autoplayNextEpisode', 'hasPreviousEpisode', 'hasNextEpisode']) {
         if (typeof message[key] === 'boolean') playbackOverrides[key] = message[key];
     }
@@ -1011,6 +1035,13 @@ playPauseButton.addEventListener('click', () => {
     togglePlayback();
     requestControls();
 });
+for (const [button, direction] of [[seekBackButton, -1], [seekForwardButton, 1]]) {
+    button.addEventListener('click', () => {
+        skipController.cancelAutoCountdown();
+        seekBy(direction * seekStepSeconds());
+        requestControls();
+    });
+}
 backButton.addEventListener('click', stopReceiverApplication);
 previousButton.addEventListener('click', () => {
     requestEpisodeChange('previous');

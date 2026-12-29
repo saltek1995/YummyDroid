@@ -1,0 +1,4 @@
+<resources>
+    <string name="client_player_failed">Could not play this video. Choose another source or try again.</string>
+    <string name="client_player_browser">Open in browser</string>
+</resources>

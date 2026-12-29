@@ -1,0 +1,14 @@
+<resources>
+    <string name="collection_pages_loaded">Загружено · %1$d</string>
+    <string name="collection_pages_matches">Найдено · %1$d из %2$d</string>
+    <string name="collection_pages_no_match">Среди загруженных ничего не найдено</string>
+    <string name="collection_pages_hidden">На этой странице нет доступных коллекций</string>
+    <string name="collection_pages_add">Добавить в коллекцию</string>
+    <string name="collection_pages_title">Коллекция</string>
+    <string name="collection_pages_added">Добавлено в коллекцию</string>
+    <string name="collection_pages_already">Уже в коллекции</string>
+    <string name="collection_pages_forbidden">В эту коллекцию нельзя добавлять аниме.</string>
+    <string name="collection_pages_picker">В коллекцию</string>
+    <string name="collection_pages_filter">Поиск по загруженным</string>
+    <string name="collection_pages_create">Создать</string>
+</resources>

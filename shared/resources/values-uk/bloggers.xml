@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="title_blogger_videos">Відео про аніме</string>
+    <string name="community_bloggers">Відеоблогери</string>
+    <string name="bloggers_empty">Відеоблогерів поки немає</string>
+    <string name="blogger_videos_empty">У цього автора поки немає відео</string>
+    <string name="bloggers_load_error">Не вдалося завантажити список. Спробуйте ще раз.</string>
+    <string name="blogger_count">%1$d %2$s</string>
+    <string name="blogger_video_one">відео</string>
+    <string name="blogger_video_many">відео</string>
+    <string name="blogger_follower_one">підписник</string>
+    <string name="blogger_follower_few">підписники</string>
+    <string name="blogger_follower_many">підписників</string>
+    <string name="blogger_subscribe">Підписатися</string>
+    <string name="blogger_unsubscribe">Відписатися</string>
+    <string name="blogger_subscription_error">Не вдалося змінити підписку. Спробуйте ще раз.</string>
+    <string name="blogger_views">Перегляди %1$d</string>
+    <string name="blogger_spoilers">Є спойлери</string>
+    <string name="blogger_watch">Дивитися на %1$s</string>
+    <string name="blogger_video_unavailable">Для цього відео немає доступного посилання.</string>
+</resources>

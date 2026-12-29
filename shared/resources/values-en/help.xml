@@ -1,0 +1,33 @@
+<resources>
+    <string name="help_title">Help and app info</string>
+    <string name="help_profile">Sign in and sync</string>
+    <string name="help_profile_steps">Open your profile and select “Sign in with username and password”. Use the same YummyAnime account on each device to resume watching where you left off.\n\nTo reset your password, select Forgot password? on the sign-in screen and enter your account email.</string>
+    <string name="help_cast">Cast to a TV</string>
+    <string name="help_cast_steps">Connect your phone or tablet and Google Cast receiver to the same Wi-Fi network. Open an episode, tap Cast in the player and choose the receiver.\n\nIf Cast is missing, check that Google Play services are available. Switch away from the Yummy source. To cast downloads, allow local network access if Android asks.</string>
+    <string name="help_offline">Watch offline</string>
+    <string name="help_offline_steps">While online, open an anime, select Download and choose the voice and episodes. The Yummy source does not support downloads.\n\nCheck Downloads to see which episodes are ready. If the queue is waiting for a connection, connect to Wi-Fi or Ethernet.</string>
+    <string name="help_tv">TV remote controls</string>
+    <string name="help_tv_steps">Use the arrows to move and OK to select. Press an arrow during playback to show the controls.\n\nFocus the timeline, press Left or Right to seek, then OK to confirm. Back closes a menu or hides the controls.</string>
+    <string name="help_diagnostics">Diagnostics</string>
+    <string name="help_privacy">Turn on recording, repeat the action and return here. The app keeps up to 40 events in memory. Turning recording off clears them.\n\nReports contain only the app version, Android API level, event types and elapsed time. You choose whether to save or copy the report.</string>
+    <string name="help_record">Record events</string>
+    <string name="help_save">Save report</string>
+    <string name="help_copy">Copy report</string>
+    <string name="help_saved">Report saved</string>
+    <string name="help_copied">Report copied</string>
+    <string name="help_save_error">Could not save the report. Try copying it.</string>
+    <string name="help_copy_error">Could not copy the report</string>
+    <string name="help_empty">No new events yet</string>
+    <string name="help_started">Recording started</string>
+    <string name="help_network_lost">Network unavailable</string>
+    <string name="help_network_restored">Network available again</string>
+    <string name="help_account_error">Account request failed</string>
+    <string name="help_catalog_error">Catalog or search results failed to load</string>
+    <string name="help_details_error">Anime details or episode list failed to load</string>
+    <string name="help_stream_loading">Preparing video</string>
+    <string name="help_stream_ready">Video source ready</string>
+    <string name="help_stream_error">Video preparation failed</string>
+    <string name="help_download_running">Download in progress</string>
+    <string name="help_download_waiting">Waiting for Wi-Fi or Ethernet</string>
+    <string name="help_download_failed">Download failed</string>
+</resources>

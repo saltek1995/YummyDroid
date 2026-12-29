@@ -1,0 +1,8 @@
+<resources>
+    <string name="update_check_offline">Для перевірки підключіться до інтернету</string>
+    <string name="update_incompatible">Версія або пакет оновлення не підходить для встановлення.</string>
+    <string name="update_check_failed">Не вдалося перевірити оновлення. Перевірте підключення до інтернету й повторіть спробу.</string>
+    <string name="update_verifying">Перевірка та підготовка оновлення…</string>
+    <string name="update_restart_prompt">Оновлення готове. Перезапустити YummyDroid для встановлення?</string>
+    <string name="update_restart">Перезапустити</string>
+</resources>

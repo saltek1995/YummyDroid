@@ -1,0 +1,18 @@
+<resources>
+    <string name="registration_username">Нікнейм</string>
+    <string name="registration_create">Створити обліковий запис</string>
+    <string name="registration_reset_title">Скидання пароля</string>
+    <string name="registration_reset_hint">Вкажіть адресу електронної пошти, з якою ви зареєструвалися. На неї надійде посилання для скидання пароля.</string>
+    <string name="registration_send_link">Надіслати посилання</string>
+    <string name="registration_open_site">Продовжити на сайті</string>
+    <string name="registration_check_email">Перевірте пошту</string>
+    <string name="registration_sent">Ми надіслали лист на адресу %1$s. Підтвердьте реєстрацію за посиланням у листі, а потім увійдіть в обліковий запис.</string>
+    <string name="registration_reset_sent">Ми надіслали лист на адресу %1$s. Перейдіть за посиланням у листі, щоб установити новий пароль.</string>
+    <string name="registration_invalid_email">Введіть дійсну адресу електронної пошти.</string>
+    <string name="registration_missing_username">Введіть нікнейм.</string>
+    <string name="registration_missing_password">Введіть пароль.</string>
+    <string name="registration_rejected">Не вдалося зареєструватися. Перевірте адресу електронної пошти, нікнейм і пароль.</string>
+    <string name="registration_reset_failed">Не вдалося надіслати посилання. Перевірте адресу електронної пошти та спробуйте ще раз.</string>
+    <string name="registration_captcha_failed">Перевірку не пройдено. Спробуйте ще раз або продовжте на сайті.</string>
+    <string name="registration_rate_limited">Забагато запитів. Спробуйте пізніше.</string>
+</resources>

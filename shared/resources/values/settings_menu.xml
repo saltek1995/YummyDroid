@@ -1,0 +1,19 @@
+<resources>
+    <string name="settings_application">Приложение</string>
+    <string name="settings_home">Главный экран</string>
+    <string name="settings_home_summary">Разделы и продолжение просмотра</string>
+    <string name="settings_details">Страница аниме</string>
+    <string name="settings_details_summary">Фон и порядок разделов</string>
+    <string name="settings_playback_speed">Скорость воспроизведения</string>
+    <string name="settings_seek_step">Шаг перемотки</string>
+    <string name="settings_subtitle_size">Размер субтитров</string>
+    <string name="settings_start_fullscreen">Открывать на весь экран</string>
+    <string name="settings_image_cache">Кэш изображений</string>
+    <string name="settings_image_cache_summary">Постеры и кадры</string>
+    <string name="settings_site_history">История на сайте</string>
+    <string name="settings_sync_summary">История и отправка прогресса</string>
+    <string name="settings_clear_history">Очистить историю</string>
+    <string name="settings_local_history_summary">Для текущего зрителя на этом устройстве</string>
+    <string name="settings_about_summary">Версия и управление</string>
+    <string name="settings_best_quality">Лучшее</string>
+</resources>

@@ -1,0 +1,7 @@
+<resources>
+    <string name="profile_inbox_read_account">Все уведомления этого аккаунта будут отмечены как прочитанные, даже если они ещё не загружены.</string>
+    <string name="profile_inbox_delete_one">Уведомление будет удалено из этого аккаунта. Восстановить его нельзя.</string>
+    <string name="profile_inbox_delete_permanently">Удалить навсегда</string>
+    <string name="profile_inbox_edit_categories">Изменить категории</string>
+    <string name="profile_inbox_hidden_count">Скрыто категорий %1$d</string>
+</resources>

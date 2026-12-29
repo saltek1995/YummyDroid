@@ -1,0 +1,11 @@
+<resources>
+    <string name="playback_timing">Skipping and autoplay</string>
+    <string name="playback_timing_immediately">Immediately</string>
+    <string name="playback_timing_seconds">%1$d s</string>
+    <string name="playback_timing_summary">Skip · %1$s   Next · %2$s</string>
+    <string name="playback_timing_skip">Wait before skipping</string>
+    <string name="playback_timing_next">Wait before next episode</string>
+    <string name="playback_timing_markers">Show intros and credits on the timeline</string>
+    <string name="playback_timing_countdown">Next episode in %1$d s</string>
+    <string name="playback_timing_start">Play now</string>
+</resources>

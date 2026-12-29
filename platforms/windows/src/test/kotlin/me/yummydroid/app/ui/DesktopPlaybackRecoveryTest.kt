@@ -1,0 +1,643 @@
+package me.yummydroid.app.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerButtons
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.unit.Density
+import kotlin.test.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.swing.Swing
+import me.yummydroid.app.ContentContext
+import me.yummydroid.app.PlaybackFailure
+import me.yummydroid.app.PlaybackFailureKind
+import me.yummydroid.app.data.*
+import me.yummydroid.app.player.*
+import me.yummydroid.app.ui.theme.YummyDroidTheme
+
+@OptIn(ExperimentalComposeUiApi::class)
+class DesktopPlaybackRecoveryTest {
+    private val video = VideoVariant(
+        id = 42, animeId = 7, player = "Player", dubbing = "Voice", episode = "1",
+        url = "https://player.test/1", index = 1, durationSeconds = null, views = 0,
+    )
+    private val first = PlaybackStreamAlternative("https://a.test/p.mp4?token=1", "video/mp4",
+        mapOf("Referer" to "https://player.test/1"), 720)
+    private val second = first.copy(url = "https://b.test/p.mp4", headers = mapOf("User-Agent" to "second"))
+    private val caption = ResolvedSubtitleTrack("https://a.test/caption.vtt", "English", "en")
+    private val media = ResolvedVideoStream(
+        first.url, first.mimeType, first.headers, selectedVideoHeight = first.videoHeight,
+        alternatives = listOf(first.copy(url = "file:///source"), first.copy(url = "https://a.test/p.mp4?token=2"),
+            first.copy(url = "https://lower.test/360.mp4", videoHeight = 360), second),
+        subtitles = listOf(caption, ResolvedSubtitleTrack("file:///bad")),
+        runtimeMetadataResolved = true,
+    )
+
+    private fun CoroutineScope.playerScene(
+        session: DesktopPlaybackSession, engines: MutableList<Engine>, frame: DesktopFrame = DesktopFrame(),
+        preferences: DesktopPreferences = DesktopPreferences(),
+        context: () -> ContentContext = { ContentContext() },
+    ) =
+        ImageComposeScene(960, 540, Density(1f), coroutineContext = coroutineContext) {
+            YummyDroidTheme {
+                AppAppearanceTheme(AppAppearance.Classic) {
+                    DesktopPlayerLayer(session, frame, { emptyList() }, preferences, context(),
+                        create = { Engine(it).also(engines::add) },
+                        surface = { _, modifier -> Box(modifier) })
+                }
+            }
+        }
+
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    @Test
+    fun replacingAnEpisodePausesTheOldSurfaceAndIgnoresItsLateEnd() = runBlocking(Dispatchers.Swing) {
+        val next = video.copy(id = 43, episode = "2", index = 2)
+        val requested = CompletableDeferred<Unit>()
+        val release = java.util.concurrent.CountDownLatch(1)
+        val history = mutableListOf<Long>()
+        val session = DesktopPlaybackSession("Title", listOf(video, next), 0, 7_000L, DesktopPlayerOptions(),
+            { item, _, _ -> history += item.id },
+            resolve = { item, _ ->
+                if (item == next) {
+                    requested.complete(Unit)
+                    check(release.await(10, java.util.concurrent.TimeUnit.SECONDS))
+                }
+                media
+            })
+        val engines = mutableListOf<Engine>()
+        val scene = playerScene(session, engines)
+        var time = 0L
+        suspend fun frame() {
+            scene.render(time).close()
+            time += 16_000_000L
+            delay(5)
+        }
+        try {
+            withTimeout(5_000) {
+                while (engines.firstOrNull()?.playing != true) frame()
+                val original = engines.single()
+                original.state.value = VideoSnapshot(VideoPhase.Playing, 8_000L, 30_000L)
+                repeat(5) { frame() }
+                scene.sendKeyEvent(KeyEvent(Key.PageDown, KeyEventType.KeyDown))
+                scene.sendKeyEvent(KeyEvent(Key.PageDown, KeyEventType.KeyUp))
+                while (!requested.isCompleted || original.playing != false) frame()
+                assertFalse(original.closed)
+                assertEquals(8_000L, session.resume(video))
+                original.state.value = VideoSnapshot(VideoPhase.Ended, 30_000L, 30_000L)
+                repeat(3) { frame() }
+                assertEquals(listOf(video.id), history)
+                assertTrue(session.finished.isActive)
+                release.countDown()
+                while (engines.size < 2 || engines.last().playing != true) frame()
+                assertTrue(original.closed)
+                assertEquals(0L, engines.last().input.startMs)
+                assertEquals(listOf(video.id), history)
+            }
+        } finally {
+            release.countDown()
+            scene.close()
+            session.finished.cancel()
+        }
+    }
+
+    @Test
+    fun partialMetadataDoesNotBlockOrReplaceThePlayingEngine() = checkDeferredMetadata(replaceFirst = false)
+
+    @Test
+    fun deferredMetadataCannotUpdateAReplacementInput() = checkDeferredMetadata(replaceFirst = true)
+
+    @Test
+    fun goingOfflineCancelsMetadataButKeepsThePlayingInputUntilFailure() = runBlocking(Dispatchers.Swing) {
+        val context = mutableStateOf(ContentContext())
+        val metadata = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        val calls = java.util.concurrent.CopyOnWriteArrayList<VideoVariant>()
+        val session = DesktopPlaybackSession("Title", listOf(video), 0, 7_000L, DesktopPlayerOptions(),
+            { _, _, _ -> }, resolve = { item, _ ->
+                calls.add(item)
+                if (calls.size == 1) media.copy(runtimeMetadataResolved = false)
+                else {
+                    metadata.complete(Unit)
+                    try { awaitCancellation() } finally { cancelled.complete(Unit) }
+                }
+            })
+        val engines = mutableListOf<Engine>()
+        val scene = playerScene(session, engines, context = { context.value })
+        var time = 0L
+        suspend fun frame() {
+            scene.render(time).close()
+            time += 16_000_000L
+            delay(5)
+        }
+        try {
+            withTimeout(5_000) {
+                while (engines.firstOrNull()?.playing != true || !metadata.isCompleted) frame()
+                val original = engines.single()
+                original.state.value = VideoSnapshot(VideoPhase.Playing, 8_000L, 30_000L)
+                repeat(3) { frame() }
+                context.value = context.value.copy(offline = true)
+                while (!cancelled.isCompleted) frame()
+                repeat(3) { frame() }
+                assertSame(original, engines.single())
+                assertFalse(original.closed)
+                assertEquals(true, original.playing)
+                original.failure = PlaybackFailure(PlaybackFailureKind.SourceUnavailable)
+                original.state.value = VideoSnapshot(VideoPhase.Failed, 9_000L)
+                while (!original.closed) frame()
+                repeat(3) { frame() }
+                assertEquals(listOf(first.url), engines.map { it.input.location })
+                assertEquals(listOf(video, video), calls.toList())
+                assertTrue(session.finished.isActive)
+            }
+        } finally {
+            scene.close()
+            session.finished.cancel()
+        }
+    }
+
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    @Test
+    fun pendingOnlineRequestIsCancelledAndNextEpisodeRequiresReconnection() = runBlocking(Dispatchers.Swing) {
+        val context = mutableStateOf(ContentContext(profileId = 12L))
+        val next = video.copy(id = 43, episode = "2", index = 2)
+        val calls = java.util.concurrent.CopyOnWriteArrayList<VideoVariant>()
+        val cancelled = CompletableDeferred<Unit>()
+        val session = DesktopPlaybackSession("Title", listOf(video, next), 0, 7_000L, DesktopPlayerOptions(),
+            { _, _, _ -> }, resolve = { item, _ ->
+                calls.add(item)
+                if (item == video) try { awaitCancellation() } finally { cancelled.complete(Unit) }
+                media
+            })
+        val engines = mutableListOf<Engine>()
+        val scene = playerScene(session, engines, context = { context.value })
+        var time = 0L
+        suspend fun frame() {
+            scene.render(time).close()
+            time += 16_000_000L
+            delay(5)
+        }
+        fun advance() {
+            scene.sendKeyEvent(KeyEvent(Key.PageDown, KeyEventType.KeyDown))
+            scene.sendKeyEvent(KeyEvent(Key.PageDown, KeyEventType.KeyUp))
+        }
+        try {
+            withTimeout(5_000) {
+                while (calls.isEmpty()) frame()
+                context.value = context.value.copy(offline = true)
+                while (!cancelled.isCompleted) frame()
+                repeat(5) { frame() }
+                advance()
+                repeat(5) { frame() }
+                context.value = context.value.copy(offline = false)
+                repeat(5) { frame() }
+                assertEquals(listOf(video), calls.toList())
+                assertTrue(engines.isEmpty())
+                advance()
+                while (engines.firstOrNull()?.playing != true) frame()
+                assertEquals(listOf(video, next), calls.toList())
+                assertEquals(0L, engines.single().input.startMs)
+            }
+        } finally {
+            scene.close()
+            session.finished.cancel()
+        }
+    }
+
+    private fun checkDeferredMetadata(replaceFirst: Boolean) = runBlocking(Dispatchers.Swing) {
+        val calls = java.util.concurrent.CopyOnWriteArrayList<VideoVariant>()
+        val release = CompletableDeferred<Unit>()
+        val completed = CompletableDeferred<Unit>()
+        val selected = video.copy(player = "CVH")
+        val other = video.copy(id = 43, player = "Kodik")
+        val session = DesktopPlaybackSession(
+            "Title", listOf(other, selected), 0, 7_000L, DesktopPlayerOptions(), { _, _, _ -> },
+            resolve = { item, _ ->
+                calls.add(item)
+                if (calls.size == 1) media.copy(
+                    subtitles = emptyList(), runtimeMetadataResolved = false,
+                    alternatives = listOf(second, second.copy(url = "https://third.test/p.mp4")),
+                ) else {
+                    release.await()
+                    completed.complete(Unit)
+                    media.copy(url = "https://metadata.test/another.mp4", maxVideoHeight = 1080)
+                }
+            },
+        )
+        val engines = mutableListOf<Engine>()
+        val scene = playerScene(session, engines)
+        var time = 0L
+        suspend fun frame() {
+            scene.render(time).close()
+            time += 16_000_000L
+            delay(5)
+        }
+        suspend fun switchMirror(): Engine {
+            val index = engines.size
+            val playing = engines.last()
+            playing.failure = PlaybackFailure(PlaybackFailureKind.SourceUnavailable)
+            playing.state.value = VideoSnapshot(VideoPhase.Failed, 9_000L)
+            while (engines.getOrNull(index)?.playing == null) frame()
+            return engines[index]
+        }
+        try {
+            withTimeout(5_000) {
+                while (engines.firstOrNull()?.playing != true || calls.size < 2) frame()
+                val original = engines.single()
+                assertTrue(original.input.subtitles.isEmpty())
+                val active = if (replaceFirst) switchMirror() else original
+                release.complete(Unit)
+                while (!completed.isCompleted) frame()
+                repeat(5) { frame() }
+                assertEquals(listOf(selected, selected), calls.toList())
+                assertSame(active, engines.last())
+                assertEquals(if (replaceFirst) second.url else first.url, active.input.location)
+                assertFalse(active.closed)
+                assertTrue(session.finished.isActive)
+                val next = switchMirror()
+                if (replaceFirst) assertTrue(next.input.subtitles.isEmpty())
+                else assertEquals(listOf(caption.copy(headers = first.headers)), next.input.subtitles)
+            }
+        } finally {
+            release.complete(Unit)
+            scene.close()
+            session.finished.cancel()
+        }
+    }
+
+    @Test
+    fun failedMirrorRecreatesEngineOnceAndPreservesPauseAndPosition() = runBlocking(Dispatchers.Swing) {
+        val preferences = DesktopPreferences().apply { changePlayerSpeed(PlayerSpeed.X125) }
+        val session = DesktopPlaybackSession("Title", listOf(video), 0, 7_000L, preferences.player, { _, _, _ -> },
+            resolve = { _, _ -> media })
+        val engines = mutableListOf<Engine>()
+        val scene = playerScene(session, engines, preferences = preferences)
+        var time = 0L
+        suspend fun until(condition: () -> Boolean) = withTimeout(5_000) {
+            while (!condition()) {
+                scene.render(time).close()
+                time += 16_000_000L
+                delay(5)
+            }
+        }
+        try {
+            until { engines.firstOrNull()?.playing == true }
+            val original = engines.single()
+            assertEquals(7_000L, original.input.startMs)
+            assertEquals(PlayerSpeed.X125.value, original.input.speed)
+            assertEquals(listOf(caption.copy(headers = first.headers)), original.input.subtitles)
+            assertEquals(first.headers, original.input.headers)
+            // Allow the surface to process the playing frame before the engine reports a pause.
+            original.state.value = VideoSnapshot(VideoPhase.Playing, 8_000L, 30_000L)
+            yield()
+            scene.render(time).close()
+            time += 16_000_000L
+            yield()
+            original.state.value = VideoSnapshot(VideoPhase.Paused, 9_000L, 30_000L)
+            until { session.resume(video) == 9_000L }
+            preferences.changePlayerSpeed(PlayerSpeed.X075)
+            original.failure = PlaybackFailure(PlaybackFailureKind.SourceUnavailable)
+            original.state.value = original.state.value.copy(phase = VideoPhase.Failed)
+            until { engines.size > 1 && engines.last().playing != null }
+            val mirror = engines.last()
+            assertEquals(listOf(first.url, second.url), engines.map { it.input.location })
+            assertTrue(original.closed)
+            assertFalse(checkNotNull(mirror.playing))
+            assertEquals(9_000L, mirror.input.startMs)
+            assertEquals(PlayerSpeed.X075.value, mirror.input.speed)
+            assertEquals(original.input.subtitles, mirror.input.subtitles)
+            assertEquals(second.headers, mirror.input.headers)
+            mirror.state.value = VideoSnapshot(VideoPhase.Failed, 9_000L)
+            until { mirror.closed }
+            assertEquals(2, engines.size)
+            assertTrue(session.finished.isActive)
+        } finally {
+            scene.close()
+            session.finished.cancel()
+        }
+    }
+
+    @Test
+    fun decoderAndRateLimitFailuresCloseTheCurrentInputWithoutOpeningAMirror() = runBlocking(Dispatchers.Swing) {
+        for (failure in listOf(
+            PlaybackFailure(PlaybackFailureKind.PlayerError),
+            PlaybackFailure(PlaybackFailureKind.SourceUnavailable, httpStatusCode = 429),
+        )) {
+            val selected = video.copy(player = "Alloha")
+            var resolutions = 0
+            val session = DesktopPlaybackSession("Title", listOf(selected), 0, 7_000L, DesktopPlayerOptions(),
+                { _, _, _ -> }, resolve = { _, _ -> resolutions++; media })
+            val engines = mutableListOf<Engine>()
+            val scene = playerScene(session, engines)
+            var time = 0L
+            suspend fun frame() {
+                scene.render(time).close()
+                time += 16_000_000L
+                delay(5)
+            }
+            try {
+                withTimeout(5_000) {
+                    while (engines.firstOrNull()?.playing != true) frame()
+                    val original = engines.single()
+                    original.failure = failure
+                    original.state.value = VideoSnapshot(VideoPhase.Failed, 9_000L)
+                    while (!original.closed) frame()
+                    repeat(3) { frame() }
+                    assertEquals(1, resolutions)
+                    assertEquals(listOf(first.url), engines.map { it.input.location })
+                    assertTrue(session.finished.isActive)
+                }
+            } finally {
+                scene.close()
+                session.finished.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun pendingTransportCommandsTargetTheReplacementAndNeverSeekTheRetainedEngine() = runBlocking(Dispatchers.Swing) {
+        val retained = Engine(VideoInput(first.url))
+        var remote: PlayerRemote? = null
+        val positions = mutableListOf<Long>()
+        val intents = mutableListOf<Boolean>()
+        val events = PlayerEvents(
+            back = {}, retry = {}, select = {}, progress = { _, _ -> }, ended = {},
+            bindControls = { remote = it }, seek = { positions += it }, intent = { intents += it },
+        )
+        val pending = PlayerItem("Title", video.copy(durationSeconds = 120), listOf(video),
+            retained.input, loading = true, resumeMs = 7_000L, retained = true)
+        val scene = ImageComposeScene(960, 540, Density(1f), coroutineContext = coroutineContext) {
+            YummyDroidTheme {
+                ClientVideoPlayer(pending, events, { retained }) { _, modifier -> Box(modifier) }
+            }
+        }
+        try {
+            withTimeout(5_000) {
+                var time = 0L
+                while (remote == null || retained.playing != false) {
+                    scene.render(time).close()
+                    time += 16_000_000L
+                    delay(5)
+                }
+            }
+            val controls = checkNotNull(remote)
+            controls.seekBy(10_000L)
+            controls.seekTo(500_000L)
+            controls.setPlaying(false)
+            assertEquals(listOf(17_000L, 120_000L), positions)
+            assertEquals(listOf(false), intents)
+            assertTrue(retained.seeks.isEmpty())
+            assertEquals(false, retained.playing)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    @Test
+    fun remoteMediaFailureRefreshesTheSameSourceOnlyAfterItsMirrors() = runBlocking(Dispatchers.Swing) {
+        val selected = video.copy(player = "Alloha")
+        val resolutions = java.util.concurrent.CopyOnWriteArrayList<VideoVariant>()
+        val refreshed = "https://fresh.test/p.mp4"
+        val session = DesktopPlaybackSession("Title", listOf(selected), 0, 7_000L, DesktopPlayerOptions(),
+            { _, _, _ -> },
+            resolve = { item, _ ->
+                resolutions.add(item)
+                if (resolutions.size == 1) media else media.copy(url = refreshed, alternatives = emptyList())
+            })
+        val engines = mutableListOf<Engine>()
+        val scene = playerScene(session, engines)
+        var time = 0L
+        suspend fun awaitEngine(index: Int): Engine = withTimeout(7_000) {
+            while (engines.getOrNull(index)?.playing == null) {
+                scene.render(time).close()
+                time += 32_000_000L
+                delay(32)
+            }
+            engines[index]
+        }
+        try {
+            for ((index, url) in listOf(first.url, second.url).withIndex()) {
+                val engine = awaitEngine(index)
+                assertEquals(url, engine.input.location)
+                assertEquals(listOf(selected), resolutions.toList())
+                engine.failure = PlaybackFailure(PlaybackFailureKind.SourceUnavailable)
+                engine.state.value = VideoSnapshot(VideoPhase.Failed, 9_000L)
+            }
+            withTimeout(5_000) {
+                while (!engines.last().closed) {
+                    scene.render(time).close()
+                    time += 32_000_000L
+                    delay(16)
+                }
+            }
+            // The replacement shell requests focus on its next frame.
+            repeat(3) {
+                scene.render(time).close()
+                time += 32_000_000L
+                delay(16)
+            }
+            scene.sendKeyEvent(KeyEvent(Key.Spacebar, KeyEventType.KeyDown))
+            scene.sendKeyEvent(KeyEvent(Key.Spacebar, KeyEventType.KeyUp))
+            val retry = awaitEngine(2)
+            assertEquals(refreshed, retry.input.location)
+            assertEquals(9_000L, retry.input.startMs)
+            assertEquals(false, retry.playing)
+            assertEquals(listOf(selected, selected), resolutions.toList())
+            assertTrue(session.finished.isActive)
+        } finally {
+            scene.close()
+            session.finished.cancel()
+        }
+    }
+
+    @Test
+    fun transportCommandsCancelTheCountdownBeforeItCanChangeTheEpisode() = runBlocking(Dispatchers.Swing) {
+        val engine = Engine(VideoInput(first.url))
+        engine.state.value = VideoSnapshot(VideoPhase.Ended, 30_000L, 30_000L, seekable = true)
+        val countdown = NextEpisodeCountdown(this, { AppSettings(nextEpisodeDelaySeconds = 5) }, { true }) {
+            fail("cancelled automatic advance")
+        }
+        var remote: PlayerRemote? = null
+        val events = PlayerEvents(
+            back = {}, retry = {}, select = {}, progress = { _, _ -> }, ended = countdown::start,
+            episodeAdvance = countdown, bindControls = { remote = it },
+        )
+        val item = PlayerItem("Title", video, listOf(video), engine.input)
+        val scene = ImageComposeScene(960, 540, Density(1f), coroutineContext = coroutineContext) {
+            YummyDroidTheme {
+                ClientVideoPlayer(item, events, { engine }) { _, modifier -> Box(modifier) }
+            }
+        }
+        try {
+            withTimeout(5_000) {
+                var t = 0L
+                while (countdown.remainingSeconds == 0) {
+                    scene.render(t).close()
+                    t += 16_000_000L
+                    delay(5)
+                }
+            }
+            val controls = checkNotNull(remote)
+            controls.setPlaying(false)
+            assertEquals(0, countdown.remainingSeconds)
+            countdown.start()
+            assertTrue(countdown.remainingSeconds > 0)
+            controls.seekTo(500L)
+            assertEquals(0, countdown.remainingSeconds)
+            countdown.start()
+            controls.setPlaying(true)
+            assertEquals(0, countdown.remainingSeconds)
+        } finally {
+            countdown.cancel()
+            scene.close()
+        }
+    }
+
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    @Test
+    fun cursorFollowsTheControlsOnlyInsideTheVideoSurface() = runBlocking(Dispatchers.Swing) {
+        val engine = Engine(VideoInput(first.url))
+        val item = PlayerItem("Title", video, listOf(video), engine.input)
+        val fullscreen = mutableStateOf(false)
+        val hidden = if (java.awt.GraphicsEnvironment.isHeadless()) PointerIcon.Crosshair else desktopHiddenCursor
+        assertNotEquals(PointerIcon.Default, hidden)
+        // ImageComposeScene has no AWT component. Observe the cursor Compose sends to its platform service.
+        val serviceLocal = Class.forName("androidx.compose.ui.platform.CompositionLocalsKt")
+            .getMethod("getLocalPointerIconService").invoke(null) as androidx.compose.runtime.CompositionLocal<*>
+        val currentIcon = Class.forName("androidx.compose.ui.input.pointer.PointerIconService").getMethod("getIcon")
+        var remote: PlayerRemote? = null
+        lateinit var icon: () -> PointerIcon?
+        val scene = ImageComposeScene(960, 540, Density(1f), coroutineContext = coroutineContext) {
+            YummyDroidTheme {
+                val service = checkNotNull(serviceLocal.current)
+                icon = { currentIcon.invoke(service) as PointerIcon? }
+                val events = PlayerEvents(
+                    back = { fail("Unexpected back") }, retry = { fail("Unexpected retry") },
+                    select = { fail("Unexpected selection") }, progress = { _, _ -> error("Unexpected progress") },
+                    ended = { fail("Unexpected end") }, fullscreen = fullscreen.value,
+                    hiddenCursor = hidden, bindControls = { remote = it },
+                )
+                ClientVideoPlayer(item, events, { engine }) { _, modifier -> Box(modifier) }
+            }
+        }
+        var time = 0L
+        suspend fun settle() = repeat(5) {
+            scene.render(time).close()
+            time += 16_000_000L
+            delay(5)
+        }
+        try {
+            for (full in listOf(false, true)) {
+                fullscreen.value = full
+                settle()
+                scene.sendPointerEvent(PointerEventType.Move, Offset(480f, 260f))
+                settle()
+                assertNotEquals(hidden, icon())
+                checkNotNull(remote).hide()
+                settle()
+                assertEquals(hidden, icon())
+                scene.sendPointerEvent(PointerEventType.Move, Offset(504f, 260f))
+                settle()
+                assertTrue(checkNotNull(remote).visible)
+                assertNotEquals(hidden, icon())
+                checkNotNull(remote).hide()
+                settle()
+                assertEquals(hidden, icon())
+                scene.sendPointerEvent(PointerEventType.Exit, Offset(-1f, 260f))
+                settle()
+                assertNotEquals(hidden, icon())
+            }
+        } finally {
+            scene.close()
+        }
+    }
+
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    @Test
+    fun hiddenPlayerDragsByVideoAndVisibleControlsKeepTheirOwnGestures() = runBlocking(Dispatchers.Swing) {
+        var drags = 0
+        val snap = object : DesktopWindowSnap {
+            override fun beginDrag() { drags++ }
+            override fun close() = Unit
+        }
+        val session = DesktopPlaybackSession("Title", listOf(video), 0, 7_000L, DesktopPlayerOptions(), { _, _, _ -> },
+            resolve = { _, _ -> media })
+        val engines = mutableListOf<Engine>()
+        val scene = playerScene(session, engines, DesktopFrame(
+            dragArea = { Box(it.windowCaptionInput(snap) {}) },
+            titleDrag = androidx.compose.ui.Modifier.windowCaptionInput(snap),
+        ))
+        var time = 0L
+        suspend fun frame() {
+            scene.render(time).close()
+            time += 16_000_000L
+            delay(5)
+        }
+        fun drag(y: Float) {
+            val held = PointerButtons(isPrimaryPressed = true)
+            scene.sendPointerEvent(PointerEventType.Press, Offset(110f, y), buttons = held, button = PointerButton.Primary)
+            for (x in listOf(180f, 300f, 520f)) scene.sendPointerEvent(PointerEventType.Move, Offset(x, y), buttons = held)
+            scene.sendPointerEvent(PointerEventType.Release, Offset(520f, y), buttons = PointerButtons(), button = PointerButton.Primary)
+        }
+        try {
+            withTimeout(5_000) {
+                while (engines.firstOrNull()?.playing != true) frame()
+                val engine = engines.single()
+                engine.state.value = VideoSnapshot(VideoPhase.Playing, 7_000L, 30_000L, seekable = true)
+                repeat(5) { frame() }
+                drag(24f)
+                assertEquals(1, drags)
+                drag(160f)
+                frame()
+                assertEquals(1, drags)
+                assertTrue(engine.seeks.isEmpty())
+                scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyDown))
+                scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyUp))
+                repeat(4) { frame() }
+                drag(160f)
+                repeat(4) { frame() }
+                assertEquals(2, drags)
+                // A second drag where the timeline used to be must still move the window.
+                drag(464f)
+                frame()
+                assertEquals(3, drags)
+                assertTrue(engine.seeks.isEmpty())
+                assertEquals(true, engine.playing)
+                val center = Offset(480f, 260f)
+                scene.sendPointerEvent(PointerEventType.Press, center, buttons = PointerButtons(isPrimaryPressed = true), button = PointerButton.Primary)
+                scene.sendPointerEvent(PointerEventType.Release, center, buttons = PointerButtons(), button = PointerButton.Primary)
+                delay(400)
+                repeat(5) { frame() }
+                assertEquals(true, engine.playing)
+                drag(464f)
+                frame()
+                assertEquals(3, drags)
+                assertTrue(engine.seeks.last() > 7_000L)
+            }
+        } finally {
+            scene.close()
+            session.finished.cancel()
+        }
+    }
+
+    private class Engine(val input: VideoInput) : VideoEngine, DesktopPlaybackFailure {
+        override var failure = PlaybackFailure(PlaybackFailureKind.PlayerError)
+        override val state = MutableStateFlow(VideoSnapshot(positionMs = input.startMs))
+        var closed = false
+        var playing: Boolean? = null
+        override fun play() { playing = true }
+        override fun pause() { playing = false }
+        val seeks = mutableListOf<Long>()
+        override fun seekTo(positionMs: Long) { seeks += positionMs }
+        override fun setVolume(percent: Int) {}
+        override fun setSpeed(speed: Float) {}
+        override fun close() { closed = true }
+    }
+}

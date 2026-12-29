@@ -1,0 +1,18 @@
+<resources>
+    <string name="client_download_title">Завантажити серії</string>
+    <string name="client_download_empty">Немає доступних серій</string>
+    <string name="client_download_available">Доступно %1$d із %2$d</string>
+    <string name="client_download_quality">Якість завантаження</string>
+    <string name="client_download_quality_hint">«Найкраща» вибирає найвищу доступну роздільну здатність. Якщо вибрати конкретну якість, завантажаться лише доступні в ній серії.</string>
+    <string name="client_download_quality_value">Якість · %1$s</string>
+    <string name="client_download_numbers">Номери серій</string>
+    <string name="client_download_invalid">Вкажіть номери серій, наприклад 1–8, 12</string>
+    <string name="client_download_missing">Немає доступних серій із такими номерами</string>
+    <string name="client_download_video">Відео №%1$d</string>
+    <string name="client_download_episode">Серія %1$s</string>
+    <string name="client_download_queued">У черзі</string>
+    <string name="client_download_complete">Усі серії вже завантажено або додано до черги</string>
+    <string name="client_download_selected">Вибрано %1$d із %2$d</string>
+    <string name="client_download_all">Усі доступні</string>
+    <string name="client_download_clear">Зняти вибір</string>
+</resources>

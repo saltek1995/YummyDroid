@@ -1,0 +1,13 @@
+<resources>
+    <string name="collection_changed_elsewhere">Колекція змінилася. Перевірте оновлений список перед наступною спробою.</string>
+    <string name="collection_incomplete">Не вдалося завантажити всі дані для редагування. Оновіть колекцію.</string>
+    <string name="collection_conflict">Колекція змінилася. Порівняйте зміни перед збереженням.</string>
+    <string name="collection_review">Порівняти зміни</string>
+    <string name="collection_review_prompt">Вибрана версія відкриється в редакторі.</string>
+    <string name="collection_my_version">З моїми змінами</string>
+    <string name="collection_latest">На сервері</string>
+    <string name="collection_visible">Доступна всім</string>
+    <string name="collection_private">Лише для мене</string>
+    <string name="collection_discard_reload">Відкинути мої зміни</string>
+    <string name="collection_keep_edits">Залишити мої зміни</string>
+</resources>

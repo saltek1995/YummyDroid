@@ -1,0 +1,18 @@
+<resources>
+    <string name="episode_menu_label">Действия с серией %1$s</string>
+    <string name="episode_menu_tv">Удерживайте ОК на серии, чтобы открыть меню.</string>
+    <string name="episode_mark_scope">Изменить отметку о просмотре</string>
+    <string name="episode_mark_current">Эта серия</string>
+    <string name="episode_mark_earlier">Предыдущие (%1$d)</string>
+    <string name="episode_mark_through">По эту серию включительно (%1$d)</string>
+    <string name="episode_filter_title">Фильтр серий</string>
+    <string name="episode_filter_unwatched">Не просмотрено</string>
+    <string name="episode_filter_no_watched">Пока нет просмотренных серий.</string>
+    <string name="episode_filter_no_unwatched">Все серии просмотрены.</string>
+    <string name="episode_filter_show_all">Показать все серии</string>
+    <string name="episode_mark_all">Все (%1$d)</string>
+    <string name="episode_mark_watched">Отметить просмотр</string>
+    <string name="episode_mark_unwatched">Снять отметку о просмотре</string>
+    <string name="episode_mark_confirm">Отметить выбранные серии как просмотренные?</string>
+    <string name="episode_reset_confirm">Отметить выбранные серии как непросмотренные и сбросить их прогресс?</string>
+</resources>

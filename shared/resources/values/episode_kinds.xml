@@ -1,0 +1,4 @@
+<resources>
+    <string name="episode_kinds_online">Филлеры и пересказы</string>
+    <string name="episode_kinds_service">Отправлять идентификатор аниме из MyAnimeList в Tenrai</string>
+</resources>

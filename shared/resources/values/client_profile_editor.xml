@@ -1,0 +1,35 @@
+<resources>
+    <string name="edit_my_profile">Редактировать профиль</string>
+    <string name="profile_edit_about">О себе</string>
+    <string name="profile_edit_list_visibility">Кто видит мои списки</string>
+    <string name="profile_edit_everyone">Все</string>
+    <string name="profile_edit_signed_in">Те, кто вошёл в аккаунт</string>
+    <string name="profile_edit_friends">Только друзья</string>
+    <string name="profile_edit_only_me">Только я</string>
+    <string name="profile_edit_public_links">Показывать ссылки в профиле</string>
+    <string name="profile_edit_save">Сохранить</string>
+    <string name="profile_edit_load_error">Не удалось загрузить настройки профиля.</string>
+    <string name="profile_edit_save_error">Не удалось сохранить изменения. Попробуйте ещё раз.</string>
+    <string name="profile_edit_refresh_error">Изменения сохранены. Не удалось загрузить обновлённый профиль.</string>
+    <string name="profile_images">Изображения профиля</string>
+    <string name="profile_avatar">Аватар</string>
+    <string name="profile_banner">Обложка</string>
+    <string name="profile_choose_avatar">Выбрать аватар</string>
+    <string name="profile_choose_banner">Выбрать обложку</string>
+    <string name="profile_delete_avatar">Удалить аватар</string>
+    <string name="profile_delete_banner">Удалить обложку</string>
+    <string name="profile_image_picker_unavailable">На устройстве нет приложения для выбора фотографий.</string>
+    <string name="profile_image_invalid">Не удалось открыть изображение. Выберите другую фотографию.</string>
+    <string name="profile_confirm_images">Сохранить изменения профиля?</string>
+    <string name="profile_upload_avatar">Загрузить аватар %1$d × %2$d</string>
+    <string name="profile_upload_banner">Загрузить обложку %1$d × %2$d</string>
+    <string name="profile_edit_partial_error">Часть изменений сохранена. Повторите попытку, чтобы сохранить остальные, или закройте редактор, чтобы обновить профиль.</string>
+    <string name="profile_avatar_undo">Отменить изменение аватара</string>
+    <string name="profile_banner_undo">Отменить изменение обложки</string>
+    <string name="profile_edit_loading">Загрузка профиля…</string>
+    <string name="profile_edit_saving">Сохранение изменений…</string>
+    <string name="profile_edit_partial_discard">Уже загруженные изменения останутся на сайте. Отменить остальные?</string>
+    <string name="profile_image_preparing">Подготовка изображения…</string>
+    <string name="profile_avatar_removed">Аватар будет удалён</string>
+    <string name="profile_banner_removed">Обложка будет удалена</string>
+</resources>

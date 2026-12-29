@@ -1,0 +1,28 @@
+<resources>
+    <string name="library_continue">Продолжить просмотр</string>
+    <string name="library_empty">Добавьте аниме в список или в «Любимые», чтобы увидеть его здесь.</string>
+    <string name="library_favorites_empty">В «Любимых» пока нет аниме.</string>
+    <string name="history_unfinished">Недосмотренные</string>
+    <string name="library_list_empty">В этом списке пока нет аниме.</string>
+    <string name="library_transfer">Импорт и экспорт списков</string>
+    <string name="library_transfer_scope">Переносятся только статусы аниме с подтверждёнными идентификаторами. Избранное, оценки и история просмотра не меняются.</string>
+    <string name="library_mal_format" translatable="false">MyAnimeList XML</string>
+    <string name="library_shikimori_format" translatable="false">Shikimori JSON</string>
+    <string name="library_import">Открыть файл MAL XML, XML.GZ или Shikimori JSON</string>
+    <string name="library_export">Экспорт в %1$s</string>
+    <string name="library_apply">Применить изменения (%1$d)</string>
+    <string name="library_save_file">Сохранить файл</string>
+    <string name="library_import_summary">Добавится %1$d · Конфликты %2$d\nБез изменений %3$d · Пропущено %4$d</string>
+    <string name="library_export_summary">В файл войдёт %1$d · Пропущено %2$d</string>
+    <string name="library_skipped_reason">Пропускаются повторы, неизвестные статусы и записи без однозначного совпадения по ID.</string>
+    <string name="library_replace">Заменить мои статусы при конфликтах</string>
+    <string name="library_conflict">%1$s · %2$s → %3$s</string>
+    <string name="library_more_conflicts">Показать ещё (%1$d)</string>
+    <string name="library_applied_count">Уже применено %1$d</string>
+    <string name="library_stop">Остановить импорт</string>
+    <string name="library_stopping">Завершаем текущую запись…</string>
+    <string name="library_stopped">Импорт остановлен. Сохранено изменений %1$d.</string>
+    <string name="library_exported">Записано в файл %1$d</string>
+    <string name="library_imported">Применено %1$d · Пропущено из-за изменений после проверки %2$d</string>
+    <string name="library_transfer_failed">Не удалось завершить перенос. Изменений подтверждено %1$d. Проверьте файл, соединение и список перед повтором.</string>
+</resources>

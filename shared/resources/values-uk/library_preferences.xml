@@ -1,0 +1,16 @@
+<resources>
+    <string name="library_incomplete">Деякі тайтли з бібліотеки недоступні.</string>
+    <string name="library_tab_position">Позиція вкладки «%1$s»</string>
+    <string name="library_tab_number">%1$d із %2$d</string>
+    <string name="library_tab_first">1. На початок</string>
+    <string name="library_tab_after">%1$d. Після «%2$s»</string>
+    <string name="library_sort_order">Порядок сортування</string>
+    <string name="library_rank">Місце в топі</string>
+    <string name="library_date_added">Дата додавання</string>
+    <string name="library_vote_count">Кількість оцінок</string>
+    <string name="library_high_rank">З перших місць</string>
+    <string name="library_low_rank">З останніх місць</string>
+    <string name="library_a_z">Від А до Я</string>
+    <string name="library_z_a">Від Я до А</string>
+    <string name="library_descending">За спаданням</string>
+</resources>

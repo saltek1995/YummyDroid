@@ -1,0 +1,33 @@
+<resources>
+    <string name="help_title">Довідка про застосунок</string>
+    <string name="help_profile">Вхід і синхронізація</string>
+    <string name="help_profile_steps">Відкрийте профіль і виберіть «Вхід з логіном/паролем». Увійдіть у той самий акаунт YummyAnime на всіх пристроях, щоб продовжувати перегляд із місця зупинки.\n\nЯкщо не пам’ятаєте пароль, виберіть «Забули пароль?» на екрані входу й укажіть пошту акаунта.</string>
+    <string name="help_cast">Трансляція на телевізор</string>
+    <string name="help_cast_steps">Підключіть телефон або планшет і пристрій Google Cast до однієї мережі Wi-Fi. Відкрийте серію, натисніть «Трансляція» у плеєрі й виберіть пристрій.\n\nЯкщо кнопки немає, перевірте доступність сервісів Google Play. Замість джерела Yummy виберіть інше. Для трансляції завантажених серій дозвольте доступ до локальної мережі, якщо Android його запитає.</string>
+    <string name="help_offline">Перегляд без інтернету</string>
+    <string name="help_offline_steps">Поки є інтернет, відкрийте картку аніме, натисніть «Завантажити» й виберіть озвучення та серії. Джерело Yummy не підтримує завантаження.\n\nПеревірте готовність серій у розділі «Завантаження». Якщо черга чекає на підключення, під’єднайтеся до Wi-Fi або Ethernet.</string>
+    <string name="help_tv">Керування пультом</string>
+    <string name="help_tv_steps">Переміщуйтеся стрілками й натискайте ОК для вибору. Щоб показати панель плеєра, натисніть будь-яку стрілку.\n\nВиберіть шкалу часу й використовуйте стрілки ліворуч і праворуч для перемотування. Натисніть ОК для підтвердження. Кнопка «Назад» закриває меню або приховує панель.</string>
+    <string name="help_diagnostics">Діагностика</string>
+    <string name="help_privacy">Увімкніть запис, повторіть дію та поверніться сюди. Застосунок зберігає в пам’яті до 40 подій і стирає їх після вимкнення запису.\n\nУ звіті лише версія застосунку, рівень Android API, типи подій і час від початку запису. Ви вирішуєте, чи зберігати або копіювати звіт.</string>
+    <string name="help_record">Записувати події</string>
+    <string name="help_save">Зберегти звіт</string>
+    <string name="help_copy">Копіювати</string>
+    <string name="help_saved">Звіт збережено</string>
+    <string name="help_copied">Звіт скопійовано</string>
+    <string name="help_save_error">Не вдалося зберегти звіт. Спробуйте скопіювати його.</string>
+    <string name="help_copy_error">Не вдалося скопіювати звіт</string>
+    <string name="help_empty">Нових подій поки немає</string>
+    <string name="help_started">Запис розпочато</string>
+    <string name="help_network_lost">Мережа недоступна</string>
+    <string name="help_network_restored">Мережа знову доступна</string>
+    <string name="help_account_error">Помилка запиту до акаунта</string>
+    <string name="help_catalog_error">Не вдалося завантажити каталог або результати пошуку</string>
+    <string name="help_details_error">Не вдалося завантажити картку аніме або список серій</string>
+    <string name="help_stream_loading">Підготовка відео</string>
+    <string name="help_stream_ready">Джерело відео готове</string>
+    <string name="help_stream_error">Не вдалося підготувати відео</string>
+    <string name="help_download_running">Триває завантаження</string>
+    <string name="help_download_waiting">Очікування Wi-Fi або Ethernet</string>
+    <string name="help_download_failed">Помилка завантаження</string>
+</resources>

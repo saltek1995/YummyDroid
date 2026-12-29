@@ -1,0 +1,5 @@
+<resources>
+    <string name="startup_viewer_setting">Запитувати, хто дивиться, під час запуску на телевізорі</string>
+    <string name="startup_viewer_title">Хто дивиться?</string>
+    <string name="startup_viewer_guest">Продовжити як гість</string>
+</resources>

@@ -1,0 +1,16 @@
+<resources>
+    <string name="comment_load_failed">Could not load comments.</string>
+    <string name="comment_send_failed">Could not post your comment. Your draft is still here.</string>
+    <string name="comment_voters">Who voted</string>
+    <string name="comment_history">Edit history</string>
+    <string name="comment_no_votes">No votes yet</string>
+    <string name="comment_no_edits">No edits yet</string>
+    <string name="comment_info_unavailable">This information is unavailable.</string>
+    <string name="comment_revision">Before\n%1$s\n\nAfter\n%2$s</string>
+    <string name="comment_report">Report comment</string>
+    <string name="comment_report_confirm">Send a report to the moderators about this comment by %1$s?</string>
+    <string name="comment_report_send">Send report</string>
+    <string name="comment_reported">Report sent</string>
+    <string name="comment_report_unavailable">We could not confirm your report. You can open the anime page and report the comment on the website.</string>
+    <string name="comment_open_title">Open anime on website</string>
+</resources>

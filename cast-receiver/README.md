@@ -15,7 +15,7 @@ Receiver playback, selection, focus and OP/ED controls live in `receiver.js`.
 Run the receiver regression tests from the repository root with Node.js 22+:
 
 ```sh
-node app/src/test/js/cast-receiver.test.cjs
+node platforms/android/app/src/test/js/cast-receiver.test.cjs
 ```
 
 These tests execute the shipped script against a simulated Cast SDK and DOM.

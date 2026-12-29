@@ -1,0 +1,26 @@
+<resources>
+    <string name="library_continue">Продовжити перегляд</string>
+    <string name="library_empty">Додайте аніме до списку або до «Улюблених», щоб побачити його тут.</string>
+    <string name="library_favorites_empty">В «Улюблених» поки немає аніме.</string>
+    <string name="history_unfinished">Недодивлені</string>
+    <string name="library_list_empty">У цьому списку поки немає аніме.</string>
+    <string name="library_transfer">Імпорт і експорт списків</string>
+    <string name="library_transfer_scope">Переносяться лише статуси аніме з підтвердженими ідентифікаторами. Улюблені, оцінки та історія перегляду не змінюються.</string>
+    <string name="library_import">Відкрити MAL XML, XML.GZ або Shikimori JSON</string>
+    <string name="library_export">Експорт у %1$s</string>
+    <string name="library_apply">Застосувати зміни (%1$d)</string>
+    <string name="library_save_file">Зберегти файл</string>
+    <string name="library_import_summary">Додасться %1$d · Конфлікти %2$d\nБез змін %3$d · Пропущено %4$d</string>
+    <string name="library_export_summary">До файлу увійде %1$d · Пропущено %2$d</string>
+    <string name="library_skipped_reason">Пропускаються повтори, невідомі статуси й записи без однозначного збігу за ID.</string>
+    <string name="library_replace">Замінити мої статуси в разі конфліктів</string>
+    <string name="library_conflict">%1$s · %2$s → %3$s</string>
+    <string name="library_more_conflicts">Показати ще (%1$d)</string>
+    <string name="library_applied_count">Уже застосовано %1$d</string>
+    <string name="library_stop">Зупинити імпорт</string>
+    <string name="library_stopping">Завершуємо поточний запис…</string>
+    <string name="library_stopped">Імпорт зупинено. Збережено змін %1$d.</string>
+    <string name="library_exported">Записано до файлу %1$d</string>
+    <string name="library_imported">Застосовано %1$d · Пропущено через зміни після перевірки %2$d</string>
+    <string name="library_transfer_failed">Не вдалося завершити перенесення. Підтверджено змін %1$d. Перед повтором перевірте файл, зʼєднання та список.</string>
+</resources>

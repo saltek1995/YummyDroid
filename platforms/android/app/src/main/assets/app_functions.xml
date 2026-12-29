@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<appfunctions>
+    <!-- Android 16's legacy indexer reads the underscored names. -->
+    <version>1</version>
+    <appfunction>
+        <id>searchAnime</id>
+        <function_id>searchAnime</function_id>
+        <enabledByDefault>true</enabledByDefault>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
+    <appfunction>
+        <id>getAnimeDetails</id>
+        <function_id>getAnimeDetails</function_id>
+        <enabledByDefault>true</enabledByDefault>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
+    <appfunction>
+        <id>getUpcomingEpisodes</id>
+        <function_id>getUpcomingEpisodes</function_id>
+        <enabledByDefault>true</enabledByDefault>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
+    <appfunction>
+        <id>getContinueWatching</id>
+        <function_id>getContinueWatching</function_id>
+        <enabledByDefault>false</enabledByDefault>
+        <enabled_by_default>false</enabled_by_default>
+        <accessLevel>system</accessLevel>
+    </appfunction>
+</appfunctions>

@@ -1,0 +1,6 @@
+<resources>
+    <string name="reading_category_failed">Could not load categories.</string>
+    <string name="reading_anime_count">Anime · %1$d</string>
+    <string name="reading_post_delete_failed">Could not delete the post. Try again.</string>
+    <string name="reading_vote_failed">Could not save your vote. Try again.</string>
+</resources>

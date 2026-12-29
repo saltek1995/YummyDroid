@@ -1,0 +1,8 @@
+<resources>
+    <string name="voice_subscriptions_load_failed">Не удалось загрузить подписки.</string>
+    <string name="voice_subscriptions_empty">Нет доступных источников для подписки.</string>
+    <string name="voice_subscriptions_player">Плеер №%1$d</string>
+    <string name="voice_subscriptions_subscribe">Подписаться</string>
+    <string name="voice_subscriptions_retry_subscribe">Не удалось подписаться. Повторить</string>
+    <string name="voice_subscriptions_retry_unsubscribe">Не удалось отписаться. Повторить</string>
+</resources>

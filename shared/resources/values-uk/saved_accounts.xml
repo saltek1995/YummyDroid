@@ -1,0 +1,34 @@
+<resources>
+    <string name="saved_accounts_title">Облікові записи на пристрої</string>
+    <string name="saved_accounts_short_title">Облікові записи</string>
+    <string name="saved_accounts_login">Логін або email</string>
+    <string name="saved_accounts_sign_in">Увійти</string>
+    <string name="saved_accounts_current">Поточний запис</string>
+    <string name="saved_accounts_current_saved">Поточний запис · збережено</string>
+    <string name="saved_accounts_empty">Збережених облікових записів ще немає. Увійдіть, щоб зберегти обліковий запис на цьому пристрої.</string>
+    <string name="saved_accounts_privacy">Кожен, хто користується цим пристроєм, зможе ввійти в збережений обліковий запис без пароля.</string>
+    <string name="saved_accounts_remember">Зберегти цей обліковий запис</string>
+    <string name="saved_accounts_add">Додати обліковий запис</string>
+    <string name="saved_accounts_switch">Перемкнутися</string>
+    <string name="saved_accounts_switch_named">Перемкнутися на %1$s?</string>
+    <string name="saved_accounts_switch_confirm">Відкриються списки й історія переглядів вибраного облікового запису.</string>
+    <string name="saved_accounts_forget_named">Забути обліковий запис %1$s</string>
+    <string name="saved_accounts_forget">Забути</string>
+    <string name="saved_accounts_forget_current">Збережені дані входу буде видалено з цього пристрою. Ви залишитесь у цьому обліковому записі до виходу або перемикання.</string>
+    <string name="saved_accounts_forget_other">Збережені дані входу буде видалено з цього пристрою. Щоб повернутися до цього облікового запису, потрібно буде ввійти знову.</string>
+    <string name="saved_accounts_unsaved">Щоб повернутися до %1$s після перемикання, потрібно буде ввійти знову. Якщо зберегти обліковий запис, кожен на цьому пристрої зможе ввійти без пароля.</string>
+    <string name="saved_accounts_skip">Продовжити без збереження</string>
+    <string name="saved_accounts_save_continue">Зберегти й продовжити</string>
+    <string name="saved_accounts_expired">Термін дії збереженого входу минув. Увійдіть у цей обліковий запис знову.</string>
+    <string name="saved_accounts_switch_error">Не вдалося перемкнутися. Спробуйте ще раз.</string>
+    <string name="saved_accounts_offline">Для входу потрібен інтернет. Перевірте з’єднання та спробуйте ще раз.</string>
+    <string name="saved_accounts_save_error">Не вдалося оновити збережені облікові записи. Спробуйте ще раз.</string>
+    <string name="saved_accounts_replace">Якщо зберегти поточний вхід у «%1$s», він замінить раніше збережений.</string>
+    <string name="saved_accounts_guest">Гість</string>
+    <string name="saved_accounts_enter_guest">Перейти в гостьовий режим</string>
+    <string name="saved_accounts_guest_hint">Збережені облікові записи залишаться на пристрої</string>
+    <string name="saved_accounts_legacy">Підтвердьте попередній вхід, щоб додати його до списку облікових записів на цьому пристрої.</string>
+    <string name="saved_accounts_restore_legacy">Повторити вхід</string>
+    <string name="saved_accounts_forget_legacy">Забути попередній вхід</string>
+    <string name="saved_accounts_remove_legacy">Дані попереднього входу буде видалено з цього пристрою.</string>
+</resources>

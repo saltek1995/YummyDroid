@@ -1,0 +1,22 @@
+<resources>
+    <string name="home_community">Сообщество</string>
+    <string name="home_shortcuts">Меню</string>
+    <string name="site_menu_home">Главная</string>
+    <string name="site_menu_refresh_catalog">Обновить каталог</string>
+    <string name="site_menu_ongoing">Онгоинги</string>
+    <string name="site_menu_top">ТОП 100</string>
+    <string name="site_menu_random">Случайное</string>
+    <string name="site_menu_about">О нас</string>
+    <string name="site_menu_videos">Видео</string>
+    <string name="site_menu_users">Пользователи</string>
+    <string name="site_menu_load_failed">Не удалось загрузить тайтлы.</string>
+    <string name="site_menu_random_failed">Не удалось выбрать случайный тайтл.</string>
+    <string name="home_continue_hide">Скрыть из «Продолжить»</string>
+    <string name="home_continue_undo">Вернуть последний тайтл в «Продолжить»</string>
+    <string name="home_continue_hidden">Скрыто тайтлов · %1$d</string>
+    <string name="home_continue_reset">Вернуть все скрытые тайтлы</string>
+    <string name="home_continue_reset_hint">Снова показывать все скрытые тайтлы в разделе «Продолжить» для этого профиля на устройстве? История просмотров останется без изменений.</string>
+    <string name="home_continue_restore">Вернуть</string>
+    <string name="home_upcoming">Скоро выйдут</string>
+    <string name="home_upcoming_failed">Не удалось загрузить список анонсов.</string>
+</resources>

@@ -1,0 +1,7 @@
+<resources>
+    <string name="home_recommendations">Recommendations</string>
+    <string name="home_recommendations_site">Site picks</string>
+    <string name="home_recommendations_based_on">Similar to “%1$s” from your history</string>
+    <string name="home_recommendations_failed">Could not load recommendations.</string>
+    <string name="home_recommendations_empty">No recommendations yet</string>
+</resources>

@@ -1,0 +1,33 @@
+<resources>
+    <string name="help_title">Справка о приложении</string>
+    <string name="help_profile">Вход и синхронизация</string>
+    <string name="help_profile_steps">Откройте профиль и выберите «Вход с логином/паролем». Войдите в один и тот же аккаунт YummyAnime на всех устройствах, чтобы продолжать просмотр с места остановки.\n\nЕсли не помните пароль, выберите «Забыли пароль?» на экране входа и укажите почту аккаунта.</string>
+    <string name="help_cast">Трансляция на телевизор</string>
+    <string name="help_cast_steps">Подключите телефон или планшет и устройство Google Cast к одной сети Wi-Fi. Откройте серию, нажмите «Трансляция» в плеере и выберите устройство.\n\nЕсли кнопки нет, проверьте доступность сервисов Google Play. Для источника Yummy выберите другой источник. Для трансляции скачанных серий разрешите доступ к локальной сети, если Android его запросит.</string>
+    <string name="help_offline">Просмотр без интернета</string>
+    <string name="help_offline_steps">Пока есть интернет, откройте карточку аниме, нажмите «Скачать» и выберите озвучку и серии. Источник Yummy не поддерживает скачивание.\n\nПроверьте готовность серий в разделе «Загрузки». Если очередь ждёт подключения, подключитесь к Wi-Fi или Ethernet.</string>
+    <string name="help_tv">Управление с пульта</string>
+    <string name="help_tv_steps">Перемещайтесь стрелками и нажимайте ОК для выбора. Чтобы показать панель плеера, нажмите любую стрелку.\n\nВыберите шкалу времени и используйте стрелки влево и вправо для перемотки. Нажмите ОК для подтверждения. Кнопка «Назад» закрывает меню или скрывает панель.</string>
+    <string name="help_diagnostics">Диагностика</string>
+    <string name="help_privacy">Включите запись, повторите действие и вернитесь сюда. Приложение хранит в памяти до 40 событий и стирает их при отключении записи.\n\nВ отчёте только версия приложения, уровень Android API, типы событий и время от начала записи. Вы сами решаете, сохранить или скопировать отчёт.</string>
+    <string name="help_record">Записывать события</string>
+    <string name="help_save">Сохранить отчёт</string>
+    <string name="help_copy">Копировать</string>
+    <string name="help_saved">Отчёт сохранён</string>
+    <string name="help_copied">Отчёт скопирован</string>
+    <string name="help_save_error">Не удалось сохранить отчёт. Попробуйте скопировать его.</string>
+    <string name="help_copy_error">Не удалось скопировать отчёт</string>
+    <string name="help_empty">Новых событий пока нет</string>
+    <string name="help_started">Запись началась</string>
+    <string name="help_network_lost">Сеть недоступна</string>
+    <string name="help_network_restored">Сеть снова доступна</string>
+    <string name="help_account_error">Ошибка при обращении к аккаунту</string>
+    <string name="help_catalog_error">Не удалось загрузить каталог или результаты поиска</string>
+    <string name="help_details_error">Не удалось загрузить карточку аниме или список серий</string>
+    <string name="help_stream_loading">Подготовка видео</string>
+    <string name="help_stream_ready">Источник видео готов</string>
+    <string name="help_stream_error">Не удалось подготовить видео</string>
+    <string name="help_download_running">Идёт скачивание</string>
+    <string name="help_download_waiting">Ожидание Wi-Fi или Ethernet</string>
+    <string name="help_download_failed">Ошибка скачивания</string>
+</resources>

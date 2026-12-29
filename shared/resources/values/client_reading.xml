@@ -1,0 +1,19 @@
+<resources>
+    <string name="reading_article">Новость</string>
+    <string name="reading_anime_news">Новости об аниме</string>
+    <string name="reading_empty_category">В этой категории нет публикаций</string>
+    <string name="reading_empty_posts">У пользователя пока нет публикаций</string>
+    <string name="reading_empty_news">Пока нет новостей</string>
+    <string name="reading_empty_approved">Нет опубликованных рецензий</string>
+    <string name="reading_empty_waiting">Нет рецензий на проверке</string>
+    <string name="reading_empty_declined">Нет отклонённых рецензий</string>
+    <string name="reading_post_id">Публикация №%1$d</string>
+    <string name="reading_best_first">Сначала лучшие</string>
+    <string name="reading_rejected">Отклонена</string>
+    <string name="reading_review_status">Статус рецензий</string>
+    <string name="reading_review_no_text">В рецензии нет текста</string>
+    <string name="reading_post_sent">Пост отправлен на публикацию</string>
+    <string name="reading_review_sent">Рецензия отправлена на проверку</string>
+    <string name="reading_delete_failed">Не удалось удалить рецензию. Попробуйте ещё раз.</string>
+    <string name="reading_discard_warning">Несохранённые изменения будут потеряны.</string>
+</resources>

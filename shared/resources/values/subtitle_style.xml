@@ -1,0 +1,18 @@
+<resources>
+    <string name="subtitle_style_title">Оформление субтитров</string>
+    <string name="subtitle_style_size">Размер текста</string>
+    <string name="subtitle_style_bottom_margin">Отступ снизу</string>
+    <string name="subtitle_style_foreground">Цвет текста</string>
+    <string name="subtitle_style_background">Фон</string>
+    <string name="subtitle_style_edge">Эффект текста</string>
+    <string name="subtitle_style_white">Белый</string>
+    <string name="subtitle_style_yellow">Жёлтый</string>
+    <string name="subtitle_style_cyan">Голубой</string>
+    <string name="subtitle_style_transparent">Прозрачный</string>
+    <string name="subtitle_style_translucent">Полупрозрачный</string>
+    <string name="subtitle_style_black">Чёрный</string>
+    <string name="subtitle_style_outline">Обводка</string>
+    <string name="subtitle_style_shadow">Тень</string>
+    <string name="subtitle_style_no_edge">Без эффекта</string>
+    <string name="subtitle_style_sample">Добрый вечер!</string>
+</resources>

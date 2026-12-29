@@ -1,0 +1,5 @@
+<resources>
+    <string name="anime_list_statistics">У списках глядачів</string>
+    <string name="anime_list_statistics_empty">Поки немає даних про списки</string>
+    <string name="anime_list_statistics_error">Не вдалося завантажити статистику списків</string>
+</resources>

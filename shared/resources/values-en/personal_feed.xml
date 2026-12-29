@@ -1,0 +1,9 @@
+<resources>
+    <string name="personal_feed_latest">Recently added</string>
+    <string name="personal_feed_customize">Customize feed</string>
+    <string name="personal_feed_on_launch">Open my feed at startup</string>
+    <string name="personal_feed_show">Show %1$s section</string>
+    <string name="personal_feed_hide">Hide %1$s section</string>
+    <string name="personal_feed_failed">Could not load this section</string>
+    <string name="personal_feed_sign_in">Sign in to see your lists</string>
+</resources>

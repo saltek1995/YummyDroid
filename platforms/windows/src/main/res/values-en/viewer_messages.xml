@@ -1,0 +1,28 @@
+<resources>
+    <string name="viewer_title_not_saved">Title is not saved.</string>
+    <string name="viewer_password_changed_sign_in_again">Password changed. Sign in again.</string>
+    <string name="viewer_password_changed_saved_login_failed">Password changed. Could not update the saved sign-in on this computer.</string>
+    <string name="viewer_profile_updated_name_save_failed">Profile updated. Could not save the new name on this computer.</string>
+    <string name="viewer_local_history_read_failed">Could not read local history.</string>
+    <string name="viewer_history_load_failed">Could not get history from the site. Try again.</string>
+    <string name="viewer_local_history_updated_sign_in">Local history updated. Sign in to synchronize it.</string>
+    <string name="viewer_local_history_updated_site_disabled">Local history updated. Loading from the site is disabled in settings.</string>
+    <string name="viewer_history_updated">History updated.</string>
+    <string name="viewer_watched_mark_failed">Could not change the watched mark.</string>
+    <string name="viewer_watched_reset_local_failed">Could not reset watched progress on this computer.</string>
+    <string name="viewer_reset_unconfirmed">The site did not confirm the reset. We will retry when refreshing history.</string>
+    <string name="viewer_site_offline">No connection to the site</string>
+    <string name="viewer_downloaded_episodes_unavailable">Downloaded episodes are unavailable.</string>
+    <string name="viewer_data_load_failed">Could not load data.</string>
+    <string name="viewer_library_position_save_failed">Could not save the library position.</string>
+    <string name="viewer_schedule_load_failed">Could not load the schedule.</string>
+    <string name="viewer_library_settings_save_failed">Could not save library settings.</string>
+    <string name="viewer_playback_position_changed">Playback position changed. Choose the episode again.</string>
+    <string name="viewer_previous_source_unavailable">The previous source is unavailable. Choose a voice-over.</string>
+    <string name="viewer_downloaded_episode_unavailable">The downloaded episode is unavailable.</string>
+    <string name="viewer_position_save_failed">Could not save position.</string>
+    <string name="viewer_position_save_incomplete">Could not save position completely.</string>
+    <string name="viewer_position_save_unconfirmed">The site did not confirm the save. We will retry when refreshing history.</string>
+    <string name="viewer_player_already_open">Player is already open.</string>
+    <string name="viewer_video_open_failed">Could not open the video. Check the source and player installation.</string>
+</resources>

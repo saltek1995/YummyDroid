@@ -1,0 +1,16 @@
+<resources>
+    <string name="saved_threads_summary">Up to 20 threads for 7 days · Loaded replies only</string>
+    <string name="saved_threads_all_titles">Clearing copies affects all anime.</string>
+    <string name="saved_threads_disable_title">Turn off saving?</string>
+    <string name="saved_threads_remove_title">Delete all copies?</string>
+    <string name="saved_threads_remove_guest">This removes saved discussions for all anime in guest mode on this device. Comments on the website will stay as they are.</string>
+    <string name="saved_threads_remove_profile">This removes saved discussions for all anime in this profile on this device. Comments on the website will stay as they are.</string>
+    <string name="saved_threads_keep_saving">New discussions will still be saved.</string>
+    <string name="saved_threads_stop_saving">New discussions will no longer be saved.</string>
+    <string name="saved_threads_turn_off">Turn off and delete</string>
+    <string name="saved_threads_empty_title">No saved discussions yet.</string>
+    <string name="saved_threads_empty_hint">Open a thread with replies while online to save a copy.</string>
+    <string name="saved_threads_load_failed">Could not read saved discussions.</string>
+    <string name="saved_threads_enable_failed">Could not turn on discussion saving.</string>
+    <string name="saved_threads_remove_failed">Could not delete all saved discussions.</string>
+</resources>

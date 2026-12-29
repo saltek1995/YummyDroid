@@ -1,0 +1,11 @@
+<resources>
+    <string name="anime_trailers">Трейлери</string>
+    <string name="trailer_number">Трейлер %1$s</string>
+    <string name="trailers_load_error">Не вдалося завантажити трейлери</string>
+    <string name="trailers_empty">Немає доступних трейлерів</string>
+    <string name="release_countdown">Наступна серія через %1$s</string>
+    <string name="release_days">%1$d дн. %2$d год</string>
+    <string name="release_hours">%1$d год %2$d хв</string>
+    <string name="release_minutes">%1$d хв</string>
+    <string name="release_seconds">%1$d с</string>
+</resources>

@@ -1,0 +1,5 @@
+<resources>
+    <string name="client_unnamed_voice">Unnamed voice</string>
+    <string name="client_episode_missing">Episode not found</string>
+    <string name="client_episode_resume">Resume from %1$s</string>
+</resources>

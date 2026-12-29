@@ -1,0 +1,9 @@
+<resources>
+    <string name="schedule_broadcast">Ефір</string>
+    <string name="schedule_from_library">З бібліотеки</string>
+    <string name="schedule_my_week">Мій тиждень</string>
+    <string name="schedule_library_loading">Завантажуємо позначки з бібліотеки…</string>
+    <string name="schedule_library_incomplete">Бібліотека неповна. Деякі серії можуть бути відсутні.</string>
+    <string name="schedule_my_week_empty">Цього тижня для вас немає нових серій. Почніть дивитися аніме або додайте його до списку «Дивлюся» чи «У планах».</string>
+    <string name="schedule_library_empty">У розкладі немає аніме з вашої бібліотеки</string>
+</resources>

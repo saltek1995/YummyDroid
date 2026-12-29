@@ -7,11 +7,11 @@ $browserPath = @(
     'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
 ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
 if (-not $browserPath) { throw 'Chrome or Edge is required for the offline script harness' }
-$source = [IO.File]::ReadAllText((Join-Path $repoRoot 'data/src/main/java/me/yummydroid/app/data/AllohaSessionCapture.kt'))
+$source = [IO.File]::ReadAllText((Join-Path $repoRoot 'shared/data/src/main/kotlin/me/yummydroid/app/data/AllohaSessionCapture.kt'))
 $match = [regex]::Match($source, '(?s)ALLOHA_SESSION_CAPTURE_SCRIPT = """(.*?)"""\.trimIndent')
 if (-not $match.Success) { throw 'Production capture script was not found' }
 $script = $match.Groups[1].Value.Replace('${''$''}', '$')
-$harness = [IO.File]::ReadAllText((Join-Path $repoRoot 'data/src/test/resources/alloha-session-capture-harness.js'))
+$harness = [IO.File]::ReadAllText((Join-Path $repoRoot 'platforms/android/data/src/test/resources/alloha-session-capture-harness.js'))
 $html = '<!doctype html><html><body><script>' + $harness + '</script><script>' + $script + '</script><script>' +
     'runCaptureHarness().then(() => { document.body.dataset.testResult = "pass"; }, error => { document.body.dataset.testResult = "fail"; document.body.append(String(error.stack)); });' +
     '</script></body></html>'

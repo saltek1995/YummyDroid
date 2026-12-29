@@ -1,0 +1,4 @@
+<resources>
+    <string name="episode_kinds_online">Filler and recap labels</string>
+    <string name="episode_kinds_service">Send the MyAnimeList ID to Tenrai</string>
+</resources>

@@ -1,0 +1,6 @@
+<resources>
+    <string name="tv_channel_enabled">Обновлять канал «Продолжить просмотр» на ТВ</string>
+    <string name="tv_channel_add">Добавить канал на главный экран</string>
+    <string name="tv_channel_no_request">Канал уже на главном экране или недоступен на этом устройстве.</string>
+    <string name="tv_channel_unavailable">Не удалось открыть настройки каналов на этом устройстве.</string>
+</resources>

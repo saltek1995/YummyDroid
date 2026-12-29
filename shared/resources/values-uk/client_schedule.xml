@@ -1,0 +1,9 @@
+<resources>
+    <string name="schedule_previous_day">Попередній день</string>
+    <string name="schedule_next_day">Наступний день</string>
+    <string name="schedule_local_time">Місцевий час</string>
+    <string name="schedule_refresh">Оновити розклад</string>
+    <string name="schedule_choose_scope">Вибрати розділ розкладу</string>
+    <string name="schedule_choose_day">Вибрати день</string>
+    <string name="schedule_tomorrow">Завтра</string>
+</resources>

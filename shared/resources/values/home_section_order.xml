@@ -1,0 +1,5 @@
+<resources>
+    <string name="home_section_order">Порядок разделов</string>
+    <string name="home_section_move_up">Переместить раздел «%1$s» вверх</string>
+    <string name="home_section_move_down">Переместить раздел «%1$s» вниз</string>
+</resources>

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="title_blogger_videos">Videos about this anime</string>
+    <string name="community_bloggers">Video bloggers</string>
+    <string name="bloggers_empty">No video bloggers yet</string>
+    <string name="blogger_videos_empty">This creator has no videos yet</string>
+    <string name="bloggers_load_error">Could not load the list. Try again.</string>
+    <string name="blogger_count">%1$d %2$s</string>
+    <string name="blogger_video_one">video</string>
+    <string name="blogger_video_many">videos</string>
+    <string name="blogger_follower_one">subscriber</string>
+    <string name="blogger_follower_few">subscribers</string>
+    <string name="blogger_follower_many">subscribers</string>
+    <string name="blogger_subscribe">Subscribe</string>
+    <string name="blogger_unsubscribe">Unsubscribe</string>
+    <string name="blogger_subscription_error">Could not change your subscription. Try again.</string>
+    <string name="blogger_views">Views %1$d</string>
+    <string name="blogger_spoilers">Contains spoilers</string>
+    <string name="blogger_watch">Watch on %1$s</string>
+    <string name="blogger_video_unavailable">No supported watch link is available for this video.</string>
+</resources>

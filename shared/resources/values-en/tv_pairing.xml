@@ -1,0 +1,23 @@
+<resources>
+    <string name="tv_pairing_receive">Sign in with phone</string>
+    <string name="tv_pairing_send">Scan QR</string>
+    <string name="tv_pairing_preparing">Preparing connection…</string>
+    <string name="tv_pairing_tv_help">Connect your phone to the same local network as this TV. In your YummyDroid profile on the phone, select “Scan QR” and point the camera at the code.</string>
+    <string name="tv_pairing_qr">QR code for signing in with your phone</string>
+    <string name="tv_pairing_qr_unavailable">Could not display the QR code. Try again.</string>
+    <string name="tv_pairing_scan_prompt">Point your camera at the YummyDroid QR code on the TV or PC.</string>
+    <string name="tv_pairing_camera_denied">Camera unavailable. Allow camera access in Android settings and try again.</string>
+    <string name="tv_pairing_scan_cancelled">Scan cancelled.</string>
+    <string name="tv_pairing_network_permission">Allow YummyDroid to access your local network in Android settings, then try again.</string>
+    <string name="tv_pairing_invalid">Invalid QR code. Scan the sign-in code from YummyDroid on the TV or PC.</string>
+    <string name="tv_pairing_compare">Compare this code with the one on the TV or PC. Confirm sign-in only if all six digits match.</string>
+    <string name="tv_pairing_await_phone">Compare this code with the one on your phone. If the digits match, confirm sign-in on your phone.</string>
+    <string name="tv_pairing_match">Confirm sign-in</string>
+    <string name="tv_pairing_mismatch">Decline</string>
+    <string name="tv_pairing_waiting">Signing in on the TV or PC…</string>
+    <string name="tv_pairing_countdown">Time left %1$d:%2$02d</string>
+    <string name="tv_pairing_declined">Sign-in cancelled. Get a new code on the TV or PC to start again.</string>
+    <string name="tv_pairing_failed">Could not connect. Check that both devices are on the same local network and start again on the TV or PC.</string>
+    <string name="tv_pairing_expired">Connection timed out. Get a new code on the TV or PC.</string>
+    <string name="tv_pairing_success">Signed in on the TV or PC.</string>
+</resources>

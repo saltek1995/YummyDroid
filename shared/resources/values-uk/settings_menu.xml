@@ -1,0 +1,19 @@
+<resources>
+    <string name="settings_application">Застосунок</string>
+    <string name="settings_home">Головний екран</string>
+    <string name="settings_home_summary">Розділи та продовження перегляду</string>
+    <string name="settings_details">Сторінка аніме</string>
+    <string name="settings_details_summary">Фон і порядок розділів</string>
+    <string name="settings_playback_speed">Швидкість відтворення</string>
+    <string name="settings_seek_step">Крок перемотування</string>
+    <string name="settings_subtitle_size">Розмір субтитрів</string>
+    <string name="settings_start_fullscreen">Відкривати на весь екран</string>
+    <string name="settings_image_cache">Кеш зображень</string>
+    <string name="settings_image_cache_summary">Постери та кадри</string>
+    <string name="settings_site_history">Історія на сайті</string>
+    <string name="settings_sync_summary">Історія та надсилання прогресу</string>
+    <string name="settings_clear_history">Очистити історію</string>
+    <string name="settings_local_history_summary">Для поточного глядача на цьому пристрої</string>
+    <string name="settings_about_summary">Версія та керування</string>
+    <string name="settings_best_quality">Найкраща</string>
+</resources>

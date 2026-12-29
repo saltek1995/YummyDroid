@@ -1,0 +1,4 @@
+<resources>
+    <string name="offline_comment_draft">Черновик комментария</string>
+    <string name="offline_comment_draft_hint">Черновик сохраняется на этом устройстве. Когда появится интернет, откройте «Комментарии» и нажмите «Отправить».</string>
+</resources>

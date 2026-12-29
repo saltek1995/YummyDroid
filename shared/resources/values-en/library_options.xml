@@ -1,0 +1,7 @@
+<resources>
+    <string name="library_actions">Library actions</string>
+    <string name="library_options">Library settings</string>
+    <string name="library_sections">All library tabs</string>
+    <string name="library_reopen">Reopen the last tab</string>
+    <string name="library_sync_required">Import will be available once this profile finishes syncing its edits. You can still export the current list from the site.</string>
+</resources>

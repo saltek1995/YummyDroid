@@ -1,0 +1,5 @@
+<resources>
+    <string name="library_offline_partial">Без мережі. Показано збережені дані профілю. Список може бути неповним.</string>
+    <string name="library_offline_copy">Без мережі. Показано збережену копію розділу.</string>
+    <string name="library_offline_empty">Для цього профілю в розділі немає збережених тайтлів.</string>
+</resources>

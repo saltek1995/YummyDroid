@@ -1,0 +1,19 @@
+<resources>
+    <string name="reading_article">News article</string>
+    <string name="reading_anime_news">Anime news</string>
+    <string name="reading_empty_category">No posts in this category</string>
+    <string name="reading_empty_posts">This user has no posts yet</string>
+    <string name="reading_empty_news">No news yet</string>
+    <string name="reading_empty_approved">No published reviews</string>
+    <string name="reading_empty_waiting">No reviews awaiting moderation</string>
+    <string name="reading_empty_declined">No rejected reviews</string>
+    <string name="reading_post_id">Post #%1$d</string>
+    <string name="reading_best_first">Best first</string>
+    <string name="reading_rejected">Rejected</string>
+    <string name="reading_review_status">Review status</string>
+    <string name="reading_review_no_text">This review has no text</string>
+    <string name="reading_post_sent">Post submitted for publication</string>
+    <string name="reading_review_sent">Review submitted for moderation</string>
+    <string name="reading_delete_failed">Could not delete the review. Try again.</string>
+    <string name="reading_discard_warning">Unsaved changes will be lost.</string>
+</resources>

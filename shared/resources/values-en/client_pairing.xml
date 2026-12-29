@@ -1,0 +1,16 @@
+<resources>
+    <string name="client_pairing_network_help">Connect your phone and computer to the same local network.</string>
+    <string name="client_pairing_scan_help">In your YummyDroid profile on your phone, select “Scan QR” and point the camera at the code.</string>
+    <string name="client_pairing_remember">Remember on this computer</string>
+    <string name="client_pairing_another_network">Another network</string>
+    <string name="client_pairing_new_code">Get a new code</string>
+    <string name="client_pairing_compare">Compare the code on both screens</string>
+    <string name="client_pairing_confirm_phone">If the codes match, confirm sign-in on your phone.</string>
+    <string name="client_pairing_verifying">Verifying account…</string>
+    <string name="client_pairing_no_network">No local network connection. Connect your PC to Wi-Fi or Ethernet.</string>
+    <string name="client_pairing_account_mismatch">The site could not verify the account from your phone. Sign in again.</string>
+    <string name="client_pairing_expired">Connection timed out. Get a new code.</string>
+    <string name="client_pairing_disconnected">Sign-in was cancelled or the phone disconnected.</string>
+    <string name="client_pairing_verification_failed">Could not verify the account or save the session. Try again.</string>
+    <string name="client_pairing_network_access">Could not connect. Make sure both devices are on the same network and YummyDroid can access it on both devices.</string>
+</resources>

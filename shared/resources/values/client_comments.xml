@@ -1,0 +1,21 @@
+<resources>
+    <string name="client_comment_new">Новые</string>
+    <string name="client_comment_old">Старые</string>
+    <string name="client_comment_guest">Войдите в аккаунт, чтобы оставить комментарий</string>
+    <string name="client_comment_empty">Пока нет комментариев</string>
+    <string name="client_comment_thread">Ветка комментариев</string>
+    <string name="client_comment_actions">Действия с комментарием</string>
+    <string name="client_comment_spoiler">Комментарий со спойлером</string>
+    <string name="client_comment_contains_spoiler">Комментарий содержит спойлер</string>
+    <string name="client_comment_add_spoiler">Отметить как спойлер</string>
+    <string name="client_comment_clear_spoiler">Снять пометку спойлера</string>
+    <string name="client_comment_reply_spoiler">Ответ со спойлером для %1$s</string>
+    <string name="client_comment_edit">Редактирование комментария</string>
+    <string name="client_comment_delete">Удалить этот комментарий?</string>
+    <string name="client_comment_sent">Комментарий отправлен</string>
+    <string name="client_comment_send_failed">Не удалось отправить комментарий</string>
+    <string name="client_comment_change_failed">Не удалось сохранить изменения</string>
+    <string name="client_comment_vote_failed">Не удалось оценить комментарий</string>
+    <string name="client_comment_report_failed">Не удалось подтвердить отправку жалобы</string>
+    <string name="client_comment_snapshot_failed">Не удалось сохранить копию обсуждения</string>
+</resources>

@@ -1,0 +1,7 @@
+<resources>
+    <string name="profile_inbox_read_account">This marks every notification in this account as read, including ones you haven’t loaded yet.</string>
+    <string name="profile_inbox_delete_one">This removes the notification from this account. You cannot undo this.</string>
+    <string name="profile_inbox_delete_permanently">Delete permanently</string>
+    <string name="profile_inbox_edit_categories">Change categories</string>
+    <string name="profile_inbox_hidden_count">Hidden categories %1$d</string>
+</resources>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="yummy_player_debug_overlay" type="id" />
+    <item name="yummy_player_debug_overlay_enabled" type="id" />
+    <item name="yummy_player_debug_overlay_hits" type="id" />
+    <item name="yummy_player_debug_overlay_update_runnable" type="id" />
+    <item name="yummy_player_video_preparation_mask" type="id" />
+    <item type="id" name="yummy_cast_route_initialized" />
+</resources>

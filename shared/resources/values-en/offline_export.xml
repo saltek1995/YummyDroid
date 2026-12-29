@@ -1,0 +1,10 @@
+<resources>
+    <string name="export_video">Export to MP4</string>
+    <string name="export_video_row">Export to MP4 — %1$s</string>
+    <string name="export_finished">Video saved</string>
+    <string name="export_source_error">The download changed or is unavailable. Refresh your downloads and select the file again.</string>
+    <string name="export_format_error">Could not keep all tracks in an MP4 file. Choose an MP4 download or a version with H.264 or H.265 video and AAC audio.</string>
+    <string name="export_destination_error">Could not write the file. Check available space and choose a new file in a local folder.</string>
+    <string name="export_picker_error">The document picker is unavailable. Install or enable a file manager that supports saving documents.</string>
+    <string name="export_incomplete">Export did not finish. Delete the incomplete file in the selected folder and try again.</string>
+</resources>

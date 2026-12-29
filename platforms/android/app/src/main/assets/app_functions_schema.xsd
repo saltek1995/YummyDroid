@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AppSearch schema for the metadata used by app_functions_v2.xml.
+     Cardinality 1 is repeated, 2 optional, 3 required. -->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+    <xs:documentType name="AppFunctionNamedDataTypeMetadataDocument">
+        <xs:element name="name" type="xs:string" cardinality="2" />
+        <xs:element name="dataTypeMetadata" type="appfn:AppFunctionDataTypeMetadataDocument" cardinality="2" />
+    </xs:documentType>
+    <xs:documentType name="AppFunctionDataTypeMetadataDocument">
+        <xs:element name="type" type="xs:long" cardinality="3" />
+        <xs:element name="isNullable" type="xs:boolean" cardinality="2" />
+        <xs:element name="itemType" type="appfn:AppFunctionDataTypeMetadataDocument" cardinality="2" />
+        <xs:element name="properties" type="appfn:AppFunctionNamedDataTypeMetadataDocument" cardinality="1" />
+        <xs:element name="required" type="xs:string" cardinality="1" />
+        <xs:element name="objectQualifiedName" type="xs:string" cardinality="2" />
+        <xs:element name="dataTypeReference" type="xs:string" cardinality="2" />
+    </xs:documentType>
+    <xs:documentType name="AppFunctionParameterMetadataDocument">
+        <xs:element name="name" type="xs:string" cardinality="2" />
+        <xs:element name="isRequired" type="xs:boolean" cardinality="2" />
+        <xs:element name="dataTypeMetadata" type="appfn:AppFunctionDataTypeMetadataDocument" cardinality="2" />
+        <xs:element name="description" type="xs:string" cardinality="2" />
+    </xs:documentType>
+    <xs:documentType name="AppFunctionResponseMetadataDocument">
+        <xs:element name="valueType" type="appfn:AppFunctionDataTypeMetadataDocument" cardinality="2" />
+        <xs:element name="description" type="xs:string" cardinality="2" />
+    </xs:documentType>
+    <xs:documentType name="AppFunctionBehaviorHintsMetadataDocument">
+        <xs:element name="isReadOnly" type="xs:boolean" cardinality="2" />
+        <xs:element name="isOpenWorld" type="xs:boolean" cardinality="2" />
+    </xs:documentType>
+    <xs:documentType name="AppFunctionComponentMetadataDocument">
+        <xs:element name="dataTypes" type="appfn:AppFunctionNamedDataTypeMetadataDocument" cardinality="1" />
+        <xs:element name="mobileApplicationQualifiedId" type="xs:string" cardinality="2" joinableValueType="1" />
+        <xs:element name="packageName" type="xs:string" cardinality="2" indexingType="1" tokenizerType="2" />
+    </xs:documentType>
+    <xs:documentType name="AppFunctionStaticMetadata">
+        <xs:element name="functionId" type="xs:string" cardinality="2" indexingType="1" tokenizerType="2" />
+        <xs:element name="packageName" type="xs:string" cardinality="2" indexingType="1" tokenizerType="2" />
+        <xs:element name="schemaName" type="xs:string" cardinality="2" indexingType="1" tokenizerType="2" />
+        <xs:element name="schemaCategory" type="xs:string" cardinality="2" indexingType="1" tokenizerType="2" />
+        <xs:element name="schemaVersion" type="xs:long" cardinality="2" indexingType="1" />
+        <xs:element name="enabledByDefault" type="xs:boolean" cardinality="2" />
+        <xs:element name="restrictCallersWithExecuteAppFunctions" type="xs:boolean" cardinality="2" />
+        <xs:element name="displayNameStringRes" type="xs:long" cardinality="2" />
+        <xs:element name="mobileApplicationQualifiedId" type="xs:string" cardinality="2" joinableValueType="1" />
+        <xs:element name="description" type="xs:string" cardinality="2" />
+        <xs:element name="parameters" type="appfn:AppFunctionParameterMetadataDocument" cardinality="1" />
+        <xs:element name="response" type="appfn:AppFunctionResponseMetadataDocument" cardinality="2" />
+        <xs:element name="accessLevel" type="xs:string" cardinality="2" indexingType="1" tokenizerType="2" />
+        <xs:element name="behaviorHints" type="appfn:AppFunctionBehaviorHintsMetadataDocument" cardinality="2" />
+    </xs:documentType>
+</xs:schema>

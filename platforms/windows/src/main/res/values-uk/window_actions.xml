@@ -1,0 +1,14 @@
+<resources>
+    <string name="window_minimize">Згорнути</string>
+    <string name="window_restore">Відновити</string>
+    <string name="window_maximize">Розгорнути</string>
+    <string name="window_close">Закрити вікно</string>
+    <string name="window_hide">Приховати</string>
+    <string name="window_open_failed">Не вдалося відкрити браузер.</string>
+    <string name="window_no_data">Немає даних</string>
+    <string name="user_public_collections">Колекції користувача</string>
+    <string name="download_batch_queued">До черги додано серій — %1$d</string>
+    <string name="download_one_queued">Серію додано до черги завантажень.</string>
+    <string name="download_none_queued">Вибрані серії вже завантажено або додано до черги.</string>
+    <string name="download_remove_failed">Не вдалося видалити завантажені файли. Список оновлено.</string>
+</resources>

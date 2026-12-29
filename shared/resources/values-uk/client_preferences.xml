@@ -1,0 +1,20 @@
+<resources>
+    <string name="settings_show_continue">Показувати «Продовжити»</string>
+    <string name="settings_show_continue_hint">Повертайтеся до останньої серії просто з каталогу</string>
+    <string name="settings_show_backdrop">Фон сторінки аніме</string>
+    <string name="settings_show_backdrop_hint">Показувати зображення за описом</string>
+    <string name="settings_reset_order">Скинути порядок</string>
+    <string name="settings_confirm_clear_history">Видалити локальну історію поточного глядача? Історія на сайті збережеться.</string>
+    <string name="settings_receive_history">Завантажувати історію із сайту</string>
+    <string name="settings_receive_history_hint">Показувати перегляди з інших пристроїв. Після вимкнення надсилання прогресу також припиниться.</string>
+    <string name="settings_send_progress">Надсилати прогрес на сайт</string>
+    <string name="settings_send_progress_hint">Зберігати в обліковому записі прогрес нових переглядів на цьому пристрої</string>
+    <string name="settings_enable_history_first">Спочатку ввімкніть завантаження історії із сайту</string>
+    <string name="settings_save_failed">Не вдалося зберегти налаштування. Спробуйте ще раз.</string>
+    <string name="settings_cache_size">Кеш зображень займає %1$s.</string>
+    <string name="settings_cache_size_failed">Не вдалося визначити розмір кешу.</string>
+    <string name="settings_cache_cleared">Кеш зображень очищено.</string>
+    <string name="settings_cache_computing">Обчислюємо розмір кешу…</string>
+    <string name="settings_cache_clear_hint">Після очищення постери та кадри завантажаться знову. Завантажені серії залишаться на комп’ютері.</string>
+    <string name="settings_cache_clear_failed">Не вдалося очистити кеш. Спробуйте ще раз.</string>
+</resources>

@@ -1,0 +1,16 @@
+<resources>
+    <string name="client_pairing_network_help">Підключіть телефон і комп’ютер до однієї локальної мережі.</string>
+    <string name="client_pairing_scan_help">У профілі YummyDroid на телефоні виберіть «Сканувати QR» і наведіть камеру на код.</string>
+    <string name="client_pairing_remember">Запам’ятати на цьому комп’ютері</string>
+    <string name="client_pairing_another_network">Інша мережа</string>
+    <string name="client_pairing_new_code">Отримати новий код</string>
+    <string name="client_pairing_compare">Звірте код на обох екранах</string>
+    <string name="client_pairing_confirm_phone">Якщо коди збігаються, підтвердьте вхід на телефоні.</string>
+    <string name="client_pairing_verifying">Перевіряємо акаунт…</string>
+    <string name="client_pairing_no_network">Немає підключення до локальної мережі. Підключіть ПК до Wi-Fi або Ethernet.</string>
+    <string name="client_pairing_account_mismatch">Сайт не підтвердив акаунт із телефона. Увійдіть знову.</string>
+    <string name="client_pairing_expired">Час підключення минув. Отримайте новий код.</string>
+    <string name="client_pairing_disconnected">Вхід скасовано або зв’язок із телефоном перервано.</string>
+    <string name="client_pairing_verification_failed">Не вдалося перевірити акаунт або зберегти сеанс. Спробуйте ще раз.</string>
+    <string name="client_pairing_network_access">Не вдалося підключитися. Перевірте спільну мережу та доступ YummyDroid до неї на обох пристроях.</string>
+</resources>

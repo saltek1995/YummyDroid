@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="title_blogger_videos">Видео о тайтле</string>
+    <string name="community_bloggers">Видеоблогеры</string>
+    <string name="bloggers_empty">Пока нет видеоблогеров</string>
+    <string name="blogger_videos_empty">У этого автора пока нет видео</string>
+    <string name="bloggers_load_error">Не удалось загрузить список. Попробуйте ещё раз.</string>
+    <string name="blogger_count">%1$d %2$s</string>
+    <string name="blogger_video_one">видео</string>
+    <string name="blogger_video_many">видео</string>
+    <string name="blogger_follower_one">подписчик</string>
+    <string name="blogger_follower_few">подписчика</string>
+    <string name="blogger_follower_many">подписчиков</string>
+    <string name="blogger_subscribe">Подписаться</string>
+    <string name="blogger_unsubscribe">Отписаться</string>
+    <string name="blogger_subscription_error">Не удалось изменить подписку. Попробуйте ещё раз.</string>
+    <string name="blogger_views">Просмотры %1$d</string>
+    <string name="blogger_spoilers">Есть спойлеры</string>
+    <string name="blogger_watch">Смотреть на %1$s</string>
+    <string name="blogger_video_unavailable">Для этого видео нет доступной ссылки.</string>
+</resources>

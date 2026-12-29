@@ -1,0 +1,11 @@
+<resources>
+    <string name="notification_filter_title">Категории уведомлений</string>
+    <string name="notification_filter_hint">Выберите, какие уведомления показывать в профиле и на устройстве. Настройка действует только для этого аккаунта.</string>
+    <string name="notification_filter_episodes">Новые серии</string>
+    <string name="notification_filter_comments">Комментарии и ответы</string>
+    <string name="notification_filter_messages">Личные сообщения</string>
+    <string name="notification_filter_news">Новости и объявления</string>
+    <string name="notification_filter_other">Другое</string>
+    <string name="notification_filter_empty">В выбранных категориях нет уведомлений</string>
+    <string name="notification_filter_mark_all">Будут прочитаны и скрытые уведомления. Продолжить?</string>
+</resources>

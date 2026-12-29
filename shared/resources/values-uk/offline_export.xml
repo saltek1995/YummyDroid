@@ -1,0 +1,10 @@
+<resources>
+    <string name="export_video">Експорт у MP4</string>
+    <string name="export_video_row">Експортувати в MP4 — %1$s</string>
+    <string name="export_finished">Відео збережено</string>
+    <string name="export_source_error">Завантаження змінилося або недоступне. Оновіть список завантажень і виберіть файл знову.</string>
+    <string name="export_format_error">Не вдалося зберегти всі доріжки у MP4. Виберіть готовий MP4 або іншу версію з відео H.264 чи H.265 і звуком AAC.</string>
+    <string name="export_destination_error">Не вдалося записати файл. Перевірте вільне місце й виберіть новий файл у локальній папці.</string>
+    <string name="export_picker_error">Системне вікно збереження недоступне. Установіть або ввімкніть застосунок «Файли».</string>
+    <string name="export_incomplete">Експорт не завершено. Видаліть незавершений файл із вибраної папки та спробуйте ще раз.</string>
+</resources>

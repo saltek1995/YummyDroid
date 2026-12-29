@@ -1,0 +1,18 @@
+<resources>
+    <string name="registration_username">Username</string>
+    <string name="registration_create">Create account</string>
+    <string name="registration_reset_title">Reset password</string>
+    <string name="registration_reset_hint">Enter the email address you used to sign up. We’ll send you a link to reset your password.</string>
+    <string name="registration_send_link">Send link</string>
+    <string name="registration_open_site">Continue on the website</string>
+    <string name="registration_check_email">Check your email</string>
+    <string name="registration_sent">We sent an email to %1$s. Follow the link in the email to confirm your account, then sign in.</string>
+    <string name="registration_reset_sent">We sent an email to %1$s. Follow the link in the email to set a new password.</string>
+    <string name="registration_invalid_email">Enter a valid email address.</string>
+    <string name="registration_missing_username">Enter a username.</string>
+    <string name="registration_missing_password">Enter a password.</string>
+    <string name="registration_rejected">Could not create your account. Check your email address, username and password.</string>
+    <string name="registration_reset_failed">Could not send the link. Check your email address and try again.</string>
+    <string name="registration_captcha_failed">Verification was incomplete. Try again or continue on the website.</string>
+    <string name="registration_rate_limited">Too many requests. Try again later.</string>
+</resources>

@@ -1,0 +1,3 @@
+<resources>
+    <string name="viewer_history_clear_failed">Не вдалося очистити історію.</string>
+</resources>

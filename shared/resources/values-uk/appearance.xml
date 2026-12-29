@@ -1,0 +1,8 @@
+<resources>
+    <string name="appearance_title">Тема оформлення</string>
+    <string name="appearance_classic">Класична</string>
+    <string name="appearance_oled">Чорна (OLED)</string>
+    <string name="appearance_midnight">Північ</string>
+    <string name="appearance_light">Світла</string>
+    <string name="appearance_system">Як у системі</string>
+</resources>

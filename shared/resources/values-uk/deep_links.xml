@@ -1,0 +1,6 @@
+<resources>
+    <string name="deep_link_watch_from">Дивитися з %1$s</string>
+    <string name="deep_link_open_title">До аніме</string>
+    <string name="deep_link_episode_load_error">Не вдалося завантажити серію. Спробуйте ще раз.</string>
+    <string name="deep_link_episode_missing">Ця версія серії недоступна. Відкрийте сторінку аніме, щоб вибрати іншу.</string>
+</resources>

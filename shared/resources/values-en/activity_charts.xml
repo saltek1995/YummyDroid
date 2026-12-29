@@ -1,0 +1,11 @@
+<resources>
+    <string name="activity_open_profile">My profile and stats</string>
+    <string name="activity_last_70_days">Activity over the last 70 days</string>
+    <string name="activity_online_streak">Consecutive days online</string>
+    <string name="activity_time_by_format">Watch time by format</string>
+    <string name="activity_episodes">Episodes</string>
+    <string name="activity_other_formats">Other formats</string>
+    <string name="activity_hours">h</string>
+    <string name="activity_minutes">min</string>
+    <string name="activity_seconds">s</string>
+</resources>

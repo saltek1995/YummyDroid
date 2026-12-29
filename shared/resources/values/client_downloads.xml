@@ -1,0 +1,11 @@
+<resources>
+    <string name="client_downloads_refresh">Обновить список</string>
+    <string name="client_downloads_legacy">Здесь также видны загрузки из прежних версий без привязки к профилю.</string>
+    <string name="client_downloads_pause">Приостановить загрузку</string>
+    <string name="client_downloads_resume">Продолжить загрузку</string>
+    <string name="client_downloads_retry">Повторить загрузку</string>
+    <string name="client_downloads_remove">Удалить из очереди</string>
+    <string name="client_downloads_restart">Загрузка начнётся сначала</string>
+    <string name="client_downloads_progress">%1$s из %2$s</string>
+    <string name="client_downloads_saved">Сохранено %1$s</string>
+</resources>

@@ -1,0 +1,5 @@
+<resources>
+    <string name="startup_viewer_setting">Ask who’s watching when the app starts on TV</string>
+    <string name="startup_viewer_title">Who’s watching?</string>
+    <string name="startup_viewer_guest">Continue as guest</string>
+</resources>

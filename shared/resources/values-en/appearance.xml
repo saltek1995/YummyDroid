@@ -1,0 +1,8 @@
+<resources>
+    <string name="appearance_title">App theme</string>
+    <string name="appearance_classic">Classic</string>
+    <string name="appearance_oled">Black (OLED)</string>
+    <string name="appearance_midnight">Midnight</string>
+    <string name="appearance_light">Light</string>
+    <string name="appearance_system">Follow system</string>
+</resources>

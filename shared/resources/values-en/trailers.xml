@@ -1,0 +1,11 @@
+<resources>
+    <string name="anime_trailers">Trailers</string>
+    <string name="trailer_number">Trailer %1$s</string>
+    <string name="trailers_load_error">Could not load trailers</string>
+    <string name="trailers_empty">No trailers available</string>
+    <string name="release_countdown">Next episode in %1$s</string>
+    <string name="release_days">%1$dd %2$dh</string>
+    <string name="release_hours">%1$dh %2$dm</string>
+    <string name="release_minutes">%1$dm</string>
+    <string name="release_seconds">%1$ds</string>
+</resources>

@@ -1,0 +1,19 @@
+<resources>
+    <string name="session_transfer_save">Transfer sign-in to another device</string>
+    <string name="session_transfer_find">Find transferred sign-in</string>
+    <string name="session_transfer_hint">Google Block Store · no cloud backup</string>
+    <string name="session_transfer_clear">Delete transfer copy</string>
+    <string name="session_transfer_restore">Restore sign-in</string>
+    <string name="session_transfer_save_confirm">Save the sign-in for %1$s to transfer during new device setup? Google Play services will encrypt your sign-in and replace the previous copy on this device. After transfer, anyone using the new device can sign in without a password. Signing out here removes the copy on this device.</string>
+    <string name="session_transfer_clear_confirm">Delete the transfer copy from Google Block Store on this device? Your current session and saved accounts will stay the same.</string>
+    <string name="session_transfer_restore_confirm">Sign in to account #%1$d? The app will verify the sign-in with the server and open the profile, lists and watch history.</string>
+    <string name="session_transfer_save_action">Save copy</string>
+    <string name="session_transfer_restore_action">Sign in</string>
+    <string name="session_transfer_forget">This also removes any transfer copy of this account.</string>
+    <string name="session_transfer_saved">Sign-in saved. Transfer data directly during new device setup, then open Accounts on this device and select Find transferred sign-in.</string>
+    <string name="session_transfer_cleared">Transfer copy deleted.</string>
+    <string name="session_transfer_missing">No transfer copy was found on this device.</string>
+    <string name="session_transfer_unavailable">Google Block Store is unavailable. Check Google Play services and your screen lock, then try again.</string>
+    <string name="session_transfer_changed">The account or transfer copy changed. Try again.</string>
+    <string name="session_transfer_error">Could not complete the transfer. Try again.</string>
+</resources>

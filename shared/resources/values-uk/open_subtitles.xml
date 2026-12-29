@@ -1,0 +1,27 @@
+<resources>
+    <string name="open_subtitles_search">Пошук на OpenSubtitles</string>
+    <string name="open_subtitles_remaining">OpenSubtitles · Залишилося завантажень: %1$d</string>
+    <string name="open_subtitles_pick">Виберіть файл, щоб завантажити й увімкнути субтитри. OpenSubtitles має добовий ліміт завантажень.</string>
+    <string name="open_subtitles_edit">Змінити запит</string>
+    <string name="open_subtitles_downloads">Завантажень: %1$d</string>
+    <string name="open_subtitles_previous">Назад</string>
+    <string name="open_subtitles_next">Далі</string>
+    <string name="open_subtitles_privacy">Під час пошуку OpenSubtitles отримає назву, мову й вибрані параметри серії. Відео й посилання на нього не надсилаються.</string>
+    <string name="open_subtitles_title">Назва</string>
+    <string name="open_subtitles_movie">Фільм</string>
+    <string name="open_subtitles_series">Серіал</string>
+    <string name="open_subtitles_season">Сезон</string>
+    <string name="open_subtitles_language">Код мови, наприклад uk або ja</string>
+    <string name="open_subtitles_manage">Керування ключем API</string>
+    <string name="open_subtitles_key_hint">Створіть свій ключ API у розділі API Consumers на opensubtitles.com. Ключ зберігається на цьому пристрої в зашифрованому вигляді. Збереження не запускає пошук.</string>
+    <string name="open_subtitles_key">Ключ API OpenSubtitles</string>
+    <string name="open_subtitles_forget">Видалити ключ</string>
+    <string name="open_subtitles_save">Зберегти ключ</string>
+    <string name="open_subtitles_key_error">Перевірте ключ API й доступ до OpenSubtitles.</string>
+    <string name="open_subtitles_storage_error">Захищене сховище ключів недоступне. Спробуйте ще раз або збережіть новий ключ.</string>
+    <string name="open_subtitles_quota">Добовий ліміт завантажень OpenSubtitles вичерпано. Дочекайтеся його оновлення.</string>
+    <string name="open_subtitles_wait">Забагато запитів. Повторіть через %1$d с.</string>
+    <string name="open_subtitles_rate">Забагато запитів. Спробуйте пізніше.</string>
+    <string name="open_subtitles_file_error">Не вдалося прочитати субтитри. Виберіть інший файл розміром до 2 МБ.</string>
+    <string name="open_subtitles_error">Не вдалося отримати відповідь від OpenSubtitles. Перевірте з’єднання й спробуйте ще раз.</string>
+</resources>

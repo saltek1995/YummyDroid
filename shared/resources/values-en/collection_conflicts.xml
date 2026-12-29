@@ -1,0 +1,13 @@
+<resources>
+    <string name="collection_changed_elsewhere">This collection changed. Check the updated list before trying again.</string>
+    <string name="collection_incomplete">Some collection details are missing. Refresh to edit this collection.</string>
+    <string name="collection_conflict">This collection changed. Review the differences before saving.</string>
+    <string name="collection_review">Review changes</string>
+    <string name="collection_review_prompt">The version you choose will open in the editor.</string>
+    <string name="collection_my_version">With my edits</string>
+    <string name="collection_latest">On the server</string>
+    <string name="collection_visible">Public</string>
+    <string name="collection_private">Private</string>
+    <string name="collection_discard_reload">Discard my edits</string>
+    <string name="collection_keep_edits">Keep my edits</string>
+</resources>

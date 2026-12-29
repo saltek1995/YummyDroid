@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_functions_assistants">Системные ассистенты</string>
+    <string name="app_functions_history">Разрешить системным ассистентам видеть последний недосмотренный тайтл и серию этого профиля</string>
+    <string name="app_functions_failed">Не удалось обновить доступ ассистентов Android</string>
+</resources>

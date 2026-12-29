@@ -1,0 +1,15 @@
+<resources>
+    <string name="browse_history_hint">Titles you start watching will appear here.</string>
+    <string name="browse_search_hint">Try part of the title or a different spelling.</string>
+    <string name="browse_edit_filters">Edit filters</string>
+    <string name="browse_catalog_failed">Could not load the catalog</string>
+    <string name="browse_history_failed">Could not load watch history</string>
+    <string name="browse_connection_hint">Check your connection and try again.</string>
+    <string name="browse_downloads_hint">To watch offline, download an episode from the anime page.</string>
+    <string name="browse_history_filter_failed">Could not filter watch history</string>
+    <string name="browse_library_failed">Could not load the library</string>
+    <string name="browse_schedule_failed">Could not load the schedule</string>
+    <string name="browse_show_all">Show all</string>
+    <string name="browse_history_device_empty">No watch history on this device</string>
+    <string name="browse_history_device_hint">To load watch history, turn on site history in settings.</string>
+</resources>

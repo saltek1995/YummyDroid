@@ -1,0 +1,8 @@
+<resources>
+    <string name="title_studios">Studios</string>
+    <string name="title_directors">Directors</string>
+    <string name="title_genres">Genres</string>
+    <string name="mobile_title_expand">Full title</string>
+    <string name="mobile_titles_expand">All titles</string>
+    <string name="mobile_titles_collapse">Collapse titles</string>
+</resources>

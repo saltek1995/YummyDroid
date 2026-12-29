@@ -1,0 +1,16 @@
+<resources>
+    <string name="people_find">Search</string>
+    <string name="people_choose_list">Choose list</string>
+    <string name="people_none_found">No users found</string>
+    <string name="people_blocked_status">Blocked</string>
+    <string name="people_section_unavailable">This section is unavailable to you</string>
+    <string name="people_anime_lists">Anime lists</string>
+    <string name="people_anime_lists_empty">The lists are empty</string>
+    <string name="people_anime_total">Total anime · %1$d</string>
+    <string name="people_anime_list_count">Anime in “%1$s” · %2$d</string>
+    <string name="people_anime_unavailable">No titles available</string>
+    <string name="people_remove_prompt">Remove %1$s from your friends?</string>
+    <string name="people_decline_prompt">Decline the friend request from %1$s?</string>
+    <string name="people_cancel_request_prompt">Cancel your friend request to %1$s?</string>
+    <string name="people_unfollow_prompt">Unfollow %1$s?</string>
+</resources>

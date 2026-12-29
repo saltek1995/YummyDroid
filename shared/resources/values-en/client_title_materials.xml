@@ -1,0 +1,5 @@
+<resources>
+    <string name="title_add_to_collection">Add to collection</string>
+    <string name="title_open_on_site">Open on website</string>
+    <string name="title_reload_lists">Reload lists</string>
+</resources>

@@ -20,6 +20,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -37,9 +40,12 @@ import me.yummydroid.app.FullscreenBackHandler
 import me.yummydroid.app.MainActivityInputRouter
 import me.yummydroid.app.MainActivityWindowController
 import me.yummydroid.app.R
+import me.yummydroid.app.YummyDroidUiState
 import me.yummydroid.app.isTelevisionDevice
+import me.yummydroid.app.ui.theme.YummyDroidTheme
 import me.yummydroid.app.usesPhoneGestureBar
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeFalse
 import org.junit.Rule
 import org.junit.Test
@@ -220,6 +226,46 @@ class FullscreenWindowTest {
                     ViewCompat.getRootWindowInsets(root)?.isVisible(WindowInsetsCompat.Type.statusBars()) == visible
             }
         }
+    }
+
+    @Test
+    fun sectionToolbarUsesSpaceBesideDisplayCutout() {
+        compose.runOnIdle { MainActivityWindowController(compose.activity).applyCurrentMode(false, false) }
+        val state = YummyDroidUiState()
+        val actions = mutableListOf<String>()
+        lateinit var labels: List<String>
+        var camera: TopCutout? = null
+        var width = 0.dp
+        compose.setContent {
+            CompositionLocalProvider(LocalAppNavigationController provides remember { AppNavigationController() }) {
+                YummyDroidTheme {
+                    labels = listOf(
+                        uiText(R.string.ui_back), uiText(R.string.ui_refresh), uiText(R.string.home_shortcuts),
+                        uiText(R.string.ui_settings), uiText(R.string.ui_account),
+                    )
+                    camera = currentTopCutout()
+                    CatalogPageChrome(
+                        "Upcoming", AppScreenKey.Home, 0L, state, { actions += it.name },
+                        { actions += "menu" }, { actions += "settings" }, { actions += "account" }, { actions += "back" },
+                        ShelfPageTools(ShelfPageAction({ actions += "refresh" })),
+                    ) { available -> SideEffect { width = available } }
+                }
+            }
+        }
+        compose.waitForIdle()
+        val bounds = labels.map { compose.onNodeWithContentDescription(it).assertIsDisplayed().getUnclippedBoundsInRoot() }
+        val cutout = camera
+        if (cutout != null) {
+            for (button in bounds) {
+                assertTrue("Cutout $cutout overlaps $button", button.top >= cutout.bottom - 1.dp ||
+                    button.right <= cutout.left || button.left >= cutout.right)
+            }
+        }
+        if (width >= 400.dp && (cutout == null || cutout.right - cutout.left <= 60.dp)) {
+            assertTrue("Toolbar moved below $cutout: $bounds", bounds.all { it.top <= 9.dp })
+        }
+        for (index in listOf(1, 2, 0)) compose.onNodeWithContentDescription(labels[index]).performClick()
+        compose.runOnIdle { assertEquals(listOf("refresh", "menu", "back"), actions) }
     }
 
     @Test

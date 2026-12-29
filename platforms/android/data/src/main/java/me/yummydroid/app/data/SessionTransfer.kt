@@ -7,6 +7,7 @@ import java.nio.ByteBuffer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -22,7 +23,10 @@ interface SessionTransferStore {
 }
 
 class SessionTransferException(val reason: Reason) : IOException() {
-    enum class Reason { Unavailable, Missing, Expired, Changed }
+    enum class Reason {
+        Unavailable, ScreenLockRequired, ServicesMissing, ServicesDisabled, ServicesOutdated, Timeout,
+        Missing, Expired, Changed,
+    }
 }
 
 /** A manually created snapshot, independent of the locally remembered account list. */
@@ -169,13 +173,16 @@ class SessionTransfer(private val store: SessionTransferStore, private val state
     }
 
     private suspend fun requireProtection() {
-        if (!service { store.isProtected() }) fail(SessionTransferException.Reason.Unavailable)
+        if (!service { store.isProtected() }) fail(SessionTransferException.Reason.ScreenLockRequired)
     }
 
     private suspend fun <T> service(call: suspend () -> T): T = try {
         call()
+    } catch (failure: SessionTransferException) {
+        throw failure
     } catch (cancelled: CancellationException) {
         currentCoroutineContext().ensureActive()
+        if (cancelled is TimeoutCancellationException) fail(SessionTransferException.Reason.Timeout)
         fail(SessionTransferException.Reason.Unavailable)
     } catch (_: Exception) {
         fail(SessionTransferException.Reason.Unavailable)

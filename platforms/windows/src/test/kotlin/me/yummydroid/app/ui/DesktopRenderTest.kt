@@ -295,6 +295,30 @@ class DesktopRenderTest {
         }
     }
 
+    @Test fun settingsSidebarShowsScrollPositionBeforeAndAfterWheelInput() = runBlocking(Dispatchers.Swing) {
+        val state = startOffline(signedIn = false)
+        withScene(state, 1024, 380) {
+            settle()
+            scene.click(scene.action("Настройки"))
+            val before = ImageIO.read(capture("settings-sidebar-start"))
+            val list = scene.semanticsOwners.last().rootSemanticsNode.descendants().single { node ->
+                SemanticsActions.ScrollBy in node.config && node.descendants().any { row ->
+                    "Интерфейс и каталог" in row.labels() && SemanticsProperties.Selected in row.config
+                }
+            }.boundsInRoot
+            val x = list.right.toInt() + 9
+            val top = list.top.toInt() + 8
+            val bottom = list.bottom.toInt() - 8
+            assertTrue(before.getRGB(x, top) != before.getRGB(x, bottom))
+            scene.sendPointerEvent(PointerEventType.Scroll, list.center, scrollDelta = Offset(0f, 32f))
+            val after = ImageIO.read(capture("settings-sidebar-end"))
+            assertEquals(before.getRGB(x, top), after.getRGB(x, bottom))
+            assertEquals(before.getRGB(x, bottom), after.getRGB(x, top))
+            goToSettingsSection("Приложение")
+            scene.assertSectionPage("Настройки")
+        }
+    }
+
     @Test fun settingsChangesHomeOrderAndPlayerSpeedAtNormalAndCompactSizes() = runBlocking(Dispatchers.Swing) {
         val state = startOffline(signedIn = false)
         val originalSections = state.preferences.sections

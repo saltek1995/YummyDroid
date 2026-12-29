@@ -7,12 +7,101 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
+import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 
 class MediaDownloadRequestsTest {
+    private class RotatingSession(private val allowed: Set<Int>) : PlaybackSessionDescriptor, PlaybackRuntimeSession {
+        var opens = 0
+        var closes = 0
+        val requests = mutableListOf<String>()
+
+        override fun open(client: OkHttpClient): PlaybackRuntimeSession = apply { opens++ }
+        override fun permitsMediaOrigin(url: HttpUrl) = url.port in allowed
+        override fun requestHeaders(url: String): Map<String, String> {
+            check(opens == closes + 1)
+            requests += url
+            return mapOf("Accepts-Controls" to "part-${requests.size}", "Authorizations" to "Bearer live")
+        }
+
+        override fun update(state: PlaybackRuntimeState) = error("No playback progress during a download")
+        override fun seek(positionMs: Long) = error("Unexpected seek")
+        override fun ended() = error("A download must not mark the episode as watched")
+        override fun close() { closes++ }
+    }
+
+    @Test
+    fun downloadRefreshesCredentialsOnApprovedHopsAndNeverSendsThemToOtherHosts() = runBlocking {
+        MockWebServer().use { origin ->
+            MockWebServer().use { cdn ->
+                MockWebServer().use { other ->
+                    val session = RotatingSession(setOf(origin.port, cdn.port))
+                    origin.enqueue(MockResponse().setResponseCode(302).addHeader("Location", cdn.url("/vod.m3u8")))
+                    cdn.enqueue(MockResponse().setBody("#EXTM3U\n#EXTINF:8,\npart.ts\n#EXT-X-ENDLIST"))
+                    cdn.enqueue(MockResponse().setResponseCode(206).setBody("abc"))
+                    cdn.enqueue(MockResponse().setResponseCode(302).addHeader("Location", other.url("/other")))
+                    other.enqueue(MockResponse().setBody("public"))
+                    val stream = ResolvedVideoStream(
+                        origin.url("/stream.m3u8").toString(), "application/x-mpegURL",
+                        mapOf("Cookie" to "private", "accepts-controls" to "expired", "Authorizations" to "expired"),
+                        sessionDescriptor = session,
+                    )
+                    val client = defaultVideoDownloadClient()
+                    client.withDownloadSession(stream) {
+                        val playlist = downloadMediaPlaylist(stream, PreferredQuality.Auto)
+                        val part = playlist.text.toHlsSingleFilePlan(playlist.url, 200).segments.single()
+                        withCancellableResponse(stream.downloadRequest(part.url, 1L..3L)) { assertEquals(206, it.code) }
+                        withCancellableResponse(stream.downloadRequest(cdn.url("/next").toString())) { assertEquals(200, it.code) }
+                    }
+                    assertEquals(1, session.opens)
+                    assertEquals(1, session.closes)
+                    assertEquals(4, session.requests.size)
+                    assertEquals("part-1", origin.takeRequest().getHeader("Accepts-Controls"))
+                    for (n in 2..4) {
+                        val request = cdn.takeRequest()
+                        assertEquals(listOf("part-$n"), request.headers.values("Accepts-Controls"))
+                        assertEquals("Bearer live", request.getHeader("Authorizations"))
+                        assertNull(request.getHeader("Cookie"))
+                        if (n == 3) assertEquals("bytes=1-3", request.getHeader("Range"))
+                    }
+                    val untrusted = other.takeRequest()
+                    for (name in listOf("Accepts-Controls", "Authorizations", "Cookie")) assertNull(untrusted.getHeader(name))
+                    client.withDownloadSession(stream.copy(sessionDescriptor = null)) { assertSame(client, this) }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun cancellationAndRefusalCloseTheSessionBeforeAnyRetry() = runBlocking {
+        MockWebServer().use { server ->
+            val session = RotatingSession(setOf(server.port))
+            val stream = ResolvedVideoStream(server.url("/master").toString(), null, emptyMap(), sessionDescriptor = session)
+            val client = defaultVideoDownloadClient()
+            assertFailsWith<CancellationException> {
+                client.withDownloadSession(stream) { throw CancellationException() }
+            }
+            assertEquals(1, session.closes)
+            for (status in listOf(403, 429)) {
+                server.enqueue(MockResponse().setResponseCode(status))
+                withContext(DownloadSourceRequestPolicy()) {
+                    val failure = assertFailsWith<DownloadTransferFailure> {
+                        client.withDownloadSession(stream) { downloadMediaPlaylist(stream, PreferredQuality.Auto) }
+                    }
+                    assertEquals(status, failure.statusCode)
+                    assertEquals(session.opens, session.closes)
+                }
+            }
+            assertEquals(3, session.closes)
+            assertEquals(2, server.requestCount)
+        }
+    }
+
     @Test
     fun redirectsUseTheFinalDirectoryAndScopeCredentialsToTheirOrigin() = runBlocking {
         MockWebServer().use { origin ->

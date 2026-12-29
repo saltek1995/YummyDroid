@@ -15,6 +15,7 @@ import me.yummydroid.app.LibrarySection
 import me.yummydroid.app.PersonalFeedPreferences
 import me.yummydroid.app.data.Anime
 import me.yummydroid.app.data.BrowseFilters
+import me.yummydroid.app.data.UserAnimeListMark
 import me.yummydroid.app.data.UserAnimeMark
 import me.yummydroid.app.data.UserProfile
 import me.yummydroid.app.data.YummyAnimeApi
@@ -476,7 +477,7 @@ class DesktopStateTest {
     }
 
     @Test
-    fun ownFavoritesOpenInLibraryAndReturnToTheSameProfileAboveHistory() = runBlocking<Unit> {
+    fun ownFavoritesReturnThroughThePickerAndSameProfileAboveHistory() = runBlocking<Unit> {
         runActions {
             login(account, "session", remember = false)
             select(BrowseSection.History)
@@ -487,9 +488,10 @@ class DesktopStateTest {
             navigation.show(person)
             val people = person.routes(account.id)
             val profile = people.page as PeopleRoute.Profile
-            people.open(PeopleRoute.Lists(account.id))
+            val picker = PeopleRoute.Lists(account.id)
+            people.open(picker)
             people.openList(account.id, PeopleRoute.Titles("Favorites", listOf(1), account.id),
-                openLibrary = { openBrowsePage(navigation, it.entry(screen.ownerId())) },
+                openLibrary = navigation::openLibrary,
                 openPublic = { _, _ -> error("Unexpected public list") })
             awaitLoad()
             assertEquals(CatalogTarget.Library, list)
@@ -500,6 +502,9 @@ class DesktopStateTest {
             assertSame(navigation, accountNavigation)
             assertEquals(ProfileMenuEntry.Me, navigation.preferredProfileEntry)
             assertSame(person, navigation.pages.single())
+            assertSame(picker, people.page)
+            assertEquals(UserAnimeListMark.displayOrder.size, picker.selectedIndex)
+            people.back { error("The picker must return to the profile") }
             assertSame(profile, people.page)
             assertTrue(profile.preferLists)
             assertEquals(BrowseSection.History, section)

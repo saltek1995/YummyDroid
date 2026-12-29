@@ -43,6 +43,18 @@ class PasskeySignIn(
     private val origin = "android:apk-key-hash:${base64Url.encode(certificateHash)}"
     private var associatedAt: Long? = null
 
+    /** Check only the public association. Never issue a challenge until the user chooses the key. */
+    suspend fun isAssociated(repository: YummyAnimeRepository): Boolean {
+        if (!repository.isNetworkAvailable()) return false
+        return try {
+            checkAssociation(PasskeyApi(repository.api, repository.contentLanguage).client)
+            true
+        } catch (_: IOException) {
+            currentCoroutineContext().ensureActive()
+            false
+        }
+    }
+
     suspend fun signIn(
         repository: YummyAnimeRepository,
         beforeCommit: () -> Unit,

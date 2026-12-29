@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -59,6 +60,7 @@ internal fun CatalogListTab(
     index: Int = 0,
     compact: Boolean = false,
     enabled: Boolean = true,
+    wrapLabel: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val shape = YummyRadii.actionShape
@@ -84,11 +86,19 @@ internal fun CatalogListTab(
             alpha = if (motion == null) { if (selected) 1f else 0f }
                 else (1f - abs(motion.position - index)).coerceIn(0f, 1f)
         }.background(colors.primary, shape))
-        Box(Modifier.heightIn(min = SectionButtonSize).padding(horizontal = if (compact) 8.dp else 14.dp), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.heightIn(min = SectionButtonSize).padding(
+                horizontal = if (compact) 8.dp else 14.dp,
+                vertical = if (wrapLabel) YummySpacing.xs else 0.dp,
+            ),
+            contentAlignment = Alignment.Center,
+        ) {
             Text(
                 text, color = if (highlighted) colors.onPrimary else colors.onSurface,
                 style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, autoSize = TextAutoSize.StepBased(11.sp, 14.sp),
+                textAlign = if (wrapLabel) TextAlign.Center else null,
+                maxLines = if (wrapLabel) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis,
+                autoSize = if (wrapLabel) null else TextAutoSize.StepBased(11.sp, 14.sp),
             )
         }
     }

@@ -10,6 +10,7 @@ import java.io.RandomAccessFile
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import okhttp3.OkHttpClient
 
 // FileSize
 fun File.totalSizeBytes(): Long {
@@ -29,11 +30,11 @@ internal data class ResolvedHlsDownloadPlan(
     val qualityTitle: String,
 )
 
-internal suspend fun YummyAnimeRepository.resolveHlsDownloadPlan(
+internal suspend fun OkHttpClient.resolveHlsDownloadPlan(
     stream: ResolvedVideoStream,
     preferredQuality: PreferredQuality,
 ): ResolvedHlsDownloadPlan {
-    val mediaPlaylist = downloadClient.downloadMediaPlaylist(stream, preferredQuality)
+    val mediaPlaylist = downloadMediaPlaylist(stream, preferredQuality)
     val selectedVariant = mediaPlaylist.variant
     val plan = mediaPlaylist.text.toHlsSingleFilePlan(mediaPlaylist.url, selectedVariant?.bandwidth ?: 0)
     if (plan.segments.isEmpty()) {
@@ -138,7 +139,7 @@ internal class HlsDownloadSession(
 }
 
 // HlsDownloadWriter
-internal suspend fun YummyAnimeRepository.writeHlsDownload(
+internal suspend fun OkHttpClient.writeHlsDownload(
     session: HlsDownloadSession,
     stream: ResolvedVideoStream,
     onProgress: (DownloadProgressInfo) -> Unit,
@@ -162,7 +163,7 @@ internal suspend fun YummyAnimeRepository.writeHlsDownload(
     }
 }
 
-private suspend fun YummyAnimeRepository.downloadHlsSegmentPayload(
+private suspend fun OkHttpClient.downloadHlsSegmentPayload(
     segment: HlsMediaSegment,
     index: Int,
     plan: HlsSingleFilePlan,
@@ -182,7 +183,7 @@ private suspend fun YummyAnimeRepository.downloadHlsSegmentPayload(
     )
 }
 
-internal suspend fun YummyAnimeRepository.decryptHlsSegment(
+internal suspend fun OkHttpClient.decryptHlsSegment(
     bytes: ByteArray,
     encryption: HlsEncryption,
     sequenceNumber: Long,
@@ -203,14 +204,14 @@ internal suspend fun YummyAnimeRepository.decryptHlsSegment(
 }
 
 // HlsResourceDownload
-internal suspend fun YummyAnimeRepository.downloadUrlBytes(
+internal suspend fun OkHttpClient.downloadUrlBytes(
     url: String,
     stream: ResolvedVideoStream,
     bandwidthLimiter: DownloadBandwidthLimiter,
     byteRange: LongRange? = null,
 ): ByteArray {
     val request = stream.downloadRequest(url, byteRange)
-    return downloadClient.withCancellableResponse(request) { response ->
+    return withCancellableResponse(request) { response ->
         if (!response.isSuccessful) throw downloadHttpFailure(response.code)
         val body = response.body
         val expectedBytes = byteRange?.let { range ->
@@ -250,7 +251,7 @@ private suspend fun InputStream.readBytes(
 }
 
 // HlsVideoDownloadEntry
-internal suspend fun YummyAnimeRepository.downloadHlsAsSingleVideoFile(
+internal suspend fun OkHttpClient.downloadHlsAsSingleVideoFile(
     storage: OfflineAnimeStorage,
     video: VideoVariant,
     stream: ResolvedVideoStream,
@@ -294,7 +295,7 @@ internal suspend fun YummyAnimeRepository.downloadHlsAsSingleVideoFile(
     return target
 }
 
-private suspend fun YummyAnimeRepository.runHlsDownloadSession(
+private suspend fun OkHttpClient.runHlsDownloadSession(
     session: HlsDownloadSession,
     stream: ResolvedVideoStream,
     onProgress: (DownloadProgressInfo) -> Unit,

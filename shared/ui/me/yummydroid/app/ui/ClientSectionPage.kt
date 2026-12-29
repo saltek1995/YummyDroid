@@ -32,6 +32,7 @@ internal fun ClientSectionPage(
 @Composable
 internal fun StandaloneSectionPage(
     title: String, onBack: () -> Unit, modifier: Modifier = Modifier,
+    camera: TopCutout? = null,
     dragArea: @Composable (Modifier) -> Unit = {},
     windowControls: @Composable (Modifier) -> Unit = {},
     content: @Composable () -> Unit,
@@ -40,15 +41,18 @@ internal fun StandaloneSectionPage(
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val pitch = windowControlPitch(maxWidth)
             val edge = toolbarEdgePadding(shelfHorizontalPadding(maxWidth), pitch)
-            val slot = Modifier.width(pitch).wrapContentWidth().width(ToolbarTarget)
+            val split = camera?.splitToolbar(maxWidth, edge, tools = 0, sections = 1, pitch = pitch)
+            val top = if (split == null) camera?.bottom ?: 0.dp else 0.dp
+            val slot = Modifier.width(split?.compactPitch ?: pitch).wrapContentWidth().width(ToolbarTarget)
             Column(Modifier.fillMaxSize()) {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = edge, vertical = 6.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = edge, vertical = 6.dp)
+                        .padding(start = split?.start ?: 0.dp, end = split?.end ?: 0.dp, top = top),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     ToolbarButton(Icons.AutoMirrored.Filled.ArrowBack, uiText(R.string.ui_back), slot, onClick = onBack)
-                    Box(Modifier.weight(1f)) {
-                        ShelfToolbarCaption(title, Modifier.fillMaxWidth())
+                    Box(Modifier.weight(1f), contentAlignment = if (split?.captionAtEnd == true) Alignment.CenterEnd else Alignment.CenterStart) {
+                        ShelfToolbarCaption(title, split?.captionWidth?.let { Modifier.width(it) } ?: Modifier.fillMaxWidth())
                         dragArea(Modifier.matchParentSize())
                     }
                     windowControls(slot)

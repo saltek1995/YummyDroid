@@ -27,6 +27,38 @@ class PasskeyDialogTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
+    fun unavailableAssociationKeepsPasswordFormUsableWithoutOfferingABrokenAction() {
+        var checks = 0
+        var submitted = false
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalAppNavigationController provides remember { AppNavigationController() },
+                LocalUiLanguage provides ContentLanguage.English,
+            ) {
+                YummyDroidTheme {
+                    LoginDialog(
+                        auth = AuthUiState(),
+                        siteBaseUrl = "https://example.invalid",
+                        onLogin = { _, _, _ -> submitted = true },
+                        onDismiss = { error("Unexpected dismissal") },
+                        onPasskeyLogin = { error("Unverified association") },
+                        verifyPasskey = { _, _ -> checks++; false },
+                    )
+                }
+            }
+        }
+        val fields = compose.onAllNodes(hasSetTextAction())
+        fields[0].performTextInput("user@example.invalid")
+        fields[1].performTextInput("fixture")
+        compose.onNodeWithText("Sign in with a passkey").assertDoesNotExist()
+        fields[1].performImeAction()
+        compose.runOnIdle {
+            assertEquals(1, checks)
+            assertEquals(true, submitted)
+        }
+    }
+
+    @Test
     fun onlyATapStartsPasskeyLoginAndCancellationPreservesPasswordFallback() {
         var requests = 0
         val passwordAttempts = mutableListOf<Pair<String, String>>()
@@ -42,6 +74,7 @@ class PasskeyDialogTest {
                         siteBaseUrl = "https://example.invalid",
                         onLogin = { email, password, _ -> passwordAttempts += email to password },
                         onDismiss = { error("Unexpected dismissal") },
+                        verifyPasskey = { _, _ -> true },
                         onPasskeyLogin = {
                             requests++
                             loading.value = true

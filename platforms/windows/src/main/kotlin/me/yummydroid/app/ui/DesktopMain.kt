@@ -16,12 +16,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.*
 import java.awt.Dimension
 import java.awt.Image
-import java.awt.RenderingHints
 import java.awt.dnd.DragSource
 import java.awt.event.HierarchyEvent
 import java.awt.event.HierarchyListener
 import java.awt.event.MouseEvent
-import java.awt.image.BufferedImage
 import java.util.prefs.Preferences
 import javax.imageio.ImageIO
 import kotlinx.coroutines.delay
@@ -42,17 +40,8 @@ internal class DesktopFrame(
 
 // The native AWT window needs its own icons at small and large sizes for fractional DPI.
 internal fun desktopWindowIcons(): List<Image> {
-    val source = checkNotNull(DesktopFrame::class.java.getResourceAsStream("/app_logo_foreground.png")).use {
-        ImageIO.read(it)
-    }
     return listOf(16, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 80, 96, 128, 256).map { side ->
-        val bitmap = BufferedImage(side, side, BufferedImage.TYPE_INT_ARGB)
-        val graphics = bitmap.createGraphics()
-        try {
-            graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
-            graphics.drawImage(source, 0, 0, side, side, null)
-        } finally { graphics.dispose() }
-        bitmap
+        checkNotNull(DesktopFrame::class.java.getResourceAsStream("/window-icons/$side.png")).use { ImageIO.read(it) }
     }
 }
 

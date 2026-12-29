@@ -16,6 +16,7 @@ class PasskeyLoginTest {
     private fun message(failure: Throwable): String? = failure.passkeyErrorMessage { id ->
         when (id) {
             R.string.passkey_unavailable -> "unavailable"
+            R.string.passkey_missing -> "missing"
             R.string.passkey_expired -> "expired"
             R.string.passkey_failed -> "failed"
             else -> error("Unexpected message")
@@ -36,7 +37,7 @@ class PasskeyLoginTest {
 
     @Test
     fun errorsAllowPasswordFallbackWithoutExposingProviderOrServerDetails() {
-        assertEquals("unavailable", message(NoCredentialException("provider details")))
+        assertEquals("missing", message(NoCredentialException("provider details")))
         assertEquals("unavailable", message(PasskeyUnavailableException()))
         assertEquals("failed", message(IOException("server details")))
     }

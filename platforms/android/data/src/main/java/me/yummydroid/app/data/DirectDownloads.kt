@@ -51,7 +51,7 @@ internal fun File.isCompletedDownloadFile(): Boolean {
     return isFile && isCompletedVideoSize(length()) && !extension.equals("m3u8", ignoreCase = true)
 }
 
-internal suspend fun YummyAnimeRepository.downloadDirectVideo(
+internal suspend fun OkHttpClient.downloadDirectVideo(
     storage: OfflineAnimeStorage,
     video: VideoVariant,
     stream: ResolvedVideoStream,
@@ -97,14 +97,6 @@ internal fun File.completedDownloadProgress(
 }
 
 // DirectVideoDownloadAttempt
-internal suspend fun YummyAnimeRepository.downloadDirectVideoAttempt(
-    session: DirectDownloadSession,
-    stream: ResolvedVideoStream,
-    onProgress: (DownloadProgressInfo) -> Unit,
-    isCancelled: () -> Boolean,
-    bandwidthLimiter: DownloadBandwidthLimiter,
-): Boolean = downloadClient.downloadDirectVideoAttempt(session, stream, onProgress, isCancelled, bandwidthLimiter)
-
 internal suspend fun OkHttpClient.downloadDirectVideoAttempt(
     session: DirectDownloadSession,
     stream: ResolvedVideoStream,
@@ -138,7 +130,7 @@ internal suspend fun OkHttpClient.downloadDirectVideoAttempt(
 }
 
 // DirectVideoDownloadEntry
-internal suspend fun YummyAnimeRepository.downloadDirectVideoRuntime(
+internal suspend fun OkHttpClient.downloadDirectVideoRuntime(
     target: File,
     stream: ResolvedVideoStream,
     qualityTitle: String,

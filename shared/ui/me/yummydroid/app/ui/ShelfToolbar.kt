@@ -131,7 +131,7 @@ internal fun ClientToolbar(
                     ) { index ->
                         when {
                             layout.captionAfterFirst && index == 1 -> Caption()
-                            layout.topTabs && layout.sections > 0 && split?.beforeCamera == index ->
+                            split?.beforeCamera == index && split.toolGap > 0.dp ->
                                 Spacer(Modifier.width(split.toolGap))
                             index == layout.spacerBefore -> Spacer(Modifier.weight(1f))
                         }
@@ -253,7 +253,8 @@ private fun RowScope.ShelfToolbarActions(
             filterCount > 0, catalogEnabled, filterCount, onClick = onFilters)
     }
     pageTools?.let { tools ->
-        ShelfPageButtons(tools, modifier)
+        val first = index
+        ShelfPageButtons(tools, modifier) { offset -> beforeTool(first + offset) }
         index += tools.slots
     }
     if (onShortcuts != null) {
@@ -279,7 +280,9 @@ private fun RowScope.ShelfToolbarActions(
 }
 
 @Composable
-internal fun ShelfPageButtons(tools: ShelfPageTools, modifier: Modifier) {
+internal fun ShelfPageButtons(
+    tools: ShelfPageTools, modifier: Modifier, beforeButton: (@Composable (Int) -> Unit)? = null,
+) {
     @Composable
     fun Button(item: ShelfPageAction, initial: Boolean) {
         val slot = item.focus?.let { modifier.focusRequester(it) } ?: modifier
@@ -287,7 +290,11 @@ internal fun ShelfPageButtons(tools: ShelfPageTools, modifier: Modifier) {
             if (!item.busy) item.onClick()
         }
     }
-    tools.leading?.let { Button(it, tools.focusOnEntry) }
+    beforeButton?.invoke(0)
+    tools.leading?.let {
+        Button(it, tools.focusOnEntry)
+        beforeButton?.invoke(1)
+    }
     Button(tools.action, tools.focusOnEntry && tools.leading == null)
 }
 

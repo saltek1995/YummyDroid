@@ -3,4 +3,5 @@
     <string name="passkey_unavailable">Вхід із ключем доступу недоступний. Увійдіть за допомогою пароля.</string>
     <string name="passkey_expired">Час підтвердження минув. Повторіть вхід із ключем доступу.</string>
     <string name="passkey_failed">Не вдалося ввійти з ключем доступу. Спробуйте ще раз або введіть пароль.</string>
+    <string name="passkey_missing">На цьому пристрої немає відповідного ключа доступу. Виберіть інший спосіб входу.</string>
 </resources>

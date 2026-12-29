@@ -16,10 +16,11 @@ class DownloadSourceCooldowns(
             .map(read).filter { it > now }.minOrNull()?.let { DownloadSourceCoolingDown(it) }
     }
 
-    fun restrict(video: VideoVariant, statusCode: Int? = null): DownloadSourceCoolingDown = synchronized(lock) {
+    fun restrict(video: VideoVariant, statusCode: Int? = null, retryAtMs: Long? = null): DownloadSourceCoolingDown = synchronized(lock) {
         val key = video.cooldownKey()
         val now = nowMs()
-        val until = read(key).takeIf { it > now } ?: (now + COOLDOWN_MS).also { write(key, it) }
+        val until = read(key).takeIf { it > now }
+            ?: maxOf(now + COOLDOWN_MS, retryAtMs ?: 0L).also { write(key, it) }
         DownloadSourceCoolingDown(until, statusCode)
     }
 
@@ -39,5 +40,10 @@ suspend fun <T> DownloadSourceCooldowns?.withDownloadSource(video: VideoVariant,
         restrict = { statusCode -> restrict(video, statusCode) },
     )
     policy.beforeRequest()
-    return withContext(policy) { action() }
+    return try {
+        withContext(policy) { action() }
+    } catch (failure: PlaybackSessionRestrictedException) {
+        // A provider can decline the session handshake before a media response reaches the HTTP policy.
+        throw this?.restrict(video, failure.statusCode, failure.retryAtEpochMs) ?: failure
+    }
 }

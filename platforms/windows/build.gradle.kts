@@ -1,6 +1,10 @@
+import java.awt.Image
+import java.awt.Rectangle
+import java.awt.image.BufferedImage
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
+import javax.imageio.ImageIO
 import javax.xml.parsers.DocumentBuilderFactory
 import org.objectweb.asm.ClassReader
 
@@ -144,7 +148,47 @@ dependencies {
     testImplementation("org.jetbrains.compose.ui:ui-test-junit4-desktop:1.13.0")
 }
 
+// Android's adaptive foreground has a large safe area. Frame the artwork once
+// for both the AWT window and the Windows launcher, leaving the help logo intact.
+val generateWindowIcon = tasks.register("generateWindowIcon") {
+    val source = rootProject.file("shared/resources/drawable-nodpi/app_logo_foreground.png")
+    val sizes = listOf(16, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 80, 96, 128, 256)
+    val output = layout.buildDirectory.dir("generated/window-icons")
+    inputs.file(source)
+    inputs.property("sizes", sizes)
+    outputs.files(sizes.map { side -> output.map { it.file("$side.png") } })
+    doLast {
+        val image = ImageIO.read(source)
+        // Ignore the almost transparent specks beyond the logo's outer ring.
+        val bounds = Rectangle(-1, -1)
+        for (y in 0 until image.height) for (x in 0 until image.width) {
+            if (image.getRGB(x, y) ushr 24 >= 128) bounds.add(x, y)
+        }
+        check(!bounds.isEmpty) { "Empty app icon: $source" }
+        val extent = maxOf(bounds.width, bounds.height) + 1
+        val side = extent + 2 * maxOf(1, extent / 50)
+        val icon = BufferedImage(side, side, BufferedImage.TYPE_INT_ARGB)
+        val graphics = icon.createGraphics()
+        try {
+            graphics.drawImage(image, (side - bounds.width - 1) / 2 - bounds.x, (side - bounds.height - 1) / 2 - bounds.y, null)
+        } finally {
+            graphics.dispose()
+        }
+        for (size in sizes) {
+            val bitmap = BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB)
+            val painter = bitmap.createGraphics()
+            try {
+                painter.drawImage(icon.getScaledInstance(size, size, Image.SCALE_AREA_AVERAGING), 0, 0, null)
+            } finally {
+                painter.dispose()
+            }
+            check(ImageIO.write(bitmap, "png", output.get().file("$size.png").asFile))
+        }
+    }
+}
+
 tasks.processResources {
+    from(generateWindowIcon) { into("window-icons") }
     from(rootProject.file("shared/resources/drawable-nodpi")) { include("app_logo_foreground.png") }
 }
 

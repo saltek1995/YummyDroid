@@ -28,6 +28,7 @@ import me.yummydroid.app.data.directVideoHeader
 import me.yummydroid.app.data.InvalidDirectTransfer
 import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.VideoVariant
+import me.yummydroid.app.data.withDownloadSession
 import okhttp3.OkHttpClient
 import okhttp3.Response
 
@@ -153,39 +154,41 @@ internal suspend fun transferResolvedDesktopMp4(
     Files.createDirectories(files.directory)
     files.locked {
         if (Files.exists(files.target, NOFOLLOW_LINKS)) throw IOException("Видео уже загружено.")
-        if (!stream.isDashStream()) discardDesktopDashPartial(files.target)
-        if (stream.isHlsStream()) {
-            files.discard()
-            return@locked transferDesktopHlsLocked(
-                source, files.target, client, onProgress, quality, limiter, stream,
-            ) { input, output, fragmented, duration, segmentStarts ->
-                onProgress(input.size(), 0L)
-                indexDesktopVideo(input, output, fragmented, duration, segmentStarts)
+        client.withDownloadSession(stream) {
+            if (!stream.isDashStream()) discardDesktopDashPartial(files.target)
+            if (stream.isHlsStream()) {
+                files.discard()
+                return@withDownloadSession transferDesktopHlsLocked(
+                    source, files.target, this, onProgress, quality, limiter, stream,
+                ) { input, output, fragmented, duration, segmentStarts ->
+                    onProgress(input.size(), 0L)
+                    indexDesktopVideo(input, output, fragmented, duration, segmentStarts)
+                }
             }
-        }
-        discardDesktopHlsPartial(files.target)
-        if (stream.isDashStream()) {
-            files.discard()
-            return@locked transferDesktopDashLocked(stream, files.target, client, quality, limiter, onProgress)
-        }
-        if (stream.mimeType != "video/mp4" && !source.path.endsWith(".mp4", ignoreCase = true)) {
-            throw IOException("Нет подходящей ссылки для загрузки.")
-        }
-        stream.downloadQualityInfo().requireExact(quality)
-        val transfer = ClientDirectTransfer(source.toString(), stream.headers, checkpoint = files.saved())
-        transfer.saved?.let { saved ->
-            FileChannel.open(files.partial, WRITE, NOFOLLOW_LINKS).use { it.truncate(saved.bytes) }
-        }
-        try {
-            val size = transfer.download(client, files::discard, files::partialSize, files::partialHeader) { response, plan ->
-                files.copyResponse(response, plan, limiter, onProgress)
-            }.bytes
-            ensureActive()
-            Files.move(files.partial, files.target)
-            onProgress(size, size)
-            files.target.toFile()
-        } finally {
-            if (!files.hasCheckpoint() || Files.exists(files.target, NOFOLLOW_LINKS)) files.discard()
+            discardDesktopHlsPartial(files.target)
+            if (stream.isDashStream()) {
+                files.discard()
+                return@withDownloadSession transferDesktopDashLocked(stream, files.target, this, quality, limiter, onProgress)
+            }
+            if (stream.mimeType != "video/mp4" && !source.path.endsWith(".mp4", ignoreCase = true)) {
+                throw IOException("Нет подходящей ссылки для загрузки.")
+            }
+            stream.downloadQualityInfo().requireExact(quality)
+            val transfer = ClientDirectTransfer(source.toString(), stream.headers, checkpoint = files.saved())
+            transfer.saved?.let { saved ->
+                FileChannel.open(files.partial, WRITE, NOFOLLOW_LINKS).use { it.truncate(saved.bytes) }
+            }
+            try {
+                val size = transfer.download(this, files::discard, files::partialSize, files::partialHeader) { response, plan ->
+                    files.copyResponse(response, plan, limiter, onProgress)
+                }.bytes
+                ensureActive()
+                Files.move(files.partial, files.target)
+                onProgress(size, size)
+                files.target.toFile()
+            } finally {
+                if (!files.hasCheckpoint() || Files.exists(files.target, NOFOLLOW_LINKS)) files.discard()
+            }
         }
     }
 }

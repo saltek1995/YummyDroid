@@ -122,7 +122,7 @@ private fun <T : Enum<T>> SectionOrderDialog(
             }
         },
         confirmButton = {
-            DialogActionRow {
+            SettingsButtonRow {
                 DialogActionButton(
                     uiText(R.string.settings_reset_order),
                     enabled = order != defaults,

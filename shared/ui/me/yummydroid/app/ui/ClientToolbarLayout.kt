@@ -154,7 +154,7 @@ internal class ClientToolbarLayout(
         val first = camera(preferTop)
         // With no tabs in offline mode, put the first action on the opposite edge.
         val leading = if (preferTop && sections == 0 && !hasBack) 1 else 0
-        val tabCount = sections + leading
+        val tabCount = sections + leading + if (hasBack) 1 else 0
         val toolCount = tools(preferTop) - leading
         val preferred = with(density) {
             val normal = toolbarPitch(content).roundToPx().toDp()
@@ -166,10 +166,24 @@ internal class ClientToolbarLayout(
         }
         val phoneInset = toolbarEdgePadding(gutter, ToolbarTarget)
         val plannedInset = if (preferTop) toolbarEdgePadding(gutter, preferred) else phoneInset
-        val plan = first?.splitToolbar(width, plannedInset, toolCount, tabCount, preferTop, preferred)
+        // Back is the first anchored slot even when all section tabs are in the footer.
+        // The tabs themselves number their gaps starting after Back.
+        fun TopCutout.plan(top: Boolean, inset: Dp): ToolbarSplit? {
+            if (!hasBack) return if (top) splitToolbar(width, inset, toolCount, tabCount, true, preferred)
+                else splitToolbar(width, inset, tools(false))
+            val result = splitToolbar(
+                width, inset, tools(top), sections = if (top) tabCount else 1,
+                pitch = if (top) preferred else ToolbarTarget,
+            ) ?: return null
+            val gap = result.sectionGap ?: return result
+            return result.copy(sectionGap = gap.copy(before = gap.before - 1))
+        }
+        val plan = first?.plan(preferTop, plannedInset)
         topTabs = preferTop && (first == null || plan != null || sections == 0)
         val cutout = if (topTabs == preferTop) first else camera(false)
-        split = if (topTabs == preferTop) plan else cutout?.splitToolbar(width, phoneInset, tools(false))
+        val normal = if (topTabs == preferTop) plan else cutout?.plan(false, phoneInset)
+        // Reclaim the outer margins before moving an entire phone toolbar below the camera.
+        split = normal ?: if (hasBack && !topTabs) cutout?.plan(false, 0.dp) else null
         topInset = if (split == null) cutout?.bottom ?: 0.dp else 0.dp
         captionHeight = if (!topTabs && shelfSectionCaptionsFit(width, height, sections, density.fontScale)) {
             with(density) { 17.sp.toDp() }
@@ -191,7 +205,11 @@ internal class ClientToolbarLayout(
         }
         rowDensity = if (scale == 1f) density else Density(density.density * scale, density.fontScale)
         val slots = tools(topTabs) + (if (hasBack) 1 else 0) + (if (topTabs) sections else 0)
-        val safeInset = if (topTabs) plannedInset else phoneInset
+        val safeInset = when {
+            topTabs -> plannedInset
+            normal == null && split != null -> 0.dp
+            else -> phoneInset
+        }
         val available = if (split == null) content else with(density) {
             width - split.start.roundToPx().toDp() - split.end.roundToPx().toDp() - safeInset * 2
         }
@@ -237,7 +255,7 @@ internal class ClientToolbarLayout(
             else -> ((available - ToolbarTarget * slots) / slots).coerceIn(0.dp, if (split != null) 4.dp else 6.dp)
         }
         val minimum = ToolbarTarget * slots + if (hasBack) 40.dp else 0.dp
-        scrollWidth = minimum.takeIf { !topTabs && available + (gutter - inset) * 2 < minimum }
+        scrollWidth = minimum.takeIf { !topTabs && split == null && available + (gutter - inset) * 2 < minimum }
         spacerBefore = if (topTabs || expandedSearch || hasBack) null else split?.beforeCamera ?: (slots / 2)
         captionAfterFirst = topTabs && sections == 0 && !hasBack && !windowControls
         showCaption = topTabs || hasBack
@@ -311,7 +329,7 @@ internal fun TopCutout.splitToolbar(
                 return ToolbarSplit(sectionGap = SectionGap(maxBefore, space))
             }
         }
-        val needed = minOf(slot, pitch) * (sections + tools) + ToolbarGroupGap
+        val needed = pitch * (sections + tools) + ToolbarGroupGap
         return when {
             trailing >= needed -> ToolbarSplit(start = (right + gap - gutter).coerceAtLeast(0.dp))
             leading >= needed -> ToolbarSplit(end = (width - left + gap - gutter).coerceAtLeast(0.dp))

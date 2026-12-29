@@ -56,6 +56,21 @@ class DownloadSourceCooldownsTest {
     }
 
     @Test
+    fun sessionHandshakeRestrictionHonorsTheProviderDeadlineWithoutRetryingTheMediaRequest() = runBlocking {
+        val guard = cooldowns()
+        val deadline = now + 600_000L
+        val first = assertFailsWith<DownloadSourceCoolingDown> {
+            guard.withDownloadSource(source) { throw PlaybackSessionRestrictedException(429, deadline) }
+        }
+        assertEquals(429, first.statusCode)
+        assertEquals(deadline, first.retryAtMs)
+        val second = assertFailsWith<DownloadSourceCoolingDown> {
+            guard.withDownloadSource(source) { error("Opened another session during cooldown") }
+        }
+        assertEquals(deadline, second.retryAtMs)
+    }
+
+    @Test
     fun blankProviderUsesOnlyTheHostAndReadsLegacyDeadlines() = runBlocking {
         val anonymous = source.copy(player = "")
         saved["source:player.test"] = 1_200L

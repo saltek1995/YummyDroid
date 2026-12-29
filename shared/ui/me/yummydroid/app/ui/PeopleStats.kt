@@ -3,8 +3,11 @@ package me.yummydroid.app.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -19,6 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import me.yummydroid.app.R
 import me.yummydroid.app.data.UserWatchStat
@@ -58,13 +62,14 @@ internal fun PeopleStats(
     }
     val rows = result?.getOrNull()
     val focusRows = enterRows && !rows.isNullOrEmpty()
-    val tab: @Composable (WatchStatGroup) -> Unit = { option ->
+    @Composable
+    fun Tab(option: WatchStatGroup, modifier: Modifier) {
         val active = option == group
         CatalogListTab(
             text = uiText(option.labelResource()),
             selected = active,
             onClick = { select(option, fromRows = false) },
-            modifier = Modifier.navigationEntryFocus(active && !focusRows)
+            modifier = modifier.navigationEntryFocus(active && !focusRows)
                 .tabEdge { delta ->
                     val next = WatchStatGroup.entries.getOrNull(option.ordinal + delta) ?: return@tabEdge false
                     select(next, fromRows = false)
@@ -73,27 +78,40 @@ internal fun PeopleStats(
             motion = motion,
             index = option.ordinal,
             compact = true,
+            wrapLabel = true,
         )
     }
+    @Composable
+    fun Tabs() {
+        Column(
+            Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+            verticalArrangement = Arrangement.spacedBy(YummySpacing.xxs),
+        ) {
+            WatchStatGroup.entries.chunked(2).forEach { pair ->
+                Row(
+                    Modifier.fillMaxWidth().weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm),
+                ) {
+                    pair.forEach { Tab(it, Modifier.weight(1f).fillMaxHeight()) }
+                }
+            }
+        }
+    }
+    val heading = uiText(R.string.people_stats)
     ShelfDialog(
         maxPanelWidth = 540.dp,
-        paneTitle = uiText(R.string.people_stats),
+        paneTitle = heading,
         onDismissRequest = onDismiss,
         confirmButton = null,
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp).tabSwipe(motion = motion, onStep = ::stepTab),
-                verticalArrangement = Arrangement.spacedBy(YummySpacing.xs),
+                verticalArrangement = Arrangement.spacedBy(YummySpacing.sm),
             ) {
-                PeopleRow(onDismiss, focusBack = false) {
-                    FlowRow(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(YummySpacing.xs),
-                        verticalArrangement = Arrangement.spacedBy(YummySpacing.xs),
-                    ) {
-                        WatchStatGroup.entries.forEach { option -> tab(option) }
-                    }
-                }
+                PeopleSectionHeader(heading, onDismiss)
+                // In a low window the controls and results need to share the same scroll range.
+                val scrollTabs = currentWindowSizeDp().height < 300.dp * LocalDensity.current.fontScale
+                if (!scrollTabs) Tabs()
                 Box(Modifier.fillMaxWidth().weight(1f, fill = false).tabPage(motion)) {
                     key(selectedGroup) {
                         LazyColumn(
@@ -101,6 +119,7 @@ internal fun PeopleStats(
                             modifier = Modifier.fillMaxWidth().navigationScrollRegion(list),
                             verticalArrangement = Arrangement.spacedBy(YummySpacing.xs),
                         ) {
+                            if (scrollTabs) item { Tabs() }
                             when {
                                 result == null -> item { PeopleLoading() }
                                 result.isFailure -> item {

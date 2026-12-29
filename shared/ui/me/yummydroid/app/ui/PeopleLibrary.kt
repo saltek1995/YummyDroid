@@ -11,13 +11,18 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.unit.dp
 import me.yummydroid.app.R
 import me.yummydroid.app.data.Anime
 import me.yummydroid.app.data.UserAnimeListMark
@@ -36,25 +41,43 @@ internal class PeopleLibrary(
 
 @Composable
 internal fun PeopleLibrary.Lists(
-    id: Long, viewer: Long?, navigation: PeopleNavigation, back: (() -> Unit)?,
+    page: PeopleRoute.Lists, viewer: Long?, navigation: PeopleNavigation, back: () -> Unit,
 ) {
-    PeopleResult({ source.marks(id) }, back) { marks ->
-        PeopleRow(back) {
-            if (marks.isEmpty()) Text(uiText(R.string.people_anime_lists_empty))
-            else CommunityCaption(uiText(R.string.people_anime_total, marks.size))
-        }
-        if (marks.isNotEmpty()) Column(Modifier.fillMaxWidth().navigationVerticalScroll(rememberScrollState())) {
-            for (list in UserAnimeListMark.displayOrder + listOf(null)) {
-                val title = list?.localizedTitle() ?: cardFavoritesLabel()
-                val ids = remember(marks, list) {
-                    marks.titleIds(list)
-                }
-                DialogMenuRow(
-                    list?.visual(isLightAppearance())?.icon ?: Icons.Default.Favorite, title,
-                    badge = ids.size.toString(), enabled = ids.isNotEmpty(),
-                ) {
-                    val page = PeopleRoute.Titles(title, ids, id, list)
-                    navigation.openList(viewer, page, checkNotNull(openLibrary), checkNotNull(openList))
+    val heading = uiText(R.string.people_anime_lists)
+    ShelfDialog(heading, back, maxPanelWidth = 540.dp) {
+        var attempt by remember { mutableIntStateOf(0) }
+        val result = rememberPeopleResult(attempt) { source.marks(page.id) }
+        val marks = result?.getOrNull()
+        val lists = remember(page, marks) { page.entries.map { marks?.titleIds(it).orEmpty() } }
+        val preferred = page.selectedIndex.takeIf { !lists.getOrNull(it).isNullOrEmpty() }
+            ?: lists.indexOfFirst { it.isNotEmpty() }
+        PeopleSectionHeader(
+            heading, back, subtitle = marks?.let { uiText(R.string.people_anime_total, it.size) },
+            focusBack = preferred < 0,
+        )
+        when {
+            result == null -> PeopleLoading()
+            result.isFailure -> PeopleRetry(result.exceptionOrNull()) { attempt++ }
+            preferred < 0 -> Text(uiText(R.string.people_anime_lists_empty))
+            else -> Column(Modifier.fillMaxWidth().navigationVerticalScroll(rememberScrollState())) {
+                page.entries.forEachIndexed { index, list ->
+                    val title = list?.localizedTitle() ?: cardFavoritesLabel()
+                    val visual = list?.visual(isLightAppearance())
+                    val ids = lists[index]
+                    DialogMenuRow(
+                        visual?.icon ?: Icons.Default.Favorite, title,
+                        iconTint = visual?.color ?: MaterialTheme.colorScheme.primary,
+                        enabled = ids.isNotEmpty(), preferred = index == preferred,
+                        trailing = {
+                            Text(
+                                ids.size.toString(), style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
+                    ) {
+                        val titles = PeopleRoute.Titles(title, ids, page.id, list)
+                        navigation.openList(viewer, titles, checkNotNull(openLibrary), checkNotNull(openList))
+                    }
                 }
             }
         }

@@ -12,6 +12,40 @@ import me.yummydroid.app.data.PosterCardSize
 
 class AdaptiveCatalogTest {
     @Test
+    fun sectionCameraLayoutKeepsBackAndPageCommandsInTheirOwnSlots() {
+        fun layout(width: Int, left: Int, right: Int, buttons: Int, offline: Boolean = false) =
+            ClientToolbarLayout(
+                width.dp, 800.dp, Density(1f), if (offline) 0 else 4,
+                actions = ClientToolbarActions(
+                    null, {}, {}, if (offline) null else ({}), offline = offline, onBack = {},
+                    pageTools = if (buttons == 0) null else ShelfPageTools(
+                        ShelfPageAction({}), leading = if (buttons == 2) ShelfPageAction({}) else null,
+                    ),
+                ),
+                preferTopTabs = width >= 600,
+                obstacles = listOf(DpRect(left.dp, 0.dp, right.dp, 44.dp)),
+            )
+        for (buttons in 0..2) {
+            val phone = layout(360, 160, 200, buttons)
+            assertEquals(0.dp, phone.topInset)
+            assertEquals(null, phone.scrollWidth)
+            // At 360 dp the third trailing slot only fits after reclaiming the outer margin.
+            assertEquals(maxOf(1, buttons), phone.split?.beforeCamera)
+            assertEquals(0.dp, layout(411, 0, 40, buttons).topInset)
+            assertEquals(0.dp, layout(411, 371, 411, buttons).topInset)
+            assertEquals(0.dp, layout(360, 160, 200, buttons, offline = true).topInset)
+        }
+        val tight = layout(290, 117, 125, 1)
+        assertEquals(1, tight.split?.beforeCamera)
+        assertEquals(null, tight.scrollWidth)
+        val wide = layout(840, 78, 118, 2)
+        assertTrue(wide.topTabs)
+        assertEquals(0, wide.split?.sectionGap?.before)
+        assertEquals(0.dp, wide.topInset)
+        assertEquals(44.dp, layout(320, 60, 250, 2).topInset)
+    }
+
+    @Test
     fun visibleToolbarPlatesLineUpWithTheResponsivePosterGrid() {
         for (width in listOf(320, 360, 600, 960, 1280, 1920)) {
             val gutter = calculateAdaptiveGrid(width.dp, PosterCardSize.Standard, 1f).padding

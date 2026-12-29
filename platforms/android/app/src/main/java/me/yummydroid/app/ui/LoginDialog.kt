@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -23,6 +24,7 @@ import me.yummydroid.app.AuthUiState
 import me.yummydroid.app.HCaptchaActivity
 import me.yummydroid.app.PasskeyLogin
 import me.yummydroid.app.R
+import me.yummydroid.app.data.YummyAnimeRepository
 
 @Composable
 internal fun CaptchaChallengeEffect(
@@ -66,6 +68,9 @@ internal fun LoginDialog(
     onDismiss: () -> Unit,
     onPasskeyLogin: ((PasskeyLogin) -> Unit)? = null,
     onPhoneLogin: ((Boolean) -> Unit)? = null,
+    verifyPasskey: suspend (PasskeyLogin, YummyAnimeRepository?) -> Boolean = { login, repository ->
+        repository != null && login.isAvailable(repository)
+    },
 ) {
     val context = LocalContext.current
     val activity = context.findActivity()
@@ -73,6 +78,11 @@ internal fun LoginDialog(
         if (activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) PasskeyLogin(activity) else null
     }
     val repository = LocalCommunity.current?.repository
+    val canCheck = onPasskeyLogin != null && passkey != null && auth.profile == null
+    var linked by remember(passkey, repository, canCheck) { mutableStateOf(false) }
+    LaunchedEffect(passkey, repository, canCheck) {
+        if (canCheck) linked = verifyPasskey(passkey, repository)
+    }
     LaunchedEffect(auth.profile) {
         if (auth.profile != null) onDismiss()
     }
@@ -87,7 +97,7 @@ internal fun LoginDialog(
             rememberLabel = uiText(R.string.saved_accounts_remember),
             loginModifier = Modifier.accountInput(ContentType.Username + ContentType.EmailAddress),
             passwordModifier = Modifier.accountInput(ContentType.Password),
-            onPasskey = if (onPasskeyLogin != null && passkey != null) ({ onPasskeyLogin(passkey) }) else null,
+            onPasskey = if (linked && onPasskeyLogin != null && passkey != null) ({ onPasskeyLogin(passkey) }) else null,
             onOpenSite = { path -> context.openUrl(sitePageUrl(siteBaseUrl, path)) },
             emailDialog = if (repository == null) null else ({ request, email, onBack ->
                 AndroidAccountDialog(repository, request.mode, siteBaseUrl, initialEmail = email, onDismiss = onBack)

@@ -20,6 +20,8 @@ import androidx.activity.ComponentDialog
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.SemanticsActions
@@ -47,6 +49,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.runtime.LaunchedEffect
 import me.yummydroid.app.InputAction
+import me.yummydroid.app.R
 import me.yummydroid.app.InputActionEvent
 import me.yummydroid.app.MainActivityInputRouter
 import me.yummydroid.app.watchHistoryProgress
@@ -1829,6 +1832,95 @@ class GuiAuditRenderTest {
         compose.mainClock.advanceTimeBy(400)
         compose.runOnIdle { window.viewTreeObserver.dispatchOnPreDraw() }
         compose.mainClock.advanceTimeBy(300)
+    }
+
+    @Test @Config(qualifiers = "w840dp-h720dp-land-mdpi")
+    fun sectionToolbarKeepsPageActionsOnOppositeSidesOfTheCamera() {
+        checkSectionCamera(548, 588)
+    }
+
+    @Test @Config(qualifiers = "w411dp-h860dp-port-mdpi")
+    fun phoneSectionToolbarKeepsPageActionsOnOppositeSidesOfTheCamera() {
+        checkSectionCamera(150, 190)
+    }
+
+    private fun checkSectionCamera(left: Int, right: Int) {
+        lateinit var window: View
+        lateinit var labels: List<String>
+        val clicks = mutableListOf<String>()
+        val state = catalog()
+        compose.setContent {
+            YummyDroidTheme {
+                window = LocalView.current
+                labels = listOf(
+                    uiText(R.string.ui_back), uiText(R.string.ui_search), uiText(R.string.ui_refresh),
+                    uiText(R.string.home_shortcuts), uiText(R.string.ui_settings), uiText(R.string.ui_account),
+                )
+                CompositionLocalProvider(LocalAppNavigationController provides remember { AppNavigationController() }) {
+                    CatalogPageChrome(
+                        "Collections", AppScreenKey.Home, 0L, state, { clicks += it.name },
+                        { clicks += "menu" }, { clicks += "settings" }, { clicks += "account" }, { clicks += "back" },
+                        ShelfPageTools(
+                            ShelfPageAction({ clicks += "refresh" }),
+                            leading = ShelfPageAction({ clicks += "search" }, Icons.Default.Search, R.string.ui_search),
+                        ),
+                    ) { width -> assertTrue(width > 0.dp) }
+                }
+            }
+        }
+        compose.waitForIdle()
+        fun button(index: Int) = compose.onNodeWithContentDescription(labels[index]).assertIsDisplayed()
+        val original = button(0).getUnclippedBoundsInRoot()
+        setTopCamera(window, Rect(left, 0, right, 44))
+        val buttons = labels.indices.map { button(it).getUnclippedBoundsInRoot() }
+        for (bounds in buttons) {
+            assertEquals(original.top, bounds.top)
+            assertTrue("Camera [$left,$right] overlaps $bounds", bounds.right <= left.dp || bounds.left >= right.dp)
+            assertEquals(48.dp, bounds.right - bounds.left)
+        }
+        assertTrue("Expected a split between actions: $buttons", buttons[1].right <= left.dp && buttons[2].left >= right.dp)
+        compose.captureCatalogPage("android-section-camera-$left")
+        button(1).performClick()
+        button(2).performClick()
+        setTopCamera(window, null)
+        assertEquals(original, button(0).getUnclippedBoundsInRoot())
+        button(0).performClick()
+        assertEquals(listOf("search", "refresh", "back"), clicks)
+    }
+
+    @Test @Config(qualifiers = "w840dp-h720dp-land-mdpi")
+    fun standalonePageKeepsTitleAndBackClearOfMovingCameraInRtl() {
+        lateinit var window: View
+        lateinit var label: String
+        var exits = 0
+        compose.setContent {
+            YummyDroidTheme {
+                window = LocalView.current
+                label = uiText(R.string.ui_back)
+                CompositionLocalProvider(
+                    LocalAppNavigationController provides remember { AppNavigationController() },
+                    androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Rtl,
+                ) {
+                    SectionPageFrame("Settings", { exits++ }) { androidx.compose.material3.Text("Interface") }
+                }
+            }
+        }
+        compose.waitForIdle()
+        val back = compose.onNodeWithContentDescription(label)
+        val original = back.getUnclippedBoundsInRoot()
+        val body = compose.onNodeWithText("Interface").getUnclippedBoundsInRoot()
+        for (left in listOf(780, 400, 40)) {
+            setTopCamera(window, Rect(left, 0, left + 40, 44))
+            for (bounds in listOf(back.getUnclippedBoundsInRoot(), compose.onNodeWithText("Settings").getUnclippedBoundsInRoot())) {
+                assertTrue("Obstacle at $left overlaps $bounds", bounds.right <= left.dp || bounds.left >= (left + 40).dp)
+            }
+            assertEquals(original.top, back.getUnclippedBoundsInRoot().top)
+            assertEquals(body, compose.onNodeWithText("Interface").getUnclippedBoundsInRoot())
+        }
+        setTopCamera(window, null)
+        assertEquals(original, back.getUnclippedBoundsInRoot())
+        back.performClick()
+        assertEquals(1, exits)
     }
 
     @Test @Config(qualifiers = "w840dp-h720dp-land-mdpi")

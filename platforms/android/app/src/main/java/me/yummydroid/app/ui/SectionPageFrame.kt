@@ -1,14 +1,10 @@
 package me.yummydroid.app.ui
 
 import androidx.activity.compose.LocalActivity
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.displayCutout
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import me.yummydroid.app.FullscreenBackHandler
 
 @Composable
@@ -17,6 +13,15 @@ internal fun SectionPageFrame(title: String, onBack: () -> Unit, content: @Compo
         CatalogPage(title, onBack) { Box(Modifier.fillMaxSize().articlePaging()) { content() } }
     } else {
         FullscreenBackHandler(LocalActivity.current?.window, enabled = LocalUiControlEffectsEnabled.current, onBack = onBack)
-        StandaloneSectionPage(title, onBack, Modifier.windowInsetsPadding(WindowInsets.displayCutout).imePadding().articlePaging(), content = content)
+        ShelfWindow(
+            Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Bottom))
+                .imePadding().articlePaging(),
+        ) { start, end, obstacles ->
+            val camera = obstacles.forRow(6.dp, 6.dp + ToolbarTarget)
+            StandaloneSectionPage(
+                title, onBack, Modifier.padding(start = start, end = end),
+                camera = camera?.copy(left = camera.left - start, right = camera.right - start), content = content,
+            )
+        }
     }
 }

@@ -79,9 +79,9 @@ internal fun PeopleDialog(
                 },
             )
             is PeopleRoute.Stats -> Unit // Render the statistics modal after its optional parent.
-            is PeopleRoute.Lists -> ShelfDialog(uiText(R.string.people_anime_lists), back) {
-                checkNotNull(library).Lists(page.id, source.viewer, navigation, parent)
-            }
+            is PeopleRoute.Lists -> if (library != null) {
+                library.Lists(page, source.viewer, navigation, back)
+            } else LaunchedEffect(page) { back() }
         }
     }
     if (current is PeopleRoute.Stats) key(source, current) {

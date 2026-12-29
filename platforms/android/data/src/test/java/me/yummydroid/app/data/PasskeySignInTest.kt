@@ -72,6 +72,22 @@ class PasskeySignInTest {
             "authenticatorData":"${urlEncoding.encode(authenticator(rpId))}"}}"""
 
     @Test
+    fun missingLinkDoesNotOfferPasskeysAndARepairedAssociationIsRecheckedWithoutIssuingAChallenge() = runBlocking {
+        linkStatus = 404
+        assertEquals(false, credentials.isAssociated(repository))
+        linkStatus = 200
+        assertTrue(credentials.isAssociated(repository))
+        assertTrue(credentials.isAssociated(repository))
+        assertEquals(2, requests.size)
+        assertTrue(requests.all { it.url.encodedPath == "/.well-known/assetlinks.json" })
+        assertEquals("old-session", storage.readToken())
+        now += 300_000
+        links = "[]"
+        assertEquals(false, credentials.isAssociated(repository))
+        assertEquals(3, requests.size)
+    }
+
+    @Test
     fun onlyACompletePositiveLinkCanStartTheChallenge() = runBlocking {
         val wrongApp = validLink.replace(packageName, "other")
         val wrongKey = validLink.replace(fingerprint, "00")

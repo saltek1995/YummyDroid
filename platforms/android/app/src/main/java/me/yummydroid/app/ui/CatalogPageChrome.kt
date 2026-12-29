@@ -19,7 +19,6 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import me.yummydroid.app.BrowseSection
 import me.yummydroid.app.YummyDroidUiState
 
@@ -65,15 +64,11 @@ internal fun CatalogPageChrome(
     }
     val mode = state.settings.interfaceMode
     val phone = usePhoneLayout(mode)
-    val density = LocalDensity.current
-    val camera = currentTopCutout(rowBottom = ToolbarTarget + 16.dp)
-    val safeInsets = WindowInsets.displayCutout.union(WindowInsets(top = camera?.bottom ?: 0.dp))
-    BoxWithConstraints(
+    ShelfWindow(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
-            .windowInsetsPadding(safeInsets)
             .then(if (phone) Modifier.navigationBarsPadding().imePadding() else Modifier),
-    ) {
-        val pageWidth = maxWidth
+    ) { start, end, obstacles ->
+        val pageWidth = maxWidth - start - end
         val firstTab = remember { FocusRequester() }
         val targets = remember(sections) { sections.firstOrNull()?.let { mapOf(it to firstTab) }.orEmpty() }
         val shelf = ClientShelf(
@@ -83,12 +78,15 @@ internal fun CatalogPageChrome(
             back = onBack, backFocus = back, pageTools = pageTools,
         )
         val toolbar = ClientToolbarLayout(
-            width = maxWidth, height = maxHeight, density = density, sectionCount = sections.size,
-            preferTopTabs = useShelfTopTabs(maxWidth, maxHeight, mode), actions = shelf.actions,
+            width = pageWidth, height = maxHeight, density = LocalDensity.current, sectionCount = sections.size,
+            preferTopTabs = useShelfTopTabs(pageWidth, maxHeight, mode), actions = shelf.actions,
+            obstacles = obstacles, contentStart = start, windowWidth = maxWidth,
         )
         val bottom = !toolbar.topTabs && sections.isNotEmpty()
         ShelfOverlay(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().padding(
+                start = start, end = end, top = toolbar.topInset, bottom = toolbar.bottomInset,
+            ),
             header = { shelf.Header(toolbar, title) },
             footer = { shelf.Footer(toolbar) },
         ) {

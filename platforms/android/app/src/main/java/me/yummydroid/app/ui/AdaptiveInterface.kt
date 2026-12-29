@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -46,6 +47,30 @@ private val EdgeFade = 28.dp
 internal val LocalShelfInsets = compositionLocalOf { PaddingValues(0.dp) }
 
 @Composable
+internal fun ShelfWindow(
+    modifier: Modifier,
+    content: @Composable BoxWithConstraintsScope.(start: Dp, end: Dp, obstacles: List<DpRect>) -> Unit,
+) {
+    val cutouts = windowCutouts()
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    BoxWithConstraints(modifier.onGloballyPositioned { origin = it.positionInWindow() }) {
+        val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+        val density = LocalDensity.current
+        val x = with(density) { origin.x.toDp() }
+        val y = with(density) { origin.y.toDp() }
+        val local = cutouts.map { rect ->
+            DpRect(if (rtl) maxWidth - rect.right + x else rect.left - x, rect.top - y,
+                if (rtl) maxWidth - rect.left + x else rect.right - x, rect.bottom - y)
+        }.filter { it.right > 0.dp && it.left < maxWidth && it.bottom > 0.dp && it.top < maxHeight }
+        // A system-provided side inset has no vertical position. It cannot be used as a top offset.
+        val sides = local.filter { it.top <= 0.dp && it.bottom >= maxHeight }
+        val start = sides.filter { it.left <= 0.dp }.maxOfOrNull { it.right } ?: 0.dp
+        val end = sides.filter { it.right >= maxWidth }.maxOfOrNull { maxWidth - it.left } ?: 0.dp
+        content(start, end, local.filterNot { it in sides })
+    }
+}
+
+@Composable
 internal fun AdaptiveBrowseHome(
     model: BrowseHomeContentModel,
     callbacks: BrowseHomeContentActions,
@@ -55,26 +80,11 @@ internal fun AdaptiveBrowseHome(
     val colors = MaterialTheme.colorScheme
     val phone = usePhoneLayout()
     val resumeFocus = remember { FocusRequester() }
-    val cutouts = windowCutouts()
-    var origin by remember { mutableStateOf(Offset.Zero) }
-    BoxWithConstraints(
+    ShelfWindow(
         Modifier.fillMaxSize().background(colors.background)
             .then(if (phone) Modifier.navigationBarsPadding().imePadding() else Modifier)
-            .onGloballyPositioned { origin = it.positionInWindow() }
             .onFocusChanged { actions.onLayerFocusChanged(it.hasFocus) }.focusGroup(),
-    ) {
-        val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-        val density = LocalDensity.current
-        val x = with(density) { origin.x.toDp() }
-        val y = with(density) { origin.y.toDp() }
-        val local = cutouts.map { rect ->
-            DpRect(if (rtl) maxWidth - rect.right + x else rect.left - x, rect.top - y,
-                if (rtl) maxWidth - rect.left + x else rect.right - x, rect.bottom - y)
-        }
-        // A system-provided side inset has no vertical position. It cannot be used as a top offset.
-        val sides = local.filter { it.top <= 0.dp && it.bottom >= maxHeight }
-        val start = sides.filter { it.left <= 0.dp }.maxOfOrNull { it.right } ?: 0.dp
-        val end = sides.filter { it.right >= maxWidth }.maxOfOrNull { maxWidth - it.left } ?: 0.dp
+    ) { start, end, obstacles ->
         val width = maxWidth - start - end
         val progress = model.state.shelfResume.takeIf { model.state.settings.showResumeBanner(model.isSearching) }
         val pager = state.pager
@@ -99,9 +109,9 @@ internal fun AdaptiveBrowseHome(
             position = { pager.position },
         )
         val toolbar = ClientToolbarLayout(
-            width = width, height = maxHeight, density = density, sectionCount = pager.pagerSections.size,
+            width = width, height = maxHeight, density = LocalDensity.current, sectionCount = pager.pagerSections.size,
             preferTopTabs = useShelfTopTabs(width, maxHeight, model.state.settings.interfaceMode),
-            obstacles = local.filterNot { it in sides }, contentStart = start, windowWidth = maxWidth,
+            obstacles = obstacles, contentStart = start, windowWidth = maxWidth,
             actions = shelf.actions,
         )
         val topTabs = toolbar.topTabs

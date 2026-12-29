@@ -15,8 +15,10 @@ import androidx.credentials.exceptions.domerrors.AbortError
 import androidx.credentials.exceptions.domerrors.TimeoutError
 import androidx.credentials.exceptions.publickeycredential.GetPublicKeyCredentialDomException
 import java.lang.ref.WeakReference
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import me.yummydroid.app.data.PasskeyExpiredException
 import me.yummydroid.app.data.PasskeySignIn
 import me.yummydroid.app.data.PasskeyUnavailableException
@@ -35,6 +37,17 @@ class PasskeyLogin internal constructor(activity: Activity) {
         PasskeySignIn(context.packageName, signer.toByteArray(), SystemClock::elapsedRealtime)
     }
 
+    internal suspend fun isAvailable(repository: YummyAnimeRepository): Boolean = withContext(Dispatchers.IO) {
+        try {
+            withTimeoutOrNull(5_000L) { identity.isAssociated(repository) } == true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // A missing signer or package must not interrupt password sign-in.
+            false
+        }
+    }
+
     internal suspend fun signIn(repository: YummyAnimeRepository, beforeCommit: () -> Unit): UserProfile =
         withContext(Dispatchers.IO) {
             identity.signIn(repository, beforeCommit) { options ->
@@ -43,11 +56,7 @@ class PasskeyLogin internal constructor(activity: Activity) {
                         ?: throw GetCredentialCancellationException()
                     val request = GetCredentialRequest(listOf(GetPublicKeyCredentialOption(options)))
                     // Credential Manager sets the Android origin from the installed package.
-                    val result = try {
-                        CredentialManager.create(activity).getCredential(activity, request)
-                    } catch (_: NoCredentialException) {
-                        throw PasskeyUnavailableException()
-                    }
+                    val result = CredentialManager.create(activity).getCredential(activity, request)
                     (result.credential as? PublicKeyCredential)?.authenticationResponseJson
                         ?: throw PasskeyUnavailableException()
                 }
@@ -63,6 +72,7 @@ internal fun Throwable.passkeyErrorMessage(localize: (Int) -> String): String? =
         else -> localize(R.string.passkey_unavailable)
     }
     is PasskeyExpiredException -> localize(R.string.passkey_expired)
+    is NoCredentialException -> localize(R.string.passkey_missing)
     is PasskeyUnavailableException, is GetCredentialException -> localize(R.string.passkey_unavailable)
     else -> localize(R.string.passkey_failed)
 }

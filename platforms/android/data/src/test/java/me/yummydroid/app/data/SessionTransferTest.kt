@@ -7,6 +7,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -119,13 +120,29 @@ class SessionTransferTest {
     }
 
     @Test
+    fun classifiedServiceFailuresAndDeadlinesAreNotReportedAsAnEmptyStore() = runBlocking {
+        for (reason in listOf(Reason.ServicesMissing, Reason.ServicesDisabled, Reason.ServicesOutdated, Reason.Timeout)) {
+            val failing = object : SessionTransferStore by store {
+                override suspend fun read(): ByteArray? {
+                    if (reason == Reason.Timeout) withTimeout(0L) { error("Deadline should have elapsed") }
+                    throw SessionTransferException(reason)
+                }
+            }
+            assertFailure(reason) { SessionTransfer(failing, state).findProfileId() }
+            assertTrue(state.all.isEmpty())
+        }
+        assertFailure(Reason.Missing) { transfer.findProfileId() }
+    }
+
+    @Test
     fun disabledProtectionOrMissingServicesNeverReadOrWriteCredentials() = runBlocking {
         auth.saveSession("fixture", alice)
         val repository = repository()
         for (available in listOf(false, null)) {
             store.protected = available
-            assertFailure(Reason.Unavailable) { transfer.save(repository, alice.id) }
-            assertFailure(Reason.Unavailable) { transfer.findProfileId() }
+            val reason = if (available == false) Reason.ScreenLockRequired else Reason.Unavailable
+            assertFailure(reason) { transfer.save(repository, alice.id) }
+            assertFailure(reason) { transfer.findProfileId() }
         }
         assertEquals(listOf("check", "check", "check", "check"), store.calls)
         assertNull(store.bytes)

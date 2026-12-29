@@ -22,6 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.disabled
@@ -74,11 +75,14 @@ internal fun DialogMenuRow(
     loading: Boolean = false,
     checked: Boolean = false,
     subtitleMaxLines: Int = 2,
+    iconTint: Color? = null,
+    trailing: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val availability = resolveDialogActionAvailability(enabled, loading)
     val colors = MaterialTheme.colorScheme
     val secondary = if (availability.actionable) colors.onSurfaceVariant else disabledActionText(0.48f)
+    val tint = iconTint?.let { if (availability.actionable) it else it.copy(alpha = 0.48f) } ?: secondary
     val tight = LocalCompactProfileMenu.current
     val target = modifier.fillMaxWidth().heightIn(min = YummySizes.actionSize)
         .then(if (preferred && availability.focusable) Modifier.navigationEntryFocus(true) else Modifier)
@@ -90,12 +94,12 @@ internal fun DialogMenuRow(
             if (!availability.actionable) disabled()
         }
         .padding(horizontal = if (tight) YummySpacing.xs else YummySpacing.sm, vertical = YummySpacing.sm)
-    if (LocalStackedProfileAction.current && badge == null) {
+    if (LocalStackedProfileAction.current && badge == null && trailing == null) {
         Column(target, horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(YummySpacing.xs, Alignment.CenterVertically)) {
             if (loading) LoadingIndicator(Modifier.size(20.dp))
             else Icon(if (checked) Icons.Default.Check else icon, null, Modifier.size(21.dp),
-                tint = if (checked) colors.primary else secondary)
+                tint = if (checked) colors.primary else tint)
             Text(label, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
                 color = if (availability.actionable) colors.onSurface else secondary)
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall,
@@ -108,7 +112,7 @@ internal fun DialogMenuRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (tight) YummySpacing.xs else YummySpacing.md),
     ) {
-        Icon(icon, null, Modifier.size(21.dp), tint = secondary)
+        Icon(icon, null, Modifier.size(21.dp), tint = tint)
         Column(Modifier.weight(1f)) {
             Text(
                 label, style = MaterialTheme.typography.bodyMedium,
@@ -126,6 +130,7 @@ internal fun DialogMenuRow(
         }
         if (loading) LoadingIndicator(Modifier.size(20.dp))
         else if (checked) Icon(Icons.Default.Check, null, Modifier.size(21.dp), tint = colors.primary)
+        else if (trailing != null) trailing()
         else if (badge != null) Text(
             text = badge,
             modifier = Modifier.widthIn(min = 18.dp).background(colors.error, CircleShape)

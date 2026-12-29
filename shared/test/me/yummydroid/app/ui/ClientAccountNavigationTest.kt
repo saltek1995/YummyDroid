@@ -1,9 +1,12 @@
 package me.yummydroid.app.ui
 
+import androidx.compose.runtime.saveable.SaverScope
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import me.yummydroid.app.data.UserAnimeListMark
 
 class ClientAccountNavigationTest {
     @Test
@@ -99,6 +102,56 @@ class ClientAccountNavigationTest {
         assertEquals(listOf(CatalogTarget.Subscriptions, CatalogTarget.Library), visits)
         assertEquals(ProfileMenuEntry.Me, navigation.preferredProfileEntry)
         assertEquals(1, navigation.pages.size)
+    }
+
+    @Test
+    fun detachingTheProfilePreservesThePickerAndDirectoryWithoutSavingTitles() {
+        val scope = object : SaverScope {
+            override fun canBeSaved(value: Any) = value is String || value is Boolean || value is Long || value is Int
+        }
+        for (viewer in listOf(7L, 8L, null)) {
+            val people = ClientAccountPage.Person(directory = true).routes(viewer)
+            people.open(PeopleRoute.Profile(7))
+            val picker = PeopleRoute.Lists(7)
+            people.open(picker)
+            for ((index, mark) in picker.entries.withIndex()) {
+                val titles = PeopleRoute.Titles("private title", listOf(1234L), 7, mark)
+                people.openList(viewer, titles,
+                    openLibrary = { assertEquals(7L, viewer) },
+                    openPublic = { owner, _ -> assertTrue(viewer != owner) },
+                )
+                val saved = with(PeopleNavigation.PathSaver) { checkNotNull(scope.save(people)) } as List<*>
+                assertFalse(saved.contains("private title") || saved.contains(1234L))
+                val restored = checkNotNull(PeopleNavigation.PathSaver.restore(saved))
+                val lists = restored.page as PeopleRoute.Lists
+                assertEquals(7L, lists.id)
+                assertEquals(index, lists.selectedIndex)
+                restored.back { error("Expected the author") }
+                assertTrue((restored.page as PeopleRoute.Profile).preferLists)
+                restored.back { error("Expected the directory") }
+                assertEquals(7L, (restored.page as PeopleRoute.Search).selectedId)
+                assertFalse(restored.hasParent)
+            }
+        }
+    }
+
+    @Test
+    fun oldProfilePathsAndStaleListActionsDoNotCreateAPicker() {
+        val people = checkNotNull(PeopleNavigation.PathSaver.restore(listOf(7L)))
+        val profile = people.page as PeopleRoute.Profile
+        assertFalse(profile.preferLists)
+        val picker = PeopleRoute.Lists(7)
+        people.open(picker)
+        fun select(owner: Long) = people.openList(
+            7, PeopleRoute.Titles("Watching", listOf(12), owner, UserAnimeListMark.Watching),
+            openLibrary = { error("Stale library") }, openPublic = { _, _ -> error("Stale author") },
+        )
+        select(8)
+        assertEquals(-1, picker.selectedIndex)
+        people.back { error("Expected the profile") }
+        select(7)
+        assertEquals(profile, people.page)
+        assertFalse(people.hasParent)
     }
 
     @Test

@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
@@ -81,6 +82,8 @@ class SettingsNavigationUiTest {
     private var handler: ((InputAction) -> Boolean)? = null
     private val current = mutableStateOf(AppSettings())
     private val pageWidth = mutableStateOf(Dp.Unspecified)
+    private val pageHeight = mutableStateOf(Dp.Unspecified)
+    private lateinit var pageView: View
 
     private var checks = 0
     private var closedChecks = 0
@@ -98,7 +101,8 @@ class SettingsNavigationUiTest {
                 LocalAppNavigationController provides remember { AppNavigationController() },
             ) {
                 ClassicAuditTheme {
-                    Box(Modifier.widthIn(max = pageWidth.value)) {
+                    pageView = LocalView.current
+                    Box(Modifier.widthIn(max = pageWidth.value).heightIn(max = pageHeight.value)) {
                         SettingsDialog(
                             settings = current.value,
                             offlineEntries = LoadState.Ready(emptyList()),
@@ -484,6 +488,50 @@ class SettingsNavigationUiTest {
         openAboutAndReturn()
         choose("Interface and catalog")
         compose.onNodeWithText("App language").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w960dp-h740dp-land-television-mdpi")
+    fun sectionIndicatorFollowsRemoteFocusAndReleasesSpaceWhenEverythingFits() {
+        pageHeight.value = 300.dp
+        openSettings(InterfaceMode.Television, online = false)
+        val sidebar = compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(isSelectable()))
+        val first = compose.onNode(isSelectable() and hasText("Interface and catalog"))
+        val fullRight = sidebar.fetchSemanticsNode().boundsInRoot.right + 12f
+        fun indicatorBrightness(): Pair<Double, Double> {
+            val bounds = sidebar.fetchSemanticsNode().boundsInRoot
+            return compose.runOnIdle {
+                val bitmap = pageView.drawToBitmap()
+                try {
+                    val x = bounds.right.toInt() + 10
+                    fun brightness(y: Int) = ColorUtils.calculateLuminance(bitmap.getPixel(x, y))
+                    brightness(bounds.top.toInt() + 6) to brightness(bounds.bottom.toInt() - 6)
+                } finally {
+                    bitmap.recycle()
+                }
+            }
+        }
+        val start = indicatorBrightness()
+        assertTrue(start.first > start.second, "Expected the thumb at the top, got $start")
+        compose.captureCatalogPage("android-settings-sections-top")
+        compose.runOnIdle {
+            val decor = compose.activity.window.decorView
+            Shadow.extract<ShadowViewRootImpl>(decor.parent).callWindowFocusChanged(true)
+            decor.requestFocusFromTouch()
+        }
+        first.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+        repeat(7) {
+            sidebar.performKeyInput { pressKey(Key.DirectionDown) }
+            compose.waitForIdle()
+        }
+        compose.onNode(isSelectable() and hasText("Network and app")).assertIsFocused().assertIsDisplayed()
+        compose.onNodeWithText("App language").assertIsDisplayed()
+        val end = indicatorBrightness()
+        assertTrue(end.first < end.second, "Expected the thumb at the bottom, got $end")
+        compose.captureCatalogPage("android-settings-sections-bottom")
+        compose.runOnIdle { pageHeight.value = 700.dp }
+        first.assertIsDisplayed().assertIsSelected()
+        assertEquals(fullRight, sidebar.fetchSemanticsNode().boundsInRoot.right)
     }
 
     @Test

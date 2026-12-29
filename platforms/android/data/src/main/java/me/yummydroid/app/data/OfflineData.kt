@@ -781,37 +781,39 @@ private suspend fun YummyAnimeRepository.downloadOfflinePlaybackFile(
         request.onProgress(playback.video, progress)
     }
     val stream = playback.stream
-    return when {
-        stream.isHlsStream() -> downloadHlsAsSingleVideoFile(
-            storage = storage,
-            video = playback.video,
-            stream = stream,
-            preferredQuality = request.preferredQuality,
-            onProgress = reportProgress,
-            isCancelled = request.isCancelled,
-            deletePartialOnCancel = request.deletePartialOnCancel,
-            bandwidthLimiter = downloadBandwidthLimiter,
-        )
-        stream.isDashStream() -> downloadClient.downloadDashVideo(
-            storage = storage,
-            video = playback.video,
-            stream = stream,
-            preferredQuality = request.preferredQuality,
-            onProgress = reportProgress,
-            isCancelled = request.isCancelled,
-            deletePartialOnCancel = request.deletePartialOnCancel,
-            bandwidthLimiter = downloadBandwidthLimiter,
-        )
-        else -> downloadDirectVideo(
-            storage = storage,
-            video = playback.video,
-            stream = stream,
-            preferredQuality = request.preferredQuality,
-            onProgress = reportProgress,
-            isCancelled = request.isCancelled,
-            deletePartialOnCancel = request.deletePartialOnCancel,
-            bandwidthLimiter = downloadBandwidthLimiter,
-        )
+    return downloadClient.withDownloadSession(stream) {
+        when {
+            stream.isHlsStream() -> downloadHlsAsSingleVideoFile(
+                storage = storage,
+                video = playback.video,
+                stream = stream,
+                preferredQuality = request.preferredQuality,
+                onProgress = reportProgress,
+                isCancelled = request.isCancelled,
+                deletePartialOnCancel = request.deletePartialOnCancel,
+                bandwidthLimiter = downloadBandwidthLimiter,
+            )
+            stream.isDashStream() -> downloadDashVideo(
+                storage = storage,
+                video = playback.video,
+                stream = stream,
+                preferredQuality = request.preferredQuality,
+                onProgress = reportProgress,
+                isCancelled = request.isCancelled,
+                deletePartialOnCancel = request.deletePartialOnCancel,
+                bandwidthLimiter = downloadBandwidthLimiter,
+            )
+            else -> downloadDirectVideo(
+                storage = storage,
+                video = playback.video,
+                stream = stream,
+                preferredQuality = request.preferredQuality,
+                onProgress = reportProgress,
+                isCancelled = request.isCancelled,
+                deletePartialOnCancel = request.deletePartialOnCancel,
+                bandwidthLimiter = downloadBandwidthLimiter,
+            )
+        }
     }
 }
 

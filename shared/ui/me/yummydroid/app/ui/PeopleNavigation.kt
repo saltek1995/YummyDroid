@@ -57,7 +57,9 @@ internal sealed interface PeopleRoute {
 
     class Profile(val id: Long, var preferLists: Boolean = false) : PeopleRoute
     class Stats(val id: Long) : PeopleRoute
-    class Lists(val id: Long) : PeopleRoute
+    class Lists(val id: Long, var selectedIndex: Int = -1) : PeopleRoute {
+        val entries = UserAnimeListMark.displayOrder + listOf(null)
+    }
 
     class Titles(
         val title: String, val ids: List<Long>,
@@ -100,13 +102,11 @@ internal class PeopleNavigation private constructor(private val stack: SnapshotS
         viewer: Long?, titles: PeopleRoute.Titles,
         openLibrary: (ClientCatalogRoute) -> Unit, openPublic: (Long, PeopleRoute.Titles) -> Unit,
     ) {
-        val owner = (page as? PeopleRoute.Lists)?.id ?: return
-        if (owner != titles.owner) return
-        val route = ClientCatalogRoute.profileLibrary(viewer, owner, titles.list)
-        if (route == null) return openPublic(owner, titles)
-        // The library supplies its own tab selector. Leave the profile as its immediate parent.
-        if (hasParent) stack.removeAt(stack.lastIndex)
-        openLibrary(route)
+        val picker = page as? PeopleRoute.Lists ?: return
+        if (picker.id != titles.owner) return
+        picker.selectedIndex = picker.entries.indexOf(titles.list)
+        val route = ClientCatalogRoute.profileLibrary(viewer, picker.id, titles.list)
+        if (route == null) openPublic(picker.id, titles) else openLibrary(route)
     }
 
     fun back(onDismiss: () -> Unit) {
@@ -138,7 +138,12 @@ internal class PeopleNavigation private constructor(private val stack: SnapshotS
                             add(route.scroll.firstVisibleItemIndex)
                             add(route.scroll.firstVisibleItemScrollOffset)
                         }
-                        is PeopleRoute.Stats, is PeopleRoute.Lists -> break
+                        is PeopleRoute.Lists -> {
+                            // Positive IDs denote profiles, zero a directory, negative IDs a list picker.
+                            add(-route.id)
+                            add(route.selectedIndex)
+                        }
+                        is PeopleRoute.Stats -> break
                     }
                 }
             },
@@ -147,7 +152,9 @@ internal class PeopleNavigation private constructor(private val stack: SnapshotS
                 val path = saved.listIterator()
                 while (path.hasNext()) {
                     val id = path.next() as Long
-                    if (id > 0) {
+                    if (id < 0) {
+                        stack.add(PeopleRoute.Lists(-id, path.next() as Int))
+                    } else if (id > 0) {
                         // Older saved paths only had a profile ID.
                         val preferLists = saved.getOrNull(path.nextIndex()) is Boolean && path.next() == true
                         stack.add(PeopleRoute.Profile(id, preferLists))

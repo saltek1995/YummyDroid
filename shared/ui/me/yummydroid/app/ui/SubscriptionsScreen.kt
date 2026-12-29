@@ -149,13 +149,15 @@ internal fun SubscriptionsScreen(
     val tabs = remember { SubscriptionTrack.entries.map { FocusRequester() } }
     val search = remember { FocusRequester() }
     val filtering = browser.searchField.visible
-    fun choose(next: SubscriptionTrack) {
+    val choose = { next: SubscriptionTrack ->
         browser.lastOpenedAnime = null
         browser.track = next
+        // A second gesture or tap can arrive before recomposition observes the first one.
+        motion.select(next.ordinal)
     }
-    fun step(direction: Int): Boolean {
+    val step = fun(direction: Int): Boolean {
         if (pending != null) return false
-        val next = SubscriptionTrack.entries.getOrNull(track.ordinal + direction) ?: return false
+        val next = SubscriptionTrack.entries.getOrNull(browser.track.ordinal + direction) ?: return false
         choose(next)
         return true
     }
@@ -171,7 +173,7 @@ internal fun SubscriptionsScreen(
                     .downToGridResults(groups.isNotEmpty()),
                 start = {
                     if (rows.isEmpty()) Text(uiText(R.string.ui_no_subscriptions))
-                    else SubscriptionTabs(track, tabs, motion, ::step, ::choose)
+                    else SubscriptionTabs(track, tabs, motion, step, choose)
                 },
                 end = {
                     if (busy) LoadingIndicator()
@@ -196,10 +198,10 @@ internal fun SubscriptionsScreen(
                 else DialogActionButton(uiText(R.string.ui_retry), onRefresh, Modifier.navigationEntryFocus(true))
             }
         } else if (rows.isNotEmpty()) {
-            Box(Modifier.fillMaxSize().tabSwipe(motion = motion, onStep = ::step).tabPage(motion)) {
+            Box(Modifier.fillMaxSize().tabSwipe(motion = motion, onStep = step).tabPage(motion)) {
                 if (groups.isEmpty()) Text(
                     uiText(R.string.subscriptions_no_results),
-                    inset.tabEdge(onStep = ::step).navigationEntryFocus(gridTab.entry != null).focusable(),
+                    inset.tabEdge(onStep = step).navigationEntryFocus(gridTab.entry != null).focusable(),
                 ) else ShelfGrid(scroll, Modifier.fillMaxSize()) { grid, posterWidth ->
                     itemsIndexed(groups, key = { _, group -> group.first().animeId }) { index, group ->
                         val title = titles[index]
@@ -212,7 +214,7 @@ internal fun SubscriptionsScreen(
                                 left = index % grid.columns == 0,
                                 right = (index + 1) % grid.columns == 0 || index == groups.lastIndex,
                                 onStep = { delta ->
-                                    gridTabs.step(track.ordinal, delta, scroll, index, ::step)
+                                    gridTabs.step(track.ordinal, delta, scroll, index, step)
                                     true
                                 },
                             ),
@@ -254,7 +256,7 @@ private fun SubscriptionTabs(
         Modifier.horizontalScroll(rememberScrollState()).tabSwipe(motion = motion, onStep = step)
             .tabEdge { direction ->
                 if (!step(direction)) return@tabEdge false
-                focus.getOrNull(track.ordinal + direction)?.requestFocusSafely()
+                focus[motion.index].requestFocusSafely()
                 true
             },
         horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm),

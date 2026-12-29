@@ -4,4 +4,5 @@
     <string name="passkey_unavailable">Вход с ключом доступа недоступен. Войдите с паролем.</string>
     <string name="passkey_expired">Время подтверждения истекло. Повторите вход с ключом доступа.</string>
     <string name="passkey_failed">Не удалось войти с ключом доступа. Повторите попытку или введите пароль.</string>
+    <string name="passkey_missing">На этом устройстве нет подходящего ключа доступа. Выберите другой способ входа.</string>
 </resources>

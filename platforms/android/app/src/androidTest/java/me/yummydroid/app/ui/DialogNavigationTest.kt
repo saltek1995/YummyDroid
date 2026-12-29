@@ -326,15 +326,21 @@ class DialogNavigationTest {
             forward.assertIsFocused()
             press(KeyEvent.KEYCODE_DPAD_CENTER)
         }
-        compose.onNodeWithContentDescription(previous).assertIsFocused()
+        val grid = compose.onNodeWithText(last).fetchSemanticsNode().root as ViewRootForTest
+        fun awaitGridInput() = compose.waitUntil(5_000) { compose.runOnUiThread { grid.view.hasWindowFocus() } }
+        awaitGridInput()
+        compose.onNodeWithContentDescription(previous).assertIsDisplayed().assertIsFocused()
         press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        // The hardware event and the dialog's focus update are dispatched on separate frames.
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasContentDescription(jump) and isFocused()).fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithContentDescription(jump).assertIsFocused()
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         // Dispatch to the nested dialog, since a visible keyboard consumes the first hardware Back.
         compose.onNode(hasDialogTitle(jump)).assertIsDisplayed().pressDialogBack()
         compose.waitUntil(5_000) { compose.onAllNodes(hasDialogTitle(jump)).fetchSemanticsNodes().isEmpty() }
-        val grid = compose.onNodeWithText(last).fetchSemanticsNode().root as ViewRootForTest
-        compose.waitUntil(5_000) { compose.runOnUiThread { grid.view.hasWindowFocus() } }
+        awaitGridInput()
         compose.onNodeWithContentDescription(jump).assertIsFocused()
         compose.onNodeWithText(last).assertIsDisplayed()
         assertTrue(!closed)

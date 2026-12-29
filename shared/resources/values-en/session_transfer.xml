@@ -1,7 +1,7 @@
 <resources>
     <string name="session_transfer_save">Transfer sign-in to another device</string>
     <string name="session_transfer_find">Find transferred sign-in</string>
-    <string name="session_transfer_hint">Google Block Store · no cloud backup</string>
+    <string name="session_transfer_hint">During Android device setup · no cloud backup</string>
     <string name="session_transfer_clear">Delete transfer copy</string>
     <string name="session_transfer_restore">Restore sign-in</string>
     <string name="session_transfer_save_confirm">Save the sign-in for %1$s to transfer during new device setup? Google Play services will encrypt your sign-in and replace the previous copy on this device. After transfer, anyone using the new device can sign in without a password. Signing out here removes the copy on this device.</string>
@@ -13,7 +13,12 @@
     <string name="session_transfer_saved">Sign-in saved. Transfer data directly during new device setup, then open Accounts on this device and select Find transferred sign-in.</string>
     <string name="session_transfer_cleared">Transfer copy deleted.</string>
     <string name="session_transfer_missing">No transfer copy was found on this device.</string>
-    <string name="session_transfer_unavailable">Google Block Store is unavailable. Check Google Play services and your screen lock, then try again.</string>
+    <string name="session_transfer_unavailable">Google Block Store is unavailable. Try again later.</string>
     <string name="session_transfer_changed">The account or transfer copy changed. Try again.</string>
     <string name="session_transfer_error">Could not complete the transfer. Try again.</string>
+    <string name="session_transfer_lock">Set a screen lock with a PIN, password or pattern to transfer sign-in.</string>
+    <string name="session_transfer_services_missing">Google Play services are required to transfer sign-in on this device.</string>
+    <string name="session_transfer_services_disabled">Enable Google Play services and try again.</string>
+    <string name="session_transfer_services_outdated">Update Google Play services and try again.</string>
+    <string name="session_transfer_timeout">Google Play services timed out. Try again.</string>
 </resources>

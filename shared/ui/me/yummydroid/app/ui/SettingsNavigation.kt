@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.Bookmark
@@ -217,9 +216,21 @@ private fun SettingsSectionMenu(
     current: SettingsSection,
     select: (SettingsSection) -> Unit,
 ) {
+    // Keep every destination registered so one D-pad press can focus a row just outside the viewport.
+    ClientList(rememberLazyListState(), indicateOverflow = true) {
+        item { SettingsSectionRows(sections, current, select) }
+    }
+}
+
+@Composable
+private fun SettingsSectionRows(
+    sections: List<SettingsSection>,
+    current: SettingsSection,
+    select: (SettingsSection) -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val shape = YummyRadii.actionShape
-    Column(Modifier.navigationVerticalScroll(rememberScrollState())) {
+    Column {
         sections.forEach { section ->
             val active = section == current
             val icon = when (section) {

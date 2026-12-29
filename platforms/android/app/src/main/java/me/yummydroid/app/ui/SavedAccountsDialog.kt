@@ -112,6 +112,11 @@ internal fun SavedAccountsDialog(
                 is SavedLoginExpired -> R.string.saved_accounts_expired
                 is SessionTransferException -> when (failure.reason) {
                     SessionTransferException.Reason.Unavailable -> R.string.session_transfer_unavailable
+                    SessionTransferException.Reason.ScreenLockRequired -> R.string.session_transfer_lock
+                    SessionTransferException.Reason.ServicesMissing -> R.string.session_transfer_services_missing
+                    SessionTransferException.Reason.ServicesDisabled -> R.string.session_transfer_services_disabled
+                    SessionTransferException.Reason.ServicesOutdated -> R.string.session_transfer_services_outdated
+                    SessionTransferException.Reason.Timeout -> R.string.session_transfer_timeout
                     SessionTransferException.Reason.Missing -> R.string.session_transfer_missing
                     SessionTransferException.Reason.Expired -> R.string.saved_accounts_expired
                     SessionTransferException.Reason.Changed -> R.string.session_transfer_changed

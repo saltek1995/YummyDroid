@@ -158,12 +158,12 @@ class HlsDownloadSessionTest {
                     .setHeader("Content-Range", "bytes $range/7").setBody(payload))
             }
             val stream = ResolvedVideoStream(server.url("/entry").toString(), null, emptyMap())
-            val repository = YummyAnimeRepository()
+            val client = defaultVideoDownloadClient()
             runBlocking {
-                val resolved = repository.resolveHlsDownloadPlan(stream, PreferredQuality.Auto)
+                val resolved = client.resolveHlsDownloadPlan(stream, PreferredQuality.Auto)
                 val session = HlsDownloadSession(target, resolved.plan, "", "")
                 session.prepareResume()
-                repository.writeHlsDownload(session, stream, {}, { false }, NoOpDownloadBandwidthLimiter)
+                client.writeHlsDownload(session, stream, {}, { false }, NoOpDownloadBandwidthLimiter)
                 session.complete()
             }
             assertEquals("abcdefg", target.readText())
@@ -189,12 +189,12 @@ class HlsDownloadSessionTest {
                     origin.url("/entry").toString(), null,
                     mapOf("Authorization" to "Bearer test", "Cookie" to "test=1", "User-Agent" to "TestPlayer"),
                 )
-                val repository = YummyAnimeRepository()
+                val client = defaultVideoDownloadClient()
                 runBlocking {
-                    val plan = repository.resolveHlsDownloadPlan(stream, PreferredQuality.Auto).plan
+                    val plan = client.resolveHlsDownloadPlan(stream, PreferredQuality.Auto).plan
                     val session = HlsDownloadSession(target, plan, "", "")
                     session.prepareResume()
-                    repository.writeHlsDownload(session, stream, {}, { false }, NoOpDownloadBandwidthLimiter)
+                    client.writeHlsDownload(session, stream, {}, { false }, NoOpDownloadBandwidthLimiter)
                     session.complete()
                 }
                 val initial = origin.takeRequest()
@@ -218,7 +218,7 @@ class HlsDownloadSessionTest {
             server.enqueue(MockResponse().setBody("next attempt"))
             val stream = ResolvedVideoStream(server.url("/segment").toString(), null, emptyMap())
             assertFailsWith<TransientDownloadFailure> {
-                YummyAnimeRepository().downloadUrlBytes(stream.url, stream, NoOpDownloadBandwidthLimiter)
+                defaultVideoDownloadClient().downloadUrlBytes(stream.url, stream, NoOpDownloadBandwidthLimiter)
             }
             assertEquals(1, server.requestCount)
         }
@@ -227,7 +227,7 @@ class HlsDownloadSessionTest {
     @Test
     fun rangeRequestsRejectIgnoredMismatchedAndOversizedResponses() = runBlocking {
         MockWebServer().use { server ->
-            val repository = YummyAnimeRepository()
+            val client = defaultVideoDownloadClient()
             for (response in listOf(
                 MockResponse().setBody("abcde"),
                 MockResponse().setResponseCode(206).setBody("bc"),
@@ -237,7 +237,7 @@ class HlsDownloadSessionTest {
                 server.enqueue(response)
                 assertFailsWith<IOException> {
                     val stream = ResolvedVideoStream(server.url("/video").toString(), null, emptyMap())
-                    repository.downloadUrlBytes(stream.url, stream, NoOpDownloadBandwidthLimiter, 1L..2L)
+                    client.downloadUrlBytes(stream.url, stream, NoOpDownloadBandwidthLimiter, 1L..2L)
                 }
             }
             assertEquals(4, server.requestCount)

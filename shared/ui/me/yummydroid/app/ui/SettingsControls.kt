@@ -36,12 +36,67 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import me.yummydroid.app.ui.components.dpadClickable
 import me.yummydroid.app.ui.components.focusRing
 import me.yummydroid.app.ui.theme.YummyRadii
 import me.yummydroid.app.ui.theme.YummySizes
 import me.yummydroid.app.ui.theme.YummySpacing
+
+@Composable
+internal fun SettingsButtonRow(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Layout(content = content, modifier = modifier.fillMaxWidth()) { buttons, constraints ->
+        val gap = YummySpacing.sm.roundToPx()
+        val widths = IntArray(buttons.size) {
+            buttons[it].maxIntrinsicWidth(Constraints.Infinity).coerceAtMost(constraints.maxWidth)
+        }
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth
+            else widths.sum() + gap * (buttons.size - 1).coerceAtLeast(0)
+        // Pack from the end so Cancel and Apply stay together when Reset needs its own row.
+        val rows = mutableListOf<IntRange>()
+        var end = buttons.size
+        while (end > 0) {
+            var start = end - 1
+            var free = width - widths[start]
+            while (start > 0 && free >= gap + widths[start - 1]) {
+                start--
+                free -= gap + widths[start]
+            }
+            val row = start until end
+            rows.add(row)
+            // Reserve room for long translations, then divide the rest into equal columns.
+            var count = end - start
+            var available = width - gap * (count - 1)
+            val equalShare = available / count
+            // Equal columns always round in visual order, independent of the labels in each group.
+            val allocation = if (row.all { widths[it] <= equalShare }) row else row.sortedByDescending { widths[it] }
+            for (index in allocation) {
+                widths[index] = maxOf(widths[index], available / count)
+                available -= widths[index]
+                count--
+            }
+            end = start
+        }
+        val items = buttons.mapIndexed { index, button -> button.measure(Constraints.fixedWidth(widths[index])) }
+        val height = rows.sumOf { row -> row.maxOf { items[it].height } } + gap * (rows.size - 1).coerceAtLeast(0)
+        layout(width, constraints.constrainHeight(height)) {
+            var top = 0
+            for (row in rows.asReversed()) {
+                var left = 0
+                for (index in row) {
+                    val item = items[index]
+                    item.placeRelative(left, top)
+                    left += item.width + gap
+                }
+                top += row.maxOf { items[it].height } + gap
+            }
+        }
+    }
+}
 
 @Composable
 internal fun SettingsActionRow(

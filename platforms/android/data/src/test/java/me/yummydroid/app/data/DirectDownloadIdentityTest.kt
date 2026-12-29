@@ -34,7 +34,7 @@ class DirectDownloadIdentityTest {
             server.enqueue(MockResponse().setBody(Buffer().write(mp4)))
             val target = session().target
             assertFailsWith<TransientDownloadFailure> {
-                YummyAnimeRepository().downloadDirectVideoRuntime(
+                defaultVideoDownloadClient().downloadDirectVideoRuntime(
                     target, stream(server), "", "", {}, { false }, { true }, limiter,
                 )
             }

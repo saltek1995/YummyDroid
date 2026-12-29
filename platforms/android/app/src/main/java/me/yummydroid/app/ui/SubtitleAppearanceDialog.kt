@@ -5,8 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -101,7 +99,7 @@ internal fun SubtitleAppearanceDialog(
             }
         },
         confirmButton = {
-            DialogActionRow {
+            SettingsButtonRow {
                 DialogActionButton(text = uiText(UiStringKey.Reset), onClick = { draft = SubtitleAppearance() })
                 DialogActionButton(text = uiText(UiStringKey.Cancel), onClick = onDismiss)
                 DialogActionButton(text = uiText(UiStringKey.Apply), primary = true, onClick = { onApply(draft) })
@@ -128,7 +126,6 @@ private fun SubtitlePreview(appearance: SubtitleAppearance, height: Dp) {
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun <T> SubtitleChoices(
     title: String,
@@ -137,12 +134,10 @@ private fun <T> SubtitleChoices(
     label: @Composable (T) -> String,
     onSelect: (T) -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = YummySpacing.md)) {
+    Column(Modifier.fillMaxWidth()) {
         SettingsSectionTitle(title)
-        FlowRow(
+        SettingsButtonRow(
             modifier = Modifier.selectableGroup().padding(vertical = YummySpacing.xs),
-            horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm),
-            verticalArrangement = Arrangement.spacedBy(YummySpacing.xs),
         ) {
             options.forEach { option ->
                 DialogActionButton(

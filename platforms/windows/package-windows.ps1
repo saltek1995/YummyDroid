@@ -55,39 +55,31 @@ function Invoke-PackagingStep {
 function New-LauncherIcon {
     param([string]$Source, [string]$Destination)
 
-    Add-Type -AssemblyName System.Drawing
-    $sizes = @(16, 24, 32, 48, 64, 128, 256)
-    $writer = [System.IO.BinaryWriter]::new([System.IO.File]::Open($Destination, 'CreateNew'))
-    $sourceImage = $null
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [System.IO.Compression.ZipFile]::OpenRead($Source)
     try {
-        $sourceImage = [System.Drawing.Image]::FromFile($Source)
-        # ICO directory followed by PNG frames with their original alpha channel.
-        $writer.Write([byte[]]@(0, 0, 1, 0))
-        $writer.Write([uint16]$sizes.Count)
-        $offset = 6 + 16 * $sizes.Count
-        foreach ($size in $sizes) {
-            $bitmap = [System.Drawing.Bitmap]::new($sourceImage, $size, $size)
-            $png = [System.IO.MemoryStream]::new()
-            try {
-                $bitmap.Save($png, [System.Drawing.Imaging.ImageFormat]::Png)
-                $edge = $size % 256
+        $frames = @($archive.Entries | Where-Object { $_.FullName -match '^window-icons/\d+\.png$' } |
+            Sort-Object { [int][System.IO.Path]::GetFileNameWithoutExtension($_.Name) })
+        if ($frames.Count -eq 0) { throw "No window icons in $Source. Rebuild the desktop application." }
+        $writer = [System.IO.BinaryWriter]::new([System.IO.File]::Open($Destination, 'CreateNew'))
+        try {
+            # Embed the same PNGs used by the running window in the launcher's ICO.
+            $writer.Write([byte[]]@(0, 0, 1, 0))
+            $writer.Write([uint16]$frames.Count)
+            $offset = 6 + 16 * $frames.Count
+            foreach ($frame in $frames) {
+                $edge = [int][System.IO.Path]::GetFileNameWithoutExtension($frame.Name) % 256
                 $writer.Write([byte[]]@($edge, $edge, 0, 0, 1, 0, 32, 0))
-                $writer.Write([uint32]$png.Length)
+                $writer.Write([uint32]$frame.Length)
                 $writer.Write([uint32]$offset)
-                $nextEntry = $writer.BaseStream.Position
-                $writer.BaseStream.Position = $offset
-                $writer.Write($png.ToArray())
-                $offset = $writer.BaseStream.Position
-                $writer.BaseStream.Position = $nextEntry
-            } finally {
-                $png.Dispose()
-                $bitmap.Dispose()
+                $offset += $frame.Length
             }
-        }
-    } finally {
-        $writer.Dispose()
-        if ($sourceImage) { $sourceImage.Dispose() }
-    }
+            foreach ($frame in $frames) {
+                $stream = $frame.Open()
+                try { $stream.CopyTo($writer.BaseStream) } finally { $stream.Dispose() }
+            }
+        } finally { $writer.Dispose() }
+    } finally { $archive.Dispose() }
 }
 
 if (-not $SkipBuild) {
@@ -104,7 +96,7 @@ foreach ($file in @('desktop.jar', 'YummyWebView.dll', 'WebView2-LICENSE.txt', '
 
 # Keep Compose JVM classes intact.
 
-New-LauncherIcon -Source (Join-Path $repoRoot 'shared\resources\drawable-nodpi\app_logo_foreground.png') `
+New-LauncherIcon -Source (Join-Path $repoRoot "$lib\desktop.jar") `
     -Destination (Join-Path $outputDir 'YummyDroid.ico')
 $modules = @(
     'java.desktop', 'java.logging', 'java.management', 'java.naming', 'java.net.http', 'jdk.httpserver',

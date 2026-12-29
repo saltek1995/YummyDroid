@@ -70,12 +70,13 @@ class CatalogNavigationTest {
     }
 
     @Test
-    fun ownListsOpenTheSelectedLibraryTabAndRestoreTheSameProfileVisit() {
+    fun ownListsOpenTheSelectedLibraryTabAndReturnThroughThePickerInTheSameVisit() {
         modal.openProfile()
         val visit = modal.profileVisit
         val people = PeopleNavigation(7, 7)
         val profile = people.page as PeopleRoute.Profile
-        people.open(PeopleRoute.Lists(7))
+        val picker = PeopleRoute.Lists(7)
+        people.open(picker)
         val page = PeopleRoute.Titles("Watching", listOf(1), 7, UserAnimeListMark.Watching)
         people.openList(7, page, { nav.open(it) }, { _, _ -> error("Unexpected public page") })
         val entry = nav.stack.single()
@@ -86,14 +87,20 @@ class CatalogNavigationTest {
         nav.close(entry) { error("Unexpected menu") }
         assertTrue(modal.profileDialogOpen)
         assertEquals(visit, modal.profileVisit)
-        assertEquals(profile, people.page)
+        assertSame(picker, people.page)
+        assertEquals(UserAnimeListMark.Watching, picker.entries[picker.selectedIndex])
+        people.back { error("The picker must return to the profile") }
+        assertSame(profile, people.page)
         assertTrue(profile.preferLists)
     }
 
     @Test
     fun guestAndOtherViewersRetainTheAuthorAndPublicListPayload() {
         for (viewer in listOf(null, 8L)) {
+            modal.showProfile(ProfileArea.People)
+            val visit = modal.profileVisit
             val people = PeopleNavigation(viewer, 7)
+            val profile = people.page
             val picker = PeopleRoute.Lists(7)
             people.open(picker)
             val page = PeopleRoute.Titles("Favorites", listOf(1), 7)
@@ -103,7 +110,12 @@ class CatalogNavigationTest {
             assertEquals(7L, entry.id)
             assertEquals(page, nav.userList(entry))
             nav.close(entry) { error("Unexpected menu") }
-            assertEquals(picker, people.page)
+            assertEquals(visit, modal.profileVisit)
+            assertEquals(ProfileArea.People, modal.profileEntry)
+            assertSame(picker, people.page)
+            assertEquals(UserAnimeListMark.displayOrder.size, picker.selectedIndex)
+            people.back { error("The picker must return to the author") }
+            assertSame(profile, people.page)
         }
     }
 

@@ -84,6 +84,7 @@ private class Transport(
 internal fun ClientPlaybackSurface(
     item: PlayerItem,
     events: PlayerEvents,
+    volume: PlayerVolume,
     create: (VideoInput) -> VideoEngine,
     surface: @Composable (VideoEngine, Modifier) -> Unit,
 ) = key(item.input ?: item.video.id) {
@@ -149,6 +150,7 @@ internal fun ClientPlaybackSurface(
             }
         }
     }
+    LaunchedEffect(engine) { volume.restore(engine) }
     LaunchedEffect(engine, item.playWhenReady) {
         controls.intentPlaying = item.playWhenReady
         if (item.playWhenReady) engine?.play() else engine?.pause()
@@ -227,7 +229,6 @@ internal fun ClientPlaybackSurface(
         }
     }
     val seekMs = item.seekMs
-    var previousVolume by remember { mutableIntStateOf(100) }
     val keyboard = Modifier.onPreviewKeyEvent { e ->
         if (e.type != KeyEventType.KeyDown || !item.showControls || menu != null) return@onPreviewKeyEvent false
         // Keep D-pad selection on the two prompt actions when the transport bar is hidden.
@@ -244,13 +245,11 @@ internal fun ClientPlaybackSurface(
             Key.PageUp -> previousNext.first?.let(::select)
             Key.DirectionUp, Key.DirectionDown -> {
                 if (wasVisible || !state.canSetVolume) return@onPreviewKeyEvent false
-                val delta = if (e.key == Key.DirectionUp) 5 else -5
-                engine?.setVolume((state.volume + delta).coerceIn(0, 100))
+                volume.step(engine, if (e.key == Key.DirectionUp) 1 else -1)
             }
             Key.M -> {
                 if (!state.canSetVolume) return@onPreviewKeyEvent false
-                if (state.volume > 0) previousVolume = state.volume
-                engine?.setVolume(if (state.volume == 0) previousVolume else 0)
+                volume.toggleMute(engine)
             }
             Key.F, Key.F11 -> events.fullScreen?.invoke()
             Key.S -> if (engine != null && !failed) menu = PlaybackMenu.Speed
@@ -265,6 +264,7 @@ internal fun ClientPlaybackSurface(
                 .background(if (events.transparentSurface && renderedEngine != null && !failed && !waiting) Color.Transparent else Color.Black)
                 .then(keyboard)
                 .observe(controls, item.showControls)
+                .volumeWheel(engine, volume, item.showControls && !failed && state.canSetVolume && menu == null && !more)
         }
         Box(playerModifier) {
             if (renderedEngine != null) surface(renderedEngine, Modifier.fillMaxSize().graphicsLayer {
@@ -273,15 +273,14 @@ internal fun ClientPlaybackSurface(
                 translationX = gestures.offset.x
                 translationY = gestures.offset.y
             })
-            // The caption disappears with the controls. Keep the window drag target behind
-            // skip actions, and let the normal video gestures own clicks and double-clicks.
+            // Keep the drag target behind the controls even as mouse movement reveals them.
             val surfaceModifier = with(gestures) {
                 Modifier.matchParentSize().focusRequester(surfaceFocus).focusable()
                     .pointerHoverIcon(
                         if (item.showControls && !visible && menu == null && !more) events.hiddenCursor
                         else PointerIcon.Default,
                     )
-                    .then(if (item.showControls && !visible && !events.fullscreen) events.windowDragInput else Modifier)
+                    .then(if (item.showControls && !events.fullscreen) events.windowDragInput else Modifier)
                     .surface(engine, controls, item.showControls && !failed, seekMs, latest)
             }
             Box(surfaceModifier)
@@ -329,8 +328,11 @@ internal fun ClientPlaybackSurface(
                         color = Color.White, style = MaterialTheme.typography.titleMedium)
                 }
             }
+            if (item.showControls && !failed && menu == null && !more && state.canSetVolume) {
+                PlayerVolumeFeedback(volume)
+            }
             menu?.let { active ->
-                PlaybackPicker(active, item, state, engine, choices, queue, events, controls, ::select) {
+                PlaybackPicker(active, item, state, engine, choices, queue, events, controls, volume, ::select) {
                     menu = null
                     controls.show()
                 }

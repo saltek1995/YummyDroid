@@ -21,6 +21,27 @@ import me.yummydroid.app.player.VideoPhase
 
 class WindowsWebEngineTest {
     @Test
+    fun volumeIsLocalToVideoAndRestoredForAReplacementFrame() = runBlocking {
+        val host = Host()
+        host.engine().use { engine ->
+            assertTrue(engine.state.value.canSetVolume)
+            engine.setVolume(35)
+            val listener = host.attach(engine)
+            assertTrue(host.bridge.contains("let level = 35 / 100"))
+            assertTrue(host.bridge.contains("video.volume = level"))
+            assertTrue(host.bridge.contains("event.source !== window.parent"))
+            listener.send("""{"type":"state","ready":true,"time":15,"duration":600}""")
+            withTimeout(5_000) { engine.state.first { it.phase == VideoPhase.Playing } }
+            assertTrue(host.scripts.any { "type:'yd-volume',percent:35" in it })
+            engine.setVolume(-5)
+            engine.detach()
+            host.attach(engine)
+            assertTrue(host.bridge.contains("let level = 0 / 100"))
+            assertTrue(host.adChanges.isEmpty())
+        }
+    }
+
+    @Test
     fun activeFrameFiltersAdRequestsAndLeavesSignedContentToWebViewAfterReattach() {
         val host = Host()
         host.engine().use { engine ->
@@ -150,6 +171,7 @@ class WindowsWebEngineTest {
         val scripts = CopyOnWriteArrayList<String>()
         val adChanges = CopyOnWriteArrayList<Int>()
         var html = ""
+        var bridge = ""
         var filter: WindowsWebApi.RequestFilter? = null
 
         fun engine(url: String = "https://yummyplayer.me/player/1/1", provider: PlaybackProvider = PlaybackProvider.Yummy) =
@@ -168,6 +190,7 @@ class WindowsWebEngineTest {
             assertEquals(0, frameMessages)
             this.filter = filter
             this.html = html.toString()
+            bridge = script.toString()
             created.add(listener)
             return Pointer(2)
         }

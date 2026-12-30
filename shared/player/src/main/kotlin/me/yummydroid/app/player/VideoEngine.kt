@@ -62,6 +62,8 @@ data class VideoSnapshot(
     val bufferingPercent: Int? = null,
     /** Cumulative media bytes from the transport when progress is observable. */
     val receivedBytes: Long = 0L,
+    /** End of contiguous media delivered to the decoder, independent of its retained cache. */
+    val receivedThroughMs: Long? = null,
 )
 
 /** Platform bindings implement transport and rendering only. The client owns the queue and UI. */

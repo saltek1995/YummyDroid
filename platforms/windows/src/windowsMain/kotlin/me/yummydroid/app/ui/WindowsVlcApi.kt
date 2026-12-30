@@ -13,7 +13,8 @@ internal fun windowsVlcDirectory(appPath: String?, programFiles: String?): File 
 internal val windowsVlcApi: WindowsVlcApi by lazy {
     val directory = windowsVlcDirectory(System.getProperty("jpackage.app-path"), System.getenv("ProgramFiles"))
     val dll = directory.resolve("libvlc.dll")
-    check(dll.isFile && directory.resolve("libvlccore.dll").isFile && directory.resolve("plugins").isDirectory)
+    check(dll.isFile && directory.resolve("libvlccore.dll").isFile &&
+        directory.resolve("plugins/audio_output/libdirectsound_plugin.dll").isFile)
     val options = mapOf(
         Library.OPTION_STRING_ENCODING to "UTF-8",
         // LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS
@@ -46,6 +47,7 @@ internal interface WindowsVlcApi : Library {
     fun libvlc_media_player_play(player: Pointer): Int
     fun libvlc_media_player_can_pause(player: Pointer): Int
     fun libvlc_media_player_set_pause(player: Pointer, paused: Int)
+    fun libvlc_media_player_next_frame(player: Pointer)
     fun libvlc_media_player_stop(player: Pointer)
     fun libvlc_media_player_release(player: Pointer)
     fun libvlc_media_player_event_manager(player: Pointer): Pointer
@@ -57,7 +59,6 @@ internal interface WindowsVlcApi : Library {
     fun libvlc_media_player_is_seekable(player: Pointer): Int
     fun libvlc_media_player_set_time(player: Pointer, time: Long)
     fun libvlc_media_player_set_rate(player: Pointer, rate: Float): Int
-    fun libvlc_audio_set_mute(player: Pointer, muted: Int)
     fun libvlc_audio_get_volume(player: Pointer): Int
     fun libvlc_audio_set_volume(player: Pointer, volume: Int): Int
     fun libvlc_video_get_spu_description(player: Pointer): Pointer?

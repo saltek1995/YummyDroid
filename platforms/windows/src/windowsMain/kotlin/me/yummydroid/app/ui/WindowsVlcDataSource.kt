@@ -19,6 +19,7 @@ import me.yummydroid.app.data.isDashManifestBody
 import me.yummydroid.app.data.yummyDashAudioRole
 import me.yummydroid.app.data.isHlsManifestBody
 import me.yummydroid.app.data.mimeTypeFromUrl
+import me.yummydroid.app.data.parseDashDocument
 import me.yummydroid.app.data.playbackMimeType
 import me.yummydroid.app.playbackHttpFailure
 import me.yummydroid.app.playbackSourceFailure
@@ -79,6 +80,7 @@ internal class WindowsVlcDataSource(
     private val calls = ConcurrentHashMap.newKeySet<Call>()
     private val bytes = AtomicLong()
     private val received = AtomicLong()
+    val segments = VlcSegmentProgress(input.targetHeight)
     val loading: Boolean get() = calls.isNotEmpty()
     val receivedBytes: Long get() = received.get()
     val completedMediaBytes: Long get() = bytes.get()
@@ -132,6 +134,7 @@ internal class WindowsVlcDataSource(
         if (range != null && !byteRange.matches(range)) return exchange.sendResponseHeaders(416, -1)
         exchange.responseHeaders.set("Cache-Control", "no-store")
         val previousFailure = failure
+        val generation = segments.generation
         var target = resource.url
         repeat(6) {
             val request = Request.Builder().url(target)
@@ -145,7 +148,7 @@ internal class WindowsVlcDataSource(
                 upstream { call.execute() }.use { response ->
                     if (!response.isRedirect) {
                         if (!head && response.isSuccessful) clearRecoveredFailure(previousFailure)
-                        return deliver(exchange, response, resource, head)
+                        return deliver(exchange, response, resource, head, generation)
                     }
                     target = requireNotNull(response.request.url.resolve(requireNotNull(response.header("Location"))))
                     require(desktopWebUri(target.toString()) != null)
@@ -177,7 +180,7 @@ internal class WindowsVlcDataSource(
         if (previous?.isTransientSourceFailure == true && failure === previous) failure = null
     }
 
-    private fun deliver(exchange: HttpExchange, response: Response, resource: Resource, head: Boolean) {
+    private fun deliver(exchange: HttpExchange, response: Response, resource: Resource, head: Boolean, generation: Long) {
         if (!response.isSuccessful) {
             recordFailure(playbackHttpFailure(response.code, response.headers.toMultimap()))
             return exchange.sendResponseHeaders(response.code, -1)
@@ -199,9 +202,17 @@ internal class WindowsVlcDataSource(
             val limit = if (kind == Manifest.Dash) MAX_DASH_MANIFEST_BYTES.toInt() else MAX_PLAYLIST_BYTES
             val data = upstream { body.byteStream().readNBytes(limit + 1) }
             require(data.size <= limit)
+            val text = data.decodeToString()
+            val base = response.request.url
             val output = when (kind) {
-                Manifest.Hls -> rewrite(data.decodeToString(), response.request.url).encodeToByteArray()
-                Manifest.Dash -> dash.rewriteVlcDash(data.decodeToString(), response.request.url, audioRole)
+                Manifest.Hls -> rewrite(text, base).encodeToByteArray().also {
+                    if (!head) segments.hls(text, resource.url, base)
+                }
+                Manifest.Dash -> {
+                    val document = parseDashDocument(text, audioRole)
+                    if (!head) segments.dash(document, base)
+                    dash.rewriteVlcDash(document, base)
+                }
             }
             exchange.responseHeaders.set("Content-Type", kind.type)
             exchange.responseHeaders.set("Content-Length", output.size.toString())
@@ -228,6 +239,9 @@ internal class WindowsVlcDataSource(
                 }
             }
             bytes.addAndGet(completed)
+            if (length < 0 || completed == length) {
+                segments.delivered(resource.url, generation, response.code, response.header("Content-Range"), completed)
+            }
         }
     }
 

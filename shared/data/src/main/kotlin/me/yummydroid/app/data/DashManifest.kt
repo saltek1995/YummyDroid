@@ -114,9 +114,16 @@ fun parseDashDownloadPlan(
     url: HttpUrl,
     quality: PreferredQuality,
     audioId: String? = null,
+): SegmentedMp4Plan = parseDashDocument(xml).dashSegmentPlan(url, quality, audioId)
+
+/** Reuse the validated, audio-filtered document before the playback adapter rewrites its URLs. */
+fun Element.dashSegmentPlan(
+    url: HttpUrl,
+    quality: PreferredQuality,
+    audioId: String? = null,
 ): SegmentedMp4Plan = try {
     supported(url.username.isEmpty() && url.password.isEmpty() && url.fragment == null)
-    val root = parseDashDocument(xml)
+    val root = this
     val period = root.child("Period") ?: throw IOException("Missing DASH period")
     period.attr("start")?.let { supported(Duration.parse(it).isZero) }
     val duration = (period.attr("duration") ?: root.attr("mediaPresentationDuration"))?.let {

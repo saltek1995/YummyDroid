@@ -9,6 +9,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -134,7 +135,9 @@ internal fun BoxScope.PlayerOverlay(
         if (engine != null && !failed) {
             events.subtitles?.let { open -> add(PlayerTool(PlaybackMenu.Subtitles.label(), Icons.Default.Subtitles) { open() }) }
             tool(PlaybackMenu.Speed, Icons.Default.Speed, PlaybackMenu.Speed.label(), "${state.speed}×")
-            if (state.canSetVolume) tool(PlaybackMenu.Volume, Icons.AutoMirrored.Filled.VolumeUp, PlaybackMenu.Volume.label())
+            if (state.canSetVolume) tool(PlaybackMenu.Volume,
+                if (state.volume == 0) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                PlaybackMenu.Volume.label())
             addAll(platformTools)
             events.pictureInPicture?.let { pip -> add(PlayerTool(uiText(R.string.player_pip), Icons.Default.PictureInPictureAlt) { pip() }) }
         }
@@ -199,6 +202,16 @@ internal fun BoxScope.PlayerOverlay(
             ) {
                 if (state.durationMs <= 0) return@Box
                 var preview by remember { mutableStateOf<Float?>(null) }
+                // On long films the loaded strip can fit entirely under the thumb. Keep the
+                // readout above the clock so the seek target never moves as the buffer changes.
+                val ahead = state.loadedThroughMs?.minus(state.positionMs)
+                if (preview == null && ahead != null && ahead >= 1_000L && currentWindowSizeDp().width >= 480.dp) {
+                    Text("+${playerClock(ahead)}",
+                        Modifier.align(Alignment.TopStart).offset(y = (-12).dp)
+                            .background(Color.Black.copy(alpha = .64f), MaterialTheme.shapes.small)
+                            .padding(horizontal = 5.dp),
+                        color = Color.White, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(playerClock(preview?.let { (it * state.durationMs).toLong() } ?: state.positionMs),
                         color = Color.White, maxLines = 1)
@@ -332,16 +345,17 @@ private fun SkipAction(text: String, modifier: Modifier, onClick: () -> Unit) {
 internal fun PlaybackPicker(
     menu: PlaybackMenu, item: PlayerItem, state: VideoSnapshot, engine: VideoEngine?, choices: PlayerChoices,
     queue: ClientEpisodeQueue<VideoVariant>,
-    events: PlayerEvents, controls: PlayerRemote, select: (VideoVariant) -> Unit, dismiss: () -> Unit,
+    events: PlayerEvents, controls: PlayerRemote, playerVolume: PlayerVolume, select: (VideoVariant) -> Unit, dismiss: () -> Unit,
 ) {
     if (menu == PlaybackMenu.Volume) {
         ShelfDialog(menu.label(), dismiss, maxPanelWidth = 460.dp) {
             Column {
-                Text(uiText(R.string.player_adjustments_volume_percent, state.volume))
-                val volume = remember { SliderState(state.volume.toFloat(), 0, 0f..100f) }
-                SideEffect { volume.value = state.volume.toFloat() }
+                val level = playerVolume.level ?: state.volume
+                Text(uiText(R.string.player_adjustments_volume_percent, level))
+                val volume = remember { SliderState(level.toFloat(), 0, 0f..100f) }
+                SideEffect { volume.value = level.toFloat() }
                 Slider(state = volume,
-                    onValueChange = { engine?.setVolume(it.toInt()) })
+                    onValueChange = { playerVolume.set(engine, it.toInt(), feedback = false) })
             }
         }
         return
@@ -420,12 +434,18 @@ internal fun PlaybackPicker(
 @Composable
 internal fun BoxScope.PlayerLoadingIndicator(percent: Int? = null) {
     val modifier = Modifier.align(Alignment.Center)
-    if (percent == null) LoadingIndicator(modifier)
-    else CircularProgressIndicator(
-        progress = { percent / 100f },
-        modifier = modifier.size(loadingIndicatorDiameter(currentWindowSizeDp())),
-        trackColor = Color.White.copy(alpha = .26f),
-    )
+    if (percent == null || percent <= 0) LoadingIndicator(modifier)
+    else Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        CircularProgressIndicator(
+            progress = { percent / 100f },
+            modifier = Modifier.size(loadingIndicatorDiameter(currentWindowSizeDp())),
+            trackColor = Color.White.copy(alpha = .26f),
+        )
+        Text("$percent%", Modifier.padding(top = 6.dp)
+            .background(Color.Black.copy(alpha = .72f), MaterialTheme.shapes.small)
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+            color = Color.White, style = MaterialTheme.typography.labelLarge)
+    }
 }
 
 internal const val PLAYER_SHELL_ERROR_MESSAGE_TAG = "player-shell-error-message"

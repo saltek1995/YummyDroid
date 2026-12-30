@@ -237,24 +237,35 @@ class WindowsVlcEngineTest {
     }
 
     @Test
-    fun pausedStartDecodesSilentlyBeforePausingAndRestoresTheRequestedPosition() = runBlocking {
+    fun audioClockAloneDoesNotReportTheFirstPictureAsReady() = runBlocking {
+        val vlc = SubtitlePlayer(simulatePlayback = true).apply { timeMs = 300L }
+        WindowsVlcEngine(VideoInput("offline.mp4")) { vlc.api }.use { engine ->
+            engine.play()
+            withTimeout(5_000) {
+                assertEquals(VideoPhase.Opening, engine.state.first { it.positionMs == 300L }.phase)
+                publishFrame(engine.frames)
+                engine.state.first { it.phase == VideoPhase.Playing }
+                assertEquals(listOf("play"), vlc.transport)
+            }
+        }
+        vlc.verifyCleanup()
+    }
+
+    @Test
+    fun pausedStartUsesNativePauseWithoutPlayingAPreviewOrRewinding() = runBlocking {
         val vlc = SubtitlePlayer(simulatePlayback = true)
         WindowsVlcEngine(VideoInput("offline.mp4", startMs = 2_250L)) { vlc.api }.use { engine ->
             engine.pause()
-            val opening = withTimeout(5_000) { engine.state.first { it.seekable } }
-            assertEquals(VideoPhase.Opening, opening.phase)
-            assertEquals(2_250L, opening.positionMs)
-            assertEquals(listOf(":start-time=2.25", "mute 1", "play"), vlc.transport)
-
-            publishFrame(engine.frames)
             val paused = withTimeout(5_000) { engine.state.first { it.phase == VideoPhase.Paused } }
             assertEquals(2_250L, paused.positionMs)
+            assertEquals(listOf(":start-paused", ":start-time=2.25", "play"), vlc.transport)
             engine.play()
+            publishFrame(engine.frames)
             withTimeout(5_000) { engine.state.first { it.phase == VideoPhase.Playing } }
         }
         vlc.verifyCleanup()
         assertEquals(
-            listOf(":start-time=2.25", "mute 1", "play", "pause 1", "seek 2250", "mute 0", "play"),
+            listOf(":start-paused", ":start-time=2.25", "play", "play"),
             vlc.transport,
         )
     }
@@ -390,10 +401,9 @@ class WindowsVlcEngineTest {
                     0
                 }
                 "libvlc_media_add_option" -> transport.add(args[1] as String)
-                "libvlc_audio_set_mute" -> transport.add("mute ${args[1]}")
                 "libvlc_media_player_play" -> {
+                    if (simulatePlayback) phase = if (":start-paused" in transport && "play" !in transport) 4 else 3
                     transport.add("play")
-                    if (simulatePlayback) phase = 3
                     0
                 }
                 "libvlc_media_player_can_pause", "libvlc_media_player_is_seekable" -> 1
@@ -506,6 +516,9 @@ class WindowsVlcEngineTest {
             engine.close()
             assertTrue(released.await(5, TimeUnit.SECONDS))
             assertTrue("--sub-text-scale=125" in arguments)
+            assertTrue("--aout=directsound,none" in arguments)
+            assertTrue("--no-volume-save" in arguments)
+            assertTrue("--no-drop-late-frames" in arguments)
             assertEquals(1, calls.count { it == "libvlc_media_release" })
             assertEquals(1, calls.count { it == "libvlc_media_player_release" })
             assertEquals(1, calls.count { it == "libvlc_release" })

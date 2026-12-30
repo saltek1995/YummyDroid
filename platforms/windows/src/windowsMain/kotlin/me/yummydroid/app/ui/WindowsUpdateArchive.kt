@@ -19,7 +19,7 @@ internal fun checkWindowsImage(root: Path, version: String) {
     for (name in listOf(
         "YummyDroid.exe", "app/desktop.jar", "app/client-data.jar", "app/client-player.jar",
         "app/libheif.dll", "app/YummyWebView.dll", "runtime/bin/server/jvm.dll", "vlc/libvlc.dll", "vlc/libvlccore.dll",
-        "vlc/plugins/video_output/libvmem_plugin.dll",
+        "vlc/plugins/video_output/libvmem_plugin.dll", "vlc/plugins/audio_output/libdirectsound_plugin.dll",
     )) {
         val file = root.resolve(name)
         check(Files.isRegularFile(file, NOFOLLOW_LINKS) && Files.size(file) > 0)

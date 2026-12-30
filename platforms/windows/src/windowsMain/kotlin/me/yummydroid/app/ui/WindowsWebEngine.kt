@@ -46,6 +46,7 @@ internal class WindowsWebEngine(
         nowMs = { System.nanoTime() / 1_000_000L },
         send = ::send,
         onAdChanged = ::onAdChanged,
+        applyVolume = { send("window.sendToPlayer && sendToPlayer({type:'yd-volume',percent:$it})") },
     )
     override val state = session.state
     val frameMetadata = session.frameMetadata
@@ -87,7 +88,7 @@ internal class WindowsWebEngine(
             handle = checkNotNull(api.ydCreateWithFilter(
                 hwnd, WString(directory.absolutePath),
                 WString("${session.siteOrigin}/__yummydroid_frame.html"),
-                WString(html), WString(yummyBridge), 0, null, callback, playbackRequestFilter,
+                WString(html), WString(yummyBridge(session.siteOrigin, state.value.volume)), 0, null, callback, playbackRequestFilter,
             ))
             waitForMedia()
         }
@@ -112,7 +113,7 @@ internal class WindowsWebEngine(
     override fun pause() = submit { session.requestPlayback(false) }
     override fun seekTo(positionMs: Long) = submit { session.seekTo(positionMs) }
     override fun setSpeed(speed: Float) = submit { session.setSpeed(speed) }
-    override fun setVolume(percent: Int) = Unit
+    override fun setVolume(percent: Int) = submit { session.setVolume(percent) }
 
     private fun send(script: String) {
         handle?.let { api.ydEval(it, WString(script)) }
@@ -168,7 +169,7 @@ private val playbackRequestFilter = WindowsWebApi.RequestFilter { url ->
 
 // The WebView host only accepts messages from the wrapper document. Forward the
 // intrinsic dimensions of its direct video frame without exposing the host to frames.
-private val yummyBridge = """
+private fun yummyBridge(siteOrigin: String, volume: Int) = """
     if (window === window.top) {
         window.YummyEvents = window.chrome.webview;
         window.addEventListener('message', event => {
@@ -179,7 +180,20 @@ private val yummyBridge = """
             if (Number.isInteger(width) && Number.isInteger(height))
                 window.YummyEvents.postMessage('yd-video-size:' + width + ':' + height);
         });
-    } else if (window.parent === window.top) {
+    } else if (window.parent === window.top && location.origin === 'https://yummyplayer.me') {
+        let level = $volume / 100;
+        const applyVolume = video => {
+            if (video instanceof HTMLVideoElement && video.volume !== level) video.volume = level;
+        };
+        window.addEventListener('message', event => {
+            if (event.source !== window.parent || event.origin !== '$siteOrigin' || event.data?.type !== 'yd-volume') return;
+            const percent = event.data.percent;
+            if (!Number.isInteger(percent) || percent < 0 || percent > 100) return;
+            level = percent / 100;
+            document.querySelectorAll('video').forEach(applyVolume);
+        });
+        document.addEventListener('loadedmetadata', event => applyVolume(event.target), true);
+        document.addEventListener('playing', event => applyVolume(event.target), true);
         const reportSize = event => {
             const v = event.target;
             if (v instanceof HTMLVideoElement && v.videoWidth && v.videoHeight)

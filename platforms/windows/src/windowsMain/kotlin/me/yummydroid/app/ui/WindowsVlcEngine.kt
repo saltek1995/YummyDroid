@@ -17,6 +17,7 @@ import me.yummydroid.app.PlaybackFailure
 import me.yummydroid.app.PlaybackFailureKind
 import me.yummydroid.app.playbackSourceFailure
 import me.yummydroid.app.data.PlaybackProvider
+import me.yummydroid.app.data.looksLikeAdaptiveStreamUrl
 import me.yummydroid.app.data.yummyDashAudioRole
 import me.yummydroid.app.data.PlaybackRuntimeSession
 import me.yummydroid.app.data.PlaybackRuntimeState
@@ -71,7 +72,6 @@ internal class WindowsVlcEngine(
     private val attachmentLock = Mutex()
     private var attachment: Attachment? = null
     private var pauseRequested = false
-    private var mutedForPreview = false
     private var polling = false
     @Volatile private var closed = false
     private val cachePercent = AtomicInteger(NO_CACHE_EVENT)
@@ -127,26 +127,18 @@ internal class WindowsVlcEngine(
             snapshots.value = VideoSnapshot(speed = snapshots.value.speed, volume = snapshots.value.volume)
         }
         val handle = player?.also { updateSession() } ?: open()
-        if (mutedForPreview) {
-            api.libvlc_audio_set_mute(handle, 0)
-            mutedForPreview = false
-        }
         if (!closed) check(api.libvlc_media_player_play(handle) == 0)
     }
 
     override fun pause() = submit {
-        pauseRequested = true
         playWhenReady = false
-        val opening = player == null
-        val handle = player ?: open()
-        // LibVLC 3 can stay paused indefinitely without displaying a frame with :start-paused.
-        if (!frames.displayed && !mutedForPreview) {
-            api.libvlc_audio_set_mute(handle, 1)
-            mutedForPreview = true
-        }
-        if (opening) {
-            if (!closed) check(api.libvlc_media_player_play(handle) == 0)
+        val handle = player
+        if (handle == null) {
+            // Start the input in VLC's paused state. No preview playback or mixer mute.
+            val paused = open()
+            if (!closed) check(api.libvlc_media_player_play(paused) == 0)
         } else {
+            pauseRequested = true
             pauseIfReady(handle)
             updateSession()
         }
@@ -154,12 +146,8 @@ internal class WindowsVlcEngine(
 
     // LibVLC 3 stops the input if asked to pause before it becomes pausable.
     private fun pauseIfReady(handle: Pointer) {
-        if (pauseRequested && frames.displayed && api.libvlc_media_player_can_pause(handle) != 0) {
+        if (pauseRequested && api.libvlc_media_player_can_pause(handle) != 0) {
             api.libvlc_media_player_set_pause(handle, 1)
-            if (mutedForPreview && api.libvlc_media_player_is_seekable(handle) != 0) {
-                // Undo any progress made while waiting for the preview frame.
-                api.libvlc_media_player_set_time(handle, snapshots.value.positionMs)
-            }
             pauseRequested = false
         }
     }
@@ -170,8 +158,9 @@ internal class WindowsVlcEngine(
         seeking = true
         suppressedUntilMs = nowMs() + PLAYBACK_SEEK_BUFFER_GRACE_MS
         cachePercent.set(NO_CACHE_EVENT)
+        source?.segments?.seek()
         player?.let { api.libvlc_media_player_set_time(it, target) }
-        snapshots.value = snapshots.value.copy(positionMs = target, bufferingPercent = null)
+        snapshots.value = snapshots.value.copy(positionMs = target, bufferingPercent = null, receivedThroughMs = null)
         updateSession()
     }
 
@@ -292,6 +281,13 @@ internal class WindowsVlcEngine(
             add("--quiet")
             add("--no-video-title-show")
             add("--no-osd")
+            // VLC may discard the entire first batch before the memory output sees a frame,
+            // especially when starting partway through a GOP with an audio clock.
+            add("--no-drop-late-frames")
+            // DirectSound adjusts the individual audio buffer. Prevent fallback to MMDevice,
+            // which writes the persistent Windows audio session shared by other player instances.
+            add("--aout=directsound,none")
+            add("--no-volume-save")
             add("--sub-text-scale=${input.subtitleAppearance.normalized().sizePercent}")
             // A master with separate audio must stay intact. Start at the requested representation.
             input.targetHeight?.takeIf { it > 0 }?.let {
@@ -310,7 +306,8 @@ internal class WindowsVlcEngine(
             // LibVLC 3 only accepts User-Agent and Referer as native media options.
             val customHeaders = input.headers.keys.any { !it.equals("User-Agent", true) && !it.equals("Referer", true) }
             val filterAudio = input.provider.yummyDashAudioRole(input.providerAudioId) != null
-            if (session != null || input.provider == PlaybackProvider.Cvh || customHeaders || filterAudio) {
+            val segmented = input.location.looksLikeAdaptiveStreamUrl(input.mimeType)
+            if (session != null || input.provider == PlaybackProvider.Cvh || customHeaders || filterAudio || segmented) {
                 source = WindowsVlcDataSource(input, session, mediaClient)
             }
         }
@@ -321,6 +318,7 @@ internal class WindowsVlcEngine(
         )
         val handle = try {
             val position = snapshots.value.positionMs
+            if (!playWhenReady) api.libvlc_media_add_option(media, ":start-paused")
             if (position > 0) api.libvlc_media_add_option(media, ":start-time=${position / 1000.0}")
             for ((key, value) in input.headers.takeIf { networkInput && source == null }.orEmpty()) {
                 if (value.any { it == '\r' || it == '\n' || it == '\u0000' }) continue
@@ -352,7 +350,7 @@ internal class WindowsVlcEngine(
         if (previous.phase == VideoPhase.Ended) return
         val nativeState = api.libvlc_media_player_get_state(handle)
         val fill = cachePercent.get().takeUnless { it == NO_CACHE_EVENT }
-        val time = if (mutedForPreview) previous.positionMs else api.libvlc_media_player_get_time(handle)
+        val time = api.libvlc_media_player_get_time(handle)
         // A final 100% event can be missing. Retire the partial fill once playback actually advances.
         val advancing = frames.displayed && time > previous.positionMs
         val phase = when (nativeState) {
@@ -371,7 +369,8 @@ internal class WindowsVlcEngine(
             error("LibVLC media input failed")
         }
         check(phase != VideoPhase.Failed)
-        if (phase == VideoPhase.Playing && (!frames.displayed || mutedForPreview)) {
+        val awaitingPicture = phase == VideoPhase.Playing && !frames.displayed
+        if (awaitingPicture) {
             val now = System.nanoTime()
             if (waitingSince == 0L) waitingSince = now
             check(now - waitingSince < TimeUnit.SECONDS.toNanos(10))
@@ -380,16 +379,23 @@ internal class WindowsVlcEngine(
         }
 
         if (phase == VideoPhase.Playing || phase == VideoPhase.Buffering) pauseIfReady(handle)
+        // At time zero VLC can pause before presenting the first picture. Request exactly
+        // one frame while paused, without starting the clock or changing the audio session.
+        if (phase == VideoPhase.Paused && previous.phase != VideoPhase.Paused && !playWhenReady &&
+            previous.positionMs == 0L && !frames.displayed
+        ) api.libvlc_media_player_next_frame(handle)
         val tracks = runCatching { subtitleTracks(handle) }.getOrDefault(previous.subtitleTracks)
         applySubtitleDelay(handle)
-        val waiting = phase == VideoPhase.Opening || phase == VideoPhase.Buffering
+        val waiting = awaitingPicture || phase == VideoPhase.Opening || phase == VideoPhase.Buffering
         if (!waiting && fill != null) cachePercent.compareAndSet(fill, NO_CACHE_EVENT)
         val length = api.libvlc_media_player_get_length(handle)
         val volume = api.libvlc_audio_get_volume(handle)
+        val position = time.takeIf { it > 0 || it == 0L && phase == VideoPhase.Playing } ?: previous.positionMs
         snapshots.value = previous.copy(
-            phase = if (mutedForPreview && phase == VideoPhase.Playing) VideoPhase.Opening else phase,
+            phase = if (awaitingPicture) VideoPhase.Opening else phase,
             bufferingPercent = fill.takeIf { waiting },
-            positionMs = time.takeIf { it > 0 || it == 0L && phase == VideoPhase.Playing } ?: previous.positionMs,
+            positionMs = position,
+            receivedThroughMs = source?.segments?.throughMs(position),
             durationMs = length.takeIf { it > 0 } ?: previous.durationMs,
             volume = if (volume >= 0) volume.coerceAtMost(100) else previous.volume,
             seekable = api.libvlc_media_player_is_seekable(handle) != 0,
@@ -498,7 +504,7 @@ internal class WindowsVlcEngine(
             runCatching { api.libvlc_media_player_release(it) }
         }
         player = null
-        mutedForPreview = false
+        pauseRequested = false
         subtitleIds.clear()
         for (file in subtitleFiles) runCatching { if (!file.delete()) file.deleteOnExit() }
         subtitleFiles.clear()

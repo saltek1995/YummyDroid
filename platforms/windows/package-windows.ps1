@@ -126,7 +126,8 @@ foreach ($component in @('libvlc.dll', 'libvlccore.dll', 'COPYING.txt', 'AUTHORS
 }
 foreach ($file in @('YummyDroid.exe', 'app\desktop.jar', 'app\client-data.jar', 'runtime\bin\server\jvm.dll',
                     'app\YummyWebView.dll', 'app\WebView2-LICENSE.txt', 'app\WebView2-NOTICE.txt',
-                    'app\client-player.jar', 'app\libheif.dll', 'vlc\libvlc.dll', 'vlc\libvlccore.dll', 'vlc\plugins\video_output\libvmem_plugin.dll')) {
+                    'app\client-player.jar', 'app\libheif.dll', 'vlc\libvlc.dll', 'vlc\libvlccore.dll',
+                    'vlc\plugins\video_output\libvmem_plugin.dll', 'vlc\plugins\audio_output\libdirectsound_plugin.dll')) {
     if (-not (Test-Path -LiteralPath (Join-Path $imageDir $file) -PathType Leaf)) {
         throw "Missing file in app image: $file"
     }

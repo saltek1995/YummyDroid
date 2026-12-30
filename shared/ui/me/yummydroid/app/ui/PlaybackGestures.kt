@@ -37,8 +37,7 @@ internal class PlaybackGestures(private val touchGestures: Boolean) {
                     if (cursor.pressed) {
                         reveal?.cancel()
                     } else if (moved && (event.type == PointerEventType.Move || event.type == PointerEventType.Enter)) {
-                        // Compose can synthesize a move immediately before a press. Keep the hidden
-                        // drag surface in place if that press starts a window drag in this frame.
+                        // Compose can synthesize a move immediately before a press.
                         if (controls.visible) controls.show()
                         else if (reveal?.isActive != true) reveal = launch { withFrameNanos { controls.show() } }
                     }
@@ -61,6 +60,27 @@ internal class PlaybackGestures(private val touchGestures: Boolean) {
             }
         } finally {
             touching = false
+        }
+    }
+
+    fun Modifier.volumeWheel(engine: VideoEngine?, volume: PlayerVolume, enabled: Boolean): Modifier {
+        if (!enabled || engine == null) return this
+        return pointerInput(engine, volume) {
+            awaitPointerEventScope {
+                var remainder = 0f
+                while (true) {
+                    val event = awaitPointerEvent()
+                    if (event.type != PointerEventType.Scroll) continue
+                    val wheel = event.changes.firstOrNull { it.type == PointerType.Mouse && !it.isConsumed } ?: continue
+                    val delta = wheel.scrollDelta
+                    if (delta.y == 0f || abs(delta.x) > abs(delta.y)) continue
+                    remainder -= delta.y
+                    val steps = remainder.toInt()
+                    remainder -= steps
+                    if (steps != 0) volume.step(engine, steps)
+                    wheel.consume()
+                }
+            }
         }
     }
 

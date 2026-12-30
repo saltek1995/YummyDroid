@@ -6,7 +6,6 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.xml.transform.TransformerFactory
 import javax.xml.transform.dom.DOMSource
 import javax.xml.transform.stream.StreamResult
-import me.yummydroid.app.data.parseDashDocument
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.w3c.dom.Element
@@ -38,8 +37,7 @@ internal class VlcDashRoutes(
         return "$address$path?" + fields.joinToString(",")
     }
 
-    fun rewriteVlcDash(xml: String, origin: HttpUrl, audioRole: String? = null): ByteArray {
-        val root = parseDashDocument(xml, audioRole)
+    fun rewriteVlcDash(root: Element, origin: HttpUrl): ByteArray {
         val document = root.ownerDocument
         var expandedElements = 0
 

@@ -10,6 +10,9 @@ import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import kotlin.test.*
 import kotlinx.coroutines.*
@@ -85,6 +88,8 @@ class DesktopPlaybackRecoveryTest {
                 val original = engines.single()
                 original.state.value = VideoSnapshot(VideoPhase.Playing, 8_000L, 30_000L)
                 repeat(5) { frame() }
+                scene.sendPointerEvent(PointerEventType.Scroll, Offset(480f, 260f), scrollDelta = Offset(0f, 3f))
+                assertEquals(listOf(85), original.volumes)
                 scene.sendKeyEvent(KeyEvent(Key.PageDown, KeyEventType.KeyDown))
                 scene.sendKeyEvent(KeyEvent(Key.PageDown, KeyEventType.KeyUp))
                 while (!requested.isCompleted || original.playing != false) frame()
@@ -98,6 +103,7 @@ class DesktopPlaybackRecoveryTest {
                 while (engines.size < 2 || engines.last().playing != true) frame()
                 assertTrue(original.closed)
                 assertEquals(0L, engines.last().input.startMs)
+                assertEquals(listOf(85), engines.last().volumes)
                 assertEquals(listOf(video.id), history)
             }
         } finally {
@@ -539,7 +545,7 @@ class DesktopPlaybackRecoveryTest {
 
     @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
     @Test
-    fun hiddenPlayerDragsByVideoAndVisibleControlsKeepTheirOwnGestures() = runBlocking(Dispatchers.Swing) {
+    fun videoDragsTheWindowWithAndWithoutControlsAndTheTimelineStillSeeks() = runBlocking(Dispatchers.Swing) {
         var drags = 0
         val snap = object : DesktopWindowSnap {
             override fun beginDrag() { drags++ }
@@ -572,20 +578,22 @@ class DesktopPlaybackRecoveryTest {
                 repeat(5) { frame() }
                 drag(24f)
                 assertEquals(1, drags)
+                scene.sendPointerEvent(PointerEventType.Move, Offset(110f, 160f))
+                repeat(3) { frame() }
                 drag(160f)
                 frame()
-                assertEquals(1, drags)
+                assertEquals(2, drags)
                 assertTrue(engine.seeks.isEmpty())
                 scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyDown))
                 scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyUp))
                 repeat(4) { frame() }
                 drag(160f)
                 repeat(4) { frame() }
-                assertEquals(2, drags)
+                assertEquals(3, drags)
                 // A second drag where the timeline used to be must still move the window.
                 drag(464f)
                 frame()
-                assertEquals(3, drags)
+                assertEquals(4, drags)
                 assertTrue(engine.seeks.isEmpty())
                 assertEquals(true, engine.playing)
                 val center = Offset(480f, 260f)
@@ -596,8 +604,85 @@ class DesktopPlaybackRecoveryTest {
                 assertEquals(true, engine.playing)
                 drag(464f)
                 frame()
-                assertEquals(3, drags)
+                assertEquals(4, drags)
                 assertTrue(engine.seeks.last() > 7_000L)
+            }
+        } finally {
+            scene.close()
+            session.finished.cancel()
+        }
+    }
+
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    @Test
+    fun wheelAdjustsOnlyPlayerVolumeAndFeedbackDisappears() = runBlocking(Dispatchers.Swing) {
+        val session = DesktopPlaybackSession("Title", listOf(video), 0, 7_000L, DesktopPlayerOptions(), { _, _, _ -> },
+            resolve = { _, _ -> media })
+        val engines = mutableListOf<Engine>()
+        val scene = playerScene(session, engines)
+        var time = 0L
+        suspend fun frame() {
+            scene.render(time).close()
+            time += 16_000_000L
+            delay(5)
+        }
+        fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
+        fun nodes() = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+        fun feedback(percent: Int) = nodes().any { node ->
+            node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it.endsWith(" $percent%") }
+        }
+        fun scroll(y: Float, x: Float = 0f) {
+            scene.sendPointerEvent(PointerEventType.Scroll, Offset(480f, 260f), scrollDelta = Offset(x, y))
+        }
+        fun key(key: Key) {
+            scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyDown))
+            scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyUp))
+        }
+        try {
+            withTimeout(8_000) {
+                while (engines.firstOrNull()?.playing != true) frame()
+                val engine = engines.single()
+                engine.state.value = VideoSnapshot(VideoPhase.Playing, 2_353_000L, 7_472_000L,
+                    seekable = true, receivedThroughMs = 2_365_000L)
+                repeat(4) { frame() }
+                assertTrue(nodes().any { node ->
+                    node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "+00:12" }
+                })
+                assertFalse(feedback(100))
+                scroll(0f, 1f)
+                scroll(.5f)
+                assertTrue(engine.volumes.isEmpty())
+                scroll(.5f)
+                scroll(1f)
+                scroll(1f)
+                repeat(4) { frame() }
+                assertEquals(listOf(95, 90, 85), engine.volumes)
+                assertTrue(feedback(85))
+                key(Key.M)
+                repeat(4) { frame() }
+                assertTrue(feedback(0))
+                key(Key.M)
+                repeat(4) { frame() }
+                assertEquals(85, engine.volumes.last())
+                key(Key.Escape)
+                repeat(4) { frame() }
+                scroll(-9f)
+                repeat(4) { frame() }
+                assertEquals(100, engine.volumes.last())
+                assertTrue(feedback(100))
+                scroll(30f)
+                repeat(4) { frame() }
+                assertEquals(0, engine.volumes.last())
+                assertTrue(feedback(0))
+                delay(1_300)
+                repeat(4) { frame() }
+                assertFalse(feedback(0))
+                key(Key.S)
+                repeat(4) { frame() }
+                scroll(-1f)
+                assertEquals(0, engine.volumes.last())
+                assertTrue(engine.seeks.isEmpty())
+                assertEquals(true, engine.playing)
             }
         } finally {
             scene.close()
@@ -614,7 +699,8 @@ class DesktopPlaybackRecoveryTest {
         override fun pause() { playing = false }
         val seeks = mutableListOf<Long>()
         override fun seekTo(positionMs: Long) { seeks += positionMs }
-        override fun setVolume(percent: Int) {}
+        val volumes = mutableListOf<Int>()
+        override fun setVolume(percent: Int) { volumes += percent }
         override fun setSpeed(speed: Float) {}
         override fun close() { closed = true }
     }

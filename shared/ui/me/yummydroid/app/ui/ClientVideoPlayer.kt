@@ -121,5 +121,6 @@ internal fun ClientVideoPlayer(
     create: (VideoInput) -> VideoEngine,
     surface: @Composable (VideoEngine, Modifier) -> Unit,
 ) {
-    ClientPlaybackSurface(item, events, create, surface)
+    // Keep the user's level across episode, source and quality changes in this player.
+    ClientPlaybackSurface(item, events, remember { PlayerVolume() }, create, surface)
 }

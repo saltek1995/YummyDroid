@@ -102,6 +102,7 @@ class WindowsUpdateTest {
             assertFails { prepare(zip(image() + (path to "unsafe"))) }
         }
         assertFails { prepare(zip(image() - "vlc/libvlc.dll")) }
+        assertFails { prepare(zip(image() - "vlc/plugins/audio_output/libdirectsound_plugin.dll")) }
         assertFails { prepare(zip(image() - "app/libheif.dll")) }
         assertFails { prepare(zip(image() - "app/YummyWebView.dll")) }
         assertFails { prepare(zip(image("3.0.0"))) }
@@ -218,7 +219,7 @@ class WindowsUpdateTest {
     private fun image(version: String = "2.0.0") = listOf(
         "YummyDroid.exe", "app/desktop.jar", "app/client-data.jar", "app/client-player.jar",
         "app/libheif.dll", "app/YummyWebView.dll", "runtime/bin/server/jvm.dll", "vlc/libvlc.dll", "vlc/libvlccore.dll",
-        "vlc/plugins/video_output/libvmem_plugin.dll",
+        "vlc/plugins/video_output/libvmem_plugin.dll", "vlc/plugins/audio_output/libdirectsound_plugin.dll",
     ).associateWith { version } + ("app/YummyDroid.cfg" to
         "app.mainclass=me.yummydroid.app.ui.DesktopMainKt\njava-options=-Djpackage.app-version=$version\n")
 

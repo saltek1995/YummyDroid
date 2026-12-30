@@ -51,6 +51,7 @@ class YummyFrameSession(
     private val nowMs: () -> Long,
     private val send: (String) -> Unit,
     private val onAdChanged: (Boolean) -> Unit,
+    private val applyVolume: ((Int) -> Unit)? = null,
 ) {
     val siteBaseUrl = siteBase.takeIf { it in KNOWN_YUMMY_SITE_DOMAINS } ?: DEFAULT_SITE_BASE_URL
     val siteOrigin = requireNotNull(siteBaseUrl.urlOrigin())
@@ -61,7 +62,7 @@ class YummyFrameSession(
             durationMs = durationSeconds?.takeIf { it > 0 }?.times(1000L) ?: 0L,
             speed = speed.validRate(),
             seekable = (durationSeconds ?: 0) > 0,
-            canSetVolume = false,
+            canSetVolume = applyVolume != null,
         ),
     )
     val state = snapshots.asStateFlow()
@@ -120,6 +121,13 @@ class YummyFrameSession(
     private fun sendSeek() {
         seekPendingUntil = nowMs() + 3_000L
         send(YummyFrameProtocol.seek(state.value.positionMs))
+    }
+
+    fun setVolume(percent: Int) {
+        val apply = applyVolume ?: return
+        if (state.value.phase == VideoPhase.Failed) return
+        snapshots.value = state.value.copy(volume = percent.coerceIn(0, 100))
+        if (ready && !inAd) apply(state.value.volume)
     }
 
     fun setSpeed(speed: Float) {
@@ -200,6 +208,7 @@ class YummyFrameSession(
         if (!ready) {
             ready = true
             if (seekPendingUntil != null) sendSeek()
+            applyVolume?.invoke(current.volume)
             send(YummyFrameProtocol.rate(current.speed))
             if (!playWhenReady) sendIntent()
             sendQuality()

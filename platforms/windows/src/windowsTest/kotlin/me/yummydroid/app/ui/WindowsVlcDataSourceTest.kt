@@ -79,6 +79,7 @@ class WindowsVlcDataSourceTest {
                         delay(25)
                     }
                 }
+                assertEquals(6_000L, engine.state.value.receivedThroughMs)
                 val file = withTimeout(5_000) { requested.await() }
                 val id = engine.attachSubtitle(file.bytes, file.extension)
                 assertTrue(id >= 0)
@@ -363,6 +364,42 @@ class WindowsVlcDataSourceTest {
         server.enqueue(MockResponse().setBody("#EXTM3U\n#EXTINF:5,\nhttps://127.0.0.1/private"))
         assertEquals(502, fetch(source.location).use { it.code })
         assertEquals(4, server.requestCount)
+    }
+
+    @Test
+    fun hlsProgressRequiresContiguousDeliveredVideoAndAudioInTheCurrentSeek() = fixture { server, source, _ ->
+        server.enqueue(MockResponse().setBody(
+            "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"ru\",URI=\"audio.m3u8\"\n" +
+                "#EXT-X-STREAM-INF:BANDWIDTH=400000,AUDIO=\"ru\"\nvideo.m3u8"))
+        val master = fetch(source.location).use { it.body.string() }
+        fun track(playlist: String, name: String, seconds: Int): List<String> {
+            server.enqueue(MockResponse().setBody("#EXTM3U\n" +
+                (1..3).joinToString("") { "#EXTINF:$seconds,\n$name$it.ts\n" } + "#EXT-X-ENDLIST"))
+            return fetch(playlist).use { it.body.string().lines().filter { line -> line.startsWith("http") } }
+        }
+        val sound = track(master.substringAfter("URI=\"").substringBefore('"'), "a", 3)
+        val picture = track(master.lines().last(), "v", 4)
+        fun send(url: String) {
+            server.enqueue(MockResponse().setBody("abc"))
+            assertEquals("abc", fetch(url).use { it.body.string() })
+            // The client can finish reading before the HTTP worker finishes closing its output.
+            runBlocking { withTimeout(2_000) { while (source.loading) delay(5) } }
+        }
+        send(picture[0])
+        assertNull(source.segments.throughMs(0))
+        send(sound[0])
+        send(sound[2])
+        assertEquals(3_000L, source.segments.throughMs(500))
+        send(sound[1])
+        assertEquals(4_000L, source.segments.throughMs(500))
+        send(picture[1])
+        assertEquals(8_000L, source.segments.throughMs(500))
+        source.segments.seek()
+        assertNull(source.segments.throughMs(500))
+        send(picture[2])
+        send(sound[2])
+        assertNull(source.segments.throughMs(500))
+        assertEquals(9_000L, source.segments.throughMs(8_500))
     }
 
     private fun fetch(location: String, range: String? = null) = local.newCall(

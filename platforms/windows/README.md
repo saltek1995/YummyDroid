@@ -6,10 +6,15 @@
 `YummyDroid\YummyDroid.exe`. Java и LibVLC входят в архив. Для некоторых
 источников нужен Microsoft Edge WebView2.
 
+<details>
+<summary>Скриншоты каталога и карточки аниме</summary>
+
 <p align="center">
   <a href="../../screenshots/windows-catalog.webp"><img src="../../screenshots/windows-catalog.webp" width="49%" alt="Каталог YummyDroid на Windows"></a>
   <a href="../../screenshots/windows-details.webp"><img src="../../screenshots/windows-details.webp" width="49%" alt="Карточка фильма с описанием и кадрами"></a>
 </p>
+
+</details>
 
 ## Обновление
 
@@ -26,10 +31,15 @@
 F5, для возврата правую кнопку мыши, Esc или Alt + ←. Окно можно
 перетаскивать за свободную область верхней панели.
 
+<details>
+<summary>Скриншоты фильтров и настроек</summary>
+
 <p align="center">
   <a href="../../screenshots/windows-filters.webp"><img src="../../screenshots/windows-filters.webp" width="49%" alt="Фильтры каталога на Windows"></a>
   <a href="../../screenshots/windows-settings.webp"><img src="../../screenshots/windows-settings.webp" width="49%" alt="Настройки интерфейса и каталога на Windows"></a>
 </p>
+
+</details>
 
 ### Вход с телефона
 

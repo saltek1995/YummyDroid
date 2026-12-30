@@ -72,6 +72,25 @@ class DirectDownloadIdentityTest {
         }
     }
 
+    @Test fun failedDirectAttemptLeavesLegacyHlsCheckpointUntilSuccessfulPublication() = runBlocking {
+        MockWebServer().use { server ->
+            val target = session().target
+            val legacy = target.partFile().apply { writeText("previous HLS media") }
+            val state = legacy.hlsStateFile().apply { writeText("previous HLS state") }
+            val session = DirectDownloadSession(target, "", "")
+            val stream = stream(server)
+            interrupt(server, session, stream)
+            assertEquals("previous HLS media", legacy.readText())
+            assertEquals("previous HLS state", state.readText())
+            server.enqueue(partial("\"v1\""))
+            attempt(DirectDownloadSession(target, "", ""), stream)
+            assertEquals("bytes=${mp4.size}-", server.takeRequest().getHeader("Range"))
+            assertContentEquals(mp4 + tail, target.readBytes())
+            assertFalse(legacy.exists())
+            assertFalse(state.exists())
+        }
+    }
+
     @Test fun changedUrlOrHeadersRestartsWithoutRange() = runBlocking {
         for (changeHeaders in listOf(false, true)) {
             MockWebServer().use { server ->

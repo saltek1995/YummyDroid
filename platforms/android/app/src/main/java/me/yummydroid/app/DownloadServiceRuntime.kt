@@ -125,7 +125,8 @@ internal class DownloadIntentProcessor(
         if (taskId > 0L) {
             val task = queue.task(taskId) ?: return
             if (!task.isActive && task.state != DownloadTaskState.Interrupted) return
-            if (task.animeId != intent.getLongExtra(DOWNLOAD_EXTRA_ANIME_ID, 0L) ||
+            if (downloadActionForTask(task) != intent.action ||
+                task.animeId != intent.getLongExtra(DOWNLOAD_EXTRA_ANIME_ID, 0L) ||
                 task.planId != intent.getStringExtra(DOWNLOAD_EXTRA_PLAN_ID).orEmpty() ||
                 task.videoId != intent.getLongExtra(DOWNLOAD_EXTRA_VIDEO_ID, 0L).takeIf { it > 0L }
             ) return
@@ -658,7 +659,9 @@ class DownloadService : Service() {
             groupKey: String? = null,
             quality: PreferredQuality = PreferredQuality.Auto,
         ) {
-            DownloadServiceStarter.enqueueVideo(context, animeId, videoId, groupKey, quality)
+            DownloadServiceStarter.enqueueVideo(
+                context, DownloadTaskIdentity(animeId, videoId, groupKey.orEmpty(), preferredQualityName = quality.name),
+            )
         }
 
         fun enqueueAnime(
@@ -680,25 +683,18 @@ internal object DownloadServiceStarter {
     fun enqueueTask(context: Context, task: DownloadTaskUi, queue: DownloadCenterController) {
         startCommand(context, downloadActionForTask(task), queue) {
             putExtra(DOWNLOAD_EXTRA_TASK_ID, task.id)
-            putExtra(DOWNLOAD_EXTRA_PLAN_ID, task.planId)
-            putExtra(DOWNLOAD_EXTRA_ANIME_ID, task.animeId)
-            putExtra(DOWNLOAD_EXTRA_VIDEO_ID, task.videoId ?: 0L)
-            putExtra(DOWNLOAD_EXTRA_GROUP_KEY, task.groupKey)
-            putExtra(DOWNLOAD_EXTRA_QUALITY_NAME, task.preferredQualityName)
+            putDownloadTargetExtras(task.identity)
         }
     }
 
     fun enqueueVideo(
         context: Context,
-        animeId: Long,
-        videoId: Long,
-        groupKey: String? = null,
-        quality: PreferredQuality = PreferredQuality.Auto,
+        target: DownloadTaskIdentity,
         queue: DownloadCenterController? = null,
     ) {
+        require((target.videoId ?: 0L) > 0L)
         startCommand(context, DOWNLOAD_ACTION_VIDEO, queue) {
-            putDownloadTargetExtras(animeId, groupKey, quality)
-            putExtra(DOWNLOAD_EXTRA_VIDEO_ID, videoId)
+            putDownloadTargetExtras(target)
         }
     }
 
@@ -709,7 +705,7 @@ internal object DownloadServiceStarter {
         quality: PreferredQuality = PreferredQuality.Auto,
     ) {
         startCommand(context, DOWNLOAD_ACTION_ANIME) {
-            putDownloadTargetExtras(animeId, groupKey, quality)
+            putDownloadTargetExtras(DownloadTaskIdentity(animeId, null, groupKey.orEmpty(), preferredQualityName = quality.name))
         }
     }
 
@@ -752,14 +748,16 @@ internal object DownloadServiceStarter {
         }
     }
 
-    private fun Intent.putDownloadTargetExtras(
-        animeId: Long,
-        groupKey: String?,
-        quality: PreferredQuality,
-    ) {
-        putExtra(DOWNLOAD_EXTRA_ANIME_ID, animeId)
-        putExtra(DOWNLOAD_EXTRA_GROUP_KEY, groupKey.orEmpty())
-        putExtra(DOWNLOAD_EXTRA_QUALITY_NAME, quality.name)
+    private fun Intent.putDownloadTargetExtras(target: DownloadTaskIdentity) {
+        putExtra(DOWNLOAD_EXTRA_PLAN_ID, target.planId)
+        putExtra(DOWNLOAD_EXTRA_ANIME_ID, target.animeId)
+        putExtra(DOWNLOAD_EXTRA_VIDEO_ID, target.videoId ?: 0L)
+        putExtra(DOWNLOAD_EXTRA_GROUP_KEY, target.groupKey)
+        putExtra(DOWNLOAD_EXTRA_QUALITY_NAME, target.preferredQualityName)
+        putExtra(DOWNLOAD_EXTRA_EPISODE_KEY, target.episodeKey)
+        putExtra(DOWNLOAD_EXTRA_VOICE_KEY, target.voiceKey)
+        target.playerId?.let { putExtra(DOWNLOAD_EXTRA_PLAYER_ID, it) }
+        putExtra(DOWNLOAD_EXTRA_SOURCE_KEY, target.sourceKey)
     }
 }
 
@@ -782,6 +780,10 @@ internal const val DOWNLOAD_EXTRA_ANIME_ID = "anime_id"
 internal const val DOWNLOAD_EXTRA_VIDEO_ID = "video_id"
 internal const val DOWNLOAD_EXTRA_GROUP_KEY = "group_key"
 internal const val DOWNLOAD_EXTRA_QUALITY_NAME = "quality_name"
+internal const val DOWNLOAD_EXTRA_EPISODE_KEY = "episode_key"
+internal const val DOWNLOAD_EXTRA_VOICE_KEY = "voice_key"
+internal const val DOWNLOAD_EXTRA_PLAYER_ID = "player_id"
+internal const val DOWNLOAD_EXTRA_SOURCE_KEY = "source_key"
 
 // DownloadStopRequests
 internal enum class DownloadStopRequest {

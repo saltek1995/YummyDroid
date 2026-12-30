@@ -34,7 +34,7 @@ class VideoStreamResolverIntegrationTest {
     }
 
     @Test
-    fun failedSiteDomainFallsBackToNextCandidateAndPromotesIt() = runBlocking {
+    fun failedPlaybackNeverTriesAnotherSiteOriginOrChangesTheCatalogDomain() = runBlocking {
         val requestedUrls = mutableListOf<String>()
         val siteDomainResolver = siteDomainResolver()
         val resolver = VideoStreamResolver(
@@ -52,12 +52,9 @@ class VideoStreamResolverIntegrationTest {
             },
         )
 
-        val stream = resolver.resolve(video("/player/14"))
-
-        assertEquals(STREAM_URL, stream.url)
-        assertEquals(720, stream.maxVideoHeight)
-        assertEquals(listOf(FIRST_PLAYER_URL, SECOND_PLAYER_URL), requestedUrls.take(2))
-        assertEquals("https://two.example.test/", siteDomainResolver.cachedOrDefaultBaseUrl())
+        assertFailsWith<java.io.IOException> { resolver.resolve(video("/player/14")) }
+        assertEquals(listOf(FIRST_PLAYER_URL), requestedUrls)
+        assertEquals("https://one.example.test/", siteDomainResolver.cachedOrDefaultBaseUrl())
     }
 
     @Test

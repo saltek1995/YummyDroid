@@ -30,6 +30,8 @@ import androidx.core.view.drawToBitmap
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import me.yummydroid.app.AuthUiState
+import me.yummydroid.app.InputAction
+import me.yummydroid.app.InputActionEvent
 import me.yummydroid.app.LoadState
 import me.yummydroid.app.SubscriptionInboxState
 import me.yummydroid.app.YummyDroidUiState
@@ -194,14 +196,16 @@ class ProfileDialogsRenderTest {
             featured = LoadState.Ready(emptyList()),
             settings = AppSettings(interfaceMode = InterfaceMode.Phone, appearance = appearance),
         )
+        var handler: ((InputActionEvent) -> Boolean)? = null
         val actions = noOpActions(
+            register = { handler = it },
             repository = YummyAnimeRepository(api = profileNavigationApi { error("Unexpected request in subscriptions") }),
         )
         compose.setContent { YummyDroidTheme { YummyDroidApp(state, false, false, 0, actions) } }
         action("Профиль").performClick()
         compose.onNodeWithText("Подписки").performScrollTo().performClick()
         val page = compose.assertCatalogPage("Подписки")
-        val back = action("Назад")
+        compose.onNodeWithContentDescription("Назад").assertDoesNotExist()
         action("Каталог")
         compose.captureCatalogPage(capture)
         val status = compose.onNodeWithText("Подписок нет")
@@ -227,7 +231,9 @@ class ProfileDialogsRenderTest {
         }
         refresh.performClick()
         status.assertIsDisplayed()
-        back.performClick()
+        compose.runOnIdle {
+            assertTrue(checkNotNull(handler)(InputActionEvent(InputAction.Back, followsPointerInput = true)))
+        }
         page.assertDoesNotExist()
         compose.onNode(hasDialogTitle("Профиль")).assertIsDisplayed()
         compose.onNodeWithText("Подписки").assertIsDisplayed().assertHasClickAction()

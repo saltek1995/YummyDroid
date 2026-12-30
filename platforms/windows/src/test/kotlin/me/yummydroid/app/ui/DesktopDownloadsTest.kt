@@ -102,7 +102,7 @@ class DesktopDownloadsTest {
             val queue = fixtureDownloads(this, folder.root) { _, _, _, _, _ -> throw AssertionError("Unexpected transfer") }
             queue.refresh()
             queue.enqueue(video(1))
-            queue.enqueue(video(2).copy(player = "Yummy", url = "https://yummyplayer.me/player/42/2"))
+            queue.enqueue(video(2).copy(player = "Yummy", url = "https://yummyplayer.me/player/42"))
             queue
         }
         val recording = downloads.recordings!!.single()

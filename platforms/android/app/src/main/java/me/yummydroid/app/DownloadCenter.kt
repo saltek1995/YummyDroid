@@ -55,12 +55,14 @@ internal class DownloadCenterController(
     @Synchronized
     override fun addTask(request: DownloadTaskRequest): Long {
         if (retired) throw CancellationException("Download account changed")
-        request.existingTaskId
-            ?.takeIf { id -> state.value.tasks.any { it.id == id } }
-            ?.let { id ->
-                updateTask(id, request.metadataUpdate())
-                return id
+        request.existingTaskId?.let(::task)?.let { existing ->
+            val sameSummary = existing.isBatchSummary && request.isBatchSummary &&
+                existing.animeId == request.animeId && existing.planId == request.planId
+            if (sameSummary || request.identity.matches(existing.identity)) {
+                updateTask(existing.id, request.metadataUpdate())
+                return existing.id
             }
+        }
         val admission = state.value.tasks.admitDownload(request.identity, resumeStopped = request.episodeKey.isNotBlank())
         when (admission) {
             DownloadAdmission.New -> Unit

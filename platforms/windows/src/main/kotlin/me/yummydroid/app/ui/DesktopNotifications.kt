@@ -40,7 +40,7 @@ internal fun DesktopNotifications(
     var detail by remember(inbox) { mutableStateOf<SiteNotification?>(null) }
     val opened = detail
     if (opened != null) {
-        NotificationDetail(opened, backButton = true) { detail = null }
+        NotificationDetail(opened) { detail = null }
         return
     }
     NotificationInboxScreen(

@@ -14,7 +14,7 @@ class ClientDownloadQueueTest {
     private val row = DownloadTaskUi(id = 1, animeId = 42, videoId = 7, title = "Title", episodeTitle = "1")
 
     @Test
-    fun retriesFollowTheOriginalPlanPositionWithoutMergingAnotherVoice() {
+    fun retriesRequireTheOriginalVideoAndQualityEvenWithinOnePlanPosition() {
         val old = row.copy(planId = "plan", episodeKey = "index:1", voiceKey = "a", state = DownloadTaskState.Paused)
         val other = old.copy(id = 2, voiceKey = "b", state = DownloadTaskState.Running)
         val video = VideoVariant(
@@ -25,8 +25,13 @@ class ClientDownloadQueueTest {
             .request(video, PreferredQuality.P720, "Title", completed = 1)
         assertEquals(PreferredQuality.P720.name, replacement.identity.preferredQualityName)
         assertEquals(1, replacement.batchCompleted)
+        val paused = replacement.createTask(5).copy(state = DownloadTaskState.Paused, episodeKey = "index:1")
+        assertEquals(DownloadAdmission.Resume(paused, emptyList()), listOf(paused).admitDownload(replacement.identity, true))
+        assertEquals(DownloadAdmission.New, listOf(paused).admitDownload(replacement.identity.copy(sourceKey = "other"), true))
+        assertEquals(DownloadAdmission.New, listOf(paused).admitDownload(replacement.identity.copy(preferredQualityName = "P480"), true))
+        assertEquals(paused.identity, paused.encodeAppJson().decodeAppJsonOrNull<DownloadTaskUi>()?.identity)
         assertEquals(
-            DownloadAdmission.Resume(old, emptyList()),
+            DownloadAdmission.New,
             listOf(other, old).admitDownload(replacement.identity, resumeStopped = true),
         )
         assertEquals(
@@ -87,13 +92,15 @@ class ClientDownloadQueueTest {
     }
 
     @Test
-    fun aPlanCanReclaimLegacyDuplicatesButCannotStartASecondWriter() {
+    fun aPlanNeverReclaimsAnotherVideoAndCannotStartASecondWriter() {
         val legacy = row.copy(planId = "p", state = DownloadTaskState.Interrupted)
         val same = legacy.copy(id = 2, episodeKey = "1", videoId = 8, groupKey = "new source")
         val unrelated = legacy.copy(id = 3, episodeKey = "2")
-        val request = same.identity.copy(compatibleVideoIds = setOf(7, 8))
+        val request = same.identity.copy(playerId = 12)
         val queue = listOf(legacy, unrelated, same)
-        assertEquals(DownloadAdmission.Resume(legacy, listOf(same)), queue.admitDownload(request, resumeStopped = true))
+        assertEquals(DownloadAdmission.Resume(same, emptyList()), queue.admitDownload(request, resumeStopped = true))
+        assertEquals(DownloadAdmission.New, listOf(same.copy(playerId = 11)).admitDownload(request, true))
+        assertEquals(DownloadAdmission.New, listOf(same.copy(videoId = 9)).admitDownload(request, true))
         val running = same.copy(state = DownloadTaskState.Running)
         assertEquals(
             DownloadAdmission.Keep(running),

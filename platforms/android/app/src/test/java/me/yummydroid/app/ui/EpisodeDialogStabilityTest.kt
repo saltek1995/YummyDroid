@@ -80,6 +80,41 @@ class EpisodeDialogStabilityTest {
     }
 
     @Test
+    fun unavailableSourceWaitsForAnExplicitEpisodeChoice() {
+        val pinned = playbackSourceVideo(1, "Alloha", 1, "https://first.test/1").copy(episode = "1")
+        val other = playbackSourceVideo(2, "Kodik", 2, "https://second.test/2").copy(episode = "2")
+        val catalog = EpisodeCatalog(listOf(pinned, other))
+        val selected = mutableListOf<String>()
+        val played = mutableListOf<Long>()
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalAppNavigationController provides remember { AppNavigationController() },
+                LocalUiLanguage provides ContentLanguage.Russian,
+            ) {
+                YummyDroidTheme {
+                    ClientTitleEpisodeDialog(
+                        episodes = ClientTitleEpisodes(
+                            catalog, pinned.groupKey, null, emptyList(),
+                            onPlay = { video, _ -> played += video.id }, onSelect = { selected += it },
+                        ),
+                        offline = false, onDismiss = {}, beforePlay = {},
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Серия 2").performClick()
+        compose.runOnIdle {
+            assertTrue(selected.isEmpty())
+            assertTrue(played.isEmpty())
+        }
+        compose.onNodeWithText("AniLibria · Kodik").assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(other.groupKey), selected)
+            assertEquals(listOf(other.id), played)
+        }
+    }
+
+    @Test
     fun failureWrapsItsContentEvenWhenRetryFailsAgain() {
         val failure = mutableStateOf<String?>("Ошибка загрузки")
         showEpisodeFailure({ failure.value }) { failure.value = null }

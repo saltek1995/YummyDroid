@@ -33,7 +33,9 @@ import me.yummydroid.app.R
 import me.yummydroid.app.data.PlayerSpeed
 import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.VideoVariant
+import me.yummydroid.app.data.isPlaybackOnlySource
 import me.yummydroid.app.data.matchingEpisodeKey
+import me.yummydroid.app.player.PlayerChoices
 
 class YummyCastRouteButton : MediaRouteButton {
     constructor(context: Context) : super(context)
@@ -84,17 +86,22 @@ internal data class PlayerCastControllerBinding(
     val selectionPending: Boolean = false,
 )
 
+internal fun List<VideoVariant>.castVariants(): List<VideoVariant> =
+    filterNot { it.isPlaybackOnlySource }
+
 internal class CastEpisodeIndex(binding: PlayerControllerBinding) {
     private val groups = binding.groups
     private val video = binding.selectedVideo
     private val texts = binding.texts
     private val local = binding.isLocalPlayback
+    private val castGroups = groups.mapValues { it.value.castVariants() }.filterValues { it.isNotEmpty() }
+    val videos = castGroups.values.flatten()
+    val voices = playerVoiceSelectionOptions(castGroups, video, texts)
     val subtitle: String
     val byKey: Map<String, VideoVariant>
     val menu: CastSelectionGroup?
 
     init {
-        val videos = groups.values.flatten()
         subtitle = video.playbackSubtitle(texts, videos, local)
         byKey = playerEpisodeQueue(video, videos, offlineOnly = local).episodes.associateBy { it.matchingEpisodeKey }
         menu = if (byKey.size < 2) null else CastSelectionGroup(
@@ -109,12 +116,16 @@ internal class CastEpisodeIndex(binding: PlayerControllerBinding) {
             texts == binding.texts && groups == binding.groups
 }
 
-internal fun PlayerControllerBinding.toCastControllerBinding(context: Context): PlayerCastControllerBinding {
+internal fun PlayerControllerBinding.toCastControllerBinding(
+    context: Context,
+    chooseVoiceSource: (List<VideoVariant>) -> Unit,
+): PlayerCastControllerBinding {
     val index = castSession.episodeIndexFor(this)
     // External links are local UI actions and cannot be sent to a Cast receiver.
-    val voiceOptionsByKey = voiceOptions.filterNot { it.replacement?.isExternalVideo == true }
+    val voiceOptionsByKey = index.voices.filterNot { it.replacement?.isExternalVideo == true }
         .associateBy(PlayerVoiceSelectionOption::key)
-    val sourceOptionsByKey = sourceOptions.filterNot { it.video.isExternalVideo }.associateBy(SourceOption::key)
+    val sourceOptionsByKey = sourceOptions.filterNot { it.video.isExternalVideo || it.video.isPlaybackOnlySource }
+        .associateBy(SourceOption::key)
     val castQualityOptions = qualityOptions
         .filter { option ->
             option.localFile != null ||
@@ -185,14 +196,10 @@ internal fun PlayerControllerBinding.toCastControllerBinding(context: Context): 
             PlayerSpeed.fromName(key)?.let { speed -> onSettingsChange(settings.copy(playerSpeed = speed)) }
         },
         onSelectVoice = { key ->
-            voiceOptionsByKey[key]?.let { option ->
-                performCastPlaybackSelection(context, option.replacement?.isOfflineAvailable == true) {
-                    onSelectGroup(
-                        option.groupKey,
-                        option.replacement,
-                        playbackPlayer.currentPosition.coerceAtLeast(0L),
-                    )
-                }
+            voiceOptionsByKey[key]?.replacement?.let { voice ->
+                val choices = PlayerChoices(selectedVideo, index.videos).sourceChoicesForVoice(voice)
+                if (choices.isEmpty()) selectCastVoice(context, voice)
+                else chooseVoiceSource(choices)
             }
         },
         onSelectSource = { key ->
@@ -214,6 +221,13 @@ internal fun PlayerControllerBinding.toCastControllerBinding(context: Context): 
             }
         },
     )
+}
+
+internal fun PlayerControllerBinding.selectCastVoice(context: Context, voice: VideoVariant) {
+    if (voice.isPlaybackOnlySource) return
+    performCastPlaybackSelection(context, voice.isOfflineAvailable) {
+        onSelectGroup(voice.groupKey, voice, playbackPlayer.currentPosition.coerceAtLeast(0L))
+    }
 }
 
 private fun PlayerControllerBinding.performCastPlaybackSelection(

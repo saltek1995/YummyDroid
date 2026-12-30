@@ -28,22 +28,22 @@ class DesktopResumeQueueTest {
         url = url, index = id.toInt(), durationSeconds = null, views = 0,
     )
 
-    private fun save(directory: File, item: VideoVariant) =
-        directory.resolve(desktopMp4FileName(item)).apply { writeText("complete") }
+    private fun save(directory: File, item: VideoVariant, quality: PreferredQuality = PreferredQuality.Auto) =
+        directory.resolve(desktopMp4FileName(item, quality)).apply { writeText("complete") }
 
     private suspend fun waitFor(check: () -> Boolean) = withTimeout(5_000) {
         while (!check()) delay(5)
     }
 
     @Test
-    fun restartKeepsOneViewerBatchAcrossCompletionPauseCancelFailureAndNewSourceIds() = runBlocking {
+    fun restartedBatchKeepsItsOriginalVideosAcrossPauseFailureAndCatalogChanges() = runBlocking {
         withTimeout(10_000) {
             // A plain "Voice" is an unnamed track, scoped to its original player.
             val candidates = (1L..4L).map { video(it).copy(dubbing = "AniLibria") }
-            val plan = fixturePlan(candidates)
-            val source = fixtureDownloads(this, folder.root) { item, directory, _, _, _ ->
+            val plan = fixturePlan(candidates, PreferredQuality.P720)
+            val source = fixtureDownloads(this, folder.root) { item, directory, quality, _, _ ->
                 when (item.id) {
-                    1L -> save(directory, item)
+                    1L -> save(directory, item, quality)
                     3L -> throw java.io.IOException("local failure")
                     else -> awaitCancellation()
                 }
@@ -58,14 +58,21 @@ class DesktopResumeQueueTest {
             assertFalse(folder.root.walkTopDown().filter { it.isFile }.any { "private" in it.readText() })
 
             val writes = mutableListOf<Long>()
-            val restored = fixtureDownloads(this, folder.root) { item, directory, _, _, _ ->
+            val restored = fixtureDownloads(this, folder.root) { item, directory, quality, _, _ ->
+                assertEquals(PreferredQuality.P720, quality)
                 writes += item.id
-                save(directory, item)
+                save(directory, item, quality)
             }
+            var available = false
             restored.resolveVideos = { owner, ticket ->
                 assertEquals(101L, owner)
                 assertEquals("", ticket.url)
-                listOf(candidates.single { it.id == ticket.id }.copy(id = ticket.id + 100, player = "Mirror"))
+                val original = candidates.single { it.id == ticket.id }
+                listOfNotNull(
+                    original.copy(id = ticket.id + 100, player = "Mirror"),
+                    original.copy(id = ticket.id + 200),
+                    original.takeIf { available },
+                )
             }
             restored.switchViewer(202)
             restored.savedTitlesFor(202)
@@ -81,22 +88,33 @@ class DesktopResumeQueueTest {
             assertEquals(batch.value, status.value)
             assertEquals(plan.id, paused.identity.planId)
             assertEquals("2", paused.identity.episodeKey)
+            assertEquals("media.example.test", paused.identity.sourceKey)
             assertTrue(writes.isEmpty())
             val refreshed = listOf(candidates[1].copy(id = 102, player = "Mirror"))
             assertTrue(102L in restored.queued(plan.animeId, refreshed))
-            assertEquals(0, restored.enqueuePlan(fixturePlan(refreshed), refreshed).value.total)
+            assertEquals(0, restored.enqueuePlan(fixturePlan(refreshed, PreferredQuality.P720), refreshed).value.total)
+            val viewer = folder.root.resolve("viewer-101")
+            val partial = viewer.resolve(paused.name + ".part").apply { writeText("original bytes") }
             restored.retry(paused)
-            waitFor { status.value.state == DownloadTaskState.Failed }
+            val unavailable = restored.tasks.single { it.video.id == 2L }
+            unavailable.job.join()
+            assertTrue(unavailable.failed)
+            assertTrue(writes.isEmpty())
+            assertEquals("original bytes", partial.readText())
+            assertEquals(row, unavailable.rowKey)
+            assertEquals(2, status.value.failed)
+            assertEquals(setOf(1L, 2L, 3L), DesktopDownloadTickets.read(viewer).map { it.video.id }.toSet())
+            available = true
+            restored.retry(unavailable)
             restored.retry(failed)
             waitFor { status.value.state == DownloadTaskState.Completed }
             assertEquals(DownloadBatchStatus(4, 3, 1, 0, 0, DownloadTaskState.Completed), status.value)
-            assertEquals(listOf(102L, 103L), writes)
-            assertEquals(row, paused.rowKey)
+            assertEquals(listOf(2L, 3L), writes.sorted())
             restored.savedTitlesFor(101)
             assertTrue(restored.tasks.isEmpty())
             assertFalse(folder.root.walkTopDown().any { it.extension == "plan" })
-            val tickets = DesktopDownloadTickets.read(folder.root.resolve("viewer-101"))
-            assertEquals(setOf(1L, 102L, 103L), tickets.map { it.video.id }.toSet())
+            val tickets = DesktopDownloadTickets.read(viewer)
+            assertEquals(setOf(1L, 2L, 3L), tickets.map { it.video.id }.toSet())
             assertTrue(tickets.all { it.complete && it.member?.planId == plan.id })
         }
     }

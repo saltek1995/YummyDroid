@@ -36,6 +36,17 @@ class AllohaBootstrapProtocolTest {
         assertTrue(streams.isNotEmpty())
         assertTrue(streams.all { it.providerAudioId == "selected" })
     }
+    @Test fun activeTranslationTakesPrecedenceOverTheDefaultAndIsNeverSubstituted() {
+        for (id in listOf(9, 12)) {
+            val payload = VIDEO_RESOLVER_JSON.parseToJsonElement("""{"currentSource":{"audioId":$id},"hlsSource":[
+                {"audioId":5,"default":true,"quality":{"1080":"https://media.example/default.m3u8"}},
+                {"audioId":9,"quality":{"720":"https://media.example/selected.m3u8"}}
+            ]}""").jsonObject.withAllohaBootstrapSelection()
+            val found = payload.toString().extractAllohaRuntimeStreams("https://player.example/")
+            assertEquals(if (id == 9) listOf("9") else emptyList(), found.map { it.providerAudioId })
+        }
+    }
+
     @Test fun keepsFirstTranslationWhenTheProviderDoesNotDeclareADefault() {
         val body = VIDEO_RESOLVER_JSON.parseToJsonElement("""{"hlsSource":[
             {"audioId":"first","quality":{"720":"https://media.example/first.m3u8"}},

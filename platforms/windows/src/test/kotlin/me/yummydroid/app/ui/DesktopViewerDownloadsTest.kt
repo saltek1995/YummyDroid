@@ -96,7 +96,11 @@ class DesktopViewerDownloadsTest {
         downloads.resolveVideos = { owner, item ->
             assertEquals(0L, owner)
             assertEquals(1L, item.id)
-            listOf(item.copy(url = item.url.substringBefore('?') + "?fresh"))
+            listOf(
+                item.copy(id = 100),
+                item.copy(player = "Mirror"),
+                item.copy(url = item.url.substringBefore('?') + "?fresh"),
+            )
         }
         downloads.enqueue(video(1))
         downloads.enqueue(video(2))
@@ -105,6 +109,28 @@ class DesktopViewerDownloadsTest {
         }
         assertEquals(listOf(1L, 2L, 1L), transfers)
         assertTrue(downloads.tasks.isEmpty())
+    }
+
+    @Test
+    fun automaticRetryPreservesTheOriginalPartialWhenOnlyAnotherVideoIsAvailable() = runBlocking {
+        val selected = video(1)
+        val partial = folder.root.resolve(desktopMp4FileName(selected) + ".part")
+        val transfers = mutableListOf<Long>()
+        val downloads = fixtureDownloads(this, folder.root) { item, _, _, _, _ ->
+            transfers += item.id
+            partial.writeText("resume here")
+            throw java.net.SocketTimeoutException()
+        }
+        downloads.resolveVideos = { _, item -> listOf(item.copy(id = 101), item.copy(playerId = 4)) }
+        assertTrue(downloads.enqueue(selected))
+        val task = downloads.tasks.single()
+        withTimeout(5_000) { task.job.join() }
+        assertTrue(task.failed)
+        assertEquals(listOf(1L), transfers)
+        assertEquals("resume here", partial.readText())
+        val saved = DesktopDownloadTickets.read(folder.root).single()
+        assertEquals(selected.id, saved.video.id)
+        assertEquals(DownloadTaskState.Failed, saved.pendingState)
     }
 
     @Test

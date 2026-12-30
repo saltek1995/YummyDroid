@@ -22,8 +22,7 @@ suspend fun PlaybackRoute.resolveAdaptively(
         failure.throwIfResolutionStopped()
         val compatible = when (this) {
             PlaybackRoute.Alloha -> failure is UnsupportedAllohaBootstrap
-            PlaybackRoute.Cvh -> true
-            PlaybackRoute.Kodik, PlaybackRoute.Aksor, PlaybackRoute.Sibnet, PlaybackRoute.Page ->
+            PlaybackRoute.Cvh, PlaybackRoute.Kodik, PlaybackRoute.Aksor, PlaybackRoute.Sibnet, PlaybackRoute.Page ->
                 failure is PlayerLayoutChanged || failure is SerializationException
             else -> false
         }

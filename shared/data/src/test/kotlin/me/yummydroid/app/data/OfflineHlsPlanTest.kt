@@ -15,6 +15,31 @@ class OfflineHlsPlanTest {
     private fun vod(body: String) = "#EXTM3U\n$body\n#EXT-X-ENDLIST"
 
     @Test
+    fun singleFileDownloadFiltersExternalAudioWithoutChangingInteractivePlayback() {
+        val split = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="dub",URI="sound.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=400000,RESOLUTION=1280x720,AUDIO="dub"
+            silent.m3u8
+        """.trimIndent()
+        val mixed = split + "\n#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=1280x720\nstandalone.m3u8"
+        assertEquals(2, mixed.hlsVariants(base).size)
+        assertTrue(mixed.singleFileHlsVariants(base).single().url.endsWith("/standalone.m3u8"))
+        assertFailsWith<IOException> { split.singleFileHlsVariants(base) }
+        val embedded = split.replace("URI=\"sound.m3u8\"", "NAME=\"Studio\"")
+        assertEquals(1, embedded.singleFileHlsVariants(base).size)
+    }
+
+    @Test
+    fun singleFileDownloadRequiresCompleteMediaAndRejectsGapsBeforeWriting() {
+        assertEquals(1, vod(segment).completeHlsDownloadPlan(base, 0).segments.size)
+        for (invalid in listOf(
+            "#EXTM3U\n$segment", vod("#EXT-X-GAP\n$segment"),
+            vod("$segment\n#EXT-X-DISCONTINUITY\n$segment"), vod(segment) + "\ntrailing.ts",
+        )) assertFailsWith<IOException> { invalid.completeHlsDownloadPlan(base, 0) }
+    }
+
+    @Test
     fun explicitDownloadQualityCannotSilentlyUseAnotherVariantOrAnUnknownHeight() {
         val variants = listOf(
             HlsVariant(720, 1_000, "slow"),

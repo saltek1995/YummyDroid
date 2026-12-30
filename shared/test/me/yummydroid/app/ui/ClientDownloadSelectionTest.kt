@@ -144,7 +144,7 @@ class ClientDownloadSelectionTest {
     }
 
     @Test
-    fun exactGridSelectionKeepsSpecialsAndEveryAlternativeOnlyForCheckedEpisodes() {
+    fun exactGridSelectionPinsTheChosenProviderForSpecialsAndFractions() {
         val special = video(1).copy(episode = "OVA", sourceQualities = listOf(SourceQuality(720)))
         val mirror = special.copy(id = 101, player = "Kodik", playerId = 12L)
         val fraction = video(2).copy(episode = "2,5", sourceQualities = listOf(SourceQuality(720)))
@@ -154,12 +154,37 @@ class ClientDownloadSelectionTest {
         val variants = listOf(special, mirror, fraction, unselected, wrongVoice, ambiguous, ambiguous.copy(episode = "4"))
         val source = downloadVoiceChoices(variants, special.groupKey, emptySet()).first()
         val picked = source.selectedVariants(setOf(special.id, fraction.id))
-        assertEquals(listOf(special, mirror, fraction), picked)
+        assertEquals(listOf(special, fraction), picked)
         val result = DownloadPlanBuildRequest(7L, "Title", picked, PreferredQuality.P720, source.key, true).build()
         assertEquals(2, result.totalEpisodes)
         assertEquals(setOf(special.downloadNumber, fraction.downloadNumber), result.plan.items.map { it.episodeKey }.toSet())
         assertTrue(result.plan.items.all { it.preferredQuality == PreferredQuality.P720 })
-        assertTrue(result.plan.items.all { it.sourceKeys == setOf(special.downloadSourceKey, mirror.downloadSourceKey) })
+        assertTrue(result.plan.items.all { it.sourceKeys == setOf(special.downloadSourceKey) })
+    }
+
+    @Test
+    fun sourceSelectorKeepsNamesakesDistinctAndCannotSubmitStaleEpisodeIds() {
+        val first = video(1).copy(player = "Плеер Kodik")
+        val second = first.copy(id = 9L, playerId = 12L)
+        val more = second.copy(id = 10L, episode = "2")
+        val voice = downloadVoiceChoices(listOf(first, second, more), null, emptySet()).single()
+        val providers = voice.providers(emptySet(), emptySet(), true, PreferredQuality.P720)
+        assertEquals(listOf("Kodik · 11", "Kodik · 12"), providers.map { it.sourceTitle(providers) })
+        val state = DownloadPlanDialogMutableState(voice, PreferredQuality.P720, second.downloadProvider)
+        state.enterRange("2")
+        state.selectProvider(providers.last())
+        assertEquals(setOf(more.id), state.grid(providers.last()).checked)
+        state.selectProvider(providers.first())
+        assertEquals("", state.episodeRange)
+        assertEquals(setOf(first.id), state.grid(providers.first()).checked)
+        assertEquals(PreferredQuality.P720, state.selectedQuality)
+        assertTrue(runCatching {
+            DownloadPlanBuildRequest(7, "Title", listOf(first, second), PreferredQuality.P720, voice.key, true)
+        }.isFailure)
+        assertTrue(runCatching {
+            DownloadPlanBuildRequest(7, "Title", listOf(first.copy(url = "https://test.example/master.m3u8")),
+                PreferredQuality.Auto, voice.key, true)
+        }.isFailure)
     }
 
     @Test
@@ -176,9 +201,9 @@ class ClientDownloadSelectionTest {
         assertEquals(listOf(video(4)), missing.selectedVariants(setOf(1L, 2L, 3L, 4L, 11L)))
         assertEquals(setOf(4L), choice(PreferredQuality.Auto).available)
         val otherQuality = choice(PreferredQuality.P1080)
-        assertEquals(listOf(video(1), local, video(4)), otherQuality.selectedVariants(otherQuality.available))
+        assertEquals(listOf(local, video(4)), otherQuality.selectedVariants(otherQuality.available))
         val replace = choice(PreferredQuality.P720, missing = false)
-        assertEquals(listOf(video(1), local, video(2), video(4)), replace.selectedVariants(replace.available))
+        assertEquals(listOf(local, video(2), video(4)), replace.selectedVariants(replace.available))
         val legacy = downloadVoiceChoices(listOf(video(2)), null, setOf(2L)).single()
         assertTrue(legacy.hasLocalFiles)
         assertTrue(legacy.available.isEmpty())
@@ -204,6 +229,31 @@ class ClientDownloadSelectionTest {
     }
 
     @Test
+    fun voiceWithoutCurrentProviderWaitsForExplicitChoiceAndBackPreservesTheGrid() {
+        val one = video(1).copy(player = "Alloha", playerId = 11)
+        val two = video(2).copy(player = "Kodik", playerId = 12, dubbing = "Вторая")
+        val voices = downloadVoiceChoices(listOf(one, two), one.groupKey, emptySet())
+        val state = DownloadPlanDialogMutableState(voices.first(), PreferredQuality.P720)
+        state.enterRange("1")
+        state.selectVoice(voices.last())
+        assertEquals(DownloadPlanStep.Source, state.step)
+        assertEquals(one.downloadProvider, state.selectedProvider)
+        assertEquals(one.downloadPlanVoiceKey, state.selectedVoiceKey)
+        assertEquals(two.downloadPlanVoiceKey, state.pendingVoiceKey)
+        state.changeStep(DownloadPlanStep.Episodes)
+        assertEquals(DownloadPlanStep.Voice, state.step)
+        assertNull(state.pendingVoiceKey)
+        assertEquals("1", state.episodeRange)
+        state.selectVoice(voices.last())
+        state.selectProvider(voices.last())
+        assertEquals(DownloadPlanStep.Episodes, state.step)
+        assertEquals(two.downloadProvider, state.selectedProvider)
+        assertEquals(two.downloadPlanVoiceKey, state.selectedVoiceKey)
+        assertEquals(PreferredQuality.P720, state.selectedQuality)
+        assertEquals("", state.episodeRange)
+    }
+
+    @Test
     fun manualQualityNeverFallsBackWhenSourcesChangeOrOnlyAnUnknownMp4IsLeft() {
         val hls = video(2).copy(url = "https://example.test/2.M3U8?x=1")
         val source = downloadVoiceChoices(listOf(video(1), hls), null, emptySet()).single()
@@ -215,7 +265,7 @@ class ClientDownloadSelectionTest {
         state.selectQuality(PreferredQuality.P720)
         state.selectEpisodes(setOf(1L))
         val options = downloadPlanQualityOptions(emptyMap(), fixed.key)
-        assertEquals(listOf(PreferredQuality.Auto), options)
+        assertTrue(options.isEmpty())
         assertEquals(PreferredQuality.P720, state.selectedQuality)
         assertFalse(state.selectedQuality in options)
         state.selectQuality(PreferredQuality.Auto)

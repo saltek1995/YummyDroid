@@ -198,6 +198,7 @@ internal class ClientNextTitle(
         val preferred = loaded.restoredVideoGroup ?: loaded.selectedVideoGroup
         val first = eligible.filter {
             it.matchingEpisodeKey == earliest.matchingEpisodeKey &&
+                (loaded.restoredVideoGroup == null || it.groupKey == loaded.restoredVideoGroup) &&
                 (hasLocal(it) || it.playbackRequest()?.url?.let(acceptsUrl) == true)
         }.preferredEpisodeVariant(preferred, eligible.matchingVoiceKeyForGroup(preferred))
             ?: return unavailableIfCurrent(active)

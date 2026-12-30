@@ -87,6 +87,82 @@ internal class GenericStreamResolver(
         }
     }
 
+    /** Only the ready player belonging to this episode and studio may supply a native stream. */
+    internal suspend fun yummyEpisode(
+        interactive: ResolvedVideoStream,
+        siteBaseUrl: String,
+        preference: PreferredQuality,
+        screenHeightPx: Int?,
+    ): ResolvedVideoStream? {
+        val frame = interactive.url
+        require(frame.isYummyEpisodeFrame())
+        val page = frame.toHttpUrl()
+        val audio = page.queryParameterValues("default_audio")
+        if (audio.isEmpty()) {
+            val stream = resolve(frame, siteBaseUrl, preference, screenHeightPx)
+            return stream.takeIf { publicWebUri(it.url) != null && !it.isBrowserFrame &&
+                (it.isHlsStream() || it.isDashStream() || it.mimeType == "video/mp4") }
+        }
+        val studio = audio.singleOrNull()?.takeIf { it.isNotBlank() } ?: return null
+        val title = page.pathSegments[1]
+        val episode = page.pathSegments[2]
+        val sessionClient = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
+        val open = Request.Builder().url(page)
+            .headers(playbackRequestHeaders.iframe(frame, siteBaseUrl).toOkHttpHeaders())
+            .header("Cache-Control", "no-store")
+            .build()
+        val guest = sessionClient.requiredMetadata(open) { "YummyPlayer page returned HTTP $it" }.yummyGuestSession()
+        if (guest != null) {
+            val info = page.newBuilder().encodedPath("/api/media/$title/episodes/$episode").query(null).fragment(null).build()
+            val describe = Request.Builder().url(info)
+                .headers(playbackRequestHeaders.playback(info.toString(), frame, siteBaseUrl).toOkHttpHeaders())
+                .header("Accept", "application/json")
+                .header("Cache-Control", "no-store")
+                .header("X-Player-Token", guest)
+                .build()
+            val body = sessionClient.requiredMetadata(describe) { "YummyPlayer episode returned HTTP $it" }
+            val metadata = body.yummyEpisodeMetadata(title, episode, studio) ?: return interactive
+            val fallback = interactive.copy(
+                availableQualities = metadata.qualities,
+                maxVideoHeight = metadata.qualities.firstOrNull()?.height,
+            )
+            val media = metadata.manifest ?: return fallback
+            val headers = playbackRequestHeaders.playback(media, frame, siteBaseUrl)
+            val mpd = Request.Builder().url(media).headers(headers.toOkHttpHeaders()).build()
+            val xml = sessionClient.requiredMetadata(mpd) { "YummyPlayer manifest returned HTTP $it" }
+            val qualities = try {
+                parseDashDocument(xml, metadata.audioRole).yummyVideoQualities()
+            } catch (_: IOException) {
+                return fallback
+            }
+            if (qualities.isEmpty()) return fallback
+            val subtitles = subtitleMetadataParser.extractDashEmbeddedTracks(xml)
+            return directStream(media, siteBaseUrl).copy(
+                headers = headers,
+                mimeType = "application/dash+xml",
+                provider = PlaybackProvider.Yummy,
+                providerAudioId = metadata.audioRole,
+                availableQualities = qualities,
+                maxVideoHeight = qualities.first().height,
+                embeddedSubtitles = subtitles,
+                hasEmbeddedSubtitles = subtitles.isNotEmpty(),
+            )
+        }
+
+        val listing = page.newBuilder().encodedPath("/api/v1/media/$title/episodes").query(null).fragment(null).build()
+        val request = Request.Builder().url(listing)
+            .headers(playbackRequestHeaders.playback(listing.toString(), frame, siteBaseUrl).toOkHttpHeaders())
+            .header("Accept", "application/json")
+            .build()
+        val body = client.requiredMetadata(request) { "YummyPlayer catalogue returned HTTP $it" }
+        val media = body.yummyEpisodeMedia(page, episode, studio) ?: return null
+        return directStream(media, siteBaseUrl).copy(
+            headers = playbackRequestHeaders.playback(media, frame, siteBaseUrl),
+            providerAudioId = studio,
+            provider = PlaybackProvider.Yummy,
+        )
+    }
+
     fun directStream(sourceUrl: String, siteBaseUrl: String): ResolvedVideoStream {
         return ResolvedVideoStream(
             url = sourceUrl,
@@ -133,8 +209,6 @@ internal class GenericStreamResolver(
             maxVideoHeight = qualities.mapNotNull(SourceQuality::height).maxOrNull(),
             selectedVideoHeight = selected.height,
             availableQualities = qualities,
-            alternatives = selection.alternatives
-                .map { PlaybackStreamAlternative(it.url, it.mimeType, headers(it.url), it.height) },
             skipPlaybackProbe = true,
             subtitles = selection.subtitles.map {
                 ResolvedSubtitleTrack(it.url, it.label.ifBlank { it.url.subtitleLabelFromUrl() }, it.language, it.mimeType)
@@ -188,10 +262,6 @@ class ProviderStreamResolver(
             url = stream.url,
             mimeType = stream.mimeType ?: stream.url.mimeTypeFromUrl(),
             headers = playbackRequestHeaders.kodikPlayback(stream.url),
-            alternatives = dto.alternativesFor(stream).map { alternative ->
-                PlaybackStreamAlternative(alternative.url, alternative.mimeType ?: alternative.url.mimeTypeFromUrl(),
-                    playbackRequestHeaders.kodikPlayback(alternative.url), alternative.height)
-            },
             maxVideoHeight = selectedHeight,
             availableQualities = (dto.availableQualities() + stream.url.detectSourceQualities())
                 .normalizedSourceQualities(),
@@ -300,23 +370,13 @@ class ProviderStreamResolver(
             ?: throw IOException("CVH: HLS/DASH/MP4 stream was not found")
 
         val selectedHeight = maxOfOrNull(source.height, source.url.detectVideoHeight())
-        val failoverUrl = cvhFailoverUrl(source.url, cvhVideo.failoverHost)
         return ResolvedVideoStream(
             url = source.url,
             mimeType = source.mimeType,
             headers = playbackRequestHeaders.cvhPlayback(source.url, sourceUrl, siteBaseUrl),
-            cvhRequestRecovery = CvhMediaRequestRecovery(source.url.toHttpUrl().host,
-                failoverUrl?.toHttpUrl()?.host ?: source.url.toHttpUrl().host),
-            fallbackUrls = listOfNotNull(failoverUrl),
-            alternatives = buildList {
-                cvhFailoverUrl(source.url, cvhVideo.failoverHost)?.let { url ->
-                    add(PlaybackStreamAlternative(url, source.mimeType,
-                        playbackRequestHeaders.cvhPlayback(url, sourceUrl, siteBaseUrl), source.height))
-                }
-                cvhVideo.sources.alternativesFor(source, preferredQuality).forEach { alternative ->
-                    add(PlaybackStreamAlternative(alternative.url, alternative.mimeType,
-                        playbackRequestHeaders.cvhPlayback(alternative.url, sourceUrl, siteBaseUrl), alternative.height))
-                }
+            alternatives = cvhVideo.sources.alternativesFor(source, preferredQuality).map { alternative ->
+                PlaybackStreamAlternative(alternative.url, alternative.mimeType,
+                    playbackRequestHeaders.cvhPlayback(alternative.url, sourceUrl, siteBaseUrl), alternative.height)
             },
             maxVideoHeight = selectedHeight,
             availableQualities = (cvhVideo.sources.availableQualities() + source.url.detectSourceQualities())

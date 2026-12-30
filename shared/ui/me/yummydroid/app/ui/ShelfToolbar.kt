@@ -11,7 +11,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.FileDownload
@@ -99,8 +98,7 @@ internal fun ClientToolbar(
             }
         }
         val scroll = if (layout.scrollWidth != null) {
-            val scrolling = Modifier.horizontalScroll(rememberScrollState())
-            if (actions.onBack != null) scrolling.width(layout.scrollWidth) else scrolling
+            Modifier.horizontalScroll(rememberScrollState()).width(layout.scrollWidth)
         } else Modifier
         Row(
             Modifier.fillMaxWidth()
@@ -111,13 +109,6 @@ internal fun ClientToolbar(
             horizontalArrangement = Arrangement.spacedBy(layout.spacing),
         ) {
             CompositionLocalProvider(LocalDensity provides layout.rowDensity) {
-                if (actions.onBack != null) {
-                    val back = if (actions.visible) slot else Modifier.width(ToolbarTarget)
-                    ToolbarButton(
-                        Icons.AutoMirrored.Filled.ArrowBack, uiText(R.string.ui_back),
-                        actions.backFocus?.let { back.focusRequester(it) } ?: back, onClick = actions.onBack,
-                    )
-                }
                 if (actions.visible && layout.topTabs && layout.sections > 0) {
                     val gap = split?.sectionGap
                     sections(Modifier.width(layout.pitch * layout.sections + (gap?.width ?: 0.dp)), gap)

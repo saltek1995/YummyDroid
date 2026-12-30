@@ -774,7 +774,6 @@ private fun SavedNotifications(
 internal fun NotificationDetail(
     notice: SiteNotification,
     scrollKey: ((VisualGridDirection) -> Boolean)? = null,
-    backButton: Boolean = false,
     onDismiss: () -> Unit,
 ) {
     ShelfDialog(
@@ -782,9 +781,7 @@ internal fun NotificationDetail(
         onDismissRequest = onDismiss,
         maxPanelWidth = 600.dp,
         text = { NotificationReader(notice, scrollKey) },
-        confirmButton = if (backButton) {
-            { DialogActionButton(uiText(R.string.ui_back), onDismiss) }
-        } else null,
+        confirmButton = null,
     )
 }
 

@@ -15,5 +15,5 @@
     <string name="settings_clear_history">Очистить историю</string>
     <string name="settings_local_history_summary">Для текущего зрителя на этом устройстве</string>
     <string name="settings_about_summary">Версия и управление</string>
-    <string name="settings_best_quality">Лучшее</string>
+
 </resources>

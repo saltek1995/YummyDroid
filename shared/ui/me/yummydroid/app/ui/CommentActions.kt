@@ -1,15 +1,20 @@
 package me.yummydroid.app.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -18,9 +23,13 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import me.yummydroid.app.R
 import me.yummydroid.app.data.AnimeComment
@@ -29,12 +38,13 @@ import me.yummydroid.app.data.CommentTarget
 import me.yummydroid.app.data.CommentVoter
 import me.yummydroid.app.data.DEFAULT_SITE_BASE_URL
 import me.yummydroid.app.ui.components.dpadClickable
+import me.yummydroid.app.ui.components.focusRing
 import me.yummydroid.app.ui.theme.YummyRadii
 import me.yummydroid.app.ui.theme.YummySurfaceRole
 import me.yummydroid.app.ui.theme.yummySurfaceColor
 import me.yummydroid.app.ui.theme.yummySurfaceContentColor
 
-internal enum class CommentControl { Thread, Reply, Edit, Delete, Actions, Saved }
+internal enum class CommentControl { Thread, Reply, Edit, Delete, Actions }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -49,32 +59,64 @@ internal fun CommentRow(
         discussion.begin(action, comment.id)
     }
     var revealed by rememberSaveable(comment.id, comment.text) { mutableStateOf(false) }
-    val role = if (nested) YummySurfaceRole.Panel else YummySurfaceRole.Row
+    val threaded = discussion.thread != null
+    val rule = MaterialTheme.colorScheme.outlineVariant
+    val indent = if (!nested) Modifier else Modifier.padding(start = 16.dp).drawBehind {
+        val x = if (layoutDirection == LayoutDirection.Ltr) 0f else size.width
+        drawLine(rule, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
+    }.padding(start = 16.dp)
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(start = if (nested) 16.dp else 0.dp),
+        modifier = Modifier.fillMaxWidth().then(indent),
         shape = YummyRadii.mediumShape,
-        color = yummySurfaceColor(role),
-        contentColor = yummySurfaceContentColor(role),
+        color = if (threaded) Color.Transparent else yummySurfaceColor(YummySurfaceRole.Row),
+        contentColor = if (threaded) MaterialTheme.colorScheme.onSurface else yummySurfaceContentColor(YummySurfaceRole.Row),
     ) {
-        Column {
-            CommentPreview(comment, reveal = revealed, footer = false,
+        Column(if (threaded) Modifier else Modifier.padding(12.dp)) {
+            CommentPreview(
+                comment, reveal = revealed, footer = false, inset = false,
                 onAuthor = profile.takeIf { comment.userId > 0 && !comment.deleted },
-                authorEnabled = !discussion.sending)
-            if (discussion.thread == null && comment.childrenCount > 0) {
+                authorEnabled = !discussion.sending,
+            ) {
+                if (!comment.deleted) {
+                    val label = uiText(R.string.client_comment_actions)
+                    ActionHint(label) {
+                        IconButton(
+                            onClick = { onOpen(CommentControl.Actions); discussion.openActions(comment.id) },
+                            enabled = enabled,
+                            modifier = Modifier.navigationEntryFocus(preferred == CommentControl.Actions)
+                                .navigationFocusTarget(enabled).focusRing(CircleShape, enabled),
+                        ) {
+                            Icon(Icons.Default.MoreHoriz, label, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+            if (!threaded && comment.childrenCount > 0) {
                 DialogActionButton(
                     uiText(R.string.social_replies, comment.childrenCount),
                     { onOpen(CommentControl.Thread); discussion.openThread(comment.id) }, enabled = enabled,
-                    modifier = Modifier.padding(horizontal = 8.dp).navigationEntryFocus(preferred == CommentControl.Thread),
+                    modifier = Modifier.padding(top = 8.dp).navigationEntryFocus(preferred == CommentControl.Thread),
                 )
             }
             if (comment.deleted) return@Column
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 itemVerticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             ) {
                 if (comment.spoiler) {
-                    TextButton(onClick = { revealed = !revealed }, modifier = Modifier.navigationFocusTarget()) {
+                    TextButton(
+                        onClick = { revealed = !revealed }, modifier = Modifier.navigationFocusTarget(),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        colors = ButtonDefaults.textButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
+                        ),
+                    ) {
+                        Icon(
+                            if (revealed) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                            null, modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
                         Text(uiText(if (revealed) R.string.social_hide else R.string.social_spoiler))
                     }
                 }
@@ -103,18 +145,7 @@ internal fun CommentRow(
                         }
                     }
                 }
-                // Wrap the totals and their menu together unless the group itself exceeds the row.
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ThreadVotes(comment, enabled, discussion.canVote(comment), vote)
-                    DialogActionIconButton(
-                        Icons.Default.MoreVert, uiText(R.string.client_comment_actions),
-                        { onOpen(CommentControl.Actions); discussion.openActions(comment.id) }, enabled = enabled,
-                        modifier = Modifier.navigationEntryFocus(preferred == CommentControl.Actions),
-                    )
-                }
+                ThreadVotes(comment, enabled, discussion.canVote(comment), vote)
             }
         }
     }
@@ -267,10 +298,10 @@ private fun ThreadVotes(
                 Icon(
                     if (up) Icons.Default.ThumbUp else Icons.Default.ThumbDown,
                     label,
-                    modifier = Modifier.size(if (canVote) 18.dp else 15.dp), tint = color,
+                    modifier = Modifier.size(18.dp), tint = color,
                 )
                 Text((if (up) comment.likes else comment.dislikes).toString(),
-                    Modifier.padding(start = 4.dp), color = color, style = MaterialTheme.typography.labelMedium)
+                    Modifier.padding(start = 6.dp), color = color, style = MaterialTheme.typography.labelLarge)
             }
             if (canVote) {
                 ActionHint(label) {
@@ -285,7 +316,7 @@ private fun ThreadVotes(
                     ) { content() }
                 }
             } else {
-                Row(Modifier.padding(end = if (up) 8.dp else 0.dp, top = 8.dp, bottom = 8.dp),
+                Row(Modifier.padding(end = if (up) 12.dp else 0.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically) { content() }
             }
         }

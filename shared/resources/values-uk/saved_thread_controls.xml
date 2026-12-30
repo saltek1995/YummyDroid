@@ -1,6 +1,4 @@
 <resources>
-    <string name="saved_threads_summary">До 20 гілок на 7 днів · Лише завантажені відповіді</string>
-    <string name="saved_threads_all_titles">Очищення стосується всіх аніме.</string>
     <string name="saved_threads_disable_title">Вимкнути збереження?</string>
     <string name="saved_threads_remove_title">Видалити всі копії?</string>
     <string name="saved_threads_remove_guest">З пристрою буде видалено копії обговорень усіх аніме для гостьового режиму. Коментарі на сайті залишаться.</string>

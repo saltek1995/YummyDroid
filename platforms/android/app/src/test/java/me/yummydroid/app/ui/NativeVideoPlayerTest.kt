@@ -23,7 +23,6 @@ import kotlin.test.assertTrue
 import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.ResolvedSubtitleTrack
 import me.yummydroid.app.data.ResolvedVideoStream
-import me.yummydroid.app.player.PlaybackMirrors
 import me.yummydroid.app.player.PlaybackStallTracker
 import me.yummydroid.app.player.playbackNetworkStallTimeoutMs
 import me.yummydroid.app.PlaybackFailureKind
@@ -160,35 +159,27 @@ class NativeVideoPlayerTest {
     }
 
     @Test
-    fun typedFallbackPreservesItsFormatHeadersAndHeightWhenMetadataArrives() {
-        val alternative = me.yummydroid.app.data.PlaybackStreamAlternative(
-            "https://backup.test/video.mp4", "video/mp4", mapOf("Referer" to "https://provider.test"), 720)
+    fun alternativeMetadataDoesNotRestartPlaybackOrResetErrorReporting() {
         val primary = ResolvedVideoStream("https://stream.test/video.mpd", "application/dash+xml", emptyMap(),
-            selectedVideoHeight = 1080, alternatives = listOf(alternative), fallbackUrls = listOf(alternative.url),
-            playbackGeneration = 2L)
-        assertTrue(PlaybackMirrors(primary).remaining.isEmpty())
-        assertEquals(listOf(alternative), PlaybackMirrors(primary.copy(selectedVideoHeight = 720)).remaining)
-        val active = primary.copy(url = alternative.url, mimeType = alternative.mimeType,
-            headers = alternative.headers, selectedVideoHeight = alternative.videoHeight)
-        val enriched = active.withLatestPlaybackMetadata(primary.copy(
-            subtitles = listOf(ResolvedSubtitleTrack(uri = "https://stream.test/sub.vtt"))))
-        assertEquals(active.playbackLoadIdentity(), enriched.playbackLoadIdentity())
-        assertEquals(720, enriched.selectedVideoHeight)
-        assertEquals("video/mp4", enriched.mimeType)
-        assertEquals(1, enriched.subtitles.size)
+            selectedVideoHeight = 1080, playbackGeneration = 2L)
+        val alternative = me.yummydroid.app.data.PlaybackStreamAlternative(
+            "https://backup.test/video.mp4", "video/mp4", emptyMap(), 1080)
+        val enriched = primary.copy(alternatives = listOf(alternative))
+        assertEquals(primary.playbackLoadIdentity(), enriched.playbackLoadIdentity())
+        assertEquals(primary.playbackEventIdentity(), enriched.playbackEventIdentity())
     }
 
     @Test
-    fun media3ConvertsWrappedRestrictionsAndDecoderErrorsBeforeTryingAMirror() {
+    fun media3ConvertsWrappedRestrictionsAndDecoderErrors() {
         val restricted = PlaybackException("private", java.io.IOException(PlaybackSessionRestrictedException(429, 6_000L)),
             PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS).asPlaybackFailure()
         assertEquals(429, restricted.httpStatusCode)
         assertEquals(6_000L, restricted.retryAtEpochMs)
-        assertFalse(restricted.canTryMirror)
+        assertFalse(restricted.isTransientSourceFailure)
         assertEquals("HTTP 429", restricted.safeMessage())
         val decoder = PlaybackException("private", null, PlaybackException.ERROR_CODE_DECODER_INIT_FAILED).asPlaybackFailure()
         assertEquals(PlaybackFailureKind.PlayerError, decoder.kind)
-        assertFalse(decoder.canTryMirror)
+        assertFalse(decoder.isTransientSourceFailure)
         assertEquals(null, decoder.safeMessage())
     }
 

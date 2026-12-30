@@ -44,6 +44,9 @@ class DownloadPlanDialogTest {
         state.selectVoice(choices.first())
         assertEquals(setOf(2L), state.grid(choices.first()).checked)
         state.selectVoice(choices.last())
+        assertEquals(DownloadPlanStep.Source, state.step)
+        assertEquals(setOf(2L), state.grid(choices.first()).checked)
+        state.selectProvider(choices.last())
         assertEquals(film.downloadPlanVoiceKey, state.selectedVoiceKey)
         assertEquals(setOf(3L), state.grid(choices.last()).checked)
     }
@@ -71,7 +74,7 @@ class DownloadPlanDialogTest {
     }
 
     @Test
-    fun qualityOptionsUseOneVoiceAndUniqueDescendingHeightsWithAutoFirst() {
+    fun qualityOptionsOnlyOfferConcreteHeightsFromOneVoice() {
         val options = downloadPlanQualityOptions(
             resolvedQualitiesByVoice = mapOf(
                 "first" to listOf(PreferredQuality.P720, PreferredQuality.Auto, PreferredQuality.P1080, PreferredQuality.P720),
@@ -79,7 +82,7 @@ class DownloadPlanDialogTest {
             ),
             selectedVoice = "first",
         )
-        assertEquals(listOf(PreferredQuality.Auto, PreferredQuality.P1080, PreferredQuality.P720), options)
-        assertEquals(listOf(PreferredQuality.Auto), downloadPlanQualityOptions(emptyMap(), "first"))
+        assertEquals(listOf(PreferredQuality.P1080, PreferredQuality.P720), options)
+        assertEquals(emptyList(), downloadPlanQualityOptions(emptyMap(), "first"))
     }
 }

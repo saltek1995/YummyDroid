@@ -23,7 +23,7 @@ class OfflinePlaybackSelectionTest {
         assertEquals(3, selected.offlineFiles.size)
     }
 
-    @Test fun offlineRankingRespectsEpisodeVoiceProviderQualityAndManualLock() {
+    @Test fun offlinePlaybackUsesOnlyTheSelectedVideoAndSupportsLegacyTickets() {
         val exact = video.download(480).download(720)
         val same = video.copy(id = 16, url = "").download(1080)
         val lower = same.copy(id = 17).withoutLocalPlayback().download(360)
@@ -31,11 +31,13 @@ class OfflinePlaybackSelectionTest {
         val voice = video.copy(id = 19, dubbing = "Another").download(1080)
         val pool = listOf(voice, mirror, lower, same, exact, exact.copy(animeId = 99), exact.copy(episode = "3"), video)
         val ranked = video.offlinePlaybackCandidates(pool, PreferredQuality.P480)
-        assertEquals(listOf(15L, 17L, 16L, 18L, 19L), ranked.map { it.id })
+        assertEquals(listOf(15L), ranked.map { it.id })
         assertEquals("file:///15-480.mp4", ranked.first().localPlaybackUrl)
-        assertEquals(listOf(16L, 17L), video.offlinePlaybackCandidates(
-            pool, PreferredQuality.Auto, lockSource = true, excludedSourceKeys = setOf(exact.playbackSourceKey),
-        ).map { it.id })
+        assertTrue(video.offlinePlaybackCandidates(pool - exact, PreferredQuality.Auto).isEmpty())
+        val legacy = same.copy(id = 0)
+        assertEquals(listOf(legacy), video.offlinePlaybackCandidates(listOf(legacy), PreferredQuality.Auto))
+        val unnamed = exact.copy(url = "", player = "")
+        assertEquals(video.id, video.offlinePlaybackCandidates(listOf(unnamed), PreferredQuality.Auto).single().id)
     }
 
     @Test fun localSourceUsesTheDisplayForAutoAndKeepsBothQualitiesInTheMenu() {

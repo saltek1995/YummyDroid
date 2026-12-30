@@ -16,6 +16,7 @@ import me.yummydroid.app.data.withoutLocalPlayback
 import me.yummydroid.app.episodePlaybackSource
 import me.yummydroid.app.offlinePlaybackCandidates
 import me.yummydroid.app.sourceSelectionKey
+import me.yummydroid.app.hasSameEpisodeProviderAs
 import me.yummydroid.app.hasSamePlaybackContextAs
 import me.yummydroid.app.data.toAnimeSummary
 import me.yummydroid.app.ui.DesktopDownloads.Recording
@@ -85,10 +86,10 @@ private fun List<Recording>.playbackFiles(animeId: Long): Map<VideoVariant, Reco
 }
 
 internal fun DesktopDownloads.downloadedEpisode(
-    video: VideoVariant, quality: PreferredQuality, lockSource: Boolean = false, screenHeightPx: Int? = null,
+    video: VideoVariant, quality: PreferredQuality, screenHeightPx: Int? = null,
 ): Recording? {
     val files = recordings.orEmpty().playbackFiles(video.animeId)
-    return video.offlinePlaybackCandidates(files.keys.toList(), quality, lockSource, screenHeightPx = screenHeightPx)
+    return video.offlinePlaybackCandidates(files.keys.toList(), quality, screenHeightPx = screenHeightPx)
         .firstNotNullOfOrNull(files::get)
 }
 
@@ -104,10 +105,10 @@ internal fun List<Recording>.episodePlayback(
 ): DesktopEpisodePlayback {
     val network = videos.filter { it.animeId == requested.animeId }
         .map { if (it.isOfflineAvailable) it.withoutLocalPlayback() else it }
-    val selected = network.firstOrNull { it.id == requested.id } ?: requested.withoutLocalPlayback()
+    val selected = requested.withoutLocalPlayback()
     val byId = (network + selected).associateBy { it.id }
     val files = playbackFiles(requested.animeId).mapKeys { (saved, _) ->
-        byId[saved.id]?.takeIf { it.hasSamePlaybackContextAs(saved) }
+        byId[saved.id]?.takeIf { it.hasSamePlaybackContextAs(saved) && it.hasSameEpisodeProviderAs(saved) }
             ?.withOfflineFile(saved.offlineFiles.single()) ?: saved
     }
     val variants = (network + selected + files.keys).distinct()

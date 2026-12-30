@@ -56,8 +56,6 @@ private class DiscussionThread(
 ) {
     private var checked = false
     private var generation: Long? = null
-    var revision by mutableIntStateOf(0)
-        private set
     var saveFailed by mutableStateOf(false)
         private set
 
@@ -72,12 +70,12 @@ private class DiscussionThread(
         if (root.childrenCount == 0 && storage == null) loading = false
     }
 
-    suspend fun save(animeId: Long, title: String, explicitOptIn: Long?) {
+    suspend fun save(animeId: Long, title: String) {
         if (feed.loading || feed.failed || feed.nextOffset != null) return
-        val active = explicitOptIn ?: generation ?: return
+        val active = generation ?: return
         val rows = feed.rows
         withStorage {
-            if (it.save(active, animeId, title, rows.first(), rows.subList(1, rows.size))) revision++
+            it.save(active, animeId, title, rows.first(), rows.subList(1, rows.size))
         }
     }
 
@@ -134,7 +132,6 @@ internal class AnimeDiscussionState(
     private var opened by mutableStateOf<DiscussionThread?>(null)
     val thread get() = opened?.feed
     val snapshotFailed get() = opened?.saveFailed == true
-    val snapshotRevision get() = opened?.revision ?: 0
     var editor by mutableStateOf<DiscussionEditor?>(null)
         private set
     var panel by mutableStateOf<CommentPanel?>(null)
@@ -204,8 +201,8 @@ internal class AnimeDiscussionState(
         }
     }
 
-    suspend fun saveReadThread(current: CommunityFeed<AnimeComment>, title: String, explicitOptIn: Long? = null) {
-        opened?.takeIf { it.feed === current }?.save(objectId, title, explicitOptIn)
+    suspend fun saveReadThread(current: CommunityFeed<AnimeComment>, title: String) {
+        opened?.takeIf { it.feed === current }?.save(objectId, title)
     }
 
     fun begin(action: DiscussionAction, id: Long) {

@@ -2,6 +2,7 @@ package me.yummydroid.app
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import me.yummydroid.app.data.PlaybackSelection
@@ -16,37 +17,40 @@ class PlaybackSourcePreferenceTest {
     private val videos = listOf(siteDefault, alternative)
 
     @Test
-    fun fastStartFallsBackWhenTheDefaultProviderFails() = runBlocking {
+    fun fastStartStopsWhenTheDefaultProviderFails() = runBlocking {
         val attempts = mutableListOf<Long>()
         val coordinator = coordinator { source ->
             attempts += source.id
             if (source == siteDefault) error("Unavailable")
         }
-        assertEquals(alternative, coordinator.resolveVideo())
-        assertEquals(listOf(siteDefault.id, alternative.id), attempts)
+        assertFailsWith<IllegalStateException> { coordinator.resolveVideo(siteDefault) }
+        assertEquals(listOf(siteDefault.id), attempts)
     }
 
     @Test
     fun fastStartUsesSavedSourceUntilViewerChoosesAnotherOne() = runBlocking {
         val coordinator = coordinator(alternative.toPlaybackSelection(1L))
-        assertEquals(alternative, coordinator.resolveVideo())
+        assertEquals(alternative.sourceSelectionKey, coordinator.manualSourceKey(siteDefault))
+        assertEquals(alternative, coordinator.resolveVideo(alternative))
         coordinator.rememberManualSource(siteDefault)
-        assertEquals(siteDefault, coordinator.resolveVideo())
+        assertEquals(siteDefault, coordinator.resolveVideo(siteDefault))
     }
 
     @Test
     fun manualSourceDoesNotOverrideDownloadsOrCarryOverToTheNextViewer() = runBlocking {
         val coordinator = coordinator()
         coordinator.rememberManualSource(alternative)
-        assertEquals(alternative, coordinator.resolveVideo())
+        assertEquals(alternative.sourceSelectionKey, coordinator.manualSourceKey(siteDefault))
+        assertEquals(alternative, coordinator.resolveVideo(alternative))
         val local = siteDefault.copy(localPlaybackUrl = "file:///local.mp4")
-        assertTrue(coordinator.resolve(local, videos, PreferredQuality.Auto).video.isOfflineAvailable)
+        assertTrue(coordinator.resolve(local, PreferredQuality.Auto, videos).video.isOfflineAvailable)
         coordinator.clearViewerSelections()
-        assertEquals(siteDefault, coordinator.resolveVideo())
+        assertEquals(null, coordinator.manualSourceKey(siteDefault))
+        assertEquals(siteDefault, coordinator.resolveVideo(siteDefault))
     }
 
-    private suspend fun PlaybackSourceCoordinator.resolveVideo(): VideoVariant =
-        resolve(siteDefault, videos, PreferredQuality.Auto, fastStart = true).video
+    private suspend fun PlaybackSourceCoordinator.resolveVideo(video: VideoVariant): VideoVariant =
+        resolve(video, PreferredQuality.Auto, videos, fastStart = true).video
 
     private fun coordinator(
         selection: PlaybackSelection? = null,

@@ -7,8 +7,7 @@ import me.yummydroid.app.data.downloadEpisodeKey
 import me.yummydroid.app.data.downloadPlanVoiceKey
 import me.yummydroid.app.ui.DownloadQueueState
 
-// A file ticket reserves its video ID regardless of quality. A saved plan
-// follows an episode across providers, including rows saved before episodeKey.
+// A resumed transfer must still refer to the same file, even inside a saved plan.
 data class DownloadTaskIdentity(
     val animeId: Long,
     val videoId: Long?,
@@ -16,18 +15,20 @@ data class DownloadTaskIdentity(
     val planId: String = "",
     val preferredQualityName: String = PreferredQuality.Auto.name,
     val episodeKey: String = "",
-    val compatibleVideoIds: Set<Long> = emptySet(),
     val voiceKey: String = "",
+    val playerId: Long? = null,
+    val sourceKey: String = "",
 ) {
-    internal fun matches(existing: DownloadTaskIdentity): Boolean {
-        if (existing.animeId != animeId || existing.planId != planId) return false
-        if (planId.isNotBlank() && episodeKey.isNotBlank()) {
-            return (existing.episodeKey.removePrefix("index:") == episodeKey.removePrefix("index:") &&
-                (existing.voiceKey.isBlank() || voiceKey.isBlank() || existing.voiceKey == voiceKey)) ||
-                (existing.episodeKey.isBlank() && existing.videoId in compatibleVideoIds)
-        }
-        return existing.videoId == videoId && existing.groupKey == groupKey &&
-            existing.preferredQualityName == preferredQualityName
+    fun matches(existing: DownloadTaskIdentity): Boolean {
+        if (existing.animeId != animeId || existing.planId != planId || existing.videoId != videoId ||
+            existing.groupKey != groupKey || existing.preferredQualityName != preferredQualityName
+        ) return false
+        if (sourceKey.isNotBlank() && existing.sourceKey.isNotBlank() && sourceKey != existing.sourceKey) return false
+        if (playerId != null && existing.playerId != null && playerId != existing.playerId) return false
+        if (episodeKey.isNotBlank() && existing.episodeKey.isNotBlank() &&
+            existing.episodeKey.removePrefix("index:") != episodeKey.removePrefix("index:")
+        ) return false
+        return voiceKey.isBlank() || existing.voiceKey.isBlank() || existing.voiceKey == voiceKey
     }
 }
 
@@ -127,9 +128,13 @@ data class DownloadTaskUi(
     val updatedAtMs: Long = System.currentTimeMillis(),
     val episodeKey: String = "",
     val voiceKey: String = "",
+    val playerId: Long? = null,
+    val sourceKey: String = "",
 ) : DownloadQueueEntry {
     override val identity: DownloadTaskIdentity
-        get() = DownloadTaskIdentity(animeId, videoId, groupKey, planId, preferredQualityName, episodeKey, voiceKey = voiceKey)
+        get() = DownloadTaskIdentity(
+            animeId, videoId, groupKey, planId, preferredQualityName, episodeKey, voiceKey, playerId, sourceKey,
+        )
 
     override val queueState: DownloadQueueState
         get() = state.queueState

@@ -199,8 +199,7 @@ internal class AllohaSessionCapture(private val providerPageUrl: String? = null,
             initialToken = token ?: capturedToken ?: query,
             guardToken = guard ?: capturedGuard,
             expiresAtEpochMs = expiresAt,
-            mediaHosts = (listOf(stream.url) + stream.fallbackUrls + stream.alternatives.map { it.url })
-                .mapNotNull { it.toHttpUrlOrNull()?.host }.toSet() + acceptedHosts,
+            mediaHosts = setOfNotNull(stream.url.toHttpUrlOrNull()?.host) + acceptedHosts,
             observedStartupEvents = startupEvents.toSet(),
         )
     }

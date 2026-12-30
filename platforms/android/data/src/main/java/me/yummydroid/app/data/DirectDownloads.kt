@@ -11,7 +11,7 @@ internal class DirectDownloadSession(
     val target: File,
     val qualityTitle: String,
     val voiceTitle: String,
-    val temp: File = target.partFile(),
+    val temp: File = target.singleTrackPart(hls = false),
     private val startedAtMs: Long = System.currentTimeMillis(),
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
@@ -66,6 +66,7 @@ internal suspend fun OkHttpClient.downloadDirectVideo(
     val target = storage.targetFile(video, stream.directDownloadExtension(), qualityTitle.ifBlank { "auto" })
     val voiceTitle = video.downloadVoiceTitle()
     if (target.isCompletedDownloadFile() && target.hasDirectHeader(target.extension, target.length())) {
+        target.deleteDownloadParts()
         onProgress(target.completedDownloadProgress(target.downloadQualityTitle(), voiceTitle))
         return target
     }
@@ -126,6 +127,7 @@ internal suspend fun OkHttpClient.downloadDirectVideoAttempt(
     check(!isCancelled()) { "Download cancelled" }
     session.temp.moveCompleteTo(session.target)
     session.directDownloadIdentityFile().delete()
+    session.target.deleteDownloadParts()
     return !result.alreadyComplete
 }
 

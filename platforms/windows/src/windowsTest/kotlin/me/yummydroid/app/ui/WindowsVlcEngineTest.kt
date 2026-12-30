@@ -20,7 +20,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.yummydroid.app.PlaybackFailureKind
-import me.yummydroid.app.data.CvhMediaRequestRecovery
+import me.yummydroid.app.data.PlaybackProvider
 import me.yummydroid.app.player.VideoInput
 import me.yummydroid.app.data.SubtitleAppearance
 import me.yummydroid.app.player.VideoPhase
@@ -98,7 +98,7 @@ class WindowsVlcEngineTest {
             withTimeout(5_000) { engine.state.first { it.phase == VideoPhase.Failed } }
             vlc.verifyCleanup()
             assertEquals(PlaybackFailureKind.PlayerError, engine.failureKind)
-            assertFalse(engine.failure.canTryMirror)
+            assertFalse(engine.failure.isTransientSourceFailure)
         }
     }
 
@@ -118,18 +118,17 @@ class WindowsVlcEngineTest {
             withTimeout(5_000) { engine.state.first { it.phase == VideoPhase.Failed } }
             vlc.verifyCleanup()
             assertEquals(PlaybackFailureKind.SourceUnavailable, engine.failureKind)
-            assertTrue(engine.failure.canTryMirror)
+            assertTrue(engine.failure.isTransientSourceFailure)
         }
     }
 
     @Test
     fun remoteHeadersAndCvhNeedAProxyWhileLocalFilesNeverStartASession() = runBlocking {
         val url = "https://media.example.test/movie.mp4?secret=1"
-        val recovery = CvhMediaRequestRecovery("media.example.test", "backup.example.test")
         for (input in listOf(
             VideoInput(url, mapOf("Origin" to "https://player.example.test")),
             VideoInput(url, mapOf("Cookie" to "private")),
-            VideoInput(url, cvhRequestRecovery = recovery),
+            VideoInput(url, provider = PlaybackProvider.Cvh),
         )) {
             val vlc = SubtitlePlayer()
             WindowsVlcEngine(input) { vlc.api }.use { engine ->
@@ -143,7 +142,7 @@ class WindowsVlcEngineTest {
         val session = RecordingVlcSession()
         val vlc = SubtitlePlayer()
         val file = VideoInput("offline.mp4", mapOf("User-Agent" to "UA", "Cookie" to "private"),
-            sessionDescriptor = session, cvhRequestRecovery = recovery)
+            sessionDescriptor = session, provider = PlaybackProvider.Cvh)
         WindowsVlcEngine(file) { vlc.api }.use { engine ->
             engine.play()
             withTimeout(5_000) { engine.state.first { it.seekable } }
@@ -298,7 +297,7 @@ class WindowsVlcEngineTest {
             engine.play()
             withTimeout(5_000) { engine.state.first { it.phase == VideoPhase.Failed } }
             assertEquals(PlaybackFailureKind.PlayerError, engine.failureKind)
-            assertFalse(engine.failure.canTryMirror)
+            assertFalse(engine.failure.isTransientSourceFailure)
         }
         vlc.verifyCleanup()
         assertTrue(session.states.first().playWhenReady)

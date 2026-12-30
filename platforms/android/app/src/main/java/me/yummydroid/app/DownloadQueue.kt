@@ -15,9 +15,12 @@ import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.data.YummyAnimeRepository
 import me.yummydroid.app.data.cleanVideoSourceLabel
-import me.yummydroid.app.data.downloadVoiceSlotKey
+import me.yummydroid.app.data.downloadEpisodeKey
+import me.yummydroid.app.data.downloadPlanVoiceKey
+import me.yummydroid.app.data.downloadSourceKey
 import me.yummydroid.app.data.hasDownloadedQuality
 import me.yummydroid.app.data.isCompletedDownload
+import me.yummydroid.app.data.isPlaybackOnlySource
 import me.yummydroid.app.data.matchingDisplayVoiceTitle
 import me.yummydroid.app.data.uiLanguage
 import me.yummydroid.app.ui.executionMessage
@@ -28,7 +31,6 @@ internal interface DownloadVideoTaskProcessor {
         taskId: Long,
         detailsTitle: String,
         details: AnimeDetails,
-        videos: List<VideoVariant>,
         video: VideoVariant,
         preferredQuality: PreferredQuality,
         parentTaskId: Long? = null,
@@ -41,16 +43,6 @@ internal interface DownloadRequestTaskController {
     fun handleStartFailure(taskId: Long, throwable: Throwable, fallbackMessageRes: Int)
 }
 
-private data class DownloadIntentRequest(
-    val animeId: Long,
-    val existingTaskId: Long?,
-    val requestedVideoId: Long?,
-    val preferredGroupKey: String,
-    val preferredPlanId: String,
-    val preferredQuality: PreferredQuality,
-    val batchKey: String,
-)
-
 internal class DownloadRequestIntentProcessor(
     private val repository: YummyAnimeRepository,
     private val taskRuntime: DownloadTaskRuntime,
@@ -60,52 +52,72 @@ internal class DownloadRequestIntentProcessor(
     private val planStorage: DownloadPlanStorage,
 ) {
     suspend fun process(intent: Intent) {
-        val request = intent.toDownloadIntentRequest(taskQueue) ?: return
-        val prepareTaskId = addPreparingTask(request)
+        val existingTaskId = intent.getLongExtra(DOWNLOAD_EXTRA_TASK_ID, 0L).takeIf { it > 0L }
+        val prepareTaskId = existingTaskId ?: addPreparingTask(intent) ?: return
+        val task = taskQueue.task(prepareTaskId) ?: return
         if (!taskController.canStart(prepareTaskId)) return
         markTaskRunning(prepareTaskId)
         runCatching {
-            processStartedRequest(prepareTaskId, request)
+            processStartedRequest(task, resuming = existingTaskId != null)
         }.onFailure { throwable ->
             if (throwable is CancellationException) throw throwable
             taskController.handleStartFailure(prepareTaskId, throwable, R.string.ui_download_start_failed)
         }
     }
 
-    private suspend fun processStartedRequest(taskId: Long, request: DownloadIntentRequest) {
-        val (details, allVideos) = if (request.existingTaskId != null) {
-            repository.refreshDownloadTitle(request.animeId, taskQueue.profileId)
-        } else repository.getAnimeWithVideos(request.animeId).value
+    private suspend fun processStartedRequest(task: DownloadTaskUi, resuming: Boolean) {
+        val taskId = task.id
+        val quality = requireNotNull(PreferredQuality.fromName(task.preferredQualityName)) {
+            taskRuntime.text(R.string.ui_download_start_failed)
+        }
+        val plan = if (task.planId.isBlank()) null else {
+            requireNotNull(planStorage.read(task.planId)) { taskRuntime.text(R.string.ui_download_plan_failed) }
+        }
+        val planItem = plan?.let {
+            requireNotNull(it.itemFor(task.identity)) {
+                taskRuntime.text(R.string.ui_download_plan_failed)
+            }
+        }
+        val (details, allVideos) = if (resuming) {
+            repository.refreshDownloadTitle(task.animeId, taskQueue.profileId)
+        } else repository.getAnimeWithVideos(task.animeId).value
         if (taskRuntime.handleTaskInterruption(taskId, null, true, true)) return
-        val planItem = request.savedPlanItem()
-        val videos = planItem?.sourceCandidates(allVideos) ?: allVideos
-        val resumedRequest = planItem?.resolveVideo(videos)?.let { request.copy(requestedVideoId = it.id) } ?: request
-        val targets = resumedRequest.resolveTargets(videos)
+        require(details.id == task.animeId) { taskRuntime.text(R.string.ui_download_start_failed) }
+        val videos = task.identity.requestedVideos(allVideos, planItem)
+        val targets = if (plan?.onlyMissing == false) videos else videos.filterNot { it.hasDownloadedQuality(quality) }
         if (targets.isEmpty()) {
-            completeWithoutTargets(taskId, resumedRequest, details, videos)
-            checkpointPlanItem(taskId, request, planItem)
+            completeWithoutTargets(task, details, videos)
+            checkpointPlanItem(task, planItem)
             return
         }
-        if (request.requestedVideoId == null) {
-            processAllTargets(taskId, request, details, videos, targets)
+        if (task.videoId == null) {
+            processAllTargets(task, details, quality, targets)
         } else {
+            val video = targets.single()
+            // Older direct requests stored only the ID and group. Keep the resolved
+            // identity in the queue before any transfer can be paused.
+            taskQueue.updateTask(taskId, DownloadTaskUpdate(
+                episodeKey = video.downloadEpisodeKey,
+                voiceKey = video.downloadPlanVoiceKey,
+                playerId = video.playerId,
+                sourceKey = video.downloadSourceKey,
+            ))
             videoProcessor.process(
                 taskId = taskId,
                 detailsTitle = details.title,
                 details = details,
-                videos = videos,
-                video = targets.first(),
-                preferredQuality = request.preferredQuality,
+                video = video,
+                preferredQuality = quality,
             )
-            checkpointPlanItem(taskId, request, planItem)
+            checkpointPlanItem(task, planItem)
             taskController.removeFinishedTask(taskId)
         }
     }
 
-    private fun checkpointPlanItem(taskId: Long, request: DownloadIntentRequest, item: DownloadPlanItem?) {
-        val state = taskQueue.task(taskId)?.state ?: return
+    private fun checkpointPlanItem(task: DownloadTaskUi, item: DownloadPlanItem?) {
+        val state = taskQueue.task(task.id)?.state ?: return
         if (taskQueue.retired || item == null || !state.releasesDownload) return
-        val saved = planStorage.record(request.preferredPlanId, item.slot, state) ?: return
+        val saved = planStorage.record(task.planId, item.slot, state) ?: return
         val summary = taskQueue.state.value.tasks.firstOrNull {
             it.isBatchSummary && it.planId == saved.id && it.animeId == saved.animeId && it.isUnfinished
         } ?: return
@@ -121,33 +133,28 @@ internal class DownloadRequestIntentProcessor(
         if (accepted && status.state.releasesDownload) planStorage.delete(saved.id)
     }
 
-    private fun DownloadIntentRequest.savedPlanItem(): DownloadPlanItem? {
-        if (preferredPlanId.isBlank()) return null
-        val task = existingTaskId?.let(taskQueue::task)
-        val plan = planStorage.read(preferredPlanId)
-        val identity = task?.identity ?: DownloadTaskIdentity(animeId, requestedVideoId, planId = preferredPlanId)
-        return requireNotNull(plan?.itemFor(identity)) { taskRuntime.text(R.string.ui_download_start_failed) }
-    }
-
-    private fun addPreparingTask(request: DownloadIntentRequest): Long {
+    private fun addPreparingTask(intent: Intent): Long? {
+        val request = intent.downloadTarget() ?: return null
+        val quality = PreferredQuality.fromName(request.preferredQualityName) ?: return null
         return taskQueue.addTask(
             DownloadTaskRequest(
                 animeId = request.animeId,
-                videoId = request.requestedVideoId,
+                videoId = request.videoId,
                 title = taskRuntime.text(R.string.ui_loading),
-                episodeTitle = if (request.requestedVideoId == null) {
+                episodeTitle = if (request.videoId == null) {
                     taskRuntime.text(R.string.ui_all_episodes)
                 } else {
                     taskRuntime.text(R.string.ui_preparing)
                 },
-                qualityTitle = request.preferredQuality.title,
-                groupKey = request.preferredGroupKey,
-                preferredQualityName = request.preferredQuality.name,
-                planId = request.preferredPlanId,
-                batchKey = request.batchKey,
-                existingTaskId = request.existingTaskId,
-                batchTotal = request.existingTaskId?.let(taskQueue::task)?.batchTotal ?: 0,
-                batchCompleted = request.existingTaskId?.let(taskQueue::task)?.batchCompleted ?: 0,
+                qualityTitle = quality.title,
+                groupKey = request.groupKey,
+                preferredQualityName = quality.name,
+                planId = request.planId,
+                episodeKey = request.episodeKey,
+                voiceKey = request.voiceKey,
+                playerId = request.playerId,
+                sourceKey = request.sourceKey,
+                batchKey = downloadBatchKey(request.animeId, request.videoId, request.groupKey, quality),
             ),
         )
     }
@@ -164,35 +171,21 @@ internal class DownloadRequestIntentProcessor(
         taskRuntime.notifyChanged()
     }
 
-    private fun DownloadIntentRequest.resolveTargets(videos: List<VideoVariant>): List<VideoVariant> {
-        return if (requestedVideoId != null) {
-            videos
-                .firstOrNull { it.id == requestedVideoId }
-                ?.takeUnless { videos.hasDownloadedRequestedSlot(it, preferredQuality) }
-                ?.let(::listOf)
-                .orEmpty()
-        } else {
-            videos.selectDownloadAllTargets(preferredGroupKey)
-                .filterNot { videos.hasDownloadedRequestedSlot(it, preferredQuality) }
-        }
-    }
-
     private fun completeWithoutTargets(
-        taskId: Long,
-        request: DownloadIntentRequest,
+        task: DownloadTaskUi,
         details: AnimeDetails,
         videos: List<VideoVariant>,
     ) {
+        val taskId = task.id
         if (taskRuntime.handleTaskInterruption(taskId, null, true, true)) return
-        val hasVideos = videos.containsDownloadTarget(request.requestedVideoId)
-        val alreadyDownloadedSingle = request.requestedVideoId != null && hasVideos
+        val hasVideos = videos.isNotEmpty()
+        val alreadyDownloadedSingle = task.videoId != null && hasVideos
         taskQueue.updateTask(
             taskId,
             DownloadTaskUpdate(
                 title = details.title,
                 episodeTitle = when {
-                    alreadyDownloadedSingle -> videos.firstOrNull { it.id == request.requestedVideoId }?.let(taskRuntime::episodeTitle)
-                        ?: taskRuntime.text(R.string.ui_episode)
+                    alreadyDownloadedSingle -> taskRuntime.episodeTitle(videos.single())
                     hasVideos -> taskRuntime.text(R.string.ui_all_episodes)
                     else -> taskRuntime.text(R.string.ui_no_episodes)
                 },
@@ -211,13 +204,12 @@ internal class DownloadRequestIntentProcessor(
     }
 
     private suspend fun processAllTargets(
-        prepareTaskId: Long,
-        request: DownloadIntentRequest,
+        task: DownloadTaskUi,
         details: AnimeDetails,
-        videos: List<VideoVariant>,
+        quality: PreferredQuality,
         targets: List<VideoVariant>,
     ) {
-        taskQueue.removeTask(prepareTaskId)
+        taskQueue.removeTask(task.id)
         coroutineScope {
             targets.map { video ->
                 launch {
@@ -227,19 +219,22 @@ internal class DownloadRequestIntentProcessor(
                             videoId = video.id,
                             title = details.title,
                             episodeTitle = taskRuntime.episodeTitle(video),
-                            qualityTitle = video.downloadTaskSubtitle(request.preferredQuality.title),
-                            groupKey = request.preferredGroupKey,
-                            preferredQualityName = request.preferredQuality.name,
-                            batchKey = request.batchKey,
+                            qualityTitle = video.downloadTaskSubtitle(quality.title),
+                            groupKey = video.groupKey,
+                            episodeKey = video.downloadEpisodeKey,
+                            voiceKey = video.downloadPlanVoiceKey,
+                            playerId = video.playerId,
+                            sourceKey = video.downloadSourceKey,
+                            preferredQualityName = quality.name,
+                            batchKey = task.batchKey,
                         ),
                     )
                     videoProcessor.process(
                         taskId = taskId,
                         detailsTitle = details.title,
                         details = details,
-                        videos = videos,
                         video = video,
-                        preferredQuality = request.preferredQuality,
+                        preferredQuality = quality,
                     )
                     taskController.removeFinishedTask(taskId)
                 }
@@ -248,28 +243,22 @@ internal class DownloadRequestIntentProcessor(
     }
 }
 
-private fun Intent.toDownloadIntentRequest(taskQueue: DownloadTaskQueue): DownloadIntentRequest? {
+internal fun Intent.downloadTarget(): DownloadTaskIdentity? {
     val animeId = getLongExtra(DOWNLOAD_EXTRA_ANIME_ID, 0L)
     if (animeId <= 0L) return null
-    val existingTaskId = getLongExtra(DOWNLOAD_EXTRA_TASK_ID, 0L).takeIf { it > 0L }
-    val requestedVideoId = getLongExtra(DOWNLOAD_EXTRA_VIDEO_ID, 0L).takeIf { it > 0L }
-    val preferredGroupKey = getStringExtra(DOWNLOAD_EXTRA_GROUP_KEY).orEmpty()
-    val preferredQuality = getStringExtra(DOWNLOAD_EXTRA_QUALITY_NAME)
-        ?.let(PreferredQuality::fromName)
-        ?: PreferredQuality.Auto
-    val batchKey = existingTaskId
-        ?.let(taskQueue::task)
-        ?.batchKey
-        ?.takeIf(String::isNotBlank)
-        ?: downloadBatchKey(animeId, requestedVideoId, preferredGroupKey, preferredQuality)
-    return DownloadIntentRequest(
+    val videoId = getLongExtra(DOWNLOAD_EXTRA_VIDEO_ID, 0L).takeIf { it > 0L }
+    val expectedAction = if (videoId == null) DOWNLOAD_ACTION_ANIME else DOWNLOAD_ACTION_VIDEO
+    if (action != expectedAction) return null
+    return DownloadTaskIdentity(
         animeId = animeId,
-        existingTaskId = existingTaskId,
-        requestedVideoId = requestedVideoId,
-        preferredGroupKey = preferredGroupKey,
-        preferredPlanId = getStringExtra(DOWNLOAD_EXTRA_PLAN_ID).orEmpty(),
-        preferredQuality = preferredQuality,
-        batchKey = batchKey,
+        videoId = videoId,
+        groupKey = getStringExtra(DOWNLOAD_EXTRA_GROUP_KEY).orEmpty(),
+        planId = getStringExtra(DOWNLOAD_EXTRA_PLAN_ID).orEmpty(),
+        preferredQualityName = getStringExtra(DOWNLOAD_EXTRA_QUALITY_NAME) ?: return null,
+        episodeKey = getStringExtra(DOWNLOAD_EXTRA_EPISODE_KEY).orEmpty(),
+        voiceKey = getStringExtra(DOWNLOAD_EXTRA_VOICE_KEY).orEmpty(),
+        playerId = if (hasExtra(DOWNLOAD_EXTRA_PLAYER_ID)) getLongExtra(DOWNLOAD_EXTRA_PLAYER_ID, 0L) else null,
+        sourceKey = getStringExtra(DOWNLOAD_EXTRA_SOURCE_KEY).orEmpty(),
     )
 }
 
@@ -288,23 +277,36 @@ internal fun downloadBatchKey(
     ).joinToString(":")
 }
 
-internal fun List<VideoVariant>.containsDownloadTarget(requestedVideoId: Long?): Boolean {
-    return if (requestedVideoId == null) isNotEmpty() else any { it.id == requestedVideoId }
-}
-
-internal fun List<VideoVariant>.hasDownloadedRequestedSlot(
-    video: VideoVariant,
-    preferredQuality: PreferredQuality,
-): Boolean {
-    val key = video.downloadVoiceSlotKey
-    return any { candidate ->
-        candidate.downloadVoiceSlotKey == key && candidate.hasDownloadedQuality(preferredQuality)
+// A refreshed catalogue may contain the same ID under a different title, voice or player.
+// Validate the saved ticket before checking for previously downloaded files.
+internal fun DownloadTaskIdentity.requestedVideos(
+    videos: List<VideoVariant>,
+    planItem: DownloadPlanItem? = null,
+): List<VideoVariant> {
+    val quality = PreferredQuality.fromName(preferredQualityName) ?: return emptyList()
+    if (groupKey.isBlank()) return emptyList()
+    val selected = when {
+        planId.isNotBlank() -> listOfNotNull(planItem?.takeIf {
+            it.videoId == videoId && it.qualityName == preferredQualityName
+        }?.resolveVideo(videos.filter { it.animeId == animeId }))
+        videoId == null -> videos.filter { it.animeId == animeId }.selectDownloadAllTargets(groupKey)
+        else -> listOfNotNull(videos.singleOrNull { it.animeId == animeId && it.id == videoId && it.id > 0L })
+    }
+    val savedSource = sourceKey.ifBlank { planItem?.sourceKeys?.singleOrNull().orEmpty() }
+    return selected.filter { video ->
+        val sameSource = if (savedSource.isBlank()) video.player.cleanVideoSourceLabel().isNotBlank()
+            else video.downloadSourceKey == savedSource
+        !video.isPlaybackOnlySource && sameSource && video.groupKey == groupKey && (playerId == null || video.playerId == playerId) &&
+            (episodeKey.isBlank() || video.downloadEpisodeKey == episodeKey.removePrefix("index:")) &&
+            (voiceKey.isBlank() || video.downloadPlanVoiceKey == voiceKey) &&
+            (quality != PreferredQuality.Auto || !video.hasTicketQualityChoice())
     }
 }
 
 internal fun VideoVariant.completedDownloadFile(preferredQuality: PreferredQuality): OfflineVideoFile? {
-    return offlineFiles.firstOrNull { it.isCompletedDownload(preferredQuality) }
-        ?: offlineFiles.firstOrNull()
+    return offlineFiles.firstOrNull {
+        (localPlaybackUrl.isBlank() || it.playbackUrl == localPlaybackUrl) && it.isCompletedDownload(preferredQuality)
+    }
 }
 
 // DownloadTaskControlPolicy

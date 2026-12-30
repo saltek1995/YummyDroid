@@ -8,11 +8,15 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.yummydroid.app.data.HistoryAnimeCacheStorage
+import me.yummydroid.app.data.downloadEpisodeKey
+import me.yummydroid.app.data.downloadPlanVoiceKey
+import me.yummydroid.app.data.downloadSourceKey
 import me.yummydroid.app.data.matchingEpisodeKey
 import me.yummydroid.app.data.PlaybackProgressStorage
 import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.data.withOfflineDownloads
+import me.yummydroid.app.data.supportsDownload
 import me.yummydroid.app.data.YummyAnimeRepository
 
 internal class OfflineContentRuntime(
@@ -51,14 +55,21 @@ internal class OfflineContentRuntime(
             }
             return
         }
+        if (!video.supportsDownload()) return
         val queue = currentQueue() ?: return
         enqueueUserDownload(queue, currentState().route, video.id) {
             DownloadServiceStarter.enqueueVideo(
                 context = application,
-                animeId = video.animeId,
-                videoId = video.id,
-                groupKey = video.groupKey,
-                quality = preferredQuality,
+                target = DownloadTaskIdentity(
+                    animeId = video.animeId,
+                    videoId = video.id,
+                    groupKey = video.groupKey,
+                    preferredQualityName = preferredQuality.name,
+                    episodeKey = video.downloadEpisodeKey,
+                    voiceKey = video.downloadPlanVoiceKey,
+                    playerId = video.playerId,
+                    sourceKey = video.downloadSourceKey,
+                ),
                 queue = queue,
             )
         }

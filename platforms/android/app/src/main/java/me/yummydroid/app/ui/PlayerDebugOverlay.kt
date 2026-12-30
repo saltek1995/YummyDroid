@@ -174,7 +174,6 @@ private fun PlayerView.buildPlayerDebugOverlayText(binding: PlayerControllerBind
         appendLine("url: ${(player.currentMediaItem?.localConfiguration?.uri?.toString() ?: binding.stream.url).debugMiddleEllipsized()}")
         appendLine("headers: ${binding.stream.headers.keys.sorted().joinToString().ifBlank { "none" }}")
         appendLine("qualities: ${binding.stream.availableQualities.debugQualities()}")
-        appendLine("fallback urls: ${binding.stream.fallbackUrls.size}")
         appendLine(
             "source: ${binding.selectedSourceKey.orEmpty().ifBlank { "unknown" }} " +
                 binding.sourceOptions.firstOrNull { it.key == binding.selectedSourceKey }

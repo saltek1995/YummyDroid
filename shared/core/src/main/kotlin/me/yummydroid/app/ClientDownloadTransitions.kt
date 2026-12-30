@@ -19,18 +19,20 @@ data class DownloadTaskRequest(
     val isBatchSummary: Boolean = false,
     val existingTaskId: Long? = null,
     val episodeKey: String = "",
-    val compatibleVideoIds: Set<Long> = emptySet(),
     val voiceKey: String = "",
+    val playerId: Long? = null,
+    val sourceKey: String = "",
 ) {
     val identity: DownloadTaskIdentity
         get() = DownloadTaskIdentity(
             animeId = animeId,
             videoId = videoId,
+            playerId = playerId,
+            sourceKey = sourceKey,
             groupKey = groupKey,
             planId = planId,
             preferredQualityName = preferredQualityName,
             episodeKey = episodeKey,
-            compatibleVideoIds = compatibleVideoIds,
             voiceKey = voiceKey,
         )
 
@@ -39,6 +41,8 @@ data class DownloadTaskRequest(
             id = id,
             animeId = animeId,
             videoId = videoId,
+            playerId = playerId,
+            sourceKey = sourceKey,
             title = title,
             episodeTitle = episodeTitle,
             qualityTitle = qualityTitle,
@@ -57,6 +61,8 @@ data class DownloadTaskRequest(
     fun metadataUpdate(): DownloadTaskUpdate {
         return DownloadTaskUpdate(
             videoId = videoId,
+            playerId = playerId,
+            sourceKey = sourceKey.takeIf { it.isNotBlank() },
             episodeKey = episodeKey.takeIf { it.isNotBlank() },
             voiceKey = voiceKey.takeIf { it.isNotBlank() },
             title = title,
@@ -95,6 +101,8 @@ data class DownloadTaskUpdate(
     val waitingForUnmetered: Boolean? = null,
     val attemptCount: Int? = null,
     val voiceKey: String? = null,
+    val playerId: Long? = null,
+    val sourceKey: String? = null,
 )
 
 fun DownloadTaskUi.applyUpdate(
@@ -103,6 +111,8 @@ fun DownloadTaskUi.applyUpdate(
 ): DownloadTaskUi {
     return copy(
         videoId = update.videoId ?: videoId,
+        playerId = update.playerId ?: playerId,
+        sourceKey = update.sourceKey ?: sourceKey,
         episodeKey = update.episodeKey ?: episodeKey,
         voiceKey = update.voiceKey ?: voiceKey,
         title = update.title ?: title,

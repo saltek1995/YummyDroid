@@ -7,6 +7,9 @@ import okhttp3.OkHttpClient
 
 interface PlaybackSessionDescriptor {
     fun open(client: OkHttpClient): PlaybackRuntimeSession
+
+    fun openForDownload(client: OkHttpClient, videoHeight: Int?, audioId: String?): PlaybackRuntimeSession =
+        open(client)
 }
 
 data class PlaybackRuntimeState(

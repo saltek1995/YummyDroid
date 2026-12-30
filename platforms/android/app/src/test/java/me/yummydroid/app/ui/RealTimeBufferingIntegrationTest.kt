@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import me.yummydroid.app.data.CvhMediaRequestRecovery
+import me.yummydroid.app.data.CvhMediaResponseInterceptor
 import me.yummydroid.app.data.PlaybackProvider
 import me.yummydroid.app.data.PlayerBufferPreset
 import me.yummydroid.app.data.defaultVideoPlaybackClient
@@ -89,10 +89,10 @@ class RealTimeBufferingIntegrationTest {
                 }
             }
             server.start()
-            val base = (if (current) defaultVideoPlaybackClient() else defaultVideoResolveClient()).newBuilder()
+            val client = (if (current) defaultVideoPlaybackClient() else defaultVideoResolveClient()).newBuilder()
                 .dns(object : Dns { override fun lookup(hostname: String) = listOf(InetAddress.getByName("127.0.0.1")) })
+                .apply { if (current) addInterceptor(CvhMediaResponseInterceptor("primary.test")) }
                 .build()
-            val client = if (current) CvhMediaRequestRecovery("primary.test", "fallback.test").createClient(base) else base
             assertEquals(if (current) 0 else 20_000, client.callTimeoutMillis)
             val factory = ProgressiveMediaSource.Factory(OkHttpDataSource.Factory(client))
             // Deliberately retain Media3's default 1MiB continueLoadingCheckIntervalBytes.

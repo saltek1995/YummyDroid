@@ -414,11 +414,14 @@ test('standard media commands never activate the focused episode or menu', () =>
     assert.equal(receiver.document.activeElement.id, 'next');
 });
 
-test('header back action is reachable from the timeline and stops casting', () => {
+test('the header has a dedicated stop action reachable from the timeline', () => {
+    const markup = readFileSync(resolve(__dirname, '../../../../../../cast-receiver/index.html'), 'utf8');
+    assert.doesNotMatch(markup, /id="back"/);
+    assert.match(markup, /id="stop-casting"[^>]+aria-label="Завершить трансляцию"/);
     const receiver = readyReceiver();
     receiver.elements.get('timeline').focus();
     receiver.run("moveFocus('ArrowUp')");
-    assert.equal(receiver.document.activeElement.id, 'back');
+    assert.equal(receiver.document.activeElement.id, 'stop-casting');
     receiver.document.activeElement.click();
     assert.equal(receiver.run('receiverStopping'), true);
 });

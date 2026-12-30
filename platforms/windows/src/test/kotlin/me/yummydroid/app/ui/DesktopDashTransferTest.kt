@@ -12,10 +12,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import me.yummydroid.app.data.DownloadBandwidthLimiter
 import me.yummydroid.app.data.DownloadOrigin
+import me.yummydroid.app.data.DownloadSourceCoolingDown
+import me.yummydroid.app.data.DownloadSourceCooldowns
 import me.yummydroid.app.data.MAX_DASH_MANIFEST_BYTES
 import me.yummydroid.app.data.NoOpDownloadBandwidthLimiter
 import me.yummydroid.app.data.PreferredQuality
+import me.yummydroid.app.data.ResolvedPlayback
 import me.yummydroid.app.data.ResolvedVideoStream
+import me.yummydroid.app.data.VideoVariant
+import me.yummydroid.app.data.withDownloadSource
 import me.yummydroid.app.media.FragmentedMp4Fixture.audio
 import me.yummydroid.app.media.FragmentedMp4Fixture.movie
 import me.yummydroid.app.media.FragmentedMp4Fixture.video
@@ -90,6 +95,83 @@ class DesktopDashTransferTest {
         }
         assertEquals(listOf(3, 1), sampleCounts)
         assertEquals(listOf(saved), folder.root.listFiles()!!.toList())
+    }
+
+    @Test
+    fun splitHlsResumesOnlySelectedAudioAfterRefusalAndKeepsOtherFormatsUntilPublication() = runBlocking {
+        val source = stream.copy(
+            url = "https://cdn.example.test/video/main.m3u8?token=private", mimeType = "application/x-mpegURL",
+        )
+        val item = VideoVariant(
+            id = 1, animeId = 7, player = "Player", dubbing = "Voice", episode = "1", url = source.url,
+            index = 1, durationSeconds = null, views = 0,
+        )
+        val target = folder.root.resolve(desktopMp4FileName(item, PreferredQuality.P1080))
+        val direct = folder.root.resolve(target.name + ".part").apply { writeText("old direct") }
+        val dash = folder.root.resolve(target.name + ".dash-video.hls.part").apply { writeText("old DASH") }
+        val master = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="dub",NAME="other",DEFAULT=YES,URI="other.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="dub",NAME="selected",URI="sound.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=4000000,RESOLUTION=1920x1036,AUDIO="dub"
+            picture.m3u8
+        """.trimIndent()
+        fun playlist(init: String, segment: String) = """
+            #EXTM3U
+            #EXT-X-MAP:URI="$init"
+            #EXTINF:0.13,
+            $segment?token=private
+            #EXT-X-ENDLIST
+        """.trimIndent()
+        val requests = mutableListOf<String>()
+        var denied = true
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val name = request.url.pathSegments.last()
+            requests += name
+            assertEquals(source.url, request.tag(DownloadOrigin::class.java)?.url.toString())
+            assertEquals("https://source.example.test/", request.header("Referer"))
+            assertEquals("identity", request.header("Accept-Encoding"))
+            assertNull(request.header("Range"))
+            assertNull(request.header("If-Range"))
+            val body = when (name) {
+                "main.m3u8" -> master.encodeToByteArray()
+                "picture.m3u8" -> playlist("picture.mp4", "picture-1.m4s").encodeToByteArray()
+                "sound.m3u8" -> playlist("sound.mp4", "sound.m4s").encodeToByteArray()
+                else -> parts.getValue(name)
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("offline")
+                .code(if (denied && name == "sound.m4s") 403 else 200).body(body.toResponseBody()).build()
+        }.build()
+        var now = 1_000L
+        var deadline = 0L
+        val cooldown = DownloadSourceCooldowns({ deadline }, { _, until -> deadline = until }, { now })
+        suspend fun download() = cooldown.withDownloadSource(item) {
+            transferResolvedDesktopMp4(
+                ResolvedPlayback(item, source), folder.root, client, PreferredQuality.P1080, NoOpDownloadBandwidthLimiter,
+            ) { _, total -> if (total == 0L) assertFalse(target.exists()) }
+        }
+        val failure = assertFailsWith<DownloadSourceCoolingDown> { download() }
+        assertEquals(403, failure.statusCode)
+        assertFalse(cooldown.isAvailable(item))
+        val playlists = listOf("main.m3u8", "picture.m3u8", "sound.m3u8")
+        assertEquals(playlists + parts.keys, requests)
+        assertFalse(target.exists())
+        assertEquals("old direct", direct.readText())
+        assertEquals("old DASH", dash.readText())
+        val prefix = parts.filterKeys { it != "sound.m4s" }.values.sumOf { it.size.toLong() }
+        assertEquals(prefix to -1L, desktopMp4PartialProgress(item, folder.root, PreferredQuality.P1080))
+        assertFalse(folder.root.listFiles()!!.any { it.readText().contains("private") })
+        now = deadline
+        requests.clear()
+        denied = false
+        val saved = download()
+        assertEquals(playlists + "sound.m4s", requests)
+        assertEquals(target, saved)
+        val boxes = ByteBuffer.wrap(saved.readBytes()).fragmentBoxes()
+        assertEquals(listOf("ftyp", "mdat", "moov"), boxes.map { it.type })
+        assertEquals(2, boxes.required("moov").fragmentBoxes().count { it.type == "trak" })
+        assertEquals(listOf(target), folder.root.listFiles()!!.filterNot { it.name.endsWith(".lock") })
     }
 
     @Test

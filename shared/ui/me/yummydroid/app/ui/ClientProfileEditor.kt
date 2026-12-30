@@ -133,7 +133,6 @@ internal fun ClientProfileEditor(
                     }
                     DialogActionRow {
                         if (error != null) {
-                            DialogActionButton(uiText(R.string.ui_back), ::dismiss, compact = compact)
                             DialogActionButton(
                                 uiText(R.string.ui_retry), state::retry, Modifier.navigationEntryFocus(true),
                                 primary = true, compact = compact,

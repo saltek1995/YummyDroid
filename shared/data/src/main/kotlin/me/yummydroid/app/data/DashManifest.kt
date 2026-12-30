@@ -16,11 +16,13 @@ private const val MAX_TRACK_DURATION_SECONDS = 86_400L
 private const val MAX_CANDIDATES_PER_TRACK = 8
 private val videoCodecs = setOf("avc1", "avc3", "hvc1", "hev1")
 
-data class DashDownloadPlan(
+/** A complete set of input tracks for the MP4 writer, from a DASH or HLS manifest. */
+data class SegmentedMp4Plan(
     val video: HlsSingleFilePlan,
     val audio: HlsSingleFilePlan?,
     val height: Int,
     val durationUs: Long?,
+    val hlsRenewals: HlsTrackRenewals? = null,
 )
 
 private fun supported(condition: Boolean) {
@@ -52,7 +54,7 @@ private fun HttpUrl.resolveResource(reference: String): HttpUrl {
 }
 
 /** Validated static presentation shared by offline planning and native playback adapters. */
-fun parseDashDocument(xml: String): Element {
+fun parseDashDocument(xml: String, audioRole: String? = null): Element {
     // Parse characters (never a system ID). Some Android XML implementations lack factory security flags.
     supported(xml.length <= MAX_DASH_MANIFEST_BYTES && "<!DOCTYPE" !in xml && "<!ENTITY" !in xml)
     val builder = DocumentBuilderFactory.newInstance().apply {
@@ -60,7 +62,11 @@ fun parseDashDocument(xml: String): Element {
         isExpandEntityReferences = false
     }.newDocumentBuilder()
     builder.setEntityResolver { _, _ -> throw IOException("External DASH entity") }
-    val document = builder.parse(InputSource(StringReader(xml.removePrefix("\uFEFF"))))
+    val document = try {
+        builder.parse(InputSource(StringReader(xml.removePrefix("\uFEFF"))))
+    } catch (failure: org.xml.sax.SAXException) {
+        throw IOException("Invalid DASH document", failure)
+    }
     val root = document.documentElement
     supported(root.localName == "MPD" && (root.attr("type") ?: "static") == "static")
     val all = document.getElementsByTagName("*")
@@ -71,8 +77,34 @@ fun parseDashDocument(xml: String): Element {
         }
         supported(!element.hasAttributeNS("http://www.w3.org/1999/xlink", "href"))
     }
+    if (audioRole != null) {
+        val period = root.child("Period") ?: throw IOException("Missing DASH period")
+        val audio = period.children("AdaptationSet").filter { group ->
+            val kind = group.children("Representation").map { DashRepresentation(group, it).kind }.distinct().singleOrNull()
+            supported(kind in setOf("video", "audio", "text", "subtitle"))
+            kind == "audio"
+        }
+        val selected = audio.singleOrNull { group ->
+            group.children("Role").mapNotNull { it.attr("value") }.filter { it.startsWith("alias:") }
+                .singleOrNull() == audioRole
+        } ?: throw IOException("Missing or ambiguous DASH audio role")
+        audio.filterNot { it === selected }.forEach { period.removeChild(it) }
+    }
     return root
 }
+
+private fun Element.dashRepresentations(): List<DashRepresentation> = buildList {
+    for (group in children("AdaptationSet")) {
+        for (representation in group.children("Representation")) {
+            supported(size < 1024)
+            add(DashRepresentation(group, representation))
+        }
+    }
+}
+
+internal fun Element.yummyVideoQualities(): List<SourceQuality> =
+    child("Period")?.dashRepresentations().orEmpty().filter { it.kind == "video" }
+        .map { SourceQuality(it.height) }.normalizedSourceQualities()
 
 private val protectedElements = setOf("ContentProtection", "pssh", "pro", "Protection", "Laurl")
 
@@ -82,7 +114,7 @@ fun parseDashDownloadPlan(
     url: HttpUrl,
     quality: PreferredQuality,
     audioId: String? = null,
-): DashDownloadPlan = try {
+): SegmentedMp4Plan = try {
     supported(url.username.isEmpty() && url.password.isEmpty() && url.fragment == null)
     val root = parseDashDocument(xml)
     val period = root.child("Period") ?: throw IOException("Missing DASH period")
@@ -92,14 +124,7 @@ fun parseDashDownloadPlan(
             supported(value >= Duration.ofNanos(1000) && value <= Duration.ofSeconds(MAX_TRACK_DURATION_SECONDS))
         }
     }
-    val representations = buildList {
-        for (set in period.children("AdaptationSet")) {
-            for (representation in set.children("Representation")) {
-                supported(size < 1024)
-                add(DashRepresentation(set, representation))
-            }
-        }
-    }
+    val representations = period.dashRepresentations()
     val durationUs = duration?.toNanos()?.div(1000L)
     fun select(candidates: List<DashRepresentation>): DashTrack {
         // A missing initialization or incomplete template in one rendition need not hide a usable one.
@@ -120,17 +145,18 @@ fun parseDashDownloadPlan(
         it.kind == "video" && it.height in 1..8192 && (quality.height == null || quality.height == it.height || quality.height == it.formatHeight)
     })
     val audioTracks = representations.filter { it.kind == "audio" }
-    val audio = if (audioTracks.isEmpty()) null else {
+    val requestedAudio = audioId?.takeIf { it.isNotBlank() }
+    val audio = if (audioTracks.isEmpty() && requestedAudio == null) null else {
         val groups = audioTracks.groupBy { it.set }
-        val selected = audioId?.let { id ->
-            groups.entries.singleOrNull { it.key.attr("id") == id }?.value
-                ?: audioTracks.singleOrNull { it.id == id }?.let(::listOf)
-        } ?: groups.values.singleOrNull() ?: throw IOException("Ambiguous DASH audio selection")
-        select(selected)
+        val selected = if (requestedAudio != null) {
+            groups.entries.singleOrNull { it.key.attr("id") == requestedAudio }?.value
+                ?: audioTracks.singleOrNull { it.id == requestedAudio }?.let(::listOf)
+        } else groups.values.singleOrNull()
+        select(selected ?: throw IOException("Missing or ambiguous DASH audio selection"))
     }
     // The local muxer subtracts one common timestamp from both tracks, never independent offsets.
     supported(audio == null || audio.offsetUs == video.offsetUs)
-    DashDownloadPlan(
+    SegmentedMp4Plan(
         video = video.files,
         audio = audio?.files,
         height = video.height,
@@ -342,8 +368,16 @@ private class DashAddressing(val definitions: List<Element>, durationUs: Long?) 
             val length = entry.attr("d").number()
             val repeats = entry.attr("r").number(0)
             supported(length in 1..maxTicks && repeats in -1L until MAX_SEGMENTS.toLong())
-            // The local muxer cannot synthesize missing samples or trim overlapping fragments.
-            supported(entry.attr("t").number(if (index == 0) 0 else time) == time)
+            val startTime = entry.attr("t").number(if (index == 0) 0 else time)
+            if (index == 0 && offset == 0L) {
+                // AAC priming can put the first video sample slightly after audio. Keep the
+                // original timestamp for $Time$ URLs and never allow a whole missing segment.
+                supported(startTime in 0..minOf(scale / 10, length - 1))
+                time = startTime
+            } else {
+                // The local muxer cannot synthesize missing samples or trim overlapping fragments.
+                supported(startTime == time)
+            }
             val count = when {
                 repeats >= 0L -> repeats + 1
                 index < entries.lastIndex -> (entries[index + 1].attr("t").number() - time).ceilDivPositive(length)

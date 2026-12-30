@@ -29,19 +29,20 @@ class PlayerVideoSelectionTest {
     }
 
     @Test
-    fun localEpisodeListShowsOnlyDownloadsForTheSelectedVoice() {
+    fun localEpisodeListShowsOnlyDownloadsForTheSelectedVoiceAndProvider() {
         val current = video(1, "CVH", "AniDUB", "2").copy(localPlaybackUrl = "file:///two.mp4")
-        val first = video(2, "Alloha", "AniDUB", "1").copy(localPlaybackUrl = "file:///one.mp4")
+        val first = video(2, "CVH", "AniDUB", "1").copy(localPlaybackUrl = "file:///one.mp4")
+        val otherProvider = first.copy(id = 5, player = "Alloha", episode = "5")
         val streamingOnly = video(3, "CVH", "AniDUB", "3")
         val otherVoice = current.copy(id = 4, episode = "4", dubbing = "MiraiDub")
 
-        val episodes = playerEpisodeQueue(current, listOf(current, first, streamingOnly, otherVoice), offlineOnly = true).episodes
+        val episodes = playerEpisodeQueue(current, listOf(current, first, streamingOnly, otherVoice, otherProvider), offlineOnly = true).episodes
 
         assertEquals(listOf(first, current), episodes)
     }
 
     @Test
-    fun selectionStaysInsidePreferredVoiceAndFallsBackToAnotherSource() {
+    fun selectionRequiresBothPreferredVoiceAndSource() {
         val videos = listOf(
             video(id = 1, player = "CVH", dubbing = "MiraiDub", episode = "13"),
             video(id = 2, player = "Alloha", dubbing = "MiraiDUB", episode = "14"),
@@ -52,8 +53,7 @@ class PlayerVideoSelectionTest {
 
         val selectedEpisodes = videos.sortedForPlayer(selectedGroup, selectedVoice)
 
-        assertEquals(listOf("13", "14"), selectedEpisodes.map(VideoVariant::episode))
-        assertEquals("Alloha", selectedEpisodes.first { it.episode == "14" }.player)
+        assertEquals(listOf("13"), selectedEpisodes.map(VideoVariant::episode))
         assertTrue(selectedEpisodes.all { it.matchingVoiceKey == selectedVoice })
     }
 

@@ -30,6 +30,7 @@ import me.yummydroid.app.data.hasSameVoiceAs
 import me.yummydroid.app.data.isSameEpisodeAs
 import me.yummydroid.app.data.isSameSubscriptionTargetAs
 import me.yummydroid.app.data.matchingEpisodeKey
+import me.yummydroid.app.data.matchesPlaybackMetadataSource
 import me.yummydroid.app.data.toAnimeSummary
 import me.yummydroid.app.ui.planPlaybackChange
 import me.yummydroid.app.ui.confirmEpisode
@@ -58,11 +59,9 @@ data class PlaybackCheckpoint(
 internal data class PlaybackSessionRequest(
     val video: VideoVariant,
     val title: String,
-    val excludedSourceKeys: Set<String>,
     val startPositionMs: Long,
     val preferredQuality: PreferredQuality,
     val resumeChoicePositionMs: Long? = null,
-    val lockPlaybackSource: Boolean = false,
     val playWhenReady: Boolean = true,
 )
 
@@ -139,16 +138,15 @@ internal class PlaybackSessionCoordinator(
         }
     }
 
-    fun resetRuntime(clearSourceCache: Boolean) {
+    fun resetRuntime() {
         pendingRecoveryTarget = null
         loadOperations.cancel()
         recovery.resetAttempts()
         cancelMetadataLoad()
-        sourceCoordinator.resetRuntime(clearSourceCache = clearSourceCache)
     }
 
     fun onViewerChanged() {
-        resetRuntime(clearSourceCache = true)
+        resetRuntime()
         sourceCoordinator.clearViewerSelections()
     }
 
@@ -160,7 +158,6 @@ internal class PlaybackSessionCoordinator(
         play(PlaybackSessionRequest(
             video = route.video,
             title = route.animeTitle,
-            excludedSourceKeys = emptySet(),
             startPositionMs = route.startPositionMs,
             preferredQuality = route.preferredQuality,
             resumeChoicePositionMs = route.resumeChoicePositionMs,
@@ -205,7 +202,7 @@ internal class PlaybackSessionCoordinator(
     ): AppRoute.Player? {
         val route = state.route as? AppRoute.Player ?: return null
         val stream = state.playerStream.readyDataOrNull() ?: return null
-        if (!route.video.hasSamePlaybackSourceAs(failedVideo) ||
+        if (!route.video.matchesPlaybackMetadataSource(failedVideo) ||
             (failure.playbackGeneration != null && failure.playbackGeneration != stream.playbackGeneration)) return null
         return route.copy(playWhenReady = failure.playWhenReady ?: route.playWhenReady)
     }
@@ -219,10 +216,8 @@ internal class PlaybackSessionCoordinator(
         val request = PlaybackSessionRequest(
             video = route.video,
             title = route.animeTitle,
-            excludedSourceKeys = emptySet(),
             startPositionMs = resumePositionMs,
             preferredQuality = route.preferredQuality,
-            lockPlaybackSource = true,
             playWhenReady = route.playWhenReady,
             resumeChoicePositionMs = route.resumeChoicePositionMs,
         )
@@ -241,7 +236,7 @@ internal class PlaybackSessionCoordinator(
     fun observePlaybackProgress(video: VideoVariant, positionMs: Long) {
         val state = currentState()
         val route = state.route as? AppRoute.Player ?: return
-        if (state.playerStream !is LoadState.Ready || !route.video.hasSamePlaybackSourceAs(video)) return
+        if (state.playerStream !is LoadState.Ready || !route.video.matchesPlaybackMetadataSource(video)) return
         recovery.observeProgress(video, positionMs)
     }
 
@@ -251,7 +246,7 @@ internal class PlaybackSessionCoordinator(
             val stream = state.playerStream.readyDataOrNull() ?: return@updateState state
             // A late disposal can even belong to an earlier load of the same episode and URL.
             if (stream.playbackGeneration != checkpoint.playbackGeneration ||
-                !route.video.hasSamePlaybackSourceAs(checkpoint.video) ||
+                !route.video.matchesPlaybackMetadataSource(checkpoint.video) ||
                 route.episodeResumeChoice != null || route.resumeChoicePositionMs != null
             ) return@updateState state
             val position = checkpoint.positionMs.coerceAtLeast(0L)
@@ -266,8 +261,8 @@ internal class PlaybackSessionCoordinator(
         val target = pendingRecoveryTarget ?: return
         updateState { state ->
             val route = state.route as? AppRoute.Player ?: return@updateState state
-            if (!route.video.hasSamePlaybackSourceAs(video) ||
-                !route.video.hasSamePlaybackSourceAs(target.video) ||
+            if (!route.video.matchesPlaybackMetadataSource(video) ||
+                !route.video.matchesPlaybackMetadataSource(target.video) ||
                 route.preferredQuality != target.preferredQuality) return@updateState state
             state.copy(route = route.copy(startPositionMs = positionMs.coerceAtLeast(0L)))
         }
@@ -277,8 +272,8 @@ internal class PlaybackSessionCoordinator(
         val target = pendingRecoveryTarget ?: return
         updateState { state ->
             val route = state.route as? AppRoute.Player ?: return@updateState state
-            if (!route.video.hasSamePlaybackSourceAs(video) ||
-                !route.video.hasSamePlaybackSourceAs(target.video) ||
+            if (!route.video.matchesPlaybackMetadataSource(video) ||
+                !route.video.matchesPlaybackMetadataSource(target.video) ||
                 route.preferredQuality != target.preferredQuality) return@updateState state
             state.copy(route = route.copy(playWhenReady = playWhenReady))
         }
@@ -305,7 +300,7 @@ internal class PlaybackSessionCoordinator(
 
     private fun currentRecoveryRoute(request: PlaybackSessionRequest): AppRoute.Player? {
         val route = currentState().route as? AppRoute.Player ?: return null
-        return route.takeIf { it.video.hasSamePlaybackSourceAs(request.video) &&
+        return route.takeIf { it.video.matchesPlaybackMetadataSource(request.video) &&
             it.preferredQuality == request.preferredQuality }
     }
 
@@ -355,20 +350,12 @@ internal class PlaybackSessionCoordinator(
             loadOffline(request, allVideos)
             return
         }
-        val metadataCandidates = sourceCoordinator.candidates(
-            requested = request.video,
-            allVideos = allVideos,
-            excludedSourceKeys = emptySet(),
-        )
-        val candidates = sourceCoordinator.sessionCandidates(
-            request.video, metadataCandidates, request.lockPlaybackSource, request.excludedSourceKeys,
-        )
-        resolve(request, request.video, candidates, metadataCandidates, lease)
+        resolve(request, request.video, request.video.playbackMetadataCandidates(allVideos), lease)
     }
 
     private fun loadOffline(request: PlaybackSessionRequest, allVideos: List<VideoVariant>) {
         val playback = request.video.offlinePlaybackCandidates(
-            allVideos, request.preferredQuality, request.lockPlaybackSource, request.excludedSourceKeys,
+            allVideos, request.preferredQuality,
             screenHeightPx = screenHeightPx(),
         ).firstNotNullOfOrNull { it.selectedOfflinePlayback() }
         if (playback == null) {
@@ -382,12 +369,11 @@ internal class PlaybackSessionCoordinator(
     private suspend fun resolve(
         request: PlaybackSessionRequest,
         routeVideo: VideoVariant,
-        candidates: List<VideoVariant>,
         metadataCandidates: List<VideoVariant>,
         lease: StateOperationLease,
     ) {
         runCatching {
-            resolvePlaybackSource(routeVideo, candidates, request, metadataCandidates)
+            resolvePlaybackSource(routeVideo, request)
         }.onSuccess { resolution ->
             if (lease.isCurrent) acceptResolution(request, routeVideo, resolution, metadataCandidates)
         }.onFailure { throwable ->
@@ -415,16 +401,12 @@ internal class PlaybackSessionCoordinator(
 
     private suspend fun resolvePlaybackSource(
         routeVideo: VideoVariant,
-        candidates: List<VideoVariant>,
         request: PlaybackSessionRequest,
-        metadataCandidates: List<VideoVariant>,
     ): ResolvedPlayback {
         val resolveBlock: suspend () -> ResolvedPlayback = {
             sourceCoordinator.resolve(
                 requested = routeVideo,
-                candidates = candidates,
                 preferredQuality = request.preferredQuality,
-                metadataCandidates = metadataCandidates,
                 fastStart = true,
                 screenHeightPx = screenHeightPx(),
             )
@@ -471,7 +453,7 @@ internal class PlaybackSessionCoordinator(
     private fun candidatePool(video: VideoVariant): List<VideoVariant> {
         // A confirmed episode link can start while another title is still on the details screen.
         val variants = currentState().videos.readyListOrEmpty().filter { it.animeId == video.animeId }
-        return if (variants.any { it.id == video.id && it.hasSamePlaybackContextAs(video) }) variants
+        return if (variants.any { it.matchesPlaybackMetadataSource(video) }) variants
         else variants + video
     }
 
@@ -483,7 +465,7 @@ internal class PlaybackSessionCoordinator(
             (!state.playbackMetadataFailed && !stream.subtitleValidationFailed)) return
         startMetadataLoad(
             ResolvedPlayback(route.video, stream.copy(runtimeMetadataResolved = false, subtitleValidationFailed = false)),
-            route.animeTitle, route.preferredQuality, candidatePool(route.video),
+            route.animeTitle, route.preferredQuality, route.video.playbackMetadataCandidates(candidatePool(route.video)),
         )
     }
 
@@ -696,7 +678,7 @@ private fun AppRoute.Player.matches(
         preferredQuality == target.preferredQuality &&
         video.isSameEpisodeAs(target.video) &&
         video.hasSameVoiceAs(target.video) &&
-        video.hasSamePlaybackSourceAs(target.video) &&
+        video.matchesPlaybackMetadataSource(target.video) &&
         activeStream.url == target.streamUrl && activeStream.playbackGeneration == target.playbackGeneration
 }
 
@@ -734,7 +716,7 @@ internal class PlayerNoticeRuntime(
 internal fun YummyDroidUiState.acceptsPlaybackCompletion(video: VideoVariant): Boolean {
     val playerRoute = route as? AppRoute.Player ?: return false
     return playerRoute.episodeResumeChoice == null && playerStream is LoadState.Ready &&
-        playerRoute.video.hasSamePlaybackSourceAs(video)
+        playerRoute.video.matchesPlaybackMetadataSource(video)
 }
 
 internal class PlaybackActionRuntime(
@@ -865,13 +847,12 @@ internal class PlaybackActionRuntime(
     }
 
     private fun applySelection(change: PlayerSelection, title: String) {
-        val clearSource = change.rememberPlaybackChange(
+        change.rememberPlaybackChange(
             playbackQualityPreferences, playbackSessionCoordinator::rememberManualSource,
         )
         playVideoAt(
             video = change.video, startPositionMs = change.positionMs, titleOverride = title,
-            preferredQuality = change.quality, clearPlaybackSourceState = clearSource,
-            lockPlaybackSource = true, playWhenReady = change.playWhenReady,
+            preferredQuality = change.quality, playWhenReady = change.playWhenReady,
         )
     }
 
@@ -900,7 +881,6 @@ internal class PlaybackActionRuntime(
             startPositionMs = route.startPositionMs,
             titleOverride = route.animeTitle,
             preferredQuality = route.preferredQuality,
-            lockPlaybackSource = true,
             playWhenReady = route.playWhenReady,
         )
     }
@@ -1057,54 +1037,24 @@ internal class PlaybackActionRuntime(
         return playbackQualityPreferences.forAnime(animeId, currentState().settings.defaultQuality)
     }
 
-    private fun resetPlaybackSourceRuntimeState(clearPlaybackSourceCache: Boolean) {
-        playbackSessionCoordinator.resetRuntime(clearSourceCache = clearPlaybackSourceCache)
-    }
-
     private fun playVideoAt(
         video: VideoVariant,
         startPositionMs: Long,
         titleOverride: String,
         preferredQuality: PreferredQuality = currentState().settings.defaultQuality,
         resumeChoicePositionMs: Long? = null,
-        clearPlaybackSourceState: Boolean = false,
-        lockPlaybackSource: Boolean = false,
         playWhenReady: Boolean = true,
     ) {
-        resetPlaybackSourceRuntimeState(clearPlaybackSourceCache = clearPlaybackSourceState)
-        playVideoFromCandidates(
-            video = video,
-            title = titleOverride,
-            excludedSourceKeys = emptySet(),
-            startPositionMs = startPositionMs,
-            preferredQuality = preferredQuality,
-            resumeChoicePositionMs = resumeChoicePositionMs,
-            lockPlaybackSource = lockPlaybackSource,
-            playWhenReady = playWhenReady,
-        )
-    }
-
-    private fun playVideoFromCandidates(
-        video: VideoVariant,
-        title: String,
-        excludedSourceKeys: Set<String>,
-        startPositionMs: Long,
-        preferredQuality: PreferredQuality,
-        resumeChoicePositionMs: Long? = null,
-        lockPlaybackSource: Boolean = false,
-        playWhenReady: Boolean = true,
-    ) {
+        playbackSessionCoordinator.resetRuntime()
         nextTitlePlayback?.cancel()
         playbackViewer = playbackProgressStorage.viewer
         playbackSessionCoordinator.play(
             PlaybackSessionRequest(
                 video = video,
-                title = title,
-                excludedSourceKeys = excludedSourceKeys,
+                title = titleOverride,
                 startPositionMs = startPositionMs,
                 preferredQuality = preferredQuality,
                 resumeChoicePositionMs = resumeChoicePositionMs,
-                lockPlaybackSource = lockPlaybackSource,
                 playWhenReady = playWhenReady,
             ),
         )

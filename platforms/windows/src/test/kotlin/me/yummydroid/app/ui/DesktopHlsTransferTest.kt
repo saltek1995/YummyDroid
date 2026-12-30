@@ -8,6 +8,11 @@ import java.nio.file.StandardOpenOption.CREATE_NEW
 import kotlin.test.assertFailsWith
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
+import me.yummydroid.app.data.AllohaHttpTelemetryDescriptor
+import me.yummydroid.app.data.AllohaSessionDescriptor
+import me.yummydroid.app.data.PlaybackProvider
+import me.yummydroid.app.data.ResolvedVideoStream
 import me.yummydroid.app.data.DownloadBandwidthLimiter
 import me.yummydroid.app.data.NoOpDownloadBandwidthLimiter
 import me.yummydroid.app.data.PreferredQuality
@@ -296,14 +301,78 @@ class DesktopHlsTransferTest {
         assertEquals(listOf(target.toFile()), folder.root.listFiles()!!.toList())
     }
 
+    private fun allohaStream(url: String): ResolvedVideoStream {
+        val telemetry = AllohaHttpTelemetryDescriptor(
+            "https://player.test/", emptyMap(), "private", "player.test", "file-57",
+            environment = JsonObject(emptyMap()), statInfo = JsonObject(emptyMap()), pageEpochMs = 0,
+        )
+        return ResolvedVideoStream(
+            url, "application/x-mpegURL", emptyMap(), selectedVideoHeight = 1080,
+            provider = PlaybackProvider.Alloha, providerAudioId = "dub",
+            sessionDescriptor = AllohaSessionDescriptor(
+                "wss://player.test/socket", emptyMap(), "{}", null, null, null, emptySet(), telemetry = telemetry,
+            ),
+        )
+    }
+
+    private fun playlist(prefix: String) = buildString {
+        appendLine("#EXTM3U")
+        appendLine("#EXT-X-MAP:URI=\"$prefix/init.mp4\"")
+        for (index in 1..20) appendLine("#EXTINF:4,\n$prefix/$index.m4s")
+        appendLine("#EXT-X-ENDLIST")
+    }
+
+    @Test
+    fun renewedAllohaUrlsVerifyTheSavedPrefixBeforeResumingAtSixtyFivePercent() = runBlocking {
+        val requests = mutableListOf<String>()
+        var stage = 0
+        val client = offlineClient { request ->
+            val name = request.url.pathSegments.last()
+            requests += name
+            when {
+                name == "main.m3u8" -> response(request, playlist("private-$stage"))
+                stage == 0 && name == "14.m4s" || stage == 1 -> response(request, "denied", 403)
+                else -> response(request, name)
+            }
+        }
+        val stream = allohaStream(source.toString())
+        val prefix = "init.mp4" + (1..13).joinToString("") { "$it.m4s" }
+        assertFailsWith<IOException> { transfer(client, stream = stream) }
+        assertEquals(prefix, partial.readText())
+        val checkpoint = folder.root.resolve("episode.mp4.hls.identity")
+        val saved = checkpoint.readText()
+        assertFalse(saved.contains("private"))
+        stage = 1
+        requests.clear()
+        assertFailsWith<IOException> { transfer(client, stream = stream.copy(sessionDescriptor = null)) }
+        assertEquals(listOf("main.m3u8"), requests)
+        assertEquals(prefix, partial.readText())
+        assertEquals(saved, checkpoint.readText())
+        requests.clear()
+        assertFailsWith<IOException> { transfer(client, stream = stream) }
+        assertEquals(listOf("main.m3u8", "init.mp4"), requests)
+        assertEquals(prefix, partial.readText())
+        assertEquals(saved, checkpoint.readText())
+        stage = 2
+        requests.clear()
+        transfer(client, stream = stream) { data, fragmented, _ ->
+            assertTrue(fragmented)
+            assertEquals(prefix + (14..20).joinToString("") { "$it.m4s" }, data)
+            mp4
+        }
+        assertEquals(listOf("main.m3u8", "init.mp4", "1.m4s", "13.m4s") + (14..20).map { "$it.m4s" }, requests)
+        assertNull(desktopHlsPartialProgress(target))
+    }
+
     private suspend fun transfer(
         client: OkHttpClient,
         progress: (Long, Long) -> Unit = { _, _ -> },
         quality: PreferredQuality = PreferredQuality.Auto,
         limiter: DownloadBandwidthLimiter = NoOpDownloadBandwidthLimiter,
         expectedStarts: Set<Long>? = null,
+        stream: ResolvedVideoStream = ResolvedVideoStream(source.toString(), "application/x-mpegURL", emptyMap()),
         remux: suspend (String, Boolean, Long) -> ByteArray = { _, _, _ -> mp4 },
-    ) = transferDesktopHlsLocked(source, target, client, progress, quality, limiter = limiter) { input, output, fragmented, duration, starts ->
+    ) = transferDesktopHlsLocked(source, target, client, progress, quality, limiter, stream) { input, output, fragmented, duration, starts ->
         if (expectedStarts != null) assertEquals(expectedStarts, starts)
         val data = ByteBuffer.allocate(input.size().toInt())
         while (data.hasRemaining()) check(input.read(data) > 0)

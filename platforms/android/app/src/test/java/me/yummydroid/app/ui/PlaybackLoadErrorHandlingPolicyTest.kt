@@ -6,7 +6,6 @@ import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import me.yummydroid.app.data.PlaybackProvider
@@ -148,7 +147,7 @@ class PlaybackLoadErrorHandlingPolicyTest {
                 assertNull(policy.getFallbackSelectionFor(alternatives, errorInfo(error, 1)))
             }
         }
-        assertNotNull(PlaybackLoadErrorHandlingPolicy().getFallbackSelectionFor(alternatives, errorInfo(httpError(403), 1)))
+        assertNull(PlaybackLoadErrorHandlingPolicy().getFallbackSelectionFor(alternatives, errorInfo(httpError(403), 1)))
     }
 
     @Test
@@ -162,15 +161,15 @@ class PlaybackLoadErrorHandlingPolicyTest {
     }
 
     @Test
-    fun transientErrorsKeepNormalRecovery() {
+    fun transientErrorsRetryWithoutChangingLocation() {
         val missing = errorInfo(httpError(404), 2)
         assertFalse(missing.exception.isPlaybackHttpRestricted())
-        assertNotNull(policy.getFallbackSelectionFor(alternatives, missing))
+        assertNull(policy.getFallbackSelectionFor(alternatives, missing))
         assertEquals(1_000L, policy.getRetryDelayMsFor(errorInfo(IOException("timeout"), 2)))
     }
 
     @Test
-    fun serverDeadlinePrecedesEveryProviderMirrorAndRetryStrategyAndRetriesAreBounded() {
+    fun serverDeadlinePrecedesEveryProviderRetryStrategyAndRetriesAreBounded() {
         for (provider in PlaybackProvider.entries) {
             val policy = PlaybackLoadErrorHandlingPolicy(provider, clockMs = { 1_000L })
             for (status in listOf(403, 503)) {

@@ -1,6 +1,11 @@
 package me.yummydroid.app.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -9,6 +14,7 @@ import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -17,6 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -59,54 +66,68 @@ internal fun CommentCard(
 internal fun AnimeComment.authorName() = userName.ifBlank { uiText(R.string.ui_user) }
 
 @Composable
+private fun CommentAuthor(comment: AnimeComment, onAuthor: (() -> Unit)?, enabled: Boolean) {
+    val author = comment.authorName()
+    val date = remember(comment.createdAtSeconds) { formatCommentTimestamp(comment.createdAtSeconds) }
+    val interaction = if (onAuthor != null) remember { MutableInteractionSource() } else null
+    val highlighted = enabled && interaction != null &&
+        (interaction.collectIsHoveredAsState().value || interaction.collectIsPressedAsState().value)
+    val action = if (onAuthor == null) Modifier else {
+        val label = uiText(R.string.social_author)
+        Modifier.semantics { contentDescription = "$label · $author" }
+            .navigationFocusTarget(enabled)
+            .focusRing(YummyRadii.smallShape, enabled)
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onAuthor)
+            .padding(horizontal = 4.dp)
+    }
+    Row(
+        modifier = action.heightIn(min = 48.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val avatar = Modifier.size(36.dp).clip(CircleShape)
+        if (comment.avatarUrl.isNotBlank()) {
+            PosterImage(url = comment.avatarUrl, contentDescription = null, modifier = avatar)
+        } else {
+            val tint = MaterialTheme.colorScheme.primary
+            Box(avatar.background(tint.copy(alpha = 0.14f)).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+                val name = author.trimStart()
+                Text(
+                    name.take(if (name.firstOrNull()?.isHighSurrogate() == true) 2 else 1).uppercase(),
+                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = tint,
+                    maxLines = 1,
+                )
+            }
+        }
+        Column(Modifier.weight(1f, fill = false)) {
+            Text(
+                author, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall,
+                color = if (highlighted) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            if (date.isNotBlank()) Text(
+                date, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
 internal fun CommentPreview(
     comment: AnimeComment, reveal: Boolean = false, footer: Boolean = true, onAuthor: (() -> Unit)? = null,
     authorEnabled: Boolean = true,
+    inset: Boolean = true,
+    menu: @Composable () -> Unit = {},
 ) {
     Column(
-        modifier = Modifier.padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = if (inset) Modifier.padding(12.dp) else Modifier,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        val commentDate = remember(comment.createdAtSeconds) {
-            formatCommentTimestamp(comment.createdAtSeconds)
-        }
-        val author = comment.authorName()
-        val authorAction = if (onAuthor == null) Modifier else {
-            val label = uiText(R.string.social_author)
-            // A pending vote disables navigation without resizing the author row above the controls.
-            Modifier.heightIn(min = 44.dp)
-                .semantics { contentDescription = "$label · $author" }
-                .navigationFocusTarget(authorEnabled)
-                .dpadClickable(YummyRadii.smallShape, authorEnabled, onAuthor)
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth().then(authorAction),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (comment.avatarUrl.isNotBlank()) {
-                PosterImage(
-                    url = comment.avatarUrl, contentDescription = null,
-                    modifier = Modifier.size(30.dp).clip(CircleShape),
-                )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                CommentAuthor(comment, onAuthor, authorEnabled)
             }
-            Text(
-                text = author,
-                color = if (onAuthor == null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (commentDate.isNotBlank()) {
-                Text(
-                    text = commentDate,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.End,
-                )
-            }
+            menu()
         }
         if (footer || comment.deleted || !comment.spoiler || reveal) {
             Text(
@@ -115,6 +136,7 @@ internal fun CommentPreview(
                     comment.spoiler && !reveal -> uiText(R.string.saved_threads_spoiler)
                     else -> comment.text
                 },
+                modifier = if (onAuthor != null) Modifier.padding(horizontal = 4.dp) else Modifier,
                 style = MaterialTheme.typography.bodyMedium,
             )
         }

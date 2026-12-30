@@ -50,8 +50,8 @@ internal data class DetailsHeroActionPolicy(
     val resumeTarget: HeroResumeTarget?,
     val showDownload: Boolean,
     val showReset: Boolean,
+    val selectedDownloadVideo: VideoVariant?,
 ) {
-    val selectedDownloadVideo: VideoVariant? get() = resumeTarget?.video ?: primaryVideo
     val primaryFocusIndex: Int
         get() = if (primaryVideo != null) DetailsHeroFocusIndex.PrimaryAction else DetailsHeroFocusIndex.ShareAction
 }
@@ -61,10 +61,12 @@ internal fun resolveDetailsHeroActionPolicy(
     resumeTarget: HeroResumeTarget?,
     downloadAvailable: Boolean,
     hasWatchProgress: Boolean,
+    downloadVideo: VideoVariant? = null,
 ): DetailsHeroActionPolicy = DetailsHeroActionPolicy(
     primaryVideo = watchVideo,
     resumeTarget = resumeTarget,
-    showDownload = watchVideo != null && downloadAvailable,
+    showDownload = (watchVideo != null || downloadVideo != null) && downloadAvailable,
+    selectedDownloadVideo = resumeTarget?.video ?: watchVideo ?: downloadVideo,
     showReset = hasWatchProgress,
 )
 

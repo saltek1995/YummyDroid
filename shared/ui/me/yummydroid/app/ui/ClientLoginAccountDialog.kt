@@ -112,12 +112,14 @@ internal fun ClientAccountDialog(
     val actions: @Composable () -> Unit = {
         DialogActionRow {
             if (completed != null) {
-                DialogActionButton(uiText(if (password) R.string.ui_done else R.string.ui_sign_in), ::dismiss, primary = true)
-            } else {
                 DialogActionButton(
-                    uiText(if (password) R.string.ui_cancel else R.string.ui_back),
-                    ::dismiss, enabled = form.canDismiss,
+                    uiText(if (password) R.string.ui_done else R.string.ui_sign_in), ::dismiss,
+                    Modifier.navigationEntryFocus(true), primary = true,
                 )
+            } else {
+                if (password) {
+                    DialogActionButton(uiText(R.string.ui_cancel), ::dismiss, enabled = form.canDismiss)
+                }
                 DialogActionButton(
                     uiText(form.mode.action), { submit() }, primary = true, enabled = form.editing, loading = form.sending,
                 )
@@ -130,7 +132,10 @@ internal fun ClientAccountDialog(
         paneTitle = uiText(if (form.sentTo != null) R.string.registration_check_email else form.mode.title),
         scrollBody = true,
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(if (password) YummySpacing.sm else 10.dp)) {
+            Column(
+                modifier = Modifier.navigationEntryFocus(form.editing),
+                verticalArrangement = Arrangement.spacedBy(if (password) YummySpacing.sm else 10.dp),
+            ) {
                 body()
             }
         },

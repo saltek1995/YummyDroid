@@ -23,11 +23,10 @@ import me.yummydroid.app.data.PageConfig
 import me.yummydroid.app.data.PageRequest
 import me.yummydroid.app.data.PageResponse
 import me.yummydroid.app.data.PlaybackBrowserHost
+import me.yummydroid.app.data.PlaybackCookies
 import me.yummydroid.app.data.PlaybackPage
 import me.yummydroid.app.data.urlOrigin
 import okhttp3.Cookie
-import okhttp3.CookieJar
-import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 internal object WindowsPlaybackBrowser : PlaybackBrowserHost {
@@ -47,7 +46,7 @@ internal class WindowsPlaybackPage(
     private val scope = CoroutineScope(SupervisorJob() + WindowsPlaybackBrowser.dispatcher)
     private val messages = Dispatchers.IO.limitedParallelism(1)
     private val initialized = CompletableDeferred<Unit>()
-    private val cookies = PageCookies()
+    private val cookies = PlaybackCookies()
     private var handle: Pointer? = null
     private var listener: WindowsWebApi.Listener? = null
 
@@ -205,41 +204,3 @@ private fun PageResponse.rawHeaders() = buildList {
         if (name.lowercase() !in setOf("connection", "transfer-encoding", "content-length")) add("$name: $value")
     }
 }.joinToString("\r\n")
-
-/** One page only. A request Cookie header proves no domain or path scope beyond that request. */
-private class PageCookies : CookieJar {
-    private val observed = mutableMapOf<HttpUrl, String>()
-    private val supplied = mutableListOf<Cookie>()
-
-    @Synchronized fun observe(url: HttpUrl, value: String?) {
-        if (value.isNullOrBlank()) observed.remove(url) else observed[url] = value
-    }
-
-    @Synchronized override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-        for (cookie in cookies) {
-            supplied.removeAll { it.name == cookie.name && it.domain == cookie.domain && it.path == cookie.path }
-            if (cookie.expiresAt > System.currentTimeMillis()) supplied.add(cookie)
-        }
-    }
-
-    @Synchronized override fun loadForRequest(url: HttpUrl): List<Cookie> {
-        val now = System.currentTimeMillis()
-        supplied.removeAll { it.expiresAt <= now }
-        return supplied.filter { it.matches(url) }.sortedByDescending { it.path.length }
-    }
-
-    @Synchronized fun header(url: HttpUrl) = header(url, observed[url])
-
-    @Synchronized fun header(url: HttpUrl, current: String?): String? {
-        val extra = loadForRequest(url)
-        if (extra.isEmpty()) return current
-        val names = extra.map { it.name }.toSet()
-        return (extra.map { "${it.name}=${it.value}" } + current.orEmpty().split(';').map { it.trim() }
-            .filter { it.isNotEmpty() && it.substringBefore('=') !in names }).joinToString("; ")
-    }
-
-    @Synchronized fun clear() {
-        observed.clear()
-        supplied.clear()
-    }
-}

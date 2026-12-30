@@ -167,7 +167,7 @@ class DesktopCommunityTabsTest {
         action("Комментарии")
         assertPage("Новость")
         arrow(Key.DirectionLeft)
-        click("Назад")
+        arrow(Key.Escape)
         assertTrue(action("Премьера").config[SemanticsProperties.Focused])
         assertPage("Новости")
         assertTrue(requests.all { it.startsWith("/posts") })
@@ -224,10 +224,10 @@ class DesktopCommunityTabsTest {
             assertTrue(nodes.any { node ->
                 node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == title }
             }, "Missing page title $title")
-            assertTrue(nodes.any {
+            assertTrue(nodes.none {
                 SemanticsActions.OnClick in it.config &&
                     "Назад" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
-            }, "Missing Back action on $title")
+            }, "Unexpected Back action on $title")
         }
         fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
         fun visible() = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }.filterNot { it.boundsInRoot.isEmpty }

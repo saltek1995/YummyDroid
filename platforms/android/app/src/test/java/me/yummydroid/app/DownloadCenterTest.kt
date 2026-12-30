@@ -22,10 +22,13 @@ class DownloadCenterTest {
         val other = queue.addTask(request.copy(videoId = 20, voiceKey = "b"))
         queue.requestPause(id)
         queue.requestPause(other)
-        assertEquals(id, queue.addTask(request.copy(videoId = 30)))
+        val different = queue.addTask(request.copy(videoId = 30))
+        assertTrue(different != id)
+        assertTrue(queue.isStopRequested(id))
+        assertEquals(id, queue.addTask(request))
         assertFalse(queue.isStopRequested(id))
         assertTrue(queue.isStopRequested(other))
-        assertEquals(30L, queue.task(id)?.videoId)
+        assertEquals(10L, queue.task(id)?.videoId)
         assertEquals(DownloadTaskState.Paused, queue.task(other)?.state)
     }
 
@@ -67,7 +70,7 @@ class DownloadCenterTest {
     }
 
     @Test
-    fun resumedPlanEpisodeKeepsItsRowAcrossProviderAndVoiceChanges() {
+    fun resumedPlanEpisodeKeepsItsProgressOnlyForTheOriginalVideo() {
         val controller = DownloadCenterController()
         val original = DownloadTaskRequest(
             animeId = 10, videoId = 11, title = "Anime", episodeTitle = "Episode 0",
@@ -75,24 +78,27 @@ class DownloadCenterTest {
         )
         val id = controller.addTask(original)
         controller.updateTask(id, DownloadTaskUpdate(state = DownloadTaskState.Interrupted, downloadedBytes = 123))
-        val resumed = original.copy(videoId = 22, groupKey = "Alloha voice", qualityTitle = "Alloha 720p")
+        val other = original.copy(videoId = 22, groupKey = "Alloha voice", qualityTitle = "Alloha 720p")
+        val otherId = controller.addTask(other.copy(existingTaskId = id))
+        assertTrue(otherId != id)
+        assertEquals(0L, controller.task(otherId)?.downloadedBytes)
+        assertEquals(DownloadTaskState.Interrupted, controller.task(id)?.state)
 
-        assertEquals(id, controller.addTask(resumed))
-        val task = controller.state.value.tasks.single()
-        assertEquals(22L, task.videoId)
+        assertEquals(id, controller.addTask(original))
+        val task = controller.task(id)!!
+        assertEquals(11L, task.videoId)
         assertEquals("0", task.episodeKey)
-        assertEquals("Alloha voice", task.groupKey)
-        assertEquals("Alloha 720p", task.qualityTitle)
+        assertEquals("CVH voice", task.groupKey)
         assertEquals(DownloadTaskState.Queued, task.state)
         assertEquals(123L, task.downloadedBytes)
-        controller.addTask(resumed.copy(existingTaskId = id, episodeKey = ""))
+        controller.addTask(original.copy(existingTaskId = id, episodeKey = ""))
         assertEquals("0", controller.task(id)?.episodeKey)
-        controller.addTask(resumed.copy(planId = "other-plan", batchKey = "other-plan"))
-        assertEquals(2, controller.state.value.tasks.size)
+        controller.addTask(original.copy(planId = "other-plan", batchKey = "other-plan"))
+        assertEquals(3, controller.state.value.tasks.size)
     }
 
     @Test
-    fun legacyDuplicatePlanRowsMergeByEpisodeWithoutRemovingOtherEpisodes() {
+    fun legacyPlanRowsWithDifferentVideoIdsRemainSeparateWhenResuming() {
         val controller = DownloadCenterController()
         val original = DownloadTaskRequest(
             animeId = 10, videoId = 11, title = "Anime", episodeTitle = "Episode 1",
@@ -103,10 +109,11 @@ class DownloadCenterTest {
         val other = controller.addTask(original.copy(videoId = 33, episodeTitle = "Episode 2"))
         listOf(first, duplicate, other).forEach { controller.updateTask(it, DownloadTaskUpdate(state = DownloadTaskState.Interrupted)) }
 
-        val resumed = controller.addTask(original.copy(videoId = 22, groupKey = "Alloha", episodeKey = "1", compatibleVideoIds = setOf(11, 22)))
+        val resumed = controller.addTask(original.copy(videoId = 22, groupKey = "Alloha", episodeKey = "1"))
 
         assertEquals(duplicate, resumed)
-        assertEquals(setOf(resumed, other), controller.state.value.tasks.map { it.id }.toSet())
+        assertEquals(setOf(first, resumed, other), controller.state.value.tasks.map { it.id }.toSet())
+        assertEquals(DownloadTaskState.Interrupted, controller.task(first)?.state)
         assertEquals("1", controller.task(resumed)?.episodeKey)
         assertEquals(DownloadTaskState.Interrupted, controller.task(other)?.state)
     }

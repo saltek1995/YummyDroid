@@ -18,6 +18,10 @@ import me.yummydroid.app.data.DownloadProgressInfo
 import me.yummydroid.app.data.OfflineVideoFile
 import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.VideoVariant
+import me.yummydroid.app.data.decodeAppJsonOrNull
+import me.yummydroid.app.data.downloadPlanVoiceKey
+import me.yummydroid.app.data.downloadSourceKey
+import me.yummydroid.app.data.encodeAppJson
 
 class DownloadServiceTest {
     @Test
@@ -252,13 +256,63 @@ class DownloadServiceTest {
     }
 
     @Test
-    fun unrelatedEpisodesCannotMakeAMissingRequestedEpisodeLookDownloaded() {
-        val videos = listOf(downloadVideo(id = 5, player = "CVH", dubbing = "Voice", episode = "5", index = 0))
+    fun resumedTicketRequiresTheSameVideoTitleEpisodeVoiceAndProvider() {
+        val selected = downloadPlanTestVideo(5, "CVH", "AniDUB", "5", 720)
+        val ticket = DownloadTaskRequest(
+            selected.animeId, selected.id, "Anime", "5", groupKey = selected.groupKey,
+            preferredQualityName = PreferredQuality.P720.name, episodeKey = "5",
+            voiceKey = selected.downloadPlanVoiceKey, playerId = selected.playerId, sourceKey = selected.downloadSourceKey,
+        )
+        val queue = DownloadCenterController()
+        val id = queue.addTask(ticket)
+        queue.requestPause(id)
+        val saved = queue.state.value.tasks.encodeAppJson()
+        val restored = DownloadCenterController(restored = saved.decodeAppJsonOrNull<List<DownloadTaskUi>>()!!)
+            .task(id)!!.identity
+        assertEquals(ticket.identity, restored)
+        val wrong = listOf(
+            selected.copy(id = 99, localFiles = listOf(offlineFile("720p"))),
+            selected.copy(animeId = 99), selected.copy(episode = "6"), selected.copy(dubbing = "other"),
+            selected.copy(player = "Alloha"), selected.copy(playerId = 99),
+        )
+        wrong.forEach { assertTrue(restored.requestedVideos(listOf(it)).isEmpty()) }
+        val refreshed = selected.copy(url = "https://example.test/renewed")
+        assertTrue(restored.requestedVideos(wrong + refreshed).isEmpty())
+        assertEquals(listOf(refreshed), restored.requestedVideos(listOf(wrong.first(), refreshed)))
+        assertTrue(restored.copy(groupKey = "").requestedVideos(listOf(refreshed)).isEmpty())
+        assertTrue(restored.copy(sourceKey = "other").requestedVideos(listOf(refreshed)).isEmpty())
+        assertTrue(restored.copy(voiceKey = "other").requestedVideos(listOf(refreshed)).isEmpty())
+        assertTrue(restored.copy(planId = "missing").requestedVideos(listOf(refreshed)).isEmpty())
+    }
 
-        assertFalse(videos.containsDownloadTarget(99))
-        assertTrue(videos.containsDownloadTarget(5))
-        assertTrue(videos.containsDownloadTarget(null))
-        assertFalse(emptyList<VideoVariant>().containsDownloadTarget(null))
+    @Test
+    fun restoredYummyTaskCannotStartButItsCompletedFileIsStillAvailable() {
+        val video = downloadPlanTestVideo(5, "Yummy", "Studio", "5", 720)
+            .copy(url = "https://cdn.test/film.mp4", localFiles = listOf(offlineFile("720p")))
+        val ticket = DownloadTaskIdentity(video.animeId, video.id, video.groupKey,
+            preferredQualityName = PreferredQuality.P720.name, sourceKey = video.downloadSourceKey)
+        assertTrue(ticket.requestedVideos(listOf(video)).isEmpty())
+        assertEquals(video.localFiles.single(), video.completedDownloadFile(PreferredQuality.P720))
+    }
+
+    @Test
+    fun autoIsOnlyValidForAFixedFileAndAnUnknownQualityCannotBecomeAuto() {
+        val video = downloadPlanTestVideo(5, "CVH", "AniDUB", "5", 720)
+        val ticket = DownloadTaskIdentity(video.animeId, video.id, video.groupKey)
+        val fixed = video.copy(url = "https://example.test/file.mp4")
+        assertEquals(listOf(fixed), ticket.requestedVideos(listOf(fixed)))
+        assertTrue(ticket.requestedVideos(listOf(video)).isEmpty())
+        assertTrue(ticket.copy(preferredQualityName = "unknown").requestedVideos(listOf(fixed)).isEmpty())
+    }
+
+    @Test
+    fun legacyUnnamedPlayerCannotChangeHostsWhenTheLinkIsRefreshed() {
+        val video = downloadPlanTestVideo(5, "", "AniDUB", "5", 720).copy(url = "https://first.test/file.mp4")
+        val oldTicket = DownloadTaskIdentity(video.animeId, video.id, video.groupKey)
+        assertTrue(oldTicket.requestedVideos(listOf(video)).isEmpty())
+        val ticket = oldTicket.copy(sourceKey = video.downloadSourceKey)
+        assertEquals(listOf(video), ticket.requestedVideos(listOf(video)))
+        assertTrue(ticket.requestedVideos(listOf(video.copy(url = "https://other.test/file.mp4"))).isEmpty())
     }
 
     @Test
@@ -386,7 +440,7 @@ class DownloadServiceTest {
     }
 
     @Test
-    fun downloadAllTargetsPreferRequestedVoiceAcrossEpisodes() {
+    fun downloadAllTargetsStayWithTheRequestedPlayerAndVoice() {
         val videos = listOf(
             downloadVideo(id = 3, player = "Kodik", dubbing = "MiraiDUB", episode = "2", index = 3),
             downloadVideo(id = 1, player = "CVH", dubbing = "AniDUB", episode = "1", index = 1),
@@ -395,11 +449,11 @@ class DownloadServiceTest {
 
         val targets = videos.selectDownloadAllTargets(preferredGroupKey = videos.first().groupKey)
 
-        assertEquals(listOf(2L, 3L), targets.map { it.id })
+        assertEquals(listOf(3L), targets.map { it.id })
     }
 
     @Test
-    fun downloadAllTargetsFallBackToProviderRankWhenNoPreferredVoiceExists() {
+    fun downloadAllTargetsRejectAMissingGroup() {
         val videos = listOf(
             downloadVideo(id = 1, player = "Kodik", dubbing = "Voice", episode = "1", index = 2),
             downloadVideo(id = 2, player = "CVH", dubbing = "Voice", episode = "1", index = 3),
@@ -408,11 +462,11 @@ class DownloadServiceTest {
 
         val targets = videos.selectDownloadAllTargets(preferredGroupKey = "missing|voice")
 
-        assertEquals(listOf(2L, 3L), targets.map { it.id })
+        assertTrue(targets.isEmpty())
     }
 
     @Test
-    fun downloadedRequestedSlotMatchesEpisodeVoiceAndQuality() {
+    fun completionCannotUseAnOlderFileOfAnotherQuality() {
         val downloaded720 = downloadVideo(
             id = 1,
             player = "CVH",
@@ -421,12 +475,15 @@ class DownloadServiceTest {
             index = 1,
             offlineFiles = listOf(offlineFile("720p")),
         )
-        val sameSlotAlloha = downloadVideo(id = 2, player = "Alloha", dubbing = "AniDUB", episode = "1", index = 2)
-        val sameVoiceOtherEpisode = downloadVideo(id = 3, player = "CVH", dubbing = "AniDUB", episode = "2", index = 3)
-
-        assertEquals(true, listOf(downloaded720).hasDownloadedRequestedSlot(sameSlotAlloha, PreferredQuality.P720))
-        assertEquals(false, listOf(downloaded720).hasDownloadedRequestedSlot(sameSlotAlloha, PreferredQuality.P1080))
-        assertEquals(false, listOf(downloaded720).hasDownloadedRequestedSlot(sameVoiceOtherEpisode, PreferredQuality.P720))
+        assertEquals(offlineFile("720p"), downloaded720.completedDownloadFile(PreferredQuality.P720))
+        assertNull(downloaded720.completedDownloadFile(PreferredQuality.P1080))
+        val previous = offlineFile("1080p").copy(playbackUrl = "file:///previous.mp4")
+        val downloaded = downloaded720.copy(
+            localPlaybackUrl = downloaded720.localFiles.single().playbackUrl,
+            localFiles = listOf(previous) + downloaded720.localFiles,
+        )
+        assertNull(downloaded.completedDownloadFile(PreferredQuality.P1080))
+        assertEquals(offlineFile("720p"), downloaded.completedDownloadFile(PreferredQuality.P720))
     }
 
     @Test

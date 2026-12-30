@@ -11,7 +11,8 @@ internal fun DownloadExecutionStatus.executionMessage(text: (Int, Array<out Any>
     ).trimEnd(':', ' ')
     return when (this) {
         is DownloadExecutionStatus.Running -> if (attempt == 1) text(R.string.ui_loading, emptyArray()) else retry(attempt)
-        is DownloadExecutionStatus.WaitingForSource -> text(R.string.ui_download_source_cooldown, arrayOf(remainingMinutes))
+        is DownloadExecutionStatus.WaitingForSource ->
+            httpStatus?.let { "HTTP $it · " }.orEmpty() + text(R.string.ui_download_source_cooldown, arrayOf(remainingMinutes))
         is DownloadExecutionStatus.Retrying -> retry(attempt + 1, httpStatus)
     }
 }

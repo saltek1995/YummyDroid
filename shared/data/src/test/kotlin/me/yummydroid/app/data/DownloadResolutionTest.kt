@@ -36,6 +36,58 @@ class DownloadResolutionTest {
     }
 
     @Test
+    fun playbackOnlyFormatReachesBothQualityPickersWithoutASecondSource() = runBlocking {
+        val frame = video.copy(player = "VK", url = "https://ru.yummyani.me/iframeVK.html?episode=1")
+        val calls = mutableListOf<Long>()
+        val resolve: suspend (VideoVariant, PreferredQuality) -> ResolvedVideoStream = { item, _ ->
+            calls += item.id
+            throw UnsupportedDownloadFormat()
+        }
+        assertFailsWith<UnsupportedDownloadFormat> {
+            resolveSampledDownloadQualities(setOf(frame.downloadPlanVoiceKey), listOf(frame), resolve = resolve)
+        }
+        assertFailsWith<UnsupportedDownloadFormat> {
+            resolveAvailableDownloadQualities(frame, listOf(frame, other), allEpisodes = false, resolve = resolve)
+        }
+        assertEquals(listOf(frame.id, frame.id), calls)
+    }
+
+    @Test
+    fun yummyNeverUsesCachedDownloadQualityOrProbesAndASecondProviderKeepsItsOwnQuality() = runBlocking {
+        val frame = video.copy(
+            player = "Yummy", url = "https://yummyplayer.me/player/4/1?default_audio=5",
+            sourceQualities = listOf(SourceQuality(1080)),
+        )
+        for (item in listOf(frame, frame.copy(url = "https://media.test/1080p.mp4"))) {
+            val voices = setOf(item.downloadPlanVoiceKey)
+            val mixed = listOf(item, other.copy(sourceQualities = listOf(SourceQuality(720))))
+            assertTrue(listOf(item).knownSourceQualityHeights().isEmpty())
+            assertTrue(resolveSampledDownloadQualities(voices, listOf(item)) { _, _ -> error("probe") }.isEmpty())
+            assertEquals(mapOf(item.downloadPlanVoiceKey to listOf(PreferredQuality.P720)),
+                resolveSampledDownloadQualities(voices, mixed) { _, _ -> error("probe") })
+            assertTrue(resolveAvailableDownloadQualities(item, mixed, true) { _, _ -> error("probe") }.isEmpty())
+            assertFalse(item.canMaybeProvideDownloadQuality(PreferredQuality.P1080))
+            assertFailsWith<IOException> {
+                resolveDownloadPlaybacks(item, mixed, PreferredQuality.P720) { _, _ -> error("transfer") }
+            }
+        }
+    }
+
+    @Test
+    fun staleVkPlaybackCacheCannotHideAChangeToTheAvailableDownloadFormat() = runBlocking {
+        val frame = video.copy(
+            player = "VK", url = "https://ru.yummyani.me/iframeVK.html?episode=1",
+            sourceQualities = listOf(SourceQuality(1080)),
+        )
+        val options = resolveAvailableDownloadQualities(frame, listOf(frame), allEpisodes = false) { candidate, _ ->
+            assertEquals(frame, candidate)
+            media.copy(selectedVideoHeight = 720)
+        }
+        assertEquals(listOf(PreferredQuality.P720), options)
+        assertTrue(frame.canMaybeProvideDownloadQuality(PreferredQuality.P720))
+    }
+
+    @Test
     fun samplesOnlyTheChosenVoiceAndSkipsKnownOrUnavailableSources() = runBlocking {
         val cached = video.copy(sourceQualities = listOf(SourceQuality(720)))
         val later = other.copy(id = 14, episode = "8")
@@ -59,11 +111,16 @@ class DownloadResolutionTest {
     }
 
     @Test
-    fun qualityCoverageUnionsAlternativesThenIntersectsEpisodes() = runBlocking {
-        val first = video.copy(sourceQualities = listOf(SourceQuality(1080)))
-        val second = other.copy(episode = "", sourceQualities = listOf(SourceQuality(720)))
+    fun qualityCoverageIntersectsOnlyEpisodesFromTheSelectedProviderAndVoice() = runBlocking {
+        val first = video.copy(sourceQualities = listOf(SourceQuality(1080), SourceQuality(720)))
+        val second = other.copy(episode = "", sourceQualities = listOf(SourceQuality(480)))
         val next = first.copy(id = 12, episode = "4", sourceQualities = listOf(SourceQuality(720)))
-        val sources = listOf(first, second, next)
+        val sources = listOf(
+            second, first.copy(id = 13, sourceQualities = listOf(SourceQuality(480))), first, next,
+            next.copy(id = 14, episode = "5", playerId = 99, sourceQualities = emptyList()),
+            other.copy(id = 15, episode = "6"), next.copy(id = 16, episode = "7", dubbing = "Other"),
+        )
+        assertEquals(listOf(first, next), sources.downloadQualityCandidatesFor(first, allEpisodes = true))
         suspend fun qualities(all: Boolean) = resolveAvailableDownloadQualities(first, sources, all) { _, _ ->
             error("A cached source was fetched")
         }
@@ -72,16 +129,16 @@ class DownloadResolutionTest {
     }
 
     @Test
-    fun replacementIdMustMatchTitleEpisodeAndVoiceAndNeverUsesTheLocalFile() = runBlocking {
-        val replacement = other.copy(
-            episode = " ", index = 3, dubbing = "  Studio  ONE ",
+    fun refreshedUrlMustMatchTheSelectedVideoAndNeverUsesTheLocalFile() = runBlocking {
+        val replacement = video.copy(
+            episode = " ", index = 3, dubbing = "  Studio  ONE ", url = "https://player.test/episode?new",
             localPlaybackUrl = "file:///local.mp4", localMimeType = "video/mp4", localBytes = 250,
             localFiles = listOf(OfflineVideoFile("file:///second.mp4", "video/mp4", 125, "480p", "voice", "player")),
         )
         val sources = listOf(
-            other.copy(id = 20, animeId = 13), other.copy(id = 21, episode = "4"),
-            other.copy(id = 22, dubbing = "Another"), other.copy(id = 23, episode = "", index = 2),
-            other.copy(id = 24, url = "file:///local.mp4"), replacement, replacement,
+            other, video.copy(id = 20), video.copy(animeId = 13), video.copy(episode = "4"),
+            video.copy(dubbing = "Another"), video.copy(episode = "", index = 2),
+            video.copy(playerId = 99), video.copy(player = "Other"), replacement, replacement,
         )
         val resolved = mutableListOf<VideoVariant>()
         val result = resolveDownloadPlaybacks(video, sources, PreferredQuality.P720) { candidate, quality ->
@@ -95,17 +152,18 @@ class DownloadResolutionTest {
     }
 
     @Test
-    fun automaticRankingUsesSelectedHeightAndPreservesRequestedSourceOnTies() = runBlocking {
-        val fixed = other.copy(id = 12)
-        val better = other.copy(id = 13)
-        val result = resolveDownloadPlaybacks(video, listOf(other, fixed, better, video), PreferredQuality.Auto) { source, _ ->
-            when (source) {
-                fixed -> media.copy(selectedVideoHeight = 480, availableQualities = listOf(SourceQuality(2160)))
-                better -> media.copy(url = "https://cdn.test/movie-1080p.mp4")
-                else -> media.copy(selectedVideoHeight = 720)
-            }
+    fun autoCannotProbeOtherVideosAndMissingSelectionFailsBeforeResolution() = runBlocking {
+        val sameProvider = video.copy(id = 13, sourceQualities = listOf(SourceQuality(2160)))
+        val others = listOf(other, sameProvider)
+        val result = resolveDownloadPlaybacks(video, others + video, PreferredQuality.Auto) { source, _ ->
+            assertEquals(video, source)
+            media.copy(selectedVideoHeight = 720)
         }
-        assertEquals(listOf(better.id, video.id, other.id, fixed.id), result.map { it.video.id })
+        assertEquals(video, result.single().video)
+        assertFailsWith<IOException> {
+            resolveDownloadPlaybacks(video, others, PreferredQuality.Auto) { _, _ -> kotlin.test.fail("Substituted video") }
+        }
+        Unit
     }
 
     @Test
@@ -115,6 +173,7 @@ class DownloadResolutionTest {
             media.copy(selectedVideoHeight = 720, availableQualities = listOf(SourceQuality(1080))),
             media.copy(url = "https://cdn.test/movie-480p.mp4"),
             media.copy(maxVideoHeight = 720),
+            media.copy(maxVideoHeight = 1080, availableQualities = listOf(SourceQuality(720), SourceQuality(1080))),
             media.copy(url = "https://cdn.test/movie.mpd", mimeType = "application/dash+xml", selectedVideoHeight = 480),
         )) {
             val failure = assertFailsWith<IOException> {
@@ -145,15 +204,14 @@ class DownloadResolutionTest {
     fun onlyManifestTransfersMayDeferUnknownHeightToTheirExactSelector() = runBlocking {
         val dash = media.copy(url = "https://cdn.test/movie.mpd", mimeType = "application/dash+xml")
         val hls = media.copy(url = "https://cdn.test/movie.m3u8", mimeType = "application/x-mpegURL")
-        val direct = video.copy(id = 12)
-        val result = resolveDownloadPlaybacks(video, listOf(video, other, direct), PreferredQuality.P720) { source, _ ->
-            when (source) {
-                other -> hls
-                direct -> media
-                else -> dash
-            }
+        for (stream in listOf(dash, hls)) {
+            val result = resolveDownloadPlaybacks(video, listOf(video), PreferredQuality.P720) { _, _ -> stream }
+            assertEquals(stream, result.single().stream)
         }
-        assertEquals(listOf(dash, hls), result.map { it.stream })
+        assertFailsWith<IOException> {
+            resolveDownloadPlaybacks(video, listOf(video), PreferredQuality.P720) { _, _ -> media }
+        }
+        Unit
     }
 
     @Test
@@ -163,45 +221,39 @@ class DownloadResolutionTest {
             media.copy(url = "file:///video.mp4"), media.copy(url = "content://local/file"),
             media.copy(url = "https://cdn.test/ads/clip.mp4"), media.copy(url = "http://cdn.test/file.mp4"),
             media.copy(url = "https://intranet.local/file.mp4"), media.copy(url = "https://@cdn.test/file.mp4"),
-            media,
         )
-        val candidates = streams.indices.map { video.copy(id = it + 1L) }
-        val result = resolveDownloadPlaybacks(
-            requested = video, videos = candidates, preferredQuality = PreferredQuality.Auto,
-        ) { candidate, _ -> streams[candidate.id.toInt() - 1] }
-        assertEquals(listOf(media), result.map { it.stream })
+        for (stream in streams) {
+            assertFailsWith<IOException> {
+                resolveDownloadPlaybacks(video, listOf(video), PreferredQuality.Auto) { _, _ -> stream }
+            }
+        }
     }
 
     @Test
-    fun deniedOrMissingPageDoesNotHideAWorkingSourceOrLoseHttpStatus() = runBlocking {
+    fun providerRefusalPreservesHttpStatusAndDoesNotProbeAWorkingAlternative() = runBlocking {
         val candidates = listOf(video, other)
         val forbidden = downloadHttpFailure(403)
-        val result = resolveDownloadPlaybacks(video, candidates, PreferredQuality.Auto) { source, _ ->
-            if (source == video) throw forbidden
-            media
-        }
-        assertEquals(other, result.single().video)
+        val resolved = mutableListOf<Long>()
         val failure = assertFailsWith<DownloadTransferFailure> {
             resolveDownloadPlaybacks(video, candidates, PreferredQuality.Auto) { source, _ ->
+                resolved += source.id
                 if (source == video) throw forbidden
-                throw IOException("No media")
+                media
             }
         }
+        assertEquals(listOf(video.id), resolved)
         assertSame(forbidden, failure)
         assertEquals(403, failure.statusCode)
     }
 
     @Test
-    fun cooldownWaitsOnlyWhenThereIsNoUsableAlternative() = runBlocking {
+    fun cooldownOfSelectedVideoPreventsAllResolution() = runBlocking {
         val sources = listOf(video, other)
         val cooldown = DownloadSourceCoolingDown(123)
         val failure = assertFailsWith<DownloadSourceCoolingDown> {
             resolveDownloadPlaybacks(
-                video, sources, PreferredQuality.Auto, waitingFor = { if (video in it) cooldown else null },
-            ) { candidate, _ ->
-                assertEquals(other, candidate)
-                throw IOException("Missing page")
-            }
+                video, sources, PreferredQuality.Auto, waitingFor = { assertEquals(listOf(video), it); cooldown },
+            ) { _, _ -> error("Source is cooling down") }
         }
         assertSame(cooldown, failure)
     }
@@ -226,33 +278,59 @@ class DownloadResolutionTest {
     }
 
     @Test
-    fun alternateTransfersReuseResolvedStreamsAndStopAtFirstSuccess() = runBlocking {
-        val candidates = listOf(video, other, other.copy(id = 12))
-        val resolved = mutableListOf<Long>()
-        val transferred = mutableListOf<Long>()
-        val playbacks = resolveDownloadPlaybacks(video, candidates, PreferredQuality.Auto) { source, _ ->
-            resolved += source.id
-            media.copy(url = "https://cdn.test/${source.id}.mp4")
-        }
-        val result = transferDownloadPlaybacks(playbacks) { playback ->
-            transferred += playback.video.id
-            if (playback.video == video) throw downloadHttpFailure(429)
-            playback.stream.url
-        }
-        assertEquals(candidates.map { it.id }.sorted(), resolved.sorted())
-        assertEquals(listOf(video.id, other.id), transferred)
-        assertEquals("https://cdn.test/11.mp4", result)
+    fun resolvingAndTransferringStripAdditionalAddressesButKeepTheSelectedTrackAndHeaders() = runBlocking {
+        val selected = media.copy(
+            selectedVideoHeight = 1080, providerAudioId = "dub", headers = mapOf("Referer" to "https://player.test/"),
+            availableQualities = listOf(SourceQuality(1080), SourceQuality(720)),
+        )
+        val withAlternatives = selected.copy(alternatives = listOf(
+            PlaybackStreamAlternative("https://mirror.test/hd.mp4", "video/mp4", emptyMap(), 1080, "dub"),
+            PlaybackStreamAlternative("https://mirror.test/low.mp4", "video/mp4", emptyMap(), 720, "dub"),
+        ))
+        val result = resolveDownloadPlaybacks(video, listOf(video), PreferredQuality.P1080) { _, _ -> withAlternatives }
+        assertEquals(selected, result.single().stream)
+        val raw = listOf(ResolvedPlayback(video, withAlternatives))
+        val transferred = transferDownloadPlaybacks(raw) { it.stream }
+        assertEquals(selected, transferred)
     }
 
     @Test
-    fun cancellationDuringTransferNeverAdvancesAndExhaustionKeepsTheOriginalError() = runBlocking {
-        val playbacks = listOf(ResolvedPlayback(video, media), ResolvedPlayback(other, media))
-        var calls = 0
-        assertFailsWith<CancellationException> {
-            transferDownloadPlaybacks<Unit>(playbacks) {
-                calls++
-                throw CancellationException("stop")
+    fun failedTransferDoesNotAttemptAnyOtherAddressOrLoseTheOriginalError() = runBlocking {
+        val source = media.copy(alternatives = listOf(
+            PlaybackStreamAlternative("https://mirror.test/video.mp4", "video/mp4", emptyMap()),
+        ))
+        val playbacks = listOf(ResolvedPlayback(video, source))
+        val failures = listOf(IOException("disk full"), CancellationException("stopped"), SocketTimeoutException()) +
+            listOf(403, 404, 410, 429, 502).map(::downloadHttpFailure)
+        for (failure in failures) {
+            val addresses = mutableListOf<String>()
+            val thrown = runCatching {
+                transferDownloadPlaybacks<Unit>(playbacks) { playback ->
+                    addresses += playback.stream.url
+                    throw failure
+                }
+            }.exceptionOrNull()
+            assertSame(failure, thrown)
+            assertEquals(listOf(source.url), addresses)
+        }
+    }
+
+    @Test
+    fun ambiguousOrMissingSelectionCannotStartTransfer() = runBlocking {
+        val candidates = listOf(ResolvedPlayback(video, media), ResolvedPlayback(other, media))
+        for (playbacks in listOf(emptyList(), candidates)) {
+            assertFailsWith<IOException> {
+                transferDownloadPlaybacks<Unit>(playbacks) { kotlin.test.fail("No single selection") }
             }
+        }
+    }
+
+    @Test
+    fun cancellationBeforeOrDuringTransferStopsTheWriter() = runBlocking {
+        val playbacks = listOf(ResolvedPlayback(video, media))
+        var calls = 0
+        assertFailsWith<IllegalStateException> {
+            transferDownloadPlaybacks(playbacks, isCancelled = { true }) { calls++ }
         }
         var cancelled = false
         assertFailsWith<IllegalStateException> {
@@ -262,15 +340,6 @@ class DownloadResolutionTest {
                 throw IOException("Interrupted")
             }
         }
-        assertEquals(2, calls)
-        val limited = downloadHttpFailure(429)
-        val failure = assertFailsWith<DownloadTransferFailure> {
-            transferDownloadPlaybacks<Unit>(playbacks) {
-                if (it.video == video) throw IOException("Unavailable")
-                throw limited
-            }
-        }
-        assertSame(limited, failure)
-        assertEquals(429, failure.statusCode)
+        assertEquals(1, calls)
     }
 }

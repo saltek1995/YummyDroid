@@ -78,7 +78,6 @@ internal fun AndroidDiscussionScreen(
         discussion, session, directThread = directThread,
         onUser = { author = it }, onDismiss = onDismiss,
         animeTitle = LocalEpisodeAnime.current?.takeIf { it.id == objectId }?.title.orEmpty(),
-        hasSnapshotSettings = true,
         voteState = { comment, confirm ->
             community.repository.voteStatus(viewer)?.comment(comment, confirm) ?: comment
         },

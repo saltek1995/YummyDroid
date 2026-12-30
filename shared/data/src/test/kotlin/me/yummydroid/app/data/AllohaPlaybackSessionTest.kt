@@ -9,6 +9,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -20,6 +21,38 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 
 class AllohaPlaybackSessionTest {
+    @Test fun downloadStartsWithTheChosenRenditionBeforeAnyMediaRequest() = runBlocking {
+        MockWebServer().use { server ->
+            val peer = Peer()
+            server.enqueue(MockResponse().withWebSocketUpgrade(peer))
+            val handoff = descriptor(server, observedStartupEvents = setOf("playback_start", "resumed"))
+            val stream = ResolvedVideoStream(
+                "https://media.example/vod.m3u8", null, emptyMap(),
+                selectedVideoHeight = 1080, providerAudioId = "selected", sessionDescriptor = handoff,
+            )
+            OkHttpClient().withDownloadSession(stream) {
+                val start = peer.message()
+                assertEquals("playback_start", start["type"]?.jsonPrimitive?.content)
+                assertEquals("1080", start["resolution"]?.jsonPrimitive?.content)
+                assertEquals("selected", start["track_id"]?.jsonPrimitive?.content)
+                assertEquals("0", start["current_time"]?.jsonPrimitive?.content)
+                assertEquals(null, peer.messages.poll(100, TimeUnit.MILLISECONDS))
+            }
+        }
+    }
+
+    @Test fun unknownDownloadRenditionKeepsTheProviderSelection() {
+        MockWebServer().use { server ->
+            val peer = Peer()
+            server.enqueue(MockResponse().withWebSocketUpgrade(peer))
+            descriptor(server).openForDownload(OkHttpClient(), 0, " ").use {
+                val start = peer.message()
+                assertEquals("provider-auto", start["resolution"]?.jsonPrimitive?.content)
+                assertEquals("provider-audio", start["track_id"]?.jsonPrimitive?.content)
+            }
+        }
+    }
+
     @Test fun fastFreshHandshakeDoesNotRepeatStartupWhenNativeSelectionMatchesTemplate() {
         MockWebServer().use { server ->
             val peer = Peer()
@@ -245,6 +278,32 @@ class AllohaPlaybackSessionTest {
         }
     }
 
+    @Test fun downloadWaitsForFreshConfigurationAfterSocketReconnect() {
+        MockWebServer().use { server ->
+            val first = Peer()
+            val second = Peer()
+            server.enqueue(MockResponse().withWebSocketUpgrade(first))
+            server.enqueue(MockResponse().withWebSocketUpgrade(second))
+            val handoff = descriptor(server, observedStartupEvents = setOf("playback_start"))
+            val selection = PlaybackRuntimeState(providerResolution = "1080", providerAudioId = "selected")
+            AllohaPlaybackSession(handoff, OkHttpClient(), reconnectBaseMs = 10, initialTokenWaitMs = 500,
+                downloadSelection = selection).use { session ->
+                val socket = requireNotNull(first.sockets.poll(3, TimeUnit.SECONDS))
+                socket.send("""{"type":"config_update","edge_hash":"first"}""")
+                val media = "https://media.example/segment"
+                assertEquals("first", session.requestHeaders(media)["Accepts-Controls"])
+                socket.close(1000, null)
+                val next = requireNotNull(second.sockets.poll(3, TimeUnit.SECONDS))
+                val start = second.message()
+                assertEquals("selected", start["track_id"]?.jsonPrimitive?.content)
+                assertEquals("1080", start["resolution"]?.jsonPrimitive?.content)
+                assertFailsWith<IOException> { session.requestHeaders(media) }
+                next.send("""{"type":"config_update","edge_hash":"second"}""")
+                assertEquals("second", session.requestHeaders(media)["Accepts-Controls"])
+            }
+        }
+    }
+
     @Test fun reconnectChangesOnlyTimestampAndSendsPlaybackStart() {
         MockWebServer().use { server ->
             val first = Peer()
@@ -275,6 +334,24 @@ class AllohaPlaybackSessionTest {
                 assertEquals(13000, error.retryAtEpochMs)
                 server.takeRequest(3, TimeUnit.SECONDS)
                 assertEquals(null, server.takeRequest(150, TimeUnit.MILLISECONDS))
+            }
+        }
+    }
+
+    @Test fun downloadForbiddenHandshakeWithoutRetryAfterStopsAtTheFirstRequest() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(403))
+            val handoff = descriptor(server, observedStartupEvents = setOf("playback_start"))
+            handoff.openForDownload(OkHttpClient(), 1080, "dub").use { session ->
+                val failure = assertFailsWith<PlaybackSessionRestrictedException> {
+                    session.requestHeaders("https://media.example/playlist")
+                }
+                assertEquals(403, failure.statusCode)
+                assertEquals(null, failure.retryAtEpochMs)
+                assertFailsWith<PlaybackSessionRestrictedException> {
+                    session.requestHeaders("https://media.example/segment")
+                }
+                assertEquals(1, server.requestCount)
             }
         }
     }

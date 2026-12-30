@@ -80,8 +80,10 @@ internal fun rememberDesktopBack(
                     viewport = pager.backState,
                     scrollTitle = {
                         if (state.details == null || detailsScroll.value == 0) false else {
-                            navigation.back.requestFocus()
-                            returning = scope.launch { detailsScroll.animateScrollTo(0, tween(240)) }
+                            returning = scope.launch {
+                                detailsScroll.animateScrollTo(0, tween(240))
+                                if (state.detailsScroll === detailsScroll) navigation.titleHeading.requestFocusSafely()
+                            }
                             true
                         }
                     },
@@ -135,8 +137,9 @@ internal fun Modifier.recoverDesktopFocus(state: DesktopState, navigation: Deskt
         LaunchedEffect(navigation, state.selected) {
             withFrameNanos { }
             if (focused != false || navigation.gridTabs.hasPending || navigation.selectionFor(state).opened != null) return@LaunchedEffect
-            if (state.visibleTitle != null) navigation.back.requestFocus()
-            else if (state.mainPage != null || !navigation.focusCard(state)) navigation.toolbarEntry(state).requestFocus()
+            if (state.visibleTitle != null) {
+                if (state.detailsScroll.value == 0) navigation.titleHeading.requestFocusSafely()
+            } else if (state.mainPage != null || !navigation.focusCard(state)) navigation.toolbarEntry(state).requestFocusSafely()
         }
     }
     onFocusEvent {
@@ -151,7 +154,7 @@ internal class DesktopNavigation(
 ) {
     val tabs = BrowseSection.entries.associateWith { FocusRequester() }
     val libraryTabs = LibrarySection.lists.associateWith { FocusRequester() }
-    val back = FocusRequester()
+    val titleHeading = FocusRequester()
     val content = FocusRequester()
     val resume = FocusRequester()
     val schedule = FocusRequester()
@@ -166,8 +169,8 @@ internal class DesktopNavigation(
     fun selectionFor(state: DesktopState) = state.libraryViewport?.selection ?: selection
 
     fun toolbarEntry(state: DesktopState) = when {
-        state.onListPage -> back
         state.context.offline -> settings
+        state.onListPage && state.currentPage?.primarySection == null -> tabs.getValue(state.sections.first())
         else -> tabs.getValue(state.section)
     }
 
@@ -177,7 +180,7 @@ internal class DesktopNavigation(
         return requestBrowseFocus(
             section = state.section,
             schedule = schedule.takeIf { entering && mounted("schedule") },
-            downloadsRefresh = downloadsRefresh.takeIf { entering && !state.onListPage },
+            downloadsRefresh = downloadsRefresh.takeIf { entering && state.shelfPage.section == BrowseSection.Downloads },
             savedCard = selectionFor(state).last?.takeIf { mounted(it) }?.let(cards::get),
             fromResume = fromResume,
             resume = resume.takeIf { mounted("resume") },
@@ -198,7 +201,7 @@ internal class DesktopNavigation(
 @Composable
 internal fun DesktopNavigationEffect(navigation: DesktopNavigation, state: DesktopState) {
     val input = LocalInputModeManager.current
-    LaunchedEffect(navigation, state.initializing, state.selected, state.mainPage) {
+    LaunchedEffect(navigation, state.initializing, state.selected, state.mainPage, state.visibleTitle != null && !state.loading) {
         if (state.initializing) return@LaunchedEffect
         input.requestInputMode(InputMode.Keyboard)
         // An explicit return belongs to the mounted grid. A remembered selection alone
@@ -207,20 +210,19 @@ internal fun DesktopNavigationEffect(navigation: DesktopNavigation, state: Deskt
             navigation.selectionFor(state).opened != null && state.items.isNotEmpty())) return@LaunchedEffect
         if (state.mainPage != null) {
             // Lists restore the selected card after layout. Give loading and error states a safe target now.
-            navigation.back.requestFocus()
+            navigation.toolbarEntry(state).requestFocusSafely()
             return@LaunchedEffect
         }
         if (state.selected == null && state.recommendations?.focus != null) return@LaunchedEffect
         if (state.selected == null && state.list == CatalogTarget.Feed) return@LaunchedEffect
         if (state.selected != null && state.detailsScroll.value > 0) {
-            // Establish the fallback before a restored row claims focus on the next frame.
-            navigation.back.requestFocus()
+            // A restored row can claim focus without pulling the heading back into view.
             return@LaunchedEffect
         }
         withFrameNanos { }
         if (state.selected != null) {
             // Loaded details give their primary action focus themselves.
-            if (state.details == null || state.details?.videos.isNullOrEmpty()) navigation.back.requestFocus()
+            if (state.details?.videos.isNullOrEmpty()) navigation.titleHeading.requestFocusSafely()
         } else {
             if (navigation.returningDownload != null) {
                 val restored = state.section == BrowseSection.Downloads &&
@@ -232,7 +234,7 @@ internal fun DesktopNavigationEffect(navigation: DesktopNavigation, state: Deskt
                 if (restoreBrowseFocusAfterLayout(attempts = 4) { navigation.focusCard(state) }) return@LaunchedEffect
             }
             if (state.list == CatalogTarget.Library && state.panel == null && navigation.enter(state)) return@LaunchedEffect
-            navigation.toolbarEntry(state).requestFocus()
+            navigation.toolbarEntry(state).requestFocusSafely()
         }
     }
 }

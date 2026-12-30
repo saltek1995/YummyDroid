@@ -2,13 +2,22 @@ package me.yummydroid.app.data
 
 import kotlinx.coroutines.withContext
 
-/** Storage holds a provider key and an absolute deadline. An additional refusal cannot extend an active wait. */
+/** Only an explicit later provider deadline can extend an active wait. */
 class DownloadSourceCooldowns(
     private val read: (String) -> Long,
     private val write: (String, Long) -> Unit,
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
     fun isAvailable(video: VideoVariant): Boolean = waitingFor(listOf(video)) == null
+
+    internal fun restrictResponse(video: VideoVariant, statusCode: Int, headers: Map<String, List<String>>) =
+        restrict(video, statusCode, httpRetryAfterEpochMs(headers, nowMs()))
+
+    internal fun requestPolicy(video: VideoVariant) = DownloadSourceRequestPolicy(
+        checkSource = { waitingFor(listOf(video))?.let { throw it } },
+        restrict = { statusCode, headers -> restrictResponse(video, statusCode, headers) },
+        clockMs = nowMs,
+    )
 
     fun waitingFor(videos: List<VideoVariant>): DownloadSourceCoolingDown? = synchronized(lock) {
         val now = nowMs()
@@ -19,8 +28,18 @@ class DownloadSourceCooldowns(
     fun restrict(video: VideoVariant, statusCode: Int? = null, retryAtMs: Long? = null): DownloadSourceCoolingDown = synchronized(lock) {
         val key = video.cooldownKey()
         val now = nowMs()
-        val until = read(key).takeIf { it > now }
-            ?: maxOf(now + COOLDOWN_MS, retryAtMs ?: 0L).also { write(key, it) }
+        val active = read(key).takeIf { it > now }
+        // A temporary server error can request a shorter wait than an access restriction.
+        val hasDeadline = retryAtMs != null && retryAtMs > now
+        val minimum = when {
+            statusCode == 503 && hasDeadline -> now
+            // Five short retries can all expire while the same Alloha playlist is still unavailable.
+            statusCode == 403 && !hasDeadline && video.playbackProvider() == PlaybackProvider.Alloha ->
+                now + ALLOHA_FORBIDDEN_MS
+            else -> now + COOLDOWN_MS
+        }
+        val until = maxOf(active ?: minimum, retryAtMs ?: 0L)
+        if (active != until) write(key, until)
         DownloadSourceCoolingDown(until, statusCode)
     }
 
@@ -30,15 +49,13 @@ class DownloadSourceCooldowns(
         // Android repositories and desktop queues can share the same persistent store.
         val lock = Any()
         const val COOLDOWN_MS = 5 * 60 * 1000L
+        const val ALLOHA_FORBIDDEN_MS = 30 * 60 * 1000L
     }
 }
 
 /** Use one policy per candidate, from provider discovery through the requests for a single transfer. */
 suspend fun <T> DownloadSourceCooldowns?.withDownloadSource(video: VideoVariant, action: suspend () -> T): T {
-    val policy = if (this == null) DownloadSourceRequestPolicy() else DownloadSourceRequestPolicy(
-        checkSource = { waitingFor(listOf(video))?.let { throw it } },
-        restrict = { statusCode -> restrict(video, statusCode) },
-    )
+    val policy = this?.requestPolicy(video) ?: DownloadSourceRequestPolicy()
     policy.beforeRequest()
     return try {
         withContext(policy) { action() }

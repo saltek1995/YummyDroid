@@ -5,6 +5,8 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlinx.coroutines.*
 import me.yummydroid.app.data.PreferredQuality
+import me.yummydroid.app.data.ResolvedVideoStream
+import me.yummydroid.app.data.UnsupportedDownloadFormat
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
@@ -73,7 +75,11 @@ class DesktopPlaybackTest {
         assertEquals(direct.url, desktopDownloadSource(direct).toString())
         assertNull(desktopDownloadSource(page))
         assertEquals(listOf(direct, page), DesktopEpisodeSources(7L, listOf(direct, page)).downloads)
-        assertFalse(canDownloadDesktopVideo(video("https://yummyplayer.me/player/7/1", "Yummy")))
+        val yummy = video("https://yummyplayer.me/player/7/1", "Yummy").copy(id = 44)
+        assertFalse(canDownloadDesktopVideo(yummy))
+        assertFalse(canDownloadDesktopVideo(yummy.copy(url = direct.url)))
+        assertEquals(listOf(direct), DesktopEpisodeSources(7L, listOf(yummy, direct)).downloads)
+        assertFalse(canDownloadDesktopVideo(video("https://yummyplayer.me/player/7", "Yummy")))
         assertFalse(canDownloadDesktopVideo(video("https://cdn.example.test/video.wmv")))
     }
 
@@ -86,6 +92,25 @@ class DesktopPlaybackTest {
         val sources = DesktopEpisodeSources(7L, listOf(page, nativeOnly, manifest, local))
         assertEquals(listOf(page, manifest), sources.downloads)
         assertEquals(listOf(page, nativeOnly, manifest, local), sources.catalog.videos)
+    }
+
+    @Test
+    fun providerDiscoveryAndTransferRequireTheSameSupportedContainer() {
+        val stream = ResolvedVideoStream("https://cdn.test/media", null, emptyMap())
+        for (type in listOf("video/webm", "video/x-matroska", "text/html", null)) {
+            assertFailsWith<UnsupportedDownloadFormat> { stream.copy(mimeType = type).requireDesktopDownloadFormat() }
+        }
+        assertFailsWith<UnsupportedDownloadFormat> {
+            stream.copy(url = "https://cdn.test/file.mp4", mimeType = "video/webm").requireDesktopDownloadFormat()
+        }
+        for (type in listOf("video/mp4; codecs=avc1", "application/dash+xml", "application/vnd.apple.mpegurl")) {
+            val resolved = stream.copy(mimeType = type)
+            assertEquals(resolved, resolved.requireDesktopDownloadFormat())
+        }
+        for (extension in listOf("m3u8", "mpd", "m4v", "mp4")) {
+            val resolved = stream.copy(url = "https://cdn.test/episode.$extension?token=short")
+            assertEquals(resolved, resolved.requireDesktopDownloadFormat())
+        }
     }
 
     @Test

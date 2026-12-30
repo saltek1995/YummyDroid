@@ -1,6 +1,4 @@
 <resources>
-    <string name="saved_threads_summary">До 20 веток на 7 дней · Только загруженные ответы</string>
-    <string name="saved_threads_all_titles">Очистка затронет все аниме.</string>
     <string name="saved_threads_disable_title">Отключить сохранение?</string>
     <string name="saved_threads_remove_title">Удалить все копии?</string>
     <string name="saved_threads_remove_guest">С устройства будут удалены копии обсуждений всех аниме для гостевого режима. Комментарии на сайте останутся.</string>

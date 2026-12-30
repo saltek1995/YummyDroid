@@ -3,8 +3,8 @@ package me.yummydroid.app.player
 import kotlinx.serialization.json.JsonPrimitive
 import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.selectForPreferredQuality
+import me.yummydroid.app.data.yummyEpisodeFrameUrl
 import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrl
 
 /** Only the application-owned wrapper talks to the native bridge. */
 object YummyFrameProtocol {
@@ -22,28 +22,8 @@ object YummyFrameProtocol {
         return "window.sendToPlayer && sendToPlayer({type:'$type'$data})"
     }
 
-    fun frameUrl(url: String, siteOrigin: String, wanted: Boolean, position: Long): HttpUrl {
-        val source = url.toHttpUrl()
-        require(source.isHttps && source.host == "yummyplayer.me" && source.port == 443)
-        require(source.username.isEmpty() && source.password.isEmpty())
-        return source.newBuilder().query(null).fragment(null).apply {
-            for (name in listOf("default_audio", "default_subs", "opening", "openings", "ending", "endings")) {
-                source.queryParameter(name)?.let { addQueryParameter(name, it) }
-            }
-            addQueryParameter("parent_origin", siteOrigin)
-            addQueryParameter("chrome", "hidden")
-            // chrome only controls the bottom bar. Disable overlays before the first frame.
-            addQueryParameter(
-                "hide",
-                "controlBar,centerPlayButton,loadingOverlay,mobileSeekOverlay,emptyState," +
-                    "audioSelector,episodeSelector,autoNextToggle",
-            )
-            val disabled = "autoNextEpisode,autoSkip,segmentSkip,hotkeys,pip,previewScreen"
-            addQueryParameter("disable", if (wanted) disabled else "$disabled,autoplay")
-            if (wanted) addQueryParameter("enable", "autoplay")
-            addQueryParameter("start_from", (position / 1000.0).toString())
-        }.build()
-    }
+    fun frameUrl(url: String, siteOrigin: String, wanted: Boolean, position: Long): HttpUrl =
+        yummyEpisodeFrameUrl(url, siteOrigin, wanted, position)
 
     fun frameHtml(frameUrl: HttpUrl): String {
         return """

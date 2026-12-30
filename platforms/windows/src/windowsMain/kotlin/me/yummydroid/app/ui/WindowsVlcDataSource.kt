@@ -11,9 +11,12 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 import me.yummydroid.app.PlaybackFailure
 import me.yummydroid.app.PlaybackFailureKind
+import me.yummydroid.app.data.CvhMediaResponseInterceptor
 import me.yummydroid.app.data.MAX_DASH_MANIFEST_BYTES
+import me.yummydroid.app.data.PlaybackProvider
 import me.yummydroid.app.data.PlaybackRuntimeSession
 import me.yummydroid.app.data.isDashManifestBody
+import me.yummydroid.app.data.yummyDashAudioRole
 import me.yummydroid.app.data.isHlsManifestBody
 import me.yummydroid.app.data.mimeTypeFromUrl
 import me.yummydroid.app.data.playbackMimeType
@@ -49,9 +52,12 @@ internal class WindowsVlcDataSource(
     private val origin = requireNotNull(desktopWebUri(input.location)).toString().toHttpUrl()
     private val inspectManifest = input.mimeType.playbackMimeType() == null && input.location.mimeTypeFromUrl() == null
     private val headers = input.headers
-    // Run header selection *after* CVH has chosen a host, including on a transparent retry.
-    private val transport = (input.cvhRequestRecovery?.createClient(client) ?: client).newBuilder()
+    private val audioRole = input.provider.yummyDashAudioRole(input.providerAudioId)
+    private val transport = client.newBuilder()
         .followRedirects(false)
+        .apply {
+            if (input.provider == PlaybackProvider.Cvh) addInterceptor(CvhMediaResponseInterceptor(origin.host))
+        }
         .addInterceptor { chain ->
             val initial = chain.request()
             val target = initial.url
@@ -162,13 +168,13 @@ internal class WindowsVlcDataSource(
     @Synchronized
     private fun recordFailure(error: PlaybackFailure) {
         val previous = failure
-        failure = if (previous != null && !previous.canTryMirror) previous.withSourceFailure(error) else error
+        failure = if (previous != null && !previous.isTransientSourceFailure) previous.withSourceFailure(error) else error
     }
 
     @Synchronized
     private fun clearRecoveredFailure(previous: PlaybackFailure?) {
         // Never clear a newer parallel failure or forget a server restriction.
-        if (previous?.canTryMirror == true && failure === previous) failure = null
+        if (previous?.isTransientSourceFailure == true && failure === previous) failure = null
     }
 
     private fun deliver(exchange: HttpExchange, response: Response, resource: Resource, head: Boolean) {
@@ -195,7 +201,7 @@ internal class WindowsVlcDataSource(
             require(data.size <= limit)
             val output = when (kind) {
                 Manifest.Hls -> rewrite(data.decodeToString(), response.request.url).encodeToByteArray()
-                Manifest.Dash -> dash.rewriteVlcDash(data.decodeToString(), response.request.url)
+                Manifest.Dash -> dash.rewriteVlcDash(data.decodeToString(), response.request.url, audioRole)
             }
             exchange.responseHeaders.set("Content-Type", kind.type)
             exchange.responseHeaders.set("Content-Length", output.size.toString())

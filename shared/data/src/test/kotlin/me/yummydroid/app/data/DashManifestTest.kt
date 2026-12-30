@@ -73,6 +73,16 @@ class DashManifestTest {
     }
 
     @Test
+    fun missingRequestedAudioCannotBeReplacedByTheOnlyRemainingTrack() {
+        assertFailsWith<IOException> { parseDashDownloadPlan(template, url, PreferredQuality.P720, audioId = "other") }
+        val silent = template.substringBefore("<AdaptationSet contentType=\"audio\"") + "</Period></MPD>"
+        assertFailsWith<IOException> { parseDashDownloadPlan(silent, url, PreferredQuality.P720, audioId = "1") }
+        val byGroup = parseDashDownloadPlan(template, url, PreferredQuality.P720, audioId = "1")
+        val byTrack = parseDashDownloadPlan(template, url, PreferredQuality.P720, audioId = "audio")
+        assertEquals(byGroup.audio?.initUrl, byTrack.audio?.initUrl)
+    }
+
+    @Test
     fun unsupportedVariantsDoNotDisplaceClearMp4AndMultipleVoicesNeedAnExplicitSelection() {
         val alternate = """
             <AdaptationSet mimeType="video/webm">
@@ -213,6 +223,39 @@ class DashManifestTest {
             xml.replace("d=\"150\"", "d=\"9223372036854775807\""),
             xml.replace("<Period>", "<Period duration=\"PT6S\">"),
         ).forEach { invalid ->
+            assertFailsWith<IOException> { parseDashDownloadPlan(invalid, url, PreferredQuality.Auto) }
+        }
+    }
+
+    @Test
+    fun initialEncoderDelayKeepsOriginalMediaTimesButDoesNotPermitGapsOrOverlaps() {
+        val xml = """
+            <MPD type="static" mediaPresentationDuration="PT2S"><Period>
+              <AdaptationSet mimeType="video/mp4"><Representation height="180">
+                <SegmentTemplate timescale="10240" initialization="v.mp4" media="v-${'$'}Time${'$'}.m4s">
+                  <SegmentTimeline><S t="219" d="10240"/><S t="10459" d="10240"/></SegmentTimeline>
+                </SegmentTemplate>
+              </Representation></AdaptationSet>
+              <AdaptationSet mimeType="audio/mp4"><Representation>
+                <SegmentTemplate timescale="48000" initialization="a.mp4" media="a-${'$'}Time${'$'}.m4s">
+                  <SegmentTimeline><S t="0" d="48000" r="1"/></SegmentTimeline>
+                </SegmentTemplate>
+              </Representation></AdaptationSet>
+            </Period></MPD>
+        """.trimIndent()
+        val plan = parseDashDownloadPlan(xml, url, PreferredQuality.Auto)
+        assertEquals(listOf("v-219.m4s", "v-10459.m4s"), plan.video.segments.map { it.url.substringAfterLast('/') })
+        assertEquals(listOf("a-0.m4s", "a-48000.m4s"), plan.audio?.segments?.map { it.url.substringAfterLast('/') })
+        val repeated = xml.replace("""<S t="219" d="10240"/><S t="10459" d="10240"/>""", """<S t="219" d="10240" r="-1"/>""")
+        assertEquals(plan.video, parseDashDownloadPlan(repeated, url, PreferredQuality.Auto).video)
+        assertEquals(2, parseDashDownloadPlan(repeated.replace("219", "1024"), url, PreferredQuality.Auto).video.segments.size)
+        for (invalid in listOf(
+            repeated.replace("219", "1025"),
+            repeated.replace("219", "-1"),
+            repeated.replace("""d="10240"""", """d="219""""),
+            xml.replace("10459", "10458"),
+            xml.replace("10459", "10460"),
+        )) {
             assertFailsWith<IOException> { parseDashDownloadPlan(invalid, url, PreferredQuality.Auto) }
         }
     }

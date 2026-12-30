@@ -163,7 +163,7 @@ class PlaybackSessionCoordinatorTest {
                 },
             )
             try {
-                harness.coordinator.play(request(selected, lockPlaybackSource = true))
+                harness.coordinator.play(request(selected))
                 assertIs<LoadState.Loading>(harness.state.playerStream)
                 harness.update { it.withConfirmedVideoSubscription(selected, true) }
                 release.complete(Unit)
@@ -220,13 +220,13 @@ class PlaybackSessionCoordinatorTest {
             },
         )
         try {
-            harness.coordinator.play(request(original, lockPlaybackSource = true))
+            harness.coordinator.play(request(original))
             assertTrue(originalMetadataJob?.isActive == true)
-            harness.coordinator.play(request(slowSource, lockPlaybackSource = true))
+            harness.coordinator.play(request(slowSource))
             assertTrue(originalMetadataJob.isCancelled)
-            harness.coordinator.play(request(slowVoice, lockPlaybackSource = true))
+            harness.coordinator.play(request(slowVoice))
             assertTrue(resolveJobs[slowSource]?.isCancelled == true)
-            harness.coordinator.play(request(latest, startPositionMs = 56_000L, lockPlaybackSource = true))
+            harness.coordinator.play(request(latest, startPositionMs = 56_000L))
             assertTrue(resolveJobs[slowVoice]?.isCancelled == true)
 
             assertTrue(finished.none { it.isCompleted }, "The latest choice must not wait for old work to finish")
@@ -277,10 +277,10 @@ class PlaybackSessionCoordinatorTest {
                     },
                 )
                 try {
-                    harness.coordinator.play(request(working, lockPlaybackSource = true))
-                    harness.coordinator.play(request(broken, lockPlaybackSource = true))
+                    harness.coordinator.play(request(working))
+                    harness.coordinator.play(request(broken))
                     assertIs<LoadState.Loading>(harness.state.playerStream)
-                    harness.coordinator.play(request(working, startPositionMs = 42_000L, lockPlaybackSource = true))
+                    harness.coordinator.play(request(working, startPositionMs = 42_000L))
 
                     assertFalse(finished.isCompleted)
                     val accepted = harness.state
@@ -313,7 +313,7 @@ class PlaybackSessionCoordinatorTest {
         )
         try {
             harness.coordinator.play(request(selected))
-            harness.coordinator.resetRuntime(clearSourceCache = true)
+            harness.coordinator.resetRuntime()
             harness.coordinator.play(request(selected, startPositionMs = 12_000L))
             assertEquals(2, calls)
             assertEquals("https://stream.test/attempt-2.m3u8", harness.state.playerStream.readyDataOrNull()?.url)
@@ -382,7 +382,7 @@ class PlaybackSessionCoordinatorTest {
         try {
             harness.coordinator.play(request(selected))
             assertTrue(harness.state.playbackMetadataLoading)
-            harness.coordinator.resetRuntime(clearSourceCache = true)
+            harness.coordinator.resetRuntime()
             harness.coordinator.play(request(selected))
             assertEquals(2, calls)
             assertEquals(1080, harness.state.playerStream.readyDataOrNull()?.maxVideoHeight)
@@ -468,7 +468,7 @@ class PlaybackSessionCoordinatorTest {
     @Test
     fun forcedOfflineModeReplacesOnlineRouteWithDownloadedVariant() {
         val online = video(id = 1, animeId = 10, player = "CVH")
-        val offline = online.copy(id = 2, localPlaybackUrl = "file:///episode-1.mp4")
+        val offline = online.copy(localPlaybackUrl = "file:///episode-1.mp4")
         var providerCalls = 0
         val harness = harness(
             initialState = YummyDroidUiState(
@@ -515,7 +515,7 @@ class PlaybackSessionCoordinatorTest {
     }
 
     @Test
-    fun offlinePlaybackUsesDownloadedVoiceWithoutAnyResolverOrMetadataRequests() {
+    fun offlinePlaybackCannotSubstituteAnotherProviderOrVoice() {
         val online = video(1, 10, "CVH")
         val downloaded = online.copy(id = 2, player = "Kodik", dubbing = "AnimeVost", localPlaybackUrl = "file:///one.mp4")
         val harness = harness(
@@ -525,12 +525,8 @@ class PlaybackSessionCoordinatorTest {
             resolvePlaybackMetadata = { _, _, _ -> error("Must not probe quality or subtitles") },
         )
         harness.coordinator.play(request(online))
-        assertEquals(downloaded, assertIs<AppRoute.Player>(harness.state.route).video)
-        assertEquals("file:///one.mp4", harness.state.playerStream.readyDataOrNull()?.url)
+        assertEquals(online, assertIs<AppRoute.Player>(harness.state.route).video)
         assertFalse(harness.state.playbackMetadataLoading)
-        val failure = harness.coordinator.handlePlaybackFailure(downloaded, 1000,
-            PlaybackFailure(PlaybackFailureKind.PlayerError), "Local file is missing")
-        assertEquals(PlaybackFailureOutcome.Failed, failure)
         assertIs<LoadState.Error>(harness.state.playerStream)
         harness.close()
     }
@@ -539,12 +535,13 @@ class PlaybackSessionCoordinatorTest {
     fun offlineSourceLockAndMissingEpisodeNeverReintroduceOnlineCandidates() {
         val online = video(1, 10, "CVH")
         val otherSource = online.copy(id = 2, player = "Kodik", localPlaybackUrl = "file:///one.mp4")
+        val differentVideo = online.copy(id = 4, localPlaybackUrl = "file:///alternate.mp4")
         val otherEpisode = online.copy(id = 3, episode = "2", localPlaybackUrl = "file:///two.mp4")
         val harness = harness(
-            initialState = YummyDroidUiState(forcedOfflineMode = true, videos = LoadState.Ready(listOf(online, otherSource, otherEpisode))),
+            initialState = YummyDroidUiState(forcedOfflineMode = true, videos = LoadState.Ready(listOf(online, otherSource, differentVideo, otherEpisode))),
             resolveBestPlayback = { _, _, _, _ -> error("Must not contact a provider") },
         )
-        harness.coordinator.play(request(online, lockPlaybackSource = true))
+        harness.coordinator.play(request(online))
         assertIs<LoadState.Error>(harness.state.playerStream)
         harness.coordinator.play(request(online.copy(episode = "3")))
         assertIs<LoadState.Error>(harness.state.playerStream)
@@ -554,7 +551,7 @@ class PlaybackSessionCoordinatorTest {
     @Test
     fun disconnectCancelsPendingOnlineResolutionAndStartsLocalPlayback() = runBlocking {
         val online = video(1, 10, "CVH")
-        val local = online.copy(id = 2, localPlaybackUrl = "file:///one.mp4")
+        val local = online.copy(localPlaybackUrl = "file:///one.mp4")
         val started = CompletableDeferred<Unit>()
         val pending = CompletableDeferred<ResolvedPlayback>()
         val harness = harness(
@@ -591,7 +588,6 @@ class PlaybackSessionCoordinatorTest {
             request(
                 video = cvh,
                 preferredQuality = PreferredQuality.P480,
-                lockPlaybackSource = true,
             ),
         )
         harness.awaitPlayerStreamSettled()
@@ -743,7 +739,7 @@ class PlaybackSessionCoordinatorTest {
     }
 
     @Test
-    fun recoveryAndExplicitRetryStayOnTheVideoThatActuallyStarted() {
+    fun failedStartWaitsForManualSourceChangeAndRecoveryStaysOnTheChosenVideo() {
         val firstChoice = video(1, 10, "CVH")
         val playing = video(2, 10, "Kodik")
         val calls = mutableListOf<VideoVariant>()
@@ -758,6 +754,11 @@ class PlaybackSessionCoordinatorTest {
         )
         try {
             harness.coordinator.play(request(firstChoice, preferredQuality = PreferredQuality.P720))
+            assertEquals(listOf(firstChoice), calls)
+            assertIs<LoadState.Error>(harness.state.playerStream)
+            assertEquals(firstChoice, assertIs<AppRoute.Player>(harness.state.route).video)
+            harness.coordinator.rememberManualSource(playing)
+            harness.coordinator.play(request(playing, preferredQuality = PreferredQuality.P720))
             assertEquals(listOf(firstChoice, playing), calls)
             assertEquals(playing, assertIs<AppRoute.Player>(harness.state.route).video)
             val failure = PlaybackFailure(PlaybackFailureKind.SourceUnavailable, playWhenReady = false)
@@ -784,7 +785,6 @@ class PlaybackSessionCoordinatorTest {
                 startPositionMs = route.startPositionMs,
                 preferredQuality = route.preferredQuality,
                 playWhenReady = route.playWhenReady,
-                lockPlaybackSource = true,
             ))
             assertEquals(listOf(firstChoice, playing, playing, playing), calls)
             assertEquals(route, harness.state.route)
@@ -814,7 +814,7 @@ class PlaybackSessionCoordinatorTest {
             assertEquals(615_000L, route.startPositionMs)
             // The shell passes this route position when the user chooses another source.
             val other = video(id = 2, animeId = 10, player = "Kodik")
-            harness.coordinator.play(request(other, startPositionMs = route.startPositionMs, lockPlaybackSource = true))
+            harness.coordinator.play(request(other, startPositionMs = route.startPositionMs))
             assertEquals(615_000L, assertIs<AppRoute.Player>(harness.state.route).startPositionMs)
         } finally { harness.close() }
     }
@@ -835,11 +835,11 @@ class PlaybackSessionCoordinatorTest {
         )
         try {
             harness.coordinator.rememberManualSource(failed)
-            harness.coordinator.play(request(failed, startPositionMs = 615_000L, lockPlaybackSource = true))
+            harness.coordinator.play(request(failed, startPositionMs = 615_000L))
             assertEquals("HTTP 403", assertIs<LoadState.Error>(harness.state.playerStream).message)
             harness.coordinator.rememberManualSource(working)
-            harness.coordinator.resetRuntime(clearSourceCache = true)
-            harness.coordinator.play(request(working, startPositionMs = 615_000L, lockPlaybackSource = true))
+            harness.coordinator.resetRuntime()
+            harness.coordinator.play(request(working, startPositionMs = 615_000L))
             assertEquals(listOf(failed, working), calls)
             assertEquals(working, assertIs<AppRoute.Player>(harness.state.route).video)
             assertEquals(615_000L, assertIs<AppRoute.Player>(harness.state.route).startPositionMs)
@@ -878,7 +878,6 @@ class PlaybackSessionCoordinatorTest {
             harness.coordinator.play(request(
                 video = otherVoice,
                 startPositionMs = failedRoute.startPositionMs,
-                lockPlaybackSource = true,
             ))
             assertEquals(listOf(selected, otherVoice), calls)
             val route = assertIs<AppRoute.Player>(harness.state.route)
@@ -1145,7 +1144,7 @@ class PlaybackSessionCoordinatorTest {
         try {
             harness.coordinator.play(request(selected))
             assertIs<LoadState.Error>(harness.state.playerStream)
-            harness.coordinator.resetRuntime(clearSourceCache = false)
+            harness.coordinator.resetRuntime()
             harness.coordinator.play(request(selected))
             assertIs<LoadState.Error>(harness.state.playerStream)
             assertEquals(1, calls)
@@ -1193,7 +1192,7 @@ class PlaybackSessionCoordinatorTest {
                 playback
             })
         try {
-            harness.coordinator.play(request(cooled, lockPlaybackSource = true))
+            harness.coordinator.play(request(cooled))
             harness.coordinator.handlePlaybackFailure(cooled, 5000L, PlaybackFailure(
                 PlaybackFailureKind.SourceUnavailable, httpStatusCode = 429, retryAtEpochMs = 120_000L), "Busy")
             calls.clear()
@@ -1352,8 +1351,8 @@ class PlaybackSessionCoordinatorTest {
             },
         )
         try {
-            harness.coordinator.play(request(first, lockPlaybackSource = true))
-            harness.coordinator.play(request(pending, lockPlaybackSource = true))
+            harness.coordinator.play(request(first))
+            harness.coordinator.play(request(pending))
             assertIs<LoadState.Loading>(harness.state.playerStream)
 
             harness.coordinator.updatePendingPlaybackIntent(pending, false)
@@ -1444,8 +1443,8 @@ class PlaybackSessionCoordinatorTest {
             },
         )
         try {
-            harness.coordinator.play(request(first, lockPlaybackSource = true))
-            harness.coordinator.play(request(pending, lockPlaybackSource = true))
+            harness.coordinator.play(request(first))
+            harness.coordinator.play(request(pending))
             val loadingRoute = assertIs<AppRoute.Player>(harness.state.route)
             harness.coordinator.updatePendingPlaybackIntent(pending, false)
             harness.coordinator.updatePendingPlaybackIntent(pending, true)
@@ -1524,17 +1523,14 @@ class PlaybackSessionCoordinatorTest {
         startPositionMs: Long = 0L,
         resumeChoicePositionMs: Long? = null,
         preferredQuality: PreferredQuality = PreferredQuality.Auto,
-        lockPlaybackSource: Boolean = false,
         playWhenReady: Boolean = true,
     ): PlaybackSessionRequest {
         return PlaybackSessionRequest(
             video = video,
             title = "Anime ${video.animeId}",
-            excludedSourceKeys = emptySet(),
             startPositionMs = startPositionMs,
             preferredQuality = preferredQuality,
             resumeChoicePositionMs = resumeChoicePositionMs,
-            lockPlaybackSource = lockPlaybackSource,
             playWhenReady = playWhenReady,
         )
     }

@@ -483,7 +483,7 @@ class VideoPickerTest {
     }
 
     @Test
-    fun changingVoiceKeepsThePlayersSourceWhenPossibleAndOtherwiseUsesSitePriority() {
+    fun changingVoiceKeepsAnAvailableSourceAndRequiresAChoiceWhenItIsMissing() {
         val current = video(1, "Kodik", "North", "1")
         val alternate = video(2, "Alloha", "South", "1")
         val priority = video(3, "CVH", "South", "1")
@@ -493,6 +493,9 @@ class VideoPickerTest {
         assertEquals(same.groupKey, catalog.groupForVoice(same.downloadPlanVoiceKey, current.groupKey))
         assertEquals(priority.groupKey, catalog.groupForVoice(same.downloadPlanVoiceKey, null))
         assertEquals(same, catalog.presentation(same.groupKey).displayVideos.single())
+        assertTrue(catalog.sourceChoicesForVoice(same.downloadPlanVoiceKey, current.groupKey).isEmpty())
+        val missing = EpisodeCatalog(listOf(current, alternate, priority))
+        assertEquals(listOf(alternate, priority), missing.sourceChoicesForVoice(same.downloadPlanVoiceKey, current.groupKey))
     }
 
     private fun video(

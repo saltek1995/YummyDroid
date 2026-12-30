@@ -14,6 +14,8 @@ import kotlinx.coroutines.yield
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.cancelAndJoin
 import me.yummydroid.app.data.DownloadSourceCoolingDown
+import me.yummydroid.app.data.DownloadSourceCooldowns
+import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.data.AppSettings
 
 class DownloadExecutionLimitsTest {
@@ -89,9 +91,14 @@ class DownloadExecutionLimitsTest {
         var now = 0L
         var attempts = 0
         val blocked = async {
-            limits.withSourceCooldown(
+            limits.execute(
                 shouldStop = { false },
-                onWaiting = { minutes -> assertEquals(5L, minutes); waiting.complete(Unit) },
+                onStatus = { status ->
+                    if (status is DownloadExecutionStatus.WaitingForSource) {
+                        assertEquals(5L, status.remainingMinutes)
+                        waiting.complete(Unit)
+                    }
+                },
                 nowMs = { now },
                 wait = { releaseWait.await() },
             ) {
@@ -104,7 +111,7 @@ class DownloadExecutionLimitsTest {
         assertEquals(1, attempts)
         now = 300_000L
         releaseWait.complete(Unit)
-        assertEquals("resumed", blocked.await()?.getOrThrow())
+        assertEquals("resumed", blocked.await()?.result?.getOrThrow())
         assertEquals(2, attempts)
     }
 
@@ -113,24 +120,82 @@ class DownloadExecutionLimitsTest {
         val limits = DownloadExecutionLimits(AppSettings(downloadParallelism = 1))
         var stop = false
         var attempts = 0
-        val paused = limits.withSourceCooldown<String>(
-            shouldStop = { stop }, onWaiting = {}, nowMs = { 0L }, wait = { stop = true },
+        val paused = limits.execute<String>(
+            shouldStop = { stop.also { stop = false } }, nowMs = { 0L }, wait = { stop = true },
         ) {
             attempts += 1
+            check(attempts == 1) { "A pause observed during waiting must end this execution" }
             Result.failure(DownloadSourceCoolingDown(300_000L))
         }
         assertNull(paused)
         assertEquals(1, attempts)
         val waiting = CompletableDeferred<Unit>()
         val cancelled = launch {
-            limits.withSourceCooldown<String>(
-                shouldStop = { false }, onWaiting = {}, nowMs = { 0L },
+            limits.execute<String>(
+                shouldStop = { false }, nowMs = { 0L },
                 wait = { waiting.complete(Unit); awaitCancellation() },
             ) { Result.failure(DownloadSourceCoolingDown(300_000L)) }
         }
         waiting.await()
         cancelled.cancelAndJoin()
         assertEquals("available", limits.withPermit { "available" })
+    }
+
+    @Test
+    fun storedWaitDoesNotConsumeAnAttemptButRealRefusalsAreBoundedAndVisible() = runBlocking {
+        val statuses = mutableListOf<DownloadExecutionStatus.WaitingForSource>()
+        val starts = mutableListOf<Pair<Int, Long>>()
+        var now = 0L
+        val result = DownloadExecutionLimits().execute<String>(
+            shouldStop = { false },
+            nowMs = { now }, wait = { now += it },
+            onStatus = { if (it is DownloadExecutionStatus.WaitingForSource) statuses += it },
+        ) { attempt ->
+            starts += attempt to now
+            check(starts.size <= DOWNLOAD_TASK_MAX_ATTEMPTS + 1)
+            val code = when (starts.size) {
+                1 -> null
+                2 -> 429
+                else -> 403
+            }
+            throw DownloadSourceCoolingDown(now + 2_000L, code)
+        }
+        assertEquals(listOf(1 to 0L) + (1..DOWNLOAD_TASK_MAX_ATTEMPTS).map { it to it * 2_000L }, starts)
+        assertEquals(listOf(null, 429, 403, 403, 403), statuses.map { it.httpStatus })
+        assertEquals(DOWNLOAD_TASK_MAX_ATTEMPTS, result?.number)
+        assertEquals(403, result?.result?.exceptionOrNull()?.downloadHttpStatus())
+    }
+
+    @Test
+    fun allohaCanRecoverAfterThirtyMinutesWithoutOccupyingTheOnlyWriter() = runBlocking {
+        var clock = 1_000L
+        val limits = DownloadExecutionLimits(AppSettings(downloadParallelism = 1))
+        val source = VideoVariant(
+            id = 4L, animeId = 1L, player = "Alloha", dubbing = "Studio", episode = "1",
+            url = "https://player.test/1", index = 1, durationSeconds = null, views = 0,
+        )
+        val saved = mutableMapOf<String, Long>()
+        val cooldown = DownloadSourceCooldowns({ saved[it] ?: 0L }, { key, value -> saved[key] = value }, { clock })
+        val starts = mutableListOf<Long>()
+        val minutes = mutableListOf<Long>()
+        val result = limits.execute(
+            output = "episode", shouldStop = { false }, nowMs = { clock },
+            onStatus = { if (it is DownloadExecutionStatus.WaitingForSource) minutes += it.remainingMinutes },
+            wait = {
+                if (clock == 1_000L) withTimeout(1_000) {
+                    assertEquals("free", limits.withPermit("other") { "free" })
+                }
+                clock += it
+            },
+        ) { attempt ->
+            starts += clock
+            if (attempt == 1) throw cooldown.restrict(source, 403)
+            assertTrue(cooldown.isAvailable(source))
+            Result.success("complete")
+        }
+        assertEquals("complete", result?.result?.getOrThrow())
+        assertEquals(listOf(1_000L, 1_801_000L), starts)
+        assertEquals((30L downTo 1L).toList(), minutes)
     }
 
     @Test
@@ -220,7 +285,7 @@ class DownloadExecutionLimitsTest {
         assertEquals(1, calls)
         assertEquals(listOf(DownloadExecutionStatus.Running(1), DownloadExecutionStatus.Retrying(1, null)), events)
         kotlin.test.assertFailsWith<kotlinx.coroutines.CancellationException> {
-            limits.execute<Unit>(hasAlternative = { true }, shouldStop = { false }, wait = { error("cancelled") }) {
+            limits.execute<Unit>(shouldStop = { false }, wait = { error("cancelled") }) {
                 throw kotlinx.coroutines.CancellationException()
             }
         }

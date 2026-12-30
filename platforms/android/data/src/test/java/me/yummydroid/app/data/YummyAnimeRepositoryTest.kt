@@ -155,7 +155,7 @@ class YummyAnimeRepositoryTest {
             client.withCancellableResponse(Request.Builder().url("https://example.test/media").build()) { it.body.string() }
         }
         val rejected = assertFailsWith<DownloadSourceCoolingDown> { download(first) }
-        assertEquals(301_000L, rejected.retryAtMs)
+        assertEquals(1_801_000L, rejected.retryAtMs)
         assertEquals(403, rejected.statusCode)
         assertEquals(rejected.retryAtMs, preferences.getLong("source:alloha", 0L))
         assertFailsWith<DownloadSourceCoolingDown> { download(next) }
@@ -168,6 +168,10 @@ class YummyAnimeRepositoryTest {
         assertEquals(rejected.retryAtMs, restarted.restrict(next).retryAtMs)
         assertFalse(restarted.isAvailable(first))
         assertTrue(restarted.isAvailable(alternative))
+        now = 301_000L
+        assertFalse(restarted.isAvailable(next))
+        assertFailsWith<DownloadSourceCoolingDown> { download(next) }
+        assertEquals(2, requests)
         now = rejected.retryAtMs
         assertTrue(restarted.isAvailable(next))
         assertEquals("payload", download(next))
@@ -175,19 +179,19 @@ class YummyAnimeRepositoryTest {
     }
 
     @Test
-    fun downloadResolutionSkipsRestrictedSourcesAndWaitsOnlyWhenNoAlternativeWorks() = runBlocking {
+    fun downloadResolutionWaitsForTheRequestedProviderEvenWhenAnotherIsAvailable() = runBlocking {
         val cooldowns = DownloadSourceCooldowns(InMemoryPlaybackPreferences()) { 1_000L }
         val first = video(id = 1, episode = "1").copy(player = "Alloha", url = "https://cdn.example.test/1080p.mp4")
         val alternative = first.copy(id = 2, player = "Kodik")
         cooldowns.restrict(first)
         val repository = YummyAnimeRepository(downloadSourceCooldowns = cooldowns)
 
-        val playbacks = repository.repositoryResolveDownloadPlaybacks(first, listOf(first, alternative), PreferredQuality.P1080)
-        assertEquals(listOf(alternative.id), playbacks.map { it.video.id })
-        assertFailsWith<DownloadSourceCoolingDown> {
-            repository.repositoryResolveDownloadPlaybacks(first, listOf(first), PreferredQuality.P1080)
+        val wait = assertFailsWith<DownloadSourceCoolingDown> {
+            repository.repositoryResolveDownloadPlaybacks(first, listOf(first, alternative), PreferredQuality.P1080)
         }
-        Unit
+        assertEquals(301_000L, wait.retryAtMs)
+        val explicit = repository.repositoryResolveDownloadPlaybacks(alternative, listOf(first, alternative), PreferredQuality.P1080)
+        assertEquals(listOf(alternative.id), explicit.map { it.video.id })
     }
 
     @Test

@@ -27,6 +27,9 @@ internal fun AndroidClientPlayer(
     val selected = presentation.selectedVideo
     val remoteCast = controller?.isRemotePlayback == true
     val player = session?.playbackPlayer
+    val offeredVideos = remember(presentation.videos, remoteCast) {
+        if (remoteCast) presentation.videos.castVariants() else presentation.videos
+    }
     // Keep credentials, subtitles and provider leases in the Media3 runtime. A position
     // checkpoint, speed change or metadata refresh must not replace the input or its controls.
     val input = remember(video.animeId, video.id, presentation.playbackStream?.playbackLoadIdentity(), player) {
@@ -65,7 +68,7 @@ internal fun AndroidClientPlayer(
         item = PlayerItem(
             title = state.animeTitle,
             video = if (presentation.useRetainedPlayback) selected else controller?.currentVideo ?: selected,
-            videos = presentation.videos,
+            videos = offeredVideos,
             input = input,
             resumeMs = state.startPositionMs.coerceAtLeast(0L),
             retained = presentation.useRetainedPlayback,

@@ -58,6 +58,7 @@ import me.yummydroid.app.exportCompletedDownload
 import me.yummydroid.app.AppRoute
 import me.yummydroid.app.NavigationEntry
 import me.yummydroid.app.ClientScreenPath
+import me.yummydroid.app.DownloadPlan
 import me.yummydroid.app.AnimeOpenTarget
 import me.yummydroid.app.ClientTitleCache
 import me.yummydroid.app.TitleLoadFailure
@@ -1279,6 +1280,24 @@ internal class DesktopState(
         openBrowsePage(navigation, CatalogEntry(screen.ownerId(), mode, origin = origin))
     }
 
+    fun startDownload(plan: DownloadPlan, videos: List<VideoVariant>) {
+        if (visibleTitle != plan.animeId || details?.offlineMode != false || context.offline) return
+        val status = downloads.enqueuePlan(plan, videos).value
+        // A plan includes unavailable episodes, existing results and refused queue entries.
+        val count = status.total - status.failed - status.paused - status.completed - status.cancelled
+        message = when (count) {
+            0 -> text(R.string.download_none_queued)
+            1 -> text(R.string.download_one_queued)
+            else -> text(R.string.download_batch_queued, count)
+        }
+        if (count == 0) return
+        browseSession.cancelSearch()
+        openBrowsePage(null, CatalogEntry(
+            owner = screen.ownerId(), target = CatalogTarget.All, id = plan.animeId,
+            primarySection = BrowseSection.Downloads, returnSection = section,
+        ))
+    }
+
     fun openTitleCatalog(animeId: Long, filters: BrowseFilters) {
         if (visibleTitle != animeId || details?.offlineMode == true) return
         val transition = navigationEntry().enterTitleCatalog(animeId, filters, context) ?: return
@@ -1852,7 +1871,7 @@ internal class DesktopState(
                 val quality = playbackQualities.forAnime(id, preferences.current.defaultQuality)
                 val saved = target?.let { choice ->
                     downloads.downloadedEpisode(
-                        choice.video, quality, lockSource = true, screenHeightPx = playbackScreenHeightPx(),
+                        choice.video, quality, screenHeightPx = playbackScreenHeightPx(),
                     )
                 }
                 if (saved != null) startPlayer { playDownload(saved, target.positionMs, quality) }
@@ -2168,7 +2187,7 @@ internal class DesktopState(
         val manualSource = preferences.playbackSelections.read(profile?.id, title.id)?.sourceFor(video)
         if (detailsAtStart.offlineMode) {
             val local = downloads.downloadedEpisode(
-                video, quality, lockSource = manualSource != null, screenHeightPx = playbackScreenHeightPx(),
+                video, quality, screenHeightPx = playbackScreenHeightPx(),
             )
             if (local == null) message = text(R.string.viewer_downloaded_episode_unavailable)
             else startPlayer { playDownload(local, from, quality) }

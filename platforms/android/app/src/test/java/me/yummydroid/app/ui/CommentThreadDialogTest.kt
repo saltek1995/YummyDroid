@@ -87,9 +87,9 @@ class CommentThreadDialogTest {
     @Test
     @Config(qualifiers = "w412dp-h900dp-mdpi")
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun guestSpoilerKeepsTheVoteTotalsAndMenuTogetherAcrossAResize() {
+    fun guestSpoilerKeepsTheMenuBesideTheAuthorAcrossAResize() {
         val width = mutableStateOf(252.dp)
-        val reply = AnimeComment(9, 8, "Sora", "", "Ending", 0, 2, 0, 0, spoiler = true)
+        val reply = AnimeComment(9, 8, "Sora".repeat(12), "", "Ending", 0, 2, 0, 0, spoiler = true)
         lateinit var decor: View
         showGuest { community ->
             decor = LocalView.current.rootView
@@ -106,7 +106,10 @@ class CommentThreadDialogTest {
         fun assertGrouped() {
             val icon = total.getUnclippedBoundsInRoot()
             val action = menu.assertIsDisplayed().getUnclippedBoundsInRoot()
-            assertTrue(icon.right <= action.left && icon.top >= action.top && icon.bottom <= action.bottom)
+            val author = compose.onNodeWithText(reply.userName).getUnclippedBoundsInRoot()
+            assertTrue(author.right <= action.left && author.top < action.bottom && author.bottom > action.top)
+            assertTrue(icon.top >= action.bottom)
+            assertTrue(action.right <= compose.onNodeWithTag("reply").getUnclippedBoundsInRoot().right)
             assertTrue(action.bottom < compose.onNodeWithTag("reply").getUnclippedBoundsInRoot().bottom)
         }
         assertGrouped()
@@ -459,7 +462,7 @@ class CommentThreadDialogTest {
         compose.onNodeWithText("Sign in to leave a comment").assertExists()
         compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
         compose.onNodeWithText("Reply").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Saved discussions").assertExists()
+        compose.onNodeWithContentDescription("Saved discussions").assertDoesNotExist()
         compose.onNodeWithContentDescription("Comment actions").performClick()
         compose.onNodeWithText("Edit history").assertDoesNotExist()
         compose.onNodeWithText("Report comment").assertDoesNotExist()

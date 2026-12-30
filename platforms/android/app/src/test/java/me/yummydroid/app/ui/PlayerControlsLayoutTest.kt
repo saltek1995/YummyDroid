@@ -235,11 +235,12 @@ class PlayerControlsLayoutTest : ClientPlayerFixture() {
             assertTrue(row[2].center.x < center && row.first().left >= 0)
             assertTrue(abs(firstTool.left - row.last().right - 8 * 1.125f) <= 1f)
             assertTrue(row.all { abs(it.center.y - row[2].center.y) < 2 })
-            val back = button("Back").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            button("Back").assertDoesNotExist()
             val title = compose.onNodeWithText("An exceptionally", substring = true).fetchSemanticsNode().boundsInRoot
             val metadata = compose.onNodeWithText("Studio • Primary • Episode 2 of 3")
                 .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-            assertTrue(back.right <= title.left && title.bottom <= metadata.top + 1f)
+            assertEquals(16 * 1.125f, title.left)
+            assertTrue(title.bottom <= metadata.top + 1f)
             val timeline = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
                 .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             assertTrue(metadata.bottom < timeline.top && row.all { it.top >= timeline.bottom - 1f })

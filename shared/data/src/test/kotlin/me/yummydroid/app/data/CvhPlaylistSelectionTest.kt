@@ -44,23 +44,48 @@ class CvhPlaylistSelectionTest {
     }
 
     @Test
-    fun missingExtraEpisodeCanUseImmediatelyPreviousCvhEpisode() {
-        assertEquals(
-            13,
-            cvhFallbackEpisodeForMissingRequestedEpisode(
-                requestedEpisode = 14,
-                availableEpisodes = (1..13).toList(),
-            ),
-        )
+    fun missingEpisodeAfterPlaylistEndIsUnavailable() {
+        val items = (1..13).map { CvhItemDto(episode = it, voiceStudio = "Studio") }
+        assertNull(items.selectCvhItem(season = 1, episode = 14, priorityVoices = listOf("Studio")))
     }
 
     @Test
-    fun missingExtraEpisodeDoesNotSkipMultipleCvhEpisodes() {
-        assertNull(
-            cvhFallbackEpisodeForMissingRequestedEpisode(
-                requestedEpisode = 14,
-                availableEpisodes = (1..12).toList(),
-            ),
+    fun studioNamesAreNeverMatchedByPrefixOrByGenericTranslationType() {
+        val studio = CvhItemDto(vkId = "studio", episode = 1, voiceStudio = "Studio", voiceType = "Озвучка")
+        val larger = studio.copy(vkId = "larger", voiceStudio = "Studio Plus")
+        val otherSubs = studio.copy(vkId = "other", voiceType = "Субтитры", voiceStudio = "Other")
+        val subs = studio.copy(vkId = "subs", voiceType = "Субтитры")
+        fun select(vararg items: CvhItemDto, name: String) = items.toList().selectCvhItem(null, 1, listOf(name))
+
+        assertNull(select(larger, name = "Studio"))
+        assertNull(select(studio, name = "Studio Plus"))
+        assertNull(select(studio, otherSubs, name = "Субтитры Studio"))
+        assertNull(select(studio, larger, name = "Озвучка"))
+        assertNull(select(studio, name = "StudioDUB"))
+        assertEquals(studio, select(subs, larger, studio, name = "Озвучка Studio"))
+        assertEquals(subs, select(studio, otherSubs, subs, name = "Субтитры Studio"))
+        assertEquals(subs, select(subs, name = "Subtitles Studio"))
+        assertEquals(larger, select(studio, larger, name = "STUDIO-Plus"))
+    }
+
+    @Test
+    fun providerNameForTheSelectedStudioHasPriorityOverItsDisplayName() {
+        val older = CvhItemDto(vkId = "legacy", episode = 1, voiceStudio = "AniLibria")
+        val current = older.copy(vkId = "current", voiceStudio = "AniLiberty")
+        val names = listOf("AniLiberty", "Озвучка AniLibria")
+        assertEquals(current, listOf(older, current).selectCvhItem(null, 1, names))
+        assertNull(listOf(older, current).selectCvhItem(null, 1, emptyList()))
+        assertNull(listOf(current, current.copy(vkId = "duplicate")).selectCvhItem(null, 1, names))
+    }
+
+    @Test
+    fun sparsePlaylistOnlyMatchesTheRequestedEpisodeAndSeason() {
+        val items = listOf(
+            CvhItemDto(vkId = "previous", episode = 13, season = 1),
+            CvhItemDto(vkId = "other-season", episode = 14, season = 2),
+            CvhItemDto(vkId = "next", episode = 15, season = 1),
         )
+        assertNull(items.selectCvhItem(season = 1, episode = 14, priorityVoices = emptyList()))
+        assertEquals("next", items.selectCvhItem(season = 1, episode = 15, priorityVoices = emptyList())?.vkId)
     }
 }

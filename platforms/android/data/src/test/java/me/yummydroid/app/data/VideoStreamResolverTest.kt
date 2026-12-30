@@ -74,12 +74,19 @@ class VideoStreamResolverTest {
     }
 
     @Test
-    fun yummyRetainsStudioAndSubtitleSelectionWithoutProbingTheIframeAsMedia() = runBlocking {
-        val client = OkHttpClient.Builder().addInterceptor { error("Unexpected network request") }.build()
+    fun yummyRetainsStudioAndSubtitleSelectionWhenTheListingHasNoDirectUrl() = runBlocking {
+        val requests = mutableListOf<String>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            requests += request.url.toString()
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body("[]".toResponseBody("application/json".toMediaTypeOrNull())).build()
+        }.build()
         val resolver = VideoStreamResolver(client = client)
         val url = "//yummyplayer.me/player/5029/1?default_audio=original&default_subs=84&parent_origin=*"
         val video = timeoutVideo("Плеер Yummy", url)
         val stream = resolver.resolve(video)
+        assertEquals(listOf("https:$url", "https://yummyplayer.me/api/v1/media/5029/episodes"), requests)
         assertEquals(PlaybackProvider.Yummy, video.playbackProvider())
         assertEquals(PlaybackProvider.Yummy, stream.provider)
         assertEquals("https:$url", stream.url)
@@ -87,8 +94,9 @@ class VideoStreamResolverTest {
         assertTrue(stream.runtimeMetadataResolved)
         assertTrue(stream.availableQualities.isEmpty())
         val other = video.copy(id = 9, player = "Kodik", url = "https://example.test/other")
-        assertEquals(listOf(other), listOf(video, other).downloadCandidatesFor(video))
-        assertTrue(listOf(video).downloadQualityCandidatesFor(video, true).isEmpty())
+        assertTrue(listOf(video, other).downloadCandidatesFor(video).isEmpty())
+        assertTrue(listOf(video, other).downloadQualityCandidatesFor(video, true).isEmpty())
+        assertFalse(video.supportsDownload(DownloadSourcePolicy.DirectMedia))
         assertEquals(other, listOf(video, other).siteDefaultVideo())
     }
 
@@ -100,18 +108,24 @@ class VideoStreamResolverTest {
         assertFalse(stream.isYummyFrame)
         assertEquals("https://cdn.example.test/episode.m3u8?access=1", stream.url)
         assertEquals("application/x-mpegURL", stream.mimeType)
-        assertTrue(video.supportsDownload())
+        assertFalse(video.supportsDownload())
     }
 
     @Test
     fun directYummyContainersUseNativePlaybackAndIgnoreSignedQueryFormats() = runBlocking {
-        val client = OkHttpClient.Builder().addInterceptor { error("Unexpected network request") }.build()
+        val requests = mutableListOf<String>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            requests += request.url.toString()
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body("<html><script src='/player.js'></script></html>".toResponseBody("text/html".toMediaTypeOrNull())).build()
+        }.build()
         val resolver = VideoStreamResolver(siteDomainResolver = SiteDomainResolver(client), client = client)
         for ((extension, type) in mapOf("WEBM" to "video/webm", "m4v" to "video/mp4", "mkv" to "video/x-matroska")) {
             val url = "//cdn.test/episode.$extension?token=signature.m3u8&path=other.mpd"
             val video = timeoutVideo("YummyPlayer", url)
             val stream = resolver.resolve(video)
-            assertTrue(video.supportsDownload())
+            assertFalse(video.supportsDownload())
             assertFalse(stream.isYummyFrame)
             assertEquals(PlaybackProvider.Yummy, stream.provider)
             assertEquals("https:$url", stream.url)
@@ -120,12 +134,15 @@ class VideoStreamResolverTest {
             assertFalse(stream.isDashStream())
             assertEquals(if (extension == "m4v") "mp4" else extension.lowercase(), stream.directDownloadExtension())
         }
+        assertTrue(requests.isEmpty())
         val frame = timeoutVideo("YummyPlayer", "//yummyplayer.me/player/5029/1?poster=cover.webm")
         assertFalse(frame.supportsDownload())
+        assertFalse(frame.supportsDownload(DownloadSourcePolicy.DirectMedia))
         assertTrue(resolver.resolve(frame).isYummyFrame)
         val explicitPort = frame.copy(player = "Player", url = "https://yummyplayer.me:443/player/5029/1")
         assertFalse(explicitPort.supportsDownload())
         assertTrue(resolver.resolve(explicitPort).isYummyFrame)
+        assertEquals(listOf("https:${frame.url}", "https://yummyplayer.me/player/5029/1"), requests)
         assertEquals(PlaybackProvider.Yummy, frame.copy(player = "Yummy Player", url = "//cdn.test/a.mkv").playbackProvider())
         assertEquals(PlaybackProvider.Unknown, frame.copy(player = "Player", url = "//other.test/?ref=yummyplayer.me").playbackProvider())
     }
@@ -163,7 +180,7 @@ class VideoStreamResolverTest {
     }
 
     @Test
-    fun allohaAudioIdsFollowSelectedStreamMirrorsAndDifferentAudioAlternatives() {
+    fun allohaKeepsTheSelectedAudioAndIgnoresMirrorsAndOtherTracks() {
         val body = """{
           "hlsSource":[
             {"label":"dub one","default":true,"audioId":"opaque:audio-01","quality":{"720":"https://cdn.test/one.m3u8 or https://mirror.test/one.m3u8"}},
@@ -176,20 +193,15 @@ class VideoStreamResolverTest {
             sourceUrl = "https://alloha.yani.tv/player", preferredQuality = PreferredQuality.P720,
         ).playback)
         assertEquals("opaque:audio-01", playback.providerAudioId)
-        assertEquals("opaque:audio-01", playback.fallbackUrlAudioIds["https://mirror.test/one.m3u8"])
-        assertEquals("73", playback.fallbackUrlAudioIds["https://cdn.test/two.m3u8"])
-        assertEquals(null, playback.fallbackUrlAudioIds["https://cdn.test/unknown.m3u8"])
+        assertEquals("https://cdn.test/one.m3u8", playback.url)
         val resolved = playback.toStream(emptyList(), emptyList(), false)
         assertEquals("opaque:audio-01", resolved.providerAudioId)
-        assertEquals(listOf("opaque:audio-01", "73", null), resolved.alternatives.map { it.providerAudioId })
-        assertEquals(listOf(720, 720, 720), resolved.alternatives.map { it.videoHeight })
-        val changed = playback.withHeadersFor("https://cdn.test/two.m3u8", emptyMap())
-        assertEquals("73", changed.providerAudioId)
-        assertEquals("opaque:audio-01", changed.fallbackUrlAudioIds[playback.url])
-        assertEquals(null, playback.withHeadersFor("https://cdn.test/unknown.m3u8", emptyMap()).providerAudioId)
-        val merged = playback.mergeWith(playback.copy(providerAudioId = null, fallbackUrlAudioIds = emptyMap()))
+        assertTrue(resolved.alternatives.isEmpty())
+        for (url in listOf("https://mirror.test/one.m3u8", "https://cdn.test/two.m3u8", "https://cdn.test/unknown.m3u8")) {
+            assertEquals(playback, playback.withHeadersFor(url, mapOf("Authorization" to "other")))
+        }
+        val merged = playback.mergeWith(playback.copy(providerAudioId = null))
         assertEquals(playback.providerAudioId, merged.providerAudioId)
-        assertEquals(playback.fallbackUrlAudioIds, merged.fallbackUrlAudioIds)
     }
 
     @Test
@@ -204,7 +216,7 @@ class VideoStreamResolverTest {
     }
 
     @Test
-    fun forbiddenSiteHeadProbeDoesNotPreventTryingTheActualPlayer() = runBlocking {
+    fun relativePlayerUsesTheDefaultSiteWithoutAnExtraProbe() = runBlocking {
         val requests = mutableListOf<Request>()
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             requests += chain.request()
@@ -216,8 +228,8 @@ class VideoStreamResolverTest {
             resolver.resolve(timeoutVideo("Generic", "/player"))
         }
         assertEquals(429, failure.statusCode)
-        assertEquals(listOf("HEAD", "GET"), requests.map { it.method })
-        assertEquals("/player", requests.last().url.encodedPath)
+        assertEquals(listOf("GET"), requests.map { it.method })
+        assertEquals("https://site.example.test/player", requests.single().url.toString())
     }
 
     @Test
@@ -245,7 +257,7 @@ class VideoStreamResolverTest {
     }
 
     @Test
-    fun forbiddenSitePlayerCanRecoverOnAnotherMirror() = runBlocking {
+    fun forbiddenRelativePlayerCannotMoveToAnotherSiteMirror() = runBlocking {
         val requests = mutableListOf<String>()
         val first = "https://first.example.test/"
         val second = "https://second.example.test/"
@@ -258,11 +270,30 @@ class VideoStreamResolverTest {
                 response(request, "<video src=\"https://cdn.example.test/episode.mp4\"></video>", "text/html")
             }
         }.build()
+        val domains = SiteDomainResolver(client, listOf(second, first)).apply { markAvailable(first) }
+        val failure = assertFailsWith<java.io.IOException> {
+            VideoStreamResolver(siteDomainResolver = domains, client = client).resolve(timeoutVideo("Generic", "/player"))
+        }
+        assertTrue("403" in failure.message.orEmpty())
+        assertEquals(listOf("${first}player"), requests)
+        assertEquals(first, domains.cachedOrDefaultBaseUrl())
+    }
+
+    @Test
+    fun absoluteSitePlayerKeepsItsOwnOriginEvenWhenAnotherDomainIsActive() = runBlocking {
+        val first = "https://first.example.test/"
+        val second = "https://second.example.test/"
+        val requests = mutableListOf<String>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            requests += chain.request().url.toString()
+            response(chain.request(), "restricted", "text/plain", 429)
+        }.build()
         val domains = SiteDomainResolver(client, listOf(first, second)).apply { markAvailable(first) }
-        val stream = VideoStreamResolver(siteDomainResolver = domains, client = client)
-            .resolve(timeoutVideo("Generic", "/player"))
-        assertEquals("https://cdn.example.test/episode.mp4", stream.url)
-        assertEquals(listOf("${first}player", "${second}player"), requests)
+        val resolver = VideoStreamResolver(siteDomainResolver = domains, client = client)
+        val url = "${second}player?sig=a%2Fb"
+        assertFailsWith<SourceHttpRestricted> { resolver.resolve(timeoutVideo("Generic", url)) }
+        assertEquals(listOf(url), requests)
+        assertEquals(first, domains.cachedOrDefaultBaseUrl())
     }
 
     @Test
@@ -279,7 +310,7 @@ class VideoStreamResolverTest {
             VideoStreamResolver(siteDomainResolver = domains, client = client)
                 .resolve(timeoutVideo("Generic", "https://external.example.test/player"))
         }
-        assertEquals("Player returned HTTP 403", failure.message)
+        assertTrue("403" in failure.message.orEmpty())
         assertEquals(1, requests)
     }
 
@@ -469,15 +500,9 @@ class VideoStreamResolverTest {
         assertEquals("https://cdn.example.test/360/master.m3u8", playback.url)
         assertEquals(360, playback.selectedVideoHeight)
         assertEquals(listOf(1080, 720, 360), playback.availableQualities.mapNotNull(SourceQuality::height))
+        assertEquals(setOf(720, 1080), playback.alternatives.map { it.videoHeight }.toSet())
+        assertTrue(playback.alternatives.none { "mirror.example.test" in it.url })
         assertTrue(playback.skipPlaybackProbe)
-        assertEquals(
-            listOf(
-                "https://mirror.example.test/360/master.m3u8",
-                "https://cdn.example.test/720/master.m3u8",
-                "https://cdn.example.test/1080/master.m3u8",
-            ),
-            playback.fallbackUrls,
-        )
     }
 
     @Test
@@ -511,16 +536,9 @@ class VideoStreamResolverTest {
         assertEquals("https://cdn.example.test/1080/master.m3u8", playback.url)
         assertEquals(1080, playback.selectedVideoHeight)
         assertEquals(listOf(1080, 720, 480, 360), playback.availableQualities.mapNotNull(SourceQuality::height))
+        assertEquals(setOf(360, 480, 720), playback.alternatives.map { it.videoHeight }.toSet())
+        assertEquals("https://cdn.example.test/360/master.m3u8", playback.alternatives.single { it.videoHeight == 360 }.url)
         assertTrue(playback.skipPlaybackProbe)
-        assertEquals(
-            listOf(
-                "https://cdn.example.test/720/master.m3u8",
-                "https://cdn.example.test/480/master.m3u8",
-                "https://cdn.example.test/360/master.m3u8",
-                "https://mirror.example.test/360/master.m3u8",
-            ),
-            playback.fallbackUrls,
-        )
     }
 
     @Test

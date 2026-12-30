@@ -20,7 +20,7 @@ class DesktopStringsTest {
     @Test
     fun identicalDefaultLabelsKeepTheirOwnTranslations() {
         assertEquals("Назад", desktopText(Russian, R.string.ui_back))
-        assertEquals("Назад", desktopText(Russian, R.string.open_subtitles_previous))
+        assertEquals("Предыдущая", desktopText(Russian, R.string.open_subtitles_previous))
         assertEquals("Back", desktopText(English, R.string.ui_back))
         assertEquals("Previous", desktopText(English, R.string.open_subtitles_previous))
     }

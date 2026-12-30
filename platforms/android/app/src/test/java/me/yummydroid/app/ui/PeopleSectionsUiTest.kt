@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -44,18 +45,37 @@ class PeopleSectionsUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
+    fun chatRecipientSearchUsesTheFullRowAndDismissesOnce() {
+        val search = PeopleRoute.Search()
+        var dismissals = 0
+        show {
+            PeopleSearchDialog(
+                search, "Новый диалог", { _, _ -> error("Empty query") },
+                onDismiss = { dismissals++ }, onSelect = { error("Unexpected recipient") },
+            )
+        }
+        compose.onNodeWithContentDescription("Назад").assertDoesNotExist()
+        val panel = compose.onNode(hasDialogTitle("Новый диалог")).fetchSemanticsNode().boundsInRoot
+        val field = compose.onNode(hasSetTextAction()).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals(panel.center.x, field.center.x, 1f)
+        compose.runOnIdle { pressDialogBack() }
+        compose.runOnIdle { assertEquals(1, dismissals) }
+    }
+
+    @Test
     @Config(qualifiers = "ru-rRU-w320dp-h568dp-port-mdpi", fontScale = 1.4f)
     fun statsShareFourEqualTargetsAndWrapLongLabelsBelowTheHeader() {
         var closed = false
         show {
             PeopleStats(7, { _, group -> listOf(UserWatchStat(group.name, 3600)) }) { closed = true }
         }
-        val back = compose.onNodeWithContentDescription("Назад")
+        compose.onNodeWithContentDescription("Назад").assertDoesNotExist()
         val labels = listOf("Жанры", "Оценки", "Форматы", "Время по спискам")
         val bounds = labels.map { compose.onNodeWithText(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot }
         val (genres, ratings, formats, lists) = bounds
-        assertTrue(back.fetchSemanticsNode().boundsInRoot.bottom <= genres.top)
-        assertTrue(compose.onNodeWithText("Статистика просмотров").fetchSemanticsNode().boundsInRoot.bottom <= genres.top)
+        val heading = compose.onNodeWithText("Статистика просмотров").fetchSemanticsNode().boundsInRoot
+        assertEquals(genres.left, heading.left, 1f)
+        assertTrue(heading.bottom <= genres.top)
         assertTrue(genres.right < ratings.left && genres.bottom < formats.top)
         assertEquals(genres.top, ratings.top)
         assertEquals(formats.top, lists.top)
@@ -76,7 +96,7 @@ class PeopleSectionsUiTest {
         compose.captureDialog("profile-stats-320-large-font")
         listTimes.performClick().assertIsSelected()
         compose.onNodeWithText("ListTimes").assertIsDisplayed()
-        back.performClick()
+        compose.runOnIdle { pressDialogBack() }
         compose.runOnIdle { assertTrue(closed) }
     }
 
@@ -114,7 +134,9 @@ class PeopleSectionsUiTest {
             }
         }
         loaded()
-        compose.onNodeWithText("Списки аниме").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Назад").assertDoesNotExist()
+        val heading = compose.onNodeWithText("Списки аниме").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals(compose.onNodeWithText("В планах").fetchSemanticsNode().boundsInRoot.left, heading.left, 1f)
         compose.captureDialog("profile-lists-360")
         compose.onNodeWithText("Смотрю").assertIsNotEnabled()
         compose.onNodeWithText("В планах").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
@@ -135,7 +157,7 @@ class PeopleSectionsUiTest {
         loaded()
         compose.onNodeWithText("Любимые").assertIsNotEnabled()
         compose.onNodeWithText("В планах").assertIsFocused()
-        compose.onNodeWithContentDescription("Назад").performClick()
+        compose.runOnIdle { pressDialogBack() }
         compose.runOnIdle { assertTrue(navigation.page is PeopleRoute.Profile) }
     }
 

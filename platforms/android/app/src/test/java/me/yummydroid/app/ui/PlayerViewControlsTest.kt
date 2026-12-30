@@ -15,6 +15,17 @@ import me.yummydroid.app.sourceSelectionKey
 
 class PlayerViewControlsTest {
     @Test
+    fun castExcludesYummyFramesAndFilesButKeepsOtherSourcesOfTheSameDub() {
+        val frame = sourceVideo(1, "Yummy", "Studio", "1", "https://yummyplayer.me/player/12/1")
+        val sameVoice = sourceVideo(2, "Alloha", "Studio", "1", "https://example.test/1")
+        val direct = frame.copy(id = 3, url = "https://cdn.test/video.mpd")
+        val unlabelled = frame.copy(id = 4, player = "Player")
+        val all = listOf(frame, sameVoice, direct, unlabelled)
+        assertEquals(listOf(sameVoice), all.castVariants())
+        assertEquals(4, all.size)
+    }
+
+    @Test
     fun availabilityKeepsGapsOffsetsAndSpecialsEvenWhenEverySourceHasTheSameEpisodes() {
         fun episode(number: String, id: Long) = sourceVideo(id, "Alloha", "Voice", number, "https://example.test/$id")
         val subset = listOf("10", "1", "3", "2", "5", "5.5", "Special").mapIndexed { index, number -> episode(number, index + 1L) }
@@ -408,7 +419,7 @@ class PlayerViewControlsTest {
     }
 
     @Test
-    fun sortedForPlayerFallsBackInsideSelectedVoiceWhenPreferredSourceMissesEpisode() {
+    fun sortedForPlayerRequiresTheSelectedSourceAndVoice() {
         val videos = listOf(
             sourceVideo(
                 id = 1,
@@ -436,8 +447,7 @@ class PlayerViewControlsTest {
         val selectedVoice = videos.matchingVoiceKeyForGroup(selectedGroup)
         val selectedEpisodes = videos.sortedForPlayer(selectedGroup, selectedVoice)
 
-        assertEquals(listOf("13", "14"), selectedEpisodes.map { it.episode })
-        assertEquals("Alloha", selectedEpisodes.first { it.episode == "14" }.player)
+        assertEquals(listOf("13"), selectedEpisodes.map { it.episode })
         assertTrue(selectedEpisodes.all { it.matchingVoiceKey == selectedVoice })
     }
 
@@ -535,7 +545,8 @@ class PlayerViewControlsTest {
             sourceQualities = listOf(SourceQuality(height = 1080)),
         )
 
-        val options = listOf(kodik, alloha, otherEpisodeKodik).sourceQualityOptionsFor(kodik)
+        val differentVideo = kodik.copy(id = 9, sourceQualities = listOf(SourceQuality(height = 1080)))
+        val options = listOf(kodik, alloha, otherEpisodeKodik, differentVideo).sourceQualityOptionsFor(kodik)
 
         assertEquals(listOf("720p", "480p"), options.map { it.label })
     }

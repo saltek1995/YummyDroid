@@ -15,5 +15,5 @@
     <string name="settings_clear_history">Очистити історію</string>
     <string name="settings_local_history_summary">Для поточного глядача на цьому пристрої</string>
     <string name="settings_about_summary">Версія та керування</string>
-    <string name="settings_best_quality">Найкраща</string>
+
 </resources>

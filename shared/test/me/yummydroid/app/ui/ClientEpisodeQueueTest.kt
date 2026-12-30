@@ -142,7 +142,7 @@ class ClientEpisodeQueueTest {
             second.copy(player = "Other"), second.copy(playerId = 99L), second.copy(dubbing = "Other"), episode(2),
         )) {
             val pool = listOf(third, first, middle)
-            assertTrue(third in playerEpisodeQueue(first, pool).episodes)
+            assertEquals(listOf(first, third), playerEpisodeQueue(first, pool).episodes)
             assertNull(findAdjacentPlayerVideo(first, pool, first.groupKey, true))
             assertNull(findAdjacentPlayerVideo(third, pool, third.groupKey, false))
         }
@@ -158,12 +158,19 @@ class ClientEpisodeQueueTest {
         val third = episode(3)
         val downloaded = episode(2).copy(url = "", localPlaybackUrl = "file:///2.mp4")
         val alternate = episode(2).copy(player = "Kodik", dubbing = "STUDIO")
-        for (missing in listOf(downloaded, alternate, episode(2).copy(dubbing = "Other"))) {
+        for (missing in listOf(
+            downloaded, alternate, episode(2).copy(dubbing = "Other"), episode(2).copy(playerId = 8),
+            episode(2).copy(playerId = 0, url = "https://mirror.test/2.mp4"),
+        )) {
             val pool = listOf(first, missing, third)
             assertNull(findAdjacentPlayerVideo(first, pool, first.groupKey, true))
             assertNull(findAdjacentPlayerVideo(third, pool, third.groupKey, false))
             assertEquals(listOf(first, third), playerEpisodeQueue(first, pool).episodes)
             assertEquals(null to null, findAdjacentPlayerVideos(missing, pool, missing.groupKey))
+            if (missing != downloaded) {
+                val request = first.playerSelection(missing, 0, PreferredQuality.Auto, true)
+                assertNull(first.planPlaybackChange(request, pool, false) { error("wrong source") })
+            }
         }
     }
 
@@ -178,7 +185,23 @@ class ClientEpisodeQueueTest {
         }
         val other = preferred.copy(dubbing = "Second voice")
         val alternatives = listOf(current, preferred, current.copy(dubbing = other.dubbing), other)
-        assertSame(other, findAdjacentPlayerVideo(current, alternatives, other.groupKey, true))
+        assertSame(preferred, findAdjacentPlayerVideo(current, alternatives, other.groupKey, true))
+    }
+
+    @Test
+    fun missingTitleSourceRequiresAChoiceInsteadOfPlayingTheDisplayedRow() {
+        val pinned = episode(1)
+        val available = episode(2).copy(player = "Other")
+        val third = available.copy(id = 9, player = "Third")
+        val differentVoice = available.copy(id = 10, dubbing = "Another")
+        val catalog = EpisodeCatalog(listOf(pinned, available, third, differentVoice))
+        assertEquals(emptyList(), catalog.sourceChoicesFor(pinned, pinned.groupKey, offline = false))
+        assertEquals(listOf(available, third), catalog.sourceChoicesFor(available, pinned.groupKey, offline = false))
+        assertEquals(emptyList(), catalog.sourceChoicesFor(available, available.groupKey, offline = false))
+        assertEquals(pinned, catalog.videos.heroStartVideo(pinned.groupKey))
+        val absent = listOf(available, third, differentVoice)
+        assertNull(absent.heroStartVideo(pinned.groupKey))
+        assertEquals(listOf(available, third), EpisodeCatalog(absent).sourceChoicesFor(available, pinned.groupKey, false))
     }
 
     @Test

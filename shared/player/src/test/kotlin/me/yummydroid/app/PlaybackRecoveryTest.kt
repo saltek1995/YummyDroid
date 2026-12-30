@@ -44,12 +44,12 @@ class PlaybackRecoveryTest {
     @Test
     fun aSessionRejectionMayRefreshButCannotReuseCredentialsOnAMirror() {
         val expired = assertNotNull(PlaybackSessionExpiredException().playbackSourceFailure())
-        assertTrue(!expired.canTryMirror)
+        assertTrue(!expired.isTransientSourceFailure)
         val recovery = PlaybackRecovery { 0L }
         assertEquals(RecoveryStep.Retry(2_000L), recovery.afterFailure(video(), expired, false))
         val restricted = assertNotNull(IllegalStateException(PlaybackSessionRestrictedException(429, 9_000L))
             .playbackSourceFailure())
-        assertTrue(!restricted.canTryMirror)
+        assertTrue(!restricted.isTransientSourceFailure)
         assertTrue(recovery.afterFailure(video(), restricted, false) is RecoveryStep.Stop)
         assertEquals(9_000L, recovery.remainingCooldownMs(video()))
     }
@@ -61,10 +61,10 @@ class PlaybackRecoveryTest {
         }.playbackResolutionFailure()
         assertEquals(429, failure.httpStatusCode)
         assertEquals(8_000L, failure.retryAtEpochMs)
-        assertTrue(!failure.canTryMirror)
+        assertTrue(!failure.isTransientSourceFailure)
         val rejected = playbackHttpFailure(403, mapOf("x-vd" to listOf("stream_token_invalid")), 1_000L)
         assertTrue(rejected.sessionRejected)
-        assertTrue(!rejected.canTryMirror)
+        assertTrue(!rejected.isTransientSourceFailure)
     }
 
     @Test

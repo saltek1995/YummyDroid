@@ -95,15 +95,10 @@ internal class PlaybackLoadErrorHandlingPolicy(
         return super.getRetryDelayMsFor(loadErrorInfo)
     }
 
+    // Media3 may otherwise switch locations independently of the shared recovery policy.
+    // Normal adaptive track selection and retries of the same request remain enabled.
     override fun getFallbackSelectionFor(
         fallbackOptions: FallbackOptions,
         loadErrorInfo: LoadErrorInfo,
-    ): FallbackSelection? {
-        val now = clockMs()
-        val details = loadErrorInfo.exception.playbackHttpDetails(now)
-        if (loadErrorInfo.exception.isTerminalPlaybackSessionFailure() || details?.statusCode == 429 ||
-            (details?.retryAtEpochMs != null && details.retryAtEpochMs > now) ||
-            (details?.statusCode == 403 && provider != PlaybackProvider.Unknown)) return null
-        return super.getFallbackSelectionFor(fallbackOptions, loadErrorInfo)
-    }
+    ): FallbackSelection? = null
 }

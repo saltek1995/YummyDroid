@@ -3,8 +3,11 @@
     <string name="client_download_empty">Нет доступных серий</string>
     <string name="client_download_available">Доступно %1$d из %2$d</string>
     <string name="client_download_quality">Качество загрузки</string>
-    <string name="client_download_quality_hint">«Лучшее» выбирает максимальное доступное разрешение. При выборе конкретного разрешения скачиваются только серии в этом качестве.</string>
-    <string name="client_download_quality_value">Качество · %1$s</string>
+    <string name="client_download_quality_hint">В очередь попадут только серии в выбранном качестве. Источник и качество сохранятся при повторе.</string>
+    <string name="client_download_original">Оригинал</string>
+    <string name="client_download_playback_only">Этот формат доступен только для просмотра в плеере. Для скачивания выберите другой источник.</string>
+    <string name="client_download_source_unavailable">Выбранный источник больше недоступен. Откройте выбор загрузки заново.</string>
+
     <string name="client_download_numbers">Номера серий</string>
     <string name="client_download_invalid">Укажите номера серий, например 1–8, 12</string>
     <string name="client_download_missing">Нет доступных серий с такими номерами</string>

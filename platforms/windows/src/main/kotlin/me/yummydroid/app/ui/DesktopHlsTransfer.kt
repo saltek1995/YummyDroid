@@ -17,6 +17,7 @@ import kotlinx.coroutines.ensureActive
 import me.yummydroid.app.data.ClientHlsTransfer
 import me.yummydroid.app.data.DownloadBandwidthLimiter
 import me.yummydroid.app.data.HlsCheckpoint
+import me.yummydroid.app.data.HlsRenewal
 import kotlinx.serialization.json.Json
 import me.yummydroid.app.data.OfflineHlsPart
 import me.yummydroid.app.data.OfflineHlsPlan
@@ -28,6 +29,7 @@ import me.yummydroid.app.data.downloadMediaPlaylist
 import me.yummydroid.app.data.offlineHlsPlan
 import me.yummydroid.app.data.offlineHlsVariants
 import me.yummydroid.app.data.parseDownloadContentRange
+import me.yummydroid.app.data.renewalFor
 import me.yummydroid.app.data.withCancellableResponse
 import okhttp3.OkHttpClient
 import okhttp3.Response
@@ -130,6 +132,7 @@ internal class HlsFiles(target: Path) {
         stream: ResolvedVideoStream,
         client: OkHttpClient,
         limiter: DownloadBandwidthLimiter,
+        renewal: HlsRenewal? = null,
         onProgress: (Long, Long) -> Unit,
     ): Long {
         val transfer = ClientHlsTransfer(plan, partLimit, downloadLimit)
@@ -139,11 +142,13 @@ internal class HlsFiles(target: Path) {
         // Never take over an unrelated output if there was no such download.
         if (previous == null && !Files.notExists(mux, NOFOLLOW_LINKS)) throw IOException("Файл загрузки уже занят.")
         // saved() has checked the actual file length without following links.
-        val resume = transfer.restore(previous, previous?.bytes ?: 0L) &&
-            (plan.fragmentedMp4 || restoreOffsets(checkNotNull(previous)))
+        val resume = transfer.restoreForDownload(previous, previous?.bytes ?: 0L, renewal, client, stream, limiter) {
+            FileChannel.open(partial, READ, NOFOLLOW_LINKS)
+        } && (plan.fragmentedMp4 || restoreOffsets(checkNotNull(previous)))
+        currentCoroutineContext().ensureActive()
         if (!resume) {
             offsets.clear()
-            transfer.restore(null, 0L)
+            if (!plan.fragmentedMp4) transfer.restore(null, 0L)
             discard()
         } else {
             Files.deleteIfExists(staged)
@@ -179,11 +184,15 @@ internal class HlsFiles(target: Path) {
 
 internal fun desktopHlsPartialProgress(target: Path): Pair<Long, Long>? = try {
     if (Files.exists(target, NOFOLLOW_LINKS)) null else HlsFiles(target).saved()?.let { it.bytes to it.total }
+        ?: desktopTrackProgress(target, hls = true)
 } catch (_: IOException) {
     null
 }
 
-internal fun discardDesktopHlsPartial(target: Path) = HlsFiles(target).discard()
+internal fun discardDesktopHlsPartial(target: Path) {
+    HlsFiles(target).discard()
+    discardDesktopHlsTracks(target)
+}
 
 /** The caller owns the per-episode lock throughout the transfer and remux. */
 internal suspend fun transferDesktopHlsLocked(
@@ -201,12 +210,17 @@ internal suspend fun transferDesktopHlsLocked(
     if (!Files.notExists(target, NOFOLLOW_LINKS)) throw IOException("Видео уже загружено.")
     val media = client.downloadMediaPlaylist(
         stream, quality,
-        variants = { text, base -> parseHls { offlineHlsVariants(text, base) } },
+        variants = { text, base ->
+            parseHls { offlineHlsVariants(text, base, allowSeparate = true, audioId = stream.providerAudioId) }
+        },
         validateUrl = { if (desktopWebUri(it) == null) throw IOException("Недоступный адрес видео.") },
     )
+    media.separateTracks?.let { plan ->
+        return transferSegmentedMp4Locked(stream, target, client, plan, limiter, onProgress, hls = true)
+    }
     val plan = parseHls { offlineHlsPlan(media.text, media.url) }
     requireHls(plan.parts.all { desktopWebUri(it.url) != null })
-    val size = files.download(plan, stream, client, limiter, onProgress)
+    val size = files.download(plan, stream, client, limiter, media.renewalFor(stream, plan), onProgress)
     currentCoroutineContext().ensureActive()
     val staged = FileChannel.open(files.mux, CREATE_NEW, READ, WRITE, NOFOLLOW_LINKS)
     try {

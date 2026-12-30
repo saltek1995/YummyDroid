@@ -38,8 +38,8 @@ internal class VlcDashRoutes(
         return "$address$path?" + fields.joinToString(",")
     }
 
-    fun rewriteVlcDash(xml: String, origin: HttpUrl): ByteArray {
-        val root = parseDashDocument(xml)
+    fun rewriteVlcDash(xml: String, origin: HttpUrl, audioRole: String? = null): ByteArray {
+        val root = parseDashDocument(xml, audioRole)
         val document = root.ownerDocument
         var expandedElements = 0
 

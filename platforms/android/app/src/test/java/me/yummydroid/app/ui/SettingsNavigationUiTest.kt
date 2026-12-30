@@ -153,7 +153,8 @@ class SettingsNavigationUiTest {
             assertEquals(0, exits)
             assertNull(handler)
         }
-        compose.onNodeWithContentDescription("Back").assertIsDisplayed().performClick()
+        compose.onNodeWithContentDescription("Back").assertDoesNotExist()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.runOnIdle { assertEquals(1, exits) }
     }
 

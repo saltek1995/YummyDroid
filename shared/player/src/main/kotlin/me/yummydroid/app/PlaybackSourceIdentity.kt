@@ -48,6 +48,24 @@ fun VideoVariant.hasSamePlaybackSourceAs(other: VideoVariant): Boolean {
     return playbackSourceKey == other.playbackSourceKey
 }
 
+/** An authoritative player can serve some episodes directly and others through an embed. */
+fun VideoVariant.hasSamePlaybackProviderAs(other: VideoVariant): Boolean {
+    if (animeId != other.animeId || matchingPlayerKey != other.matchingPlayerKey) return false
+    if (playerId > 0L && other.playerId > 0L) return playerId == other.playerId
+    if (isOfflineAvailable || other.isOfflineAvailable) return true
+    return url.episodeProviderPath() == other.url.episodeProviderPath()
+}
+
+fun VideoVariant.hasSameEpisodeProviderAs(other: VideoVariant): Boolean =
+    hasSameVoiceAs(other) && hasSamePlaybackProviderAs(other)
+
+private fun String.episodeProviderPath(): String {
+    val value = trim().lowercase(Locale.ROOT)
+    val host = SourceFingerprintHostPattern.find(value)?.groupValues?.get(1).orEmpty()
+    val folder = SourceFingerprintPathPattern.find(value)?.groupValues?.get(1)?.substringBefore('/', "").orEmpty()
+    return "$host/$folder"
+}
+
 fun VideoVariant.hasSamePlaybackContextAs(other: VideoVariant): Boolean {
     return animeId == other.animeId && isSameEpisodeAs(other) && hasSameVoiceAs(other)
 }

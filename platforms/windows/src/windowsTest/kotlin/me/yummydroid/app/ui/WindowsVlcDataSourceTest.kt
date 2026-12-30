@@ -21,7 +21,7 @@ import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assume.assumeTrue
-import me.yummydroid.app.data.CvhMediaRequestRecovery
+import me.yummydroid.app.data.PlaybackProvider
 import me.yummydroid.app.data.PlaybackRuntimeSession
 import me.yummydroid.app.data.PlaybackRuntimeState
 import me.yummydroid.app.data.PlaybackSessionDescriptor
@@ -130,7 +130,7 @@ class WindowsVlcDataSourceTest {
         WindowsVlcDataSource(input, client = client).use { source ->
             server.enqueue(MockResponse().setResponseCode(503))
             assertEquals(503, fetch(source.location).use { it.code })
-            assertTrue(checkNotNull(source.failure).canTryMirror)
+            assertTrue(checkNotNull(source.failure).isTransientSourceFailure)
             server.enqueue(MockResponse().setBody("#EXTM3U\n#EXTINF:5,\nhttps://other.example.test:${server.port}/clip.ts"))
             val part = fetch(source.location).use { it.body.string().lines().last() }
             assertTrue(part.startsWith("http://127.0.0.1:"))
@@ -145,44 +145,69 @@ class WindowsVlcDataSourceTest {
     }
 
     @Test
-    fun cvhReusesFailoverForRangesWithoutForwardingCredentials() = withServer { server, client, url ->
+    fun cvhReturnsOriginalFailureAndKeepsLaterRangesOnTheSameHost() = withServer { server, client, url ->
         val input = VideoInput(url, mapOf("Cookie" to "private", "Authorization" to "secret",
             "Origin" to "https://player.test", "X-Captured" to "private"),
-            cvhRequestRecovery = CvhMediaRequestRecovery("media.example.test", "other.example.test"))
+            provider = PlaybackProvider.Cvh)
         WindowsVlcDataSource(input, client = client).use { source ->
             server.enqueue(MockResponse().setResponseCode(503))
             repeat(2) { server.enqueue(MockResponse().setResponseCode(206).setBody("abc")) }
+            assertEquals(503, fetch(source.location, "bytes=0-2").use { it.code })
+            assertEquals(503, source.failure?.httpStatusCode)
+            assertEquals(1, server.requestCount)
             for (range in listOf("bytes=0-2", "bytes=3-5")) {
                 assertEquals("abc", fetch(source.location, range).use { it.body.string() })
             }
             assertEquals(3, server.requestCount)
             for (index in 0..2) {
                 val request = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
-                val host = if (index == 0) "media.example.test" else "other.example.test"
-                assertEquals(host, request.requestUrl?.host)
+                assertEquals("media.example.test", request.requestUrl?.host)
                 assertEquals(server.port, request.requestUrl?.port)
                 assertEquals("/start?secret=0", request.path)
                 assertEquals(if (index == 2) "bytes=3-5" else "bytes=0-2", request.getHeader("Range"))
                 assertEquals("https://player.test", request.getHeader("Origin"))
-                assertEquals(if (index == 0) "private" else null, request.getHeader("Cookie"))
-                assertEquals(if (index == 0) "secret" else null, request.getHeader("Authorization"))
-                assertEquals(if (index == 0) "private" else null, request.getHeader("X-Captured"))
+                assertEquals("private", request.getHeader("Cookie"))
+                assertEquals("secret", request.getHeader("Authorization"))
+                assertEquals("private", request.getHeader("X-Captured"))
             }
             assertNull(source.failure)
         }
     }
 
     @Test
-    fun cvhRestrictionBlocksFallbackAndIsPreservedForRecovery() = withServer { server, client, url ->
-        val input = VideoInput(url, cvhRequestRecovery = CvhMediaRequestRecovery("media.example.test", "other.example.test"))
+    fun cvhRestrictionIsPreservedForPlaybackPolicy() = withServer { server, client, url ->
+        val input = VideoInput(url, provider = PlaybackProvider.Cvh)
         WindowsVlcDataSource(input, client = client).use { source ->
             server.enqueue(MockResponse().setResponseCode(403).setBody("8"))
             assertEquals(502, fetch(source.location).use { it.code })
             val failure = checkNotNull(source.failure)
             assertEquals(429, failure.httpStatusCode)
             assertTrue(failure.sessionRejected)
-            assertFalse(failure.canTryMirror)
+            assertFalse(failure.isTransientSourceFailure)
             assertEquals(1, server.requestCount)
+        }
+    }
+
+    @Test
+    fun yummyDashOnlyRegistersTheChosenVoiceForVlc() = withServer { server, client, url ->
+        val input = VideoInput(url, provider = PlaybackProvider.Yummy, providerAudioId = "alias:studio",
+            mimeType = "application/dash+xml")
+        WindowsVlcDataSource(input, client = client).use { source ->
+            val xml = """
+                <MPD xmlns="urn:mpeg:dash:schema:mpd:2011"><Period>
+                  <AdaptationSet contentType="video"><Representation id="720"><BaseURL>video.mp4</BaseURL></Representation></AdaptationSet>
+                  <AdaptationSet contentType="audio"><Role value="alias:original"/>
+                    <Representation id="a"><BaseURL>a.mp4</BaseURL></Representation></AdaptationSet>
+                  <AdaptationSet contentType="audio"><Role value="alias:studio"/>
+                    <Representation id="b"><BaseURL>b.mp4</BaseURL></Representation></AdaptationSet>
+                </Period></MPD>
+            """.trimIndent()
+            server.enqueue(MockResponse().setBody(xml))
+            val filtered = fetch(source.location).use { it.body.string() }
+            assertTrue("alias:studio" in filtered)
+            assertFalse("alias:original" in filtered)
+            server.enqueue(MockResponse().setBody(xml.replace("alias:studio", "alias:third")))
+            assertEquals(502, fetch(source.location).use { it.code })
         }
     }
 
@@ -288,7 +313,7 @@ class WindowsVlcDataSourceTest {
         val failure = checkNotNull(source.failure)
         assertEquals(429, failure.httpStatusCode)
         assertTrue(checkNotNull(failure.retryAtEpochMs) >= started + 12_000L)
-        assertFalse(failure.canTryMirror)
+        assertFalse(failure.isTransientSourceFailure)
         assertEquals("HTTP 429", failure.safeMessage())
         server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "30"))
         fetch(source.location).use { assertEquals(503, it.code) }

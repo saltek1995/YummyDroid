@@ -15,5 +15,5 @@
     <string name="settings_clear_history">Clear history</string>
     <string name="settings_local_history_summary">For the current viewer on this device</string>
     <string name="settings_about_summary">Version and controls</string>
-    <string name="settings_best_quality">Best</string>
+
 </resources>

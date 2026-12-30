@@ -8,6 +8,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertSame
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.SerializationException
 
 class AdaptivePlaybackTest {
     private val stream = ResolvedVideoStream("https://cdn.test/episode.mp4", "video/mp4", emptyMap())
@@ -16,10 +17,10 @@ class AdaptivePlaybackTest {
     fun browserRunsOnlyAfterRecoverableFailure() = runBlocking {
         var discoveries = 0
         suspend fun discover(): ResolvedVideoStream { discoveries++; return stream }
-        for (route in listOf(PlaybackRoute.Page, PlaybackRoute.Kodik, PlaybackRoute.Sibnet, PlaybackRoute.Aksor)) {
+        for (route in listOf(PlaybackRoute.Page, PlaybackRoute.Kodik, PlaybackRoute.Sibnet, PlaybackRoute.Aksor, PlaybackRoute.Cvh)) {
             val before = discoveries
             assertSame(stream, route.resolveAdaptively(true, { stream }, ::discover))
-            for (failure in listOf(IOException("404"), SourceHttpRestricted(429), CancellationException())) {
+            for (failure in listOf(IOException("missing episode"), PlaybackHttpException(403), SourceHttpRestricted(429), CancellationException())) {
                 val thrown = assertFailsWith<Exception> { route.resolveAdaptively(true, { throw failure }, ::discover) }
                 assertSame(failure, thrown)
             }
@@ -38,7 +39,7 @@ class AdaptivePlaybackTest {
             PlaybackRoute.Alloha.resolveAdaptively(true, { throw IOException("session failed") }, { error("retry") })
         }
         assertSame(stream, PlaybackRoute.Alloha.resolveAdaptively(true, { throw UnsupportedAllohaBootstrap() }, { stream }))
-        assertSame(stream, PlaybackRoute.Cvh.resolveAdaptively(true, { throw IOException("layout") }, { stream }))
+        assertSame(stream, PlaybackRoute.Cvh.resolveAdaptively(true, { throw SerializationException("layout") }, { stream }))
         assertFailsWith<SourceHttpRestricted> {
             PlaybackRoute.Page.resolveAdaptively(true, { throw PlayerLayoutChanged("layout") }, { throw SourceHttpRestricted(429) })
         }

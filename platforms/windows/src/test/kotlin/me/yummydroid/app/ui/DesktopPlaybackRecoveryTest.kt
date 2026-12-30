@@ -210,17 +210,19 @@ class DesktopPlaybackRecoveryTest {
         }
     }
 
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
     private fun checkDeferredMetadata(replaceFirst: Boolean) = runBlocking(Dispatchers.Swing) {
         val calls = java.util.concurrent.CopyOnWriteArrayList<VideoVariant>()
         val release = CompletableDeferred<Unit>()
         val completed = CompletableDeferred<Unit>()
         val selected = video.copy(player = "CVH")
-        val other = video.copy(id = 43, player = "Kodik")
+        val next = selected.copy(id = 43, episode = "2", index = 2, url = "https://player.test/2")
         val session = DesktopPlaybackSession(
-            "Title", listOf(other, selected), 0, 7_000L, DesktopPlayerOptions(), { _, _, _ -> },
+            "Title", listOf(selected, next), 0, 7_000L, DesktopPlayerOptions(), { _, _, _ -> },
             resolve = { item, _ ->
                 calls.add(item)
-                if (calls.size == 1) media.copy(
+                if (item == next) media.copy(url = "https://a.test/episode2.mp4", subtitles = emptyList())
+                else if (calls.size == 1) media.copy(
                     subtitles = emptyList(), runtimeMetadataResolved = false,
                     alternatives = listOf(second, second.copy(url = "https://third.test/p.mp4")),
                 ) else {
@@ -238,31 +240,30 @@ class DesktopPlaybackRecoveryTest {
             time += 16_000_000L
             delay(5)
         }
-        suspend fun switchMirror(): Engine {
-            val index = engines.size
-            val playing = engines.last()
-            playing.failure = PlaybackFailure(PlaybackFailureKind.SourceUnavailable)
-            playing.state.value = VideoSnapshot(VideoPhase.Failed, 9_000L)
-            while (engines.getOrNull(index)?.playing == null) frame()
-            return engines[index]
+        suspend fun changeEpisode(): Engine {
+            engines.single().state.value = VideoSnapshot(VideoPhase.Playing, 8_000L, 30_000L)
+            repeat(5) { frame() }
+            scene.sendKeyEvent(KeyEvent(Key.PageDown, KeyEventType.KeyDown))
+            scene.sendKeyEvent(KeyEvent(Key.PageDown, KeyEventType.KeyUp))
+            while (engines.getOrNull(1)?.playing == null) frame()
+            return engines[1]
         }
         try {
             withTimeout(5_000) {
                 while (engines.firstOrNull()?.playing != true || calls.size < 2) frame()
                 val original = engines.single()
                 assertTrue(original.input.subtitles.isEmpty())
-                val active = if (replaceFirst) switchMirror() else original
+                val active = if (replaceFirst) changeEpisode() else original
                 release.complete(Unit)
-                while (!completed.isCompleted) frame()
+                if (!replaceFirst) while (!completed.isCompleted) frame()
                 repeat(5) { frame() }
-                assertEquals(listOf(selected, selected), calls.toList())
+                assertEquals(if (replaceFirst) listOf(selected, selected, next) else listOf(selected, selected), calls.toList())
                 assertSame(active, engines.last())
-                assertEquals(if (replaceFirst) second.url else first.url, active.input.location)
+                assertEquals(if (replaceFirst) "https://a.test/episode2.mp4" else first.url, active.input.location)
                 assertFalse(active.closed)
+                assertTrue(active.input.subtitles.isEmpty())
                 assertTrue(session.finished.isActive)
-                val next = switchMirror()
-                if (replaceFirst) assertTrue(next.input.subtitles.isEmpty())
-                else assertEquals(listOf(caption.copy(headers = first.headers)), next.input.subtitles)
+                assertEquals(replaceFirst, original.closed)
             }
         } finally {
             release.complete(Unit)
@@ -272,7 +273,7 @@ class DesktopPlaybackRecoveryTest {
     }
 
     @Test
-    fun failedMirrorRecreatesEngineOnceAndPreservesPauseAndPosition() = runBlocking(Dispatchers.Swing) {
+    fun failureWithoutARefreshableProviderNeverOpensAnotherAddress() = runBlocking(Dispatchers.Swing) {
         val preferences = DesktopPreferences().apply { changePlayerSpeed(PlayerSpeed.X125) }
         val session = DesktopPlaybackSession("Title", listOf(video), 0, 7_000L, preferences.player, { _, _, _ -> },
             resolve = { _, _ -> media })
@@ -304,18 +305,10 @@ class DesktopPlaybackRecoveryTest {
             preferences.changePlayerSpeed(PlayerSpeed.X075)
             original.failure = PlaybackFailure(PlaybackFailureKind.SourceUnavailable)
             original.state.value = original.state.value.copy(phase = VideoPhase.Failed)
-            until { engines.size > 1 && engines.last().playing != null }
-            val mirror = engines.last()
-            assertEquals(listOf(first.url, second.url), engines.map { it.input.location })
-            assertTrue(original.closed)
-            assertFalse(checkNotNull(mirror.playing))
-            assertEquals(9_000L, mirror.input.startMs)
-            assertEquals(PlayerSpeed.X075.value, mirror.input.speed)
-            assertEquals(original.input.subtitles, mirror.input.subtitles)
-            assertEquals(second.headers, mirror.input.headers)
-            mirror.state.value = VideoSnapshot(VideoPhase.Failed, 9_000L)
-            until { mirror.closed }
-            assertEquals(2, engines.size)
+            until { original.closed }
+            repeat(6) { scene.render(time).close(); time += 16_000_000L; yield() }
+            assertEquals(listOf(first.url), engines.map { it.input.location })
+            assertEquals(9_000L, session.resume(video))
             assertTrue(session.finished.isActive)
         } finally {
             scene.close()
@@ -401,7 +394,7 @@ class DesktopPlaybackRecoveryTest {
 
     @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
     @Test
-    fun remoteMediaFailureRefreshesTheSameSourceOnlyAfterItsMirrors() = runBlocking(Dispatchers.Swing) {
+    fun remoteFailureRefreshesOnlyThePinnedSourceAndKeepsPosition() = runBlocking(Dispatchers.Swing) {
         val selected = video.copy(player = "Alloha")
         val resolutions = java.util.concurrent.CopyOnWriteArrayList<VideoVariant>()
         val refreshed = "https://fresh.test/p.mp4"
@@ -423,32 +416,17 @@ class DesktopPlaybackRecoveryTest {
             engines[index]
         }
         try {
-            for ((index, url) in listOf(first.url, second.url).withIndex()) {
-                val engine = awaitEngine(index)
-                assertEquals(url, engine.input.location)
-                assertEquals(listOf(selected), resolutions.toList())
-                engine.failure = PlaybackFailure(PlaybackFailureKind.SourceUnavailable)
-                engine.state.value = VideoSnapshot(VideoPhase.Failed, 9_000L)
-            }
-            withTimeout(5_000) {
-                while (!engines.last().closed) {
-                    scene.render(time).close()
-                    time += 32_000_000L
-                    delay(16)
-                }
-            }
-            // The replacement shell requests focus on its next frame.
-            repeat(3) {
-                scene.render(time).close()
-                time += 32_000_000L
-                delay(16)
-            }
-            scene.sendKeyEvent(KeyEvent(Key.Spacebar, KeyEventType.KeyDown))
-            scene.sendKeyEvent(KeyEvent(Key.Spacebar, KeyEventType.KeyUp))
-            val retry = awaitEngine(2)
+            val firstEngine = awaitEngine(0)
+            assertEquals(first.url, firstEngine.input.location)
+            assertEquals(listOf(selected), resolutions.toList())
+            firstEngine.failure = PlaybackFailure(PlaybackFailureKind.SourceUnavailable)
+            firstEngine.state.value = VideoSnapshot(VideoPhase.Failed, 9_000L)
+            val retry = awaitEngine(1)
+            assertTrue(firstEngine.closed)
+            assertEquals(listOf(first.url, refreshed), engines.map { it.input.location })
             assertEquals(refreshed, retry.input.location)
             assertEquals(9_000L, retry.input.startMs)
-            assertEquals(false, retry.playing)
+            assertEquals(true, retry.playing)
             assertEquals(listOf(selected, selected), resolutions.toList())
             assertTrue(session.finished.isActive)
         } finally {

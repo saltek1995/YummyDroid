@@ -8,7 +8,7 @@ import me.yummydroid.app.data.matchingVoiceKey
 
 class DownloadPlanOnlyMissingBuildTest {
     @Test
-    fun downloadedOtherVoiceDoesNotSuppressPlanningOrExecution() {
+    fun anotherVideoCannotReplaceThePlannedVideoDuringExecution() {
         val requested = downloadPlanTestVideo(id = 1, player = "CVH", dubbing = "Voice A", episode = "1", quality = 1080)
         val other = requested.copy(
             id = 2,
@@ -26,7 +26,8 @@ class DownloadPlanOnlyMissingBuildTest {
         assertEquals(0, result.alreadyDownloaded)
         assertEquals(requested, result.plan.resolveExecution(videos).targets.single().video)
         val same = other.copy(dubbing = requested.dubbing, player = "Alloha")
-        assertEquals(0, result.plan.resolveExecution(videos + same).total)
+        assertEquals(requested, result.plan.resolveExecution(videos + same).targets.single().video)
+        assertEquals(0, result.plan.resolveExecution(listOf(requested.copy(localFiles = other.localFiles))).total)
     }
 
     @Test

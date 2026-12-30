@@ -108,7 +108,7 @@ internal fun PeopleStats(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp).tabSwipe(motion = motion, onStep = ::stepTab),
                 verticalArrangement = Arrangement.spacedBy(YummySpacing.sm),
             ) {
-                PeopleSectionHeader(heading, onDismiss)
+                PeopleSectionHeader(heading)
                 // In a low window the controls and results need to share the same scroll range.
                 val scrollTabs = currentWindowSizeDp().height < 300.dp * LocalDensity.current.fontScale
                 if (!scrollTabs) Tabs()

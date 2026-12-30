@@ -7,7 +7,7 @@ import me.yummydroid.app.data.PreferredQuality
 
 class DownloadRetryCandidatesTest {
     @Test
-    fun downloadRetryCandidatesRotateSourcesForSameEpisodeVoiceAndQuality() {
+    fun retryKeepsTheRequestedVideoEvenWhenAnotherSourceHasTheSameVoiceEpisodeAndQuality() {
         val requested = downloadPlanTestVideo(id = 1, player = "CVH", dubbing = "Voice A", episode = "1", quality = 1080)
         val alternate = downloadPlanTestVideo(id = 2, player = "Kodik", dubbing = "Voice A", episode = "1", quality = 1080)
         val wrongQuality = downloadPlanTestVideo(id = 3, player = "Aksor", dubbing = "Voice A", episode = "1", quality = 720)
@@ -17,25 +17,23 @@ class DownloadRetryCandidatesTest {
         val candidates = listOf(wrongQuality, otherVoice, alternate, otherEpisode, requested)
             .downloadRetryCandidatesFor(requested, PreferredQuality.P1080, DownloadSourcePolicy.ProviderResolver)
 
-        assertEquals(listOf(requested.id, alternate.id), candidates.map { it.id })
-        assertEquals(requested.id, candidates.downloadRetryCandidateForAttempt(1)?.id)
-        assertEquals(alternate.id, candidates.downloadRetryCandidateForAttempt(2)?.id)
-        assertEquals(requested.id, candidates.downloadRetryCandidateForAttempt(3)?.id)
+        assertEquals(listOf(requested), candidates)
         assertEquals(
-            "Voice A \u2022 Kodik \u2022 1080p",
-            candidates.downloadRetryCandidateForAttempt(2)?.downloadTaskSubtitle("1080p", "Voice A"),
+            "Voice A \u2022 CVH \u2022 1080p",
+            candidates.single().downloadTaskSubtitle("1080p", "Voice A"),
         )
     }
 
     @Test
-    fun downloadRetryCandidatesKeepUnknownQualitySourcesForRuntimeCheck() {
+    fun onlyTheRequestedVideoMayDeferUnknownQualityToTheRuntimeCheck() {
         val requested = downloadPlanTestVideo(id = 1, player = "CVH", dubbing = "Voice A", episode = "1", quality = 1080)
         val unknownQuality = downloadPlanTestVideo(id = 2, player = "Kodik", dubbing = "Voice A", episode = "1", quality = 1080)
             .copy(sourceQualities = emptyList())
 
-        val candidates = listOf(unknownQuality, requested)
+        val refreshed = requested.copy(sourceQualities = emptyList())
+        val candidates = listOf(unknownQuality, refreshed)
             .downloadRetryCandidatesFor(requested, PreferredQuality.P1080, DownloadSourcePolicy.ProviderResolver)
 
-        assertEquals(listOf(requested.id, unknownQuality.id), candidates.map { it.id })
+        assertEquals(listOf(refreshed), candidates)
     }
 }

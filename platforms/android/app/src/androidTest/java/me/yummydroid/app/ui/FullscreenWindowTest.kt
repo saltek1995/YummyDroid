@@ -234,25 +234,28 @@ class FullscreenWindowTest {
         val state = YummyDroidUiState()
         val actions = mutableListOf<String>()
         lateinit var labels: List<String>
+        lateinit var backLabel: String
         var camera: TopCutout? = null
         var width = 0.dp
         compose.setContent {
             CompositionLocalProvider(LocalAppNavigationController provides remember { AppNavigationController() }) {
                 YummyDroidTheme {
+                    backLabel = uiText(R.string.ui_back)
                     labels = listOf(
-                        uiText(R.string.ui_back), uiText(R.string.ui_refresh), uiText(R.string.home_shortcuts),
+                        uiText(R.string.ui_refresh), uiText(R.string.home_shortcuts),
                         uiText(R.string.ui_settings), uiText(R.string.ui_account),
                     )
                     camera = currentTopCutout()
                     CatalogPageChrome(
                         "Upcoming", AppScreenKey.Home, 0L, state, { actions += it.name },
-                        { actions += "menu" }, { actions += "settings" }, { actions += "account" }, { actions += "back" },
+                        { actions += "menu" }, { actions += "settings" }, { actions += "account" },
                         ShelfPageTools(ShelfPageAction({ actions += "refresh" })),
                     ) { available -> SideEffect { width = available } }
                 }
             }
         }
         compose.waitForIdle()
+        compose.onNodeWithContentDescription(backLabel).assertDoesNotExist()
         val bounds = labels.map { compose.onNodeWithContentDescription(it).assertIsDisplayed().getUnclippedBoundsInRoot() }
         val cutout = camera
         if (cutout != null) {
@@ -264,8 +267,8 @@ class FullscreenWindowTest {
         if (width >= 400.dp && (cutout == null || cutout.right - cutout.left <= 60.dp)) {
             assertTrue("Toolbar moved below $cutout: $bounds", bounds.all { it.top <= 9.dp })
         }
-        for (index in listOf(1, 2, 0)) compose.onNodeWithContentDescription(labels[index]).performClick()
-        compose.runOnIdle { assertEquals(listOf("refresh", "menu", "back"), actions) }
+        for (label in labels) compose.onNodeWithContentDescription(label).performClick()
+        compose.runOnIdle { assertEquals(listOf("refresh", "menu", "settings", "account"), actions) }
     }
 
     @Test

@@ -19,21 +19,26 @@ import me.yummydroid.app.data.OfflineHlsPart
 import me.yummydroid.app.data.OfflineHlsPlan
 import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.ResolvedVideoStream
+import me.yummydroid.app.data.SegmentedMp4Plan
 import me.yummydroid.app.data.fetchDashDownloadPlan
 import me.yummydroid.app.media.ProgressiveMp4
 import me.yummydroid.app.media.TrackKind
 import me.yummydroid.app.media.readFragmentedMp4
 import okhttp3.OkHttpClient
 
-private fun dashTracks(target: Path) = listOf("video", "audio").map { kind ->
-    HlsFiles(target.resolveSibling("${target.fileName}.dash-$kind"))
+private fun segmentedTracks(target: Path, hls: Boolean) = listOf("video", "audio").map { kind ->
+    val format = if (hls) "hls" else "dash"
+    HlsFiles(target.resolveSibling("${target.fileName}.$format-$kind"))
 }
 
-internal fun discardDesktopDashPartial(target: Path) = dashTracks(target).forEach { it.discard() }
+internal fun discardDesktopDashPartial(target: Path) = segmentedTracks(target, hls = false).forEach { it.discard() }
+internal fun discardDesktopHlsTracks(target: Path) = segmentedTracks(target, hls = true).forEach { it.discard() }
 
-internal fun desktopDashPartialProgress(target: Path): Pair<Long, Long>? = try {
+internal fun desktopDashPartialProgress(target: Path) = desktopTrackProgress(target, hls = false)
+
+internal fun desktopTrackProgress(target: Path, hls: Boolean): Pair<Long, Long>? = try {
     if (Files.exists(target, NOFOLLOW_LINKS)) null else {
-        val saved = dashTracks(target).mapNotNull { it.saved() }
+        val saved = segmentedTracks(target, hls).mapNotNull { it.saved() }
         val total = if (saved.size == 2 && saved.all { it.total > 0 }) saved.sumOf { it.total } else -1L
         if (saved.isEmpty()) null else saved.sumOf { it.bytes } to total
     }
@@ -61,14 +66,26 @@ internal suspend fun transferDesktopDashLocked(
 ): File {
     if (!Files.notExists(target, NOFOLLOW_LINKS)) throw IOException("Видео уже загружено.")
     if (desktopWebUri(stream.url) == null) throw IOException("Недоступный адрес видео.")
-    val files = dashTracks(target)
-    files.forEach { it.checkScratch() }
     val transport = if (client.followRedirects) client.newBuilder().followRedirects(false).build() else client
     val plan = try {
         transport.fetchDashDownloadPlan(stream, quality)
     } catch (failure: InvalidDashManifest) {
         throw InvalidHlsMedia(failure)
     }
+    return transferSegmentedMp4Locked(stream, target, transport, plan, limiter, onProgress, hls = false)
+}
+
+internal suspend fun transferSegmentedMp4Locked(
+    stream: ResolvedVideoStream,
+    target: Path,
+    transport: OkHttpClient,
+    plan: SegmentedMp4Plan,
+    limiter: DownloadBandwidthLimiter,
+    onProgress: (Long, Long) -> Unit,
+    hls: Boolean,
+): File {
+    val files = segmentedTracks(target, hls)
+    files.forEach { it.checkScratch() }
     val tracks = listOfNotNull(plan.video, plan.audio).map { it.desktopParts(plan.durationUs) }
     val parts = tracks.flatMap { it.parts }
     val total = if (parts.any { it.range == null }) -1L else parts.sumOf { part ->
@@ -81,8 +98,8 @@ internal suspend fun transferDesktopDashLocked(
     val mux = files.first().mux
     try {
         for ((index, track) in tracks.withIndex()) {
-            sizes[index] = files[index].download(track, stream, transport, limiter) { bytes, _ ->
-                if (received + bytes > downloadLimit) throw InvalidHlsMedia(IOException("DASH size limit exceeded"))
+            sizes[index] = files[index].download(track, stream, transport, limiter, plan.hlsRenewals?.get(index)) { bytes, _ ->
+                if (received + bytes > downloadLimit) throw InvalidHlsMedia(IOException("MP4 size limit exceeded"))
                 onProgress(received + bytes, total)
             }
             received += sizes[index]

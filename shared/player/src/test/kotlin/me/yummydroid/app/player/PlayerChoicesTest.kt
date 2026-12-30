@@ -24,6 +24,17 @@ class PlayerChoicesTest {
         assertEquals(listOf(current, mirror), choices.sources)
     }
 
+    @Test fun unavailableVoiceOffersEachProviderWithoutChangingTheCurrentSelection() {
+        val alternate = otherVoice.copy(id = 8, player = "Another")
+        val choices = PlayerChoices(current, listOf(otherVoice, alternate, next))
+        assertEquals(2, choices.voices.size)
+        assertEquals(listOf(otherVoice, alternate), choices.sourceChoicesForVoice(choices.voices.last()))
+        assertEquals(current, choices.current)
+        val same = PlayerChoices(current, listOf(otherVoice, alternate, sameProvider))
+        assertEquals(sameProvider, same.voices.last())
+        assertTrue(same.sourceChoicesForVoice(sameProvider).isEmpty())
+    }
+
     @Test fun alternativesRespectEpisodeTitleAndExternalPlaybackSupport() {
         val external = mirror.copy(id = 9, player = "YouTube", url = "https://www.youtube.com/embed/abcdefghijk")
         val available = listOf(otherTitle, mirror, next, current, external.copy(id = 10, url = mirror.url), external)

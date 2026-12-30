@@ -32,8 +32,18 @@ fun Iterable<VideoVariant>.downloadCoverageQualityTitles(
         .map { "${it}p" }
 }
 
+// A frame may now expose a different fixed file, or only an interactive player.
+internal val VideoVariant.cachedDownloadQualities: List<SourceQuality>
+    get() {
+        if (sourceQualities.isEmpty() || isPlaybackOnlySource) return emptyList()
+        return when (playbackRequest()?.route) {
+            PlaybackRoute.YummyFrame, PlaybackRoute.Sibnet, PlaybackRoute.Vk -> emptyList()
+            else -> sourceQualities
+        }
+    }
+
 fun Iterable<VideoVariant>.knownSourceQualityHeights(): List<Int> {
-    return flatMap { it.sourceQualities }
+    return flatMap { it.cachedDownloadQualities }
         .mapNotNull { it.height.validVideoQualityHeight() }
         .distinct()
         .sortedDescending()
@@ -56,7 +66,7 @@ fun List<VideoVariant>.downloadQualitySamples(): List<VideoVariant> =
         .values.mapNotNull { it.selectDownloadQualitySampleCandidate() }
 
 fun List<VideoVariant>.selectDownloadQualitySampleCandidate(): VideoVariant? {
-    return minWithOrNull(downloadSampleComparator())
+    return filterNot { it.isPlaybackOnlySource }.minWithOrNull(downloadSampleComparator())
 }
 
 private fun downloadSampleComparator(): Comparator<VideoVariant> {

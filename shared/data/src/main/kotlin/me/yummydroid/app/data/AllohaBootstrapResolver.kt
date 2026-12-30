@@ -318,7 +318,7 @@ private class Bootstrap(
             observedWebSocketUrl = socketHttp.replaceFirst("https://", "wss://"), webSocketHeaders = headers(socketHttp, true),
             playbackStartTemplate = template.toString(), initialToken = null, guardToken = requireNotNull(guard),
             expiresAtEpochMs = metadata["time"]?.jsonPrimitive?.longOrNull,
-            mediaHosts = (listOf(stream.url) + stream.fallbackUrls).map { it.toHttpUrl().host }.toSet(),
+            mediaHosts = setOf(stream.url.toHttpUrl().host),
             telemetry = telemetry,
             providerAudioLabel = (metadata["hlsSource"] as? JsonArray)?.mapNotNull { it as? JsonObject }
                 ?.firstOrNull { it.string("audioId") == stream.providerAudioId }?.string("label"),

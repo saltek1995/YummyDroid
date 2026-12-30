@@ -25,10 +25,11 @@ fun publicWebUri(url: String, allowHttp: Boolean = false): URI? {
 fun VideoVariant.directPlaybackUrl(): String? = directMediaUrl(playbackExtensions)
 
 /** Direct file/manifest downloads require an explicit media path, even on a known provider. */
-fun VideoVariant.directDownloadUrl(): String? = directMediaUrl(downloadExtensions)
+fun VideoVariant.directDownloadUrl(): String? =
+    if (isPlaybackOnlySource) null else directMediaUrl(downloadExtensions)
 
-private val downloadExtensions = setOf("mp4", "m3u8", "mpd")
-internal val playbackExtensions = downloadExtensions + setOf("m4v", "mov", "wmv", "avi", "mkv", "webm", "mpg", "mpeg")
+private val downloadExtensions = setOf("mp4", "m4v", "m3u8", "mpd")
+internal val playbackExtensions = downloadExtensions + setOf("mov", "wmv", "avi", "mkv", "webm", "mpg", "mpeg")
 
 private fun VideoVariant.directMediaUrl(extensions: Set<String>): String? {
     // Local file metadata cannot turn an external provider into a downloadable stream.

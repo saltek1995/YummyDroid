@@ -1,6 +1,8 @@
 package me.yummydroid.app.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -20,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
@@ -38,6 +41,7 @@ import me.yummydroid.app.data.FriendList
 import me.yummydroid.app.data.PeoplePage
 import me.yummydroid.app.ui.theme.YummyRadii
 import me.yummydroid.app.ui.theme.YummySizes
+import me.yummydroid.app.ui.theme.YummySpacing
 
 @Composable
 internal fun PeopleSearchDialog(
@@ -47,7 +51,7 @@ internal fun PeopleSearchDialog(
     onDismiss: () -> Unit,
     onSelect: (CommunityUser) -> Unit,
 ) = PeopleDirectory(
-    screen, null, search, null, onDismiss, onDismiss, title, onSelect,
+    screen, null, search, null, onDismiss, title, onSelect,
 )
 
 @Composable
@@ -56,7 +60,6 @@ internal fun PeopleDirectory(
     viewer: Long?,
     search: suspend (String, Int) -> PeoplePage,
     friends: (suspend (Long, FriendList) -> List<CommunityUser>)?,
-    back: (() -> Unit)?,
     dismiss: () -> Unit,
     title: String? = null,
     onSelect: (CommunityUser) -> Unit,
@@ -88,6 +91,7 @@ internal fun PeopleDirectory(
             currentCoroutineContext().ensureActive()
             if (directory?.nickname?.trim().orEmpty() != nickname || contacts?.list != group) return@LaunchedEffect
             if (offset == 0) {
+                if (next.users.none { it.id == screen.selectedId }) screen.selectedId = null
                 screen.page = next
             } else {
                 val previous = screen.page?.users.orEmpty()
@@ -115,16 +119,16 @@ internal fun PeopleDirectory(
         else -> uiText(R.string.people_friends)
     }
     ShelfDialog(pane, dismiss, maxPanelWidth = 540.dp) {
-        if (directory != null) SearchField(directory, back, refresh) {
+        if (directory != null) SearchField(directory, refresh) {
             waitingForInput = false
             if (directory.page == null && pending == null) pending = 0
-        } else ContactsHeader(checkNotNull(contacts), own, back, refresh)
+        } else ContactsHeader(checkNotNull(contacts), own, refresh)
         // Keep a restored lazy list's scroll anchor intact until its first page is available.
         if (page == null) {
             when {
                 idle -> ProfileListMessage(uiText(R.string.people_search_hint))
                 pending != null -> PeopleLoading(Modifier.height(YummySizes.actionSize))
-                else -> PeopleRetry(failure?.second, refresh)
+                else -> PeopleRetry(failure?.second, retry = refresh)
             }
             return@ShelfDialog
         }
@@ -151,49 +155,46 @@ internal fun PeopleDirectory(
 }
 
 @Composable
-private fun SearchField(screen: PeopleRoute.Search, back: (() -> Unit)?, refresh: () -> Unit, submit: () -> Unit) {
+private fun SearchField(screen: PeopleRoute.Search, refresh: () -> Unit, submit: () -> Unit) {
     val keyboard = LocalSoftwareKeyboardController.current
     val enabled = screen.nickname.isNotBlank()
     val search: () -> Unit = {
         if (screen.nickname.isNotBlank()) submit()
         keyboard?.hide()
     }
-    PeopleRow(back, focusBack = false) {
-        OutlinedTextField(
-            value = screen.nickname,
-            onValueChange = {
-                if (it.trim() != screen.nickname.trim()) screen.reset()
-                screen.nickname = it
-            },
-            modifier = Modifier.weight(1f).navigationEntryFocus(screen.selectedId == null)
-                .navigationFocusTarget(textInput = true).submitOnEnter(submit = search),
-            label = { Text(uiText(R.string.people_nickname)) },
-            trailingIcon = {
-                if (screen.page != null) FieldAction(Icons.Default.Refresh, uiText(R.string.ui_refresh), refresh)
-                else FieldAction(Icons.Default.Search, uiText(R.string.people_find), search, enabled = enabled)
-            },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { search() }),
-            shape = YummyRadii.actionShape,
-        )
-    }
-}
-
-@Composable
-private fun RefreshPeople(refresh: () -> Unit) {
-    DialogHeaderAction(Icons.Default.Refresh, uiText(R.string.ui_refresh), refresh)
+    OutlinedTextField(
+        value = screen.nickname,
+        onValueChange = {
+            if (it.trim() != screen.nickname.trim()) screen.reset()
+            screen.nickname = it
+        },
+        modifier = Modifier.fillMaxWidth().navigationEntryFocus(screen.selectedId == null)
+            .navigationFocusTarget(textInput = true).submitOnEnter(submit = search),
+        label = { Text(uiText(R.string.people_nickname)) },
+        trailingIcon = {
+            if (screen.page != null) FieldAction(Icons.Default.Refresh, uiText(R.string.ui_refresh), refresh)
+            else FieldAction(Icons.Default.Search, uiText(R.string.people_find), search, enabled = enabled)
+        },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { search() }),
+        shape = YummyRadii.actionShape,
+    )
 }
 
 @Composable
 private fun ContactsHeader(
-    screen: PeopleRoute.Friends, own: Boolean, back: (() -> Unit)?, refresh: () -> Unit,
+    screen: PeopleRoute.Friends, own: Boolean, refresh: () -> Unit,
 ) {
     val name = screen.name
     if (own && name != null) {
         Text(uiText(R.string.people_friends_of, name), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    PeopleRow(back, focusBack = !own && screen.page?.users.isNullOrEmpty()) {
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm),
+    ) {
         when {
             own -> Box(Modifier.weight(1f)) { FriendListSelector(screen) }
             name != null -> Text(
@@ -201,7 +202,10 @@ private fun ContactsHeader(
                 style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
         }
-        RefreshPeople(refresh)
+        DialogHeaderAction(
+            Icons.Default.Refresh, uiText(R.string.ui_refresh), refresh,
+            Modifier.navigationEntryFocus(!own && screen.page?.users.isNullOrEmpty()),
+        )
     }
 }
 

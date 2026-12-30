@@ -26,6 +26,8 @@ class DownloadTaskInterruptionRuntimeTest {
         assertEquals(runtime.text(R.string.ui_download_source_cooldown, 4L), waiting.message)
         assertEquals(123L, waiting.downloadedBytes)
         assertEquals(0L, waiting.bytesPerSecond)
+        runtime.updateExecutionStatus(id, DownloadExecutionStatus.WaitingForSource(1, 4, 403))
+        assertEquals("HTTP 403 · " + waiting.message, tasks.task(id)?.message)
         runtime.updateExecutionStatus(id, DownloadExecutionStatus.Running(1))
         assertEquals(runtime.text(R.string.ui_loading), tasks.task(id)?.message)
         runtime.updateExecutionStatus(id, DownloadExecutionStatus.Retrying(1, 503))

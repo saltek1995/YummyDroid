@@ -117,7 +117,6 @@ internal enum class UiStringKey(
     AutomaticMarks(R.string.ui_automatic_marks),
     AutoplayNextEpisode(R.string.ui_autoplay_next_episode),
     AvailableOffline(R.string.ui_available_offline),
-    Back(R.string.ui_back),
     AgeRating(R.string.ui_age_rating),
     BrowseCatalog(R.string.ui_browse_catalog),
     BrowseDownloads(R.string.ui_browse_downloads),

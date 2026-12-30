@@ -10,6 +10,9 @@ import java.io.RandomAccessFile
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 
 // FileSize
@@ -28,21 +31,31 @@ fun File.totalSizeBytes(): Long {
 internal data class ResolvedHlsDownloadPlan(
     val plan: HlsSingleFilePlan,
     val qualityTitle: String,
+    val renewal: HlsRenewal? = null,
+    val separateTracks: SegmentedMp4Plan? = null,
 )
 
 internal suspend fun OkHttpClient.resolveHlsDownloadPlan(
     stream: ResolvedVideoStream,
     preferredQuality: PreferredQuality,
 ): ResolvedHlsDownloadPlan {
-    val mediaPlaylist = downloadMediaPlaylist(stream, preferredQuality)
+    val mediaPlaylist = downloadMediaPlaylist(
+        stream, preferredQuality, variants = { text, base -> text.downloadHlsVariants(base, stream.providerAudioId) },
+    )
+    mediaPlaylist.separateTracks?.let { tracks ->
+        return ResolvedHlsDownloadPlan(
+            tracks.video, "${preferredQuality.height ?: tracks.height}p", separateTracks = tracks,
+        )
+    }
     val selectedVariant = mediaPlaylist.variant
-    val plan = mediaPlaylist.text.toHlsSingleFilePlan(mediaPlaylist.url, selectedVariant?.bandwidth ?: 0)
+    val plan = mediaPlaylist.text.completeHlsDownloadPlan(mediaPlaylist.url, selectedVariant?.bandwidth ?: 0)
     if (plan.segments.isEmpty()) {
         throw IOException("HLS playlist does not contain segments to download")
     }
     return ResolvedHlsDownloadPlan(
         plan = plan,
         qualityTitle = selectedVariant?.qualityTitle() ?: stream.qualityTitle(),
+        renewal = mediaPlaylist.renewalFor(stream),
     )
 }
 
@@ -80,18 +93,41 @@ internal class HlsDownloadSession(
     val voiceTitle: String,
     private val startedAtMs: Long = System.currentTimeMillis(),
     private val nowMs: () -> Long = System::currentTimeMillis,
+    val temp: File = target.partFile(),
 ) {
-    val temp: File = target.partFile()
     private val stateFile = temp.hlsStateFile()
     private val transfer = ClientHlsTransfer(plan)
     private var startBytes = 0L
     val nextSegmentIndex get() = transfer.nextSegmentIndex
 
-    fun prepareResume() {
-        val saved = stateFile.readHlsResumeState(transfer.signature)?.let {
+    private fun savedCheckpoint(): HlsCheckpoint? {
+        if (stateFile.isFile && stateFile.length() in 1..4096 && stateFile.inputStream().use { it.read() } == '{'.code) {
+            return try {
+                Json.decodeFromString<HlsCheckpoint>(stateFile.readText())
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+        }
+        return stateFile.readHlsResumeState(transfer.signature)?.let {
             transfer.legacyCheckpoint(it.initWritten, it.nextSegmentIndex, it.committedBytes)
         }
-        val resume = transfer.restore(saved, if (temp.isFile) temp.length() else 0L)
+    }
+
+    fun prepareResume() {
+        prepareFile(transfer.restore(savedCheckpoint(), if (temp.isFile) temp.length() else 0L))
+    }
+
+    suspend fun prepareResume(
+        renewal: HlsRenewal?, client: OkHttpClient, stream: ResolvedVideoStream, limiter: DownloadBandwidthLimiter,
+    ) {
+        val resume = transfer.restoreForDownload(
+            savedCheckpoint(), if (temp.isFile) temp.length() else 0L, renewal, client, stream, limiter,
+        ) { temp.inputStream().channel }
+        currentCoroutineContext().ensureActive()
+        prepareFile(resume)
+    }
+
+    private fun prepareFile(resume: Boolean) {
         startBytes = transfer.committed
         if (temp.exists()) RandomAccessFile(temp, "rw").use { it.setLength(startBytes) }
         if (!resume) stateFile.delete()
@@ -112,7 +148,8 @@ internal class HlsDownloadSession(
                 size
             },
             persist = { saved ->
-                stateFile.writeHlsResumeState(saved.signature, true, transfer.mediaCount(saved.completed), saved.bytes)
+                if (saved.continuity != null) stateFile.writeTextAtomically(Json.encodeToString(saved))
+                else stateFile.writeHlsResumeState(saved.signature, true, transfer.mediaCount(saved.completed), saved.bytes)
             },
             onCommit = { saved ->
                 if (nextSegmentIndex > 0) onProgress(hlsSegmentDownloadProgress(
@@ -260,18 +297,26 @@ internal suspend fun OkHttpClient.downloadHlsAsSingleVideoFile(
     isCancelled: () -> Boolean,
     deletePartialOnCancel: () -> Boolean,
     bandwidthLimiter: DownloadBandwidthLimiter,
+    remux: suspend (File, File?, File, Int, Long?, () -> Boolean) -> Unit = ::remuxDash,
 ): File {
     val resolved = resolveHlsDownloadPlan(stream, preferredQuality)
     val startedAtMs = System.currentTimeMillis()
     val voiceTitle = video.downloadVoiceTitle()
     val target = storage.targetFile(
         video,
-        resolved.plan.outputExtension,
+        if (resolved.separateTracks != null) "mp4" else resolved.plan.outputExtension,
         resolved.qualityTitle.ifBlank { "auto" },
     )
     if (target.isCompletedDownloadFile()) {
+        target.deleteDownloadParts()
         onProgress(target.completedDownloadProgress(target.downloadQualityTitle(), voiceTitle))
         return target
+    }
+    resolved.separateTracks?.let { tracks ->
+        return downloadSegmentedMp4(
+            target, tracks, stream, resolved.qualityTitle, voiceTitle, onProgress, isCancelled,
+            deletePartialOnCancel, bandwidthLimiter, remux, hls = true,
+        )
     }
 
     val session = HlsDownloadSession(
@@ -280,8 +325,9 @@ internal suspend fun OkHttpClient.downloadHlsAsSingleVideoFile(
         qualityTitle = resolved.qualityTitle,
         voiceTitle = voiceTitle,
         startedAtMs = startedAtMs,
+        temp = target.singleTrackPart(hls = true),
     )
-    session.prepareResume()
+    session.prepareResume(resolved.renewal, this, stream, bandwidthLimiter)
     runHlsDownloadSession(
         session = session,
         stream = stream,
@@ -291,6 +337,7 @@ internal suspend fun OkHttpClient.downloadHlsAsSingleVideoFile(
         bandwidthLimiter = bandwidthLimiter,
     )
 
+    target.deleteDownloadParts()
     onProgress(target.completedDownloadProgress(resolved.qualityTitle, voiceTitle))
     return target
 }
@@ -331,6 +378,25 @@ internal fun ResolvedVideoStream.withSourceSubtitleVideo(video: VideoVariant): R
 
 internal fun File.partFile(): File {
     return File(parentFile, "$name.part")
+}
+
+// Older versions used the same .part file for direct and HLS transfers. Its sidecar identifies its owner.
+internal fun File.singleTrackPart(hls: Boolean): File {
+    val legacy = partFile()
+    val hasHls = legacy.hlsStateFile().isFile
+    val hasDirect = File(parentFile, "${legacy.name}.identity").isFile
+    if (hasHls != hasDirect && hasHls == hls) return legacy
+    return File(parentFile, if (hls) "$name.hls.part" else "$name.direct.part")
+}
+
+internal fun File.deleteDownloadParts() {
+    for (part in listOf(partFile(), File(parentFile, "$name.hls.part"), File(parentFile, "$name.direct.part"))) {
+        part.hlsStateFile().delete()
+        File(parentFile, "${part.name}.identity").delete()
+        part.delete()
+    }
+    deleteSegmentedParts(hls = false)
+    deleteSegmentedParts(hls = true)
 }
 
 internal fun File.hlsStateFile(): File {

@@ -9,11 +9,9 @@ data class CapturedPlayback(
     val maxVideoHeight: Int?,
     val availableQualities: List<SourceQuality> = emptyList(),
     val selectedVideoHeight: Int? = null,
-    val fallbackUrls: List<String> = emptyList(),
-    val fallbackUrlHeights: Map<String, Int> = emptyMap(),
+    val alternatives: List<PlaybackStreamAlternative> = emptyList(),
     val skipPlaybackProbe: Boolean = false,
     val providerAudioId: String? = null,
-    val fallbackUrlAudioIds: Map<String, String> = emptyMap(),
 ) {
     fun toStream(
         subtitles: List<ResolvedSubtitleTrack>,
@@ -27,10 +25,7 @@ data class CapturedPlayback(
             maxVideoHeight = maxVideoHeight,
             availableQualities = availableQualities.normalizedSourceQualities(),
             selectedVideoHeight = selectedVideoHeight,
-            fallbackUrls = fallbackUrls,
-            alternatives = fallbackUrls.map { fallbackUrl ->
-                PlaybackStreamAlternative(fallbackUrl, mimeType, headers, fallbackUrlHeights[fallbackUrl], fallbackUrlAudioIds[fallbackUrl])
-            },
+            alternatives = alternatives,
             providerAudioId = providerAudioId,
             skipPlaybackProbe = skipPlaybackProbe,
             subtitles = subtitles.normalizedSubtitleTracks(),
@@ -97,8 +92,7 @@ class PlayerMetadataInspector(
     ): CapturedPlayback? {
         val runtimeStreams = body.extractAllohaRuntimeStreams(url)
             .filterNot { PlaybackUrlPolicy.isAdvertising(it.url) }
-            .sortedForPreferredQuality(preferredQuality)
-        val runtimeStream = runtimeStreams.firstOrNull()
+        val runtimeStream = runtimeStreams.selectForPreferredQuality(preferredQuality, AllohaRuntimeStream::height)
         val isRuntimeStatePayload = body.isAllohaRuntimeStatePayload()
         val capturedUrl = capturedPlaybackUrl(runtimeStream, isRuntimeStatePayload) ?: return null
         val playbackUrl = capturedUrl.normalizeVideoUrlAgainstBase(sourceUrl, fallbackSiteBaseUrl())
@@ -117,31 +111,31 @@ class PlayerMetadataInspector(
                 sourceUrl = sourceUrl,
                 siteBaseUrl = siteBaseUrl,
             ),
-            maxVideoHeight = maxOfOrNull(
-                body.detectVideoHeight(),
-                runtimeStream?.height,
-                playbackUrl.detectVideoHeight(),
-            ),
-            availableQualities = (
-                runtimeStreams.map { stream -> SourceQuality(height = stream.height) } +
-                    body.detectSourceQualities() +
-                    playbackUrl.detectSourceQualities()
-                ).normalizedSourceQualities(),
+            // A whole runtime document can also describe other translations.
+            maxVideoHeight = runtimeStreams.maxOfOrNull { it.height }
+                ?: maxOfOrNull(body.detectVideoHeight(), playbackUrl.detectVideoHeight()),
+            availableQualities = if (runtimeStream != null) {
+                runtimeStreams.map { SourceQuality(height = it.height) }.normalizedSourceQualities()
+            } else {
+                (body.detectSourceQualities() + playbackUrl.detectSourceQualities()).normalizedSourceQualities()
+            },
             selectedVideoHeight = runtimeStream?.height,
             providerAudioId = runtimeStream?.providerAudioId,
-            fallbackUrls = runtimeStreams
-                .drop(1)
-                .map { stream -> stream.url.normalizeVideoUrlAgainstBase(sourceUrl, fallbackSiteBaseUrl()) },
-            fallbackUrlHeights = runtimeStreams
-                .drop(1)
-                .associate { stream ->
-                    stream.url.normalizeVideoUrlAgainstBase(sourceUrl, fallbackSiteBaseUrl()) to stream.height
-                },
-            fallbackUrlAudioIds = runtimeStreams.drop(1).mapNotNull { stream ->
-                stream.providerAudioId?.let { audioId ->
-                    stream.url.normalizeVideoUrlAgainstBase(sourceUrl, fallbackSiteBaseUrl()) to audioId
-                }
-            }.toMap(),
+            alternatives = runtimeStreams.filterNot { it == runtimeStream }.map { stream ->
+                val target = stream.url.normalizeVideoUrlAgainstBase(sourceUrl, fallbackSiteBaseUrl())
+                PlaybackStreamAlternative(
+                    url = target,
+                    mimeType = target.mimeTypeFromUrl(),
+                    headers = playbackRequestHeaders.forwardedPlayback(
+                        sourceHeaders = if (target.urlOrigin() == playbackUrl.urlOrigin()) requestHeaders else emptyMap(),
+                        streamUrl = target,
+                        sourceUrl = sourceUrl,
+                        siteBaseUrl = siteBaseUrl,
+                    ),
+                    videoHeight = stream.height,
+                    providerAudioId = stream.providerAudioId,
+                )
+            },
             skipPlaybackProbe = true,
         )
     }
@@ -218,6 +212,5 @@ class PlayerMetadataInspector(
 data class AllohaRuntimeStream(
     val url: String,
     val height: Int,
-    val mirrorIndex: Int,
     val providerAudioId: String? = null,
 )

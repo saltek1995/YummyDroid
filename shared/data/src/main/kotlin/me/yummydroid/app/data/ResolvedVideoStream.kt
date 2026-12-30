@@ -16,7 +16,6 @@ data class ResolvedVideoStream(
     val maxVideoHeight: Int? = null,
     val availableQualities: List<SourceQuality> = emptyList(),
     val selectedVideoHeight: Int? = null,
-    val fallbackUrls: List<String> = emptyList(),
     val skipPlaybackProbe: Boolean = false,
     val subtitles: List<ResolvedSubtitleTrack> = emptyList(),
     val embeddedSubtitles: List<ResolvedEmbeddedSubtitleTrack> = emptyList(),
@@ -28,7 +27,6 @@ data class ResolvedVideoStream(
     val alternatives: List<PlaybackStreamAlternative> = emptyList(),
     val playbackGeneration: Long = 0L,
     val providerAudioId: String? = null,
-    val cvhRequestRecovery: CvhMediaRequestRecovery? = null,
     val subtitleValidationFailed: Boolean = false,
 ) {
     val isBrowserFrame: Boolean

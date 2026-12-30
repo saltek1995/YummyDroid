@@ -354,7 +354,7 @@ internal fun FlowingTitleHeading(
 ) {
     val alternate = alternateNames(details)
     val width = geometry.contentWidth
-    val lineWidth = width - caption.start - caption.end
+    val lineWidth = width - caption.end
     val typography = MaterialTheme.typography
     val style = if (lineWidth < 400.dp) typography.titleLarge.copy(fontSize = 20.sp, lineHeight = 24.sp)
         else typography.headlineSmall.copy(lineHeight = 28.sp)
@@ -372,8 +372,9 @@ internal fun FlowingTitleHeading(
         name.substring(naturalBreak), bold, maxLines = 1,
         constraints = Constraints(maxWidth = with(density) { width.roundToPx().coerceAtLeast(1) }),
     ).hasVisualOverflow
-    val inset = if (expandable) 10.dp else 0.dp
-    val split = if (expandable) firstBreak(lineWidth - 24.dp - inset * 2) else naturalBreak
+    // Let the focus highlight extend into the gutter. All text starts on the same baseline grid.
+    val inset = if (expandable) minOf(10.dp, geometry.horizontalPadding) else 0.dp
+    val split = if (expandable) firstBreak(lineWidth - 24.dp - inset) else naturalBreak
     val first = name.substring(0, split).trimEnd()
     val rest = name.substring(split)
     val target = if (expandable) toggle(alternate.isNotEmpty()) else Modifier
@@ -391,12 +392,12 @@ internal fun FlowingTitleHeading(
     } else Modifier
     Column(
         backdrop.padding(
-            start = geometry.horizontalPadding, end = geometry.horizontalPadding,
+            start = geometry.horizontalPadding - inset, end = geometry.horizontalPadding,
             top = caption.top, bottom = 8.dp,
         ).then(modifier),
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(start = caption.start, end = caption.end).then(target)
+            Modifier.fillMaxWidth().padding(end = caption.end).then(target)
                 .heightIn(min = caption.rowHeight).padding(horizontal = inset),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -407,11 +408,11 @@ internal fun FlowingTitleHeading(
             )
         }
         if (rest.isNotEmpty()) Text(
-            rest, Modifier.fillMaxWidth(), style = bold, color = MaterialTheme.colorScheme.onSurface,
+            rest, Modifier.fillMaxWidth().padding(start = inset), style = bold, color = MaterialTheme.colorScheme.onSurface,
             maxLines = if (expandable && !expanded) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis,
         )
         if (expanded && alternate.isNotEmpty()) Text(
-            alternate, Modifier.fillMaxWidth().padding(top = 4.dp), style = typography.bodyMedium,
+            alternate, Modifier.fillMaxWidth().padding(start = inset, top = 4.dp), style = typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }

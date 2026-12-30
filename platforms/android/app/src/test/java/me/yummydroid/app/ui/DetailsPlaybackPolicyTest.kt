@@ -169,6 +169,15 @@ class DetailsPlaybackPolicyTest {
     }
 
     @Test
+    fun missingEpisodeOnSelectedSourceCannotResumeOnASecondProvider() {
+        val history = video(id = 7)
+        val selected = history.copy(id = 8, player = "Another provider", episode = "2")
+        val saved = progress(videoId = history.id, groupKey = history.groupKey, episode = history.episode)
+        assertNull(listOf(saved).resolveLatestResumeTarget(listOf(history, selected), selected.groupKey))
+        assertNull(listOf(saved).resolveLatestResumeTarget(listOf(history), selected.groupKey))
+    }
+
+    @Test
     fun selectedGroupControlsHeroStartVideo() {
         val first = video(id = 1, player = "Player A", dubbing = "Voice A")
         val selected = video(id = 2, player = "Player B", dubbing = "Voice B")

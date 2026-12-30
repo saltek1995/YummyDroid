@@ -64,7 +64,7 @@ class DownloadScreenUiTest {
     @Test
     fun phonePlanPreservesRadioSelectionAndGivesTheRangeAndQualityFullTouchTargets() {
         val first = downloadPlanTestVideo(1, "CVH", "Voice A", "1", 720)
-        val second = downloadPlanTestVideo(2, "CVH", "Voice A", "2", 1080)
+        val second = downloadPlanTestVideo(2, "CVH", "Voice A", "2", 1080).copy(playerId = first.playerId)
         val plans = mutableListOf<DownloadPlan>()
         val pending = CompletableDeferred<Unit>()
         compose.setContent {
@@ -81,7 +81,7 @@ class DownloadScreenUiTest {
                                 pending.await()
                                 PreferredQuality.P1080
                             }
-                            mapOf(voices.single() to listOf(quality))
+                            mapOf(voices.single() to if (quality == PreferredQuality.P720) listOf(quality, PreferredQuality.P480) else listOf(quality))
                         },
                         onConfirm = { plans += it },
                         onDismiss = {},
@@ -90,12 +90,12 @@ class DownloadScreenUiTest {
             }
         }
         compose.onNode(hasSetTextAction()).assertHeightIsAtLeast(48.dp).performTextReplacement("1")
-        compose.onNodeWithText("Quality · Best").performClick()
+        compose.onNodeWithText("720p").assertHeightIsAtLeast(48.dp).performClick()
         compose.onNodeWithText("1080p").assertDoesNotExist()
         compose.onNodeWithText("720p").assertHeightIsAtLeast(48.dp)
-            .assertIsNotSelected().performClick()
+            .assertIsSelected().performClick()
         compose.onNode(hasSetTextAction() and hasText("1")).assertExists()
-        compose.onNodeWithText("Quality · 720p").performClick()
+        compose.onNodeWithText("720p").performClick()
         compose.onNodeWithText("720p").assertIsSelected().performClick()
         compose.waitUntil(5_000) {
             compose.onAllNodes(hasText("Download") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
@@ -110,14 +110,65 @@ class DownloadScreenUiTest {
         compose.runOnIdle { pending.complete(Unit) }
         compose.onNodeWithText("Selected quality is unavailable").assertExists()
         compose.onNodeWithText("Download").assertIsNotEnabled()
-        compose.onNodeWithText("Quality · 720p").performClick()
+        compose.onNodeWithText("720p").performClick()
         compose.onNodeWithText("720p").assertDoesNotExist()
         compose.onNodeWithText("1080p").assertIsNotSelected()
-        compose.onNodeWithText("Best").assertIsNotSelected()
+        compose.onNodeWithText("Best").assertDoesNotExist()
+    }
+
+    @Test
+    fun phonePlanSeparatesVoicesFromSourcesAndRequiresTheNewQualityToBeConfirmed() {
+        val first = downloadPlanTestVideo(1, "CVH", "Студия", "1", 720)
+        val second = downloadPlanTestVideo(2, "Kodik", "Студия", "1", 1080)
+        val other = downloadPlanTestVideo(3, "Kodik", "Перевод", "1", 1080)
+        val plans = mutableListOf<DownloadPlan>()
+        val sampled = mutableListOf<Long>()
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalAppNavigationController provides remember { AppNavigationController() },
+                LocalUiLanguage provides ContentLanguage.English,
+                LocalInterfaceMode provides InterfaceMode.Phone,
+            ) {
+                DownloadScreenTheme {
+                    DownloadPlanDialog(
+                        first.animeId, "Anime", listOf(first, second, other), first, PreferredQuality.P720,
+                        onResolveSampledQualities = { voices, samples ->
+                            val item = samples.single()
+                            sampled += item.id
+                            val quality = if (item.id == first.id) PreferredQuality.P720 else PreferredQuality.P1080
+                            mapOf(voices.single() to listOf(quality))
+                        },
+                        onConfirm = { plans += it },
+                        onDismiss = { error("Selecting a provider must keep the dialog open") },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Студия").assertIsDisplayed().performClick()
+        compose.onNodeWithText("CVH").assertDoesNotExist()
+        compose.onNodeWithText("Kodik").assertDoesNotExist()
+        compose.onNodeWithText("Перевод").assertIsDisplayed()
+        compose.onNodeWithText("Студия").assertIsSelected().performClick()
+        compose.onNodeWithText("CVH").assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithText("CVH").assertIsSelected()
+        compose.onNodeWithText("Kodik").assertIsNotSelected().performClick()
+        compose.onNodeWithText("Selected quality is unavailable").assertExists()
+        compose.onNodeWithText("Download").assertIsNotEnabled()
+        compose.onNodeWithText("720p").assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithText("1080p").assertIsNotSelected().performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasText("Download") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Download").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(first.id, second.id), sampled.distinct())
+            assertEquals(second.id, plans.single().items.single().videoId)
+            assertEquals(PreferredQuality.P1080, plans.single().preferredQuality)
+        }
     }
 
     private fun openPickerWithSavedEpisodes() {
-        val videos = (1L..12L).map { id -> downloadPlanTestVideo(id, "CVH", "Voice A", id.toString(), 720) } +
+        val videos = (1L..12L).map { id -> downloadPlanTestVideo(id, "CVH", "Voice A", id.toString(), 720).copy(playerId = 1) } +
             downloadPlanTestVideo(13, "CVH", "Voice B", "1", 720)
         val first = videos.first()
         compose.setContent {

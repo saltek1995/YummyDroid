@@ -20,15 +20,16 @@ class MediaSourceSelectionTest {
     @Test
     fun bothWritersAcceptPublicPagesAndNormalizedMediaBeforeResolution() {
         for (link in listOf(
-            video.url, "//cdn.test/master.M3U8?sig=foo%2Fbar", "/episode/stream.mpd",
+            video.url, "//cdn.test/master.M3U8?sig=foo%2Fbar", "/episode/stream.mpd", "//cdn.test/file.M4V",
             "https://player.test/embed?id=episode.mp4", "//kodikplayer.com/episode/12", "/iframeCVH.html?id=12",
         )) {
             val source = video.copy(url = link)
             assertTrue(source.supportsDownload(resolver), link)
             assertTrue(source.supportsDownload(mp4Resolver), link)
         }
-        for (suffix in listOf("WEBM", "mkv", "m4v")) {
-            val source = video.copy(player = "Yummy", url = "//cdn.test/episode.$suffix?name=trailer.mp4")
+        assertEquals("video/mp4", "episode.M4V".mimeTypeFromFileName())
+        for (suffix in listOf("WEBM", "mkv")) {
+            val source = video.copy(url = "//cdn.test/episode.$suffix?name=trailer.mp4")
             assertTrue(source.supportsDownload(resolver), suffix)
             assertFalse(source.supportsDownload(mp4Resolver), suffix)
         }
@@ -67,13 +68,16 @@ class MediaSourceSelectionTest {
 
     @Test
     fun signedUrlsRetainTheirExactPathQueryAndFragment() {
-        for (link in listOf(video.url, "https://cdn.test/episode.mpd?sig=abc", "http://cdn.test/main.M3U8?sig=ads%2Ffile.webm")) {
+        for (link in listOf(
+            video.url, "https://cdn.test/episode.mpd?sig=abc", "http://cdn.test/main.M3U8?sig=ads%2Ffile.webm",
+            "https://cdn.test/episode.M4V?token=abc%2Fdef",
+        )) {
             val source = video.copy(url = link)
             assertEquals(link, source.directPlaybackUrl())
             assertEquals(link, source.directDownloadUrl())
             assertTrue(source.supportsDownload(direct))
         }
-        for (extension in listOf("m4v", "webm", "mkv", "mov", "avi", "wmv", "mpg", "mpeg")) {
+        for (extension in listOf("webm", "mkv", "mov", "avi", "wmv", "mpg", "mpeg")) {
             val source = video.copy(url = "https://cdn.test/file.$extension?token=filename.mp4")
             assertEquals(source.url, source.directPlaybackUrl())
             assertNull(source.directDownloadUrl())
@@ -102,19 +106,38 @@ class MediaSourceSelectionTest {
     }
 
     @Test
-    fun unsupportedFramesAreExcludedWithoutLosingSameVoiceAlternatives() {
+    fun interactiveProviderIsNeverAFileCandidateEvenWithDirectMedia() {
         val page = video.copy(id = 6L, url = "https://player.test/embed")
         val frame = page.copy(id = 7L, player = "Yummy", url = "//yummyplayer.me/player/3/5")
         val available = listOf(
             page, frame, video, video.copy(id = 10L, dubbing = "Other"), video.copy(id = 11L, episode = "6"),
         )
-        assertEquals(listOf(video), available.downloadCandidatesFor(page, direct))
-        assertEquals(listOf(page, video), available.downloadCandidatesFor(page, resolver))
+        assertTrue(available.downloadCandidatesFor(page, direct).isEmpty())
+        assertEquals(listOf(page), available.downloadCandidatesFor(page, resolver))
+        assertTrue(available.downloadCandidatesFor(frame, resolver).isEmpty())
         assertFalse(frame.supportsDownload(resolver))
-        assertTrue(frame.copy(url = "//cdn.test/episode.webm").supportsDownload(resolver))
+        assertFalse(frame.supportsDownload(direct))
+        assertFalse(frame.copy(url = "https://yummyplayer.me.example.org/player/3/5").supportsDownload(resolver))
+        assertFalse(frame.copy(url = "//cdn.test/episode.webm").supportsDownload(resolver))
+        for (name in listOf("Плеер Yummy", "YummyPlayer", "Yummy Player")) {
+            val file = frame.copy(player = name, url = "https://cdn.test/episode.mp4")
+            assertEquals(file.url, file.directPlaybackUrl())
+            assertNull(file.directDownloadUrl())
+            assertTrue(DownloadSourcePolicy.entries.none(file::supportsDownload))
+        }
         val known = video.copy(sourceQualities = listOf(SourceQuality(720)))
         assertTrue(known.canMaybeProvideDownloadQuality(PreferredQuality.P720, direct))
         assertFalse(known.canMaybeProvideDownloadQuality(PreferredQuality.P1080, direct))
+    }
+
+    @Test
+    fun anAddressRefreshRequiresAnUnambiguousMatchForTheSameSiteVideo() {
+        val refreshed = video.copy(url = "https://cdn.test/episode.mp4?token=renewed")
+        val mirror = video.copy(url = "https://mirror.test/episode.mp4")
+        assertEquals(listOf(video), listOf(mirror, video).downloadCandidatesFor(video))
+        assertEquals(listOf(refreshed), listOf(refreshed, refreshed).downloadCandidatesFor(video))
+        assertTrue(listOf(mirror, refreshed).downloadCandidatesFor(video).isEmpty())
+        assertTrue(listOf(refreshed.copy(id = 0)).downloadCandidatesFor(video.copy(id = 0)).isEmpty())
     }
 
     @Test
@@ -136,7 +159,6 @@ class MediaSourceSelectionTest {
         assertEquals(4, fixed.sources.size)
         assertEquals(listOf(SourceQuality(720), SourceQuality(480)), fixed.availableQualities)
         assertEquals("https://cdn.test/e5.mp4?token=a%2Fb&id=5", fixed.selected.url)
-        assertEquals("https://cdn.test/mirror.mp4", fixed.alternatives.single().url)
         assertNull("<html>sign in</html>".selectPageMedia(base, PreferredQuality.Auto))
     }
 }

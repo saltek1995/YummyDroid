@@ -630,6 +630,9 @@ class DesktopRenderTest {
                 if (!signedIn) {
                     // In the smallest supported window the secondary actions can be below the fold.
                     assertEquals(0, state.detailsScroll.value)
+                    val caption = scene.visible("Тихий город").boundsInRoot
+                    val minimize = scene.action("Свернуть").boundsInRoot
+                    assertTrue(caption.top < minimize.bottom && caption.right <= minimize.left)
                     capture("compact-title")
                     scrollToTitleSection("Смотреть")
                 }
@@ -693,7 +696,8 @@ class DesktopRenderTest {
                 val art = poster()
                 val heading = scene.action(label)
                 val strip = scene.action("Поделиться")
-                assertTrue(heading.boundsInRoot.left > scene.action("Назад").boundsInRoot.right)
+                scene.assertAbsent("Назад")
+                assertTrue(heading.boundsInRoot.left in 0f..ToolbarTarget.value)
                 assertTrue(heading.boundsInRoot.right < scene.action("Свернуть").boundsInRoot.left)
                 val firstLine = heading.labels().first { it != label }
                 assertTrue("Header text lost during line wrapping", title.startsWith(firstLine))
@@ -703,6 +707,7 @@ class DesktopRenderTest {
                 val first = lines.first { firstLine in it.labels() }
                 val continuation = lines.first { rest in it.labels() }
                 assertEquals(10f, first.boundsInRoot.left - heading.boundsInRoot.left, .5f)
+                assertEquals(continuation.boundsInRoot.left, first.boundsInRoot.left, .5f)
                 assertTrue(heading.boundsInRoot.right - first.boundsInRoot.right >= 10f)
                 assertTrue(continuation.boundsInRoot.top >= scene.action("Свернуть").boundsInRoot.bottom)
                 assertEquals(16f, continuation.boundsInRoot.left, 0.5f)
@@ -791,7 +796,8 @@ class DesktopRenderTest {
             settle()
             val expanded = scene.action("Свернуть названия")
             assertTrue(scene.action("Смотреть").positionInRoot.y > collapsedTop)
-            assertTrue(expanded.boundsInRoot.left > scene.action("Назад").boundsInRoot.right)
+            scene.assertAbsent("Назад")
+            assertEquals(heading.boundsInRoot.left, expanded.boundsInRoot.left, 1f)
             assertTrue(expanded.boundsInRoot.right < scene.action("Свернуть").boundsInRoot.left)
             assertTrue("Last alternate title missing", viewport().descendants().any { node ->
                 node.labels().any { info.otherTitles.last() in it }
@@ -826,7 +832,7 @@ class DesktopRenderTest {
             assertEquals(" маяк ", state.query)
             scrollTo("Об аниме")
             openLastGenre()
-            scene.rightClick(scene.action("Назад"))
+            scene.rightClick(scene.action("Каталог"))
             settle()
             assertNull(state.panel)
             assertEquals(info.id, state.selected)
@@ -1152,6 +1158,11 @@ class DesktopRenderTest {
             scene.action(russianText(R.string.ui_mark_read))
             scene.action("Прочитать все")
             capture("notification-list")
+            scene.click(scene.action("Сад воспоминаний"))
+            settle()
+            scene.assertAbsent("Назад", "Прочитать все")
+            scene.rightClick(scene.visible("Доступна третья серия"))
+            awaitLabel("Прочитать все", clickable = true)
             press(Key.Escape)
             scene.click(scene.action("Друзья"))
             awaitLabel("Мика")
@@ -1173,7 +1184,7 @@ class DesktopRenderTest {
             scene.action("Создать коллекцию")
             scene.click(scene.action(collections.title, russianText(R.string.collection_private), "1 аниме • Юки"))
             awaitLabel("Изменить коллекцию")
-            // During loading Back is the fallback. The collection grid claims focus on its next frame.
+            // The collection grid claims focus on its next frame.
             withTimeout(5_000) {
                 while (scene.focusedNodes().none { SemanticsActions.OnClick !in it.config }) {
                     yield()
@@ -1574,6 +1585,39 @@ class DesktopRenderTest {
         settle()
     }
 
+    @Test fun onlyAcceptedDownloadsLeaveTheTitle() = runBlocking(Dispatchers.Swing) {
+        val jobs = CoroutineScope(coroutineContext + Job())
+        try {
+            val downloads = fixtureDownloads(jobs, temporary.newFolder()) { _, _, _, _, _ -> awaitCancellation() }
+            val state = DesktopState(
+                this, offlineCatalog(downloadable = true), DesktopShelf(temporary.newFolder()), DesktopPlayback(), downloads,
+            )
+            state.start()
+            state.awaitLoaded()
+            state.open(1L)
+            state.awaitLoaded()
+            val sources = listOf(checkNotNull(state.details).videos.first())
+            val plan = fixturePlan(sources, me.yummydroid.app.data.PreferredQuality.P720)
+
+            state.startDownload(plan.copy(animeId = 2L), sources)
+            state.startDownload(plan, emptyList())
+            assertEquals(1L, state.visibleTitle)
+            assertTrue(downloads.tasks.isEmpty())
+
+            state.startDownload(plan, sources)
+            assertEquals(BrowseSection.Downloads, state.section)
+            assertNull(state.visibleTitle)
+            assertEquals(1, downloads.tasks.size)
+            state.back()
+            assertEquals(1L, state.visibleTitle)
+            state.startDownload(plan, sources)
+            assertEquals(1L, state.visibleTitle)
+            assertEquals(1, downloads.tasks.size)
+        } finally {
+            jobs.cancel()
+        }
+    }
+
     @Test fun downloadPagesKeepSelectionAcrossJumpQualityAndReturn() = runBlocking(Dispatchers.Swing) {
         val jobs = CoroutineScope(coroutineContext + Job())
         try {
@@ -1619,7 +1663,8 @@ class DesktopRenderTest {
                 scene.click(scene.action("Серия 1181"))
                 settle()
                 assertEquals(pager, scene.action("Перейти к серии").boundsInWindow)
-                scene.click(scene.action("Качество · Лучшее"))
+                awaitLabel("720p", clickable = true)
+                scene.click(scene.action("720p"))
                 awaitLabel("720p", clickable = true)
                 scene.click(scene.action("720p"))
                 settle()
@@ -1637,6 +1682,14 @@ class DesktopRenderTest {
                 scene.click(submit)
                 settle()
                 assertEquals(listOf("2", "13", "1181"), downloads.tasks.map { it.video.episode })
+                assertEquals(BrowseSection.Downloads, state.section)
+                assertNull(state.visibleTitle)
+                scene.visible("Очередь загрузок")
+                scene.focused("Загрузки")
+                press(Key.Escape)
+                settle()
+                assertEquals(longTitleId, state.visibleTitle)
+                scene.action("Скачать")
             }
         } finally {
             jobs.cancel()
@@ -1663,6 +1716,15 @@ class DesktopRenderTest {
                     settle()
                     scene.click(scene.action("Скачать"))
                     settle()
+                    val initialProvider = scene.semanticsOwners.last().rootSemanticsNode.descendants()
+                        .flatMap { it.labels() }.first { it == "Aksor" || it == "Kodik" }
+                    scene.click(scene.action(initialProvider))
+                    settle()
+                    scene.visible("Kodik")
+                    scene.visible("Aksor")
+                    capture("download-sources")
+                    scene.click(scene.action("Kodik"))
+                    settle()
                     scene.visible("Выбрано 0 из 10")
                     scene.assertAbsent("Перейти к серии")
                     scene.click(scene.action("Ветер"))
@@ -1684,22 +1746,28 @@ class DesktopRenderTest {
                     settle()
                     typeInFocusedField("1–5, 9")
                     scene.visible("Выбрано 4 из 10 · 2-3, 5, 9")
-                    scene.click(scene.action("Качество · Лучшее"))
+                    awaitLabel("720p", clickable = true)
+                    scene.click(scene.action("720p"))
                     awaitLabel("720p", clickable = true)
                     scene.click(scene.action("720p"))
                     settle()
                     scene.visible("Выбрано 4 из 10 · 2-3, 5, 9")
-                    scene.visible("Качество · 720p")
+                    scene.visible("720p")
                     capture("download-picker")
                     val submit = scene.semanticsOwners.flatMap { it.rootSemanticsNode.descendants() }.last {
                         "Скачать" in it.labels() && it.isEnabledAction() && !it.boundsInRoot.isEmpty
                     }
                     scene.click(submit)
                     settle()
-                    // The saved Kodik episodes cover their Aksor copies. New tickets use
-                    // Aksor's actual video IDs, as it ranks ahead of Kodik.
-                    assertEquals(listOf(10102L, 10103L, 10105L, 10109L), downloads.tasks.map { it.video.id })
+                    assertTrue(downloads.tasks.all { it.video.player.contains("Kodik") })
+                    assertEquals(listOf(102L, 103L, 105L, 109L), downloads.tasks.map { it.video.id })
                     assertTrue(downloads.tasks.all { it.quality == me.yummydroid.app.data.PreferredQuality.P720 })
+                    assertEquals(BrowseSection.Downloads, state.section)
+                    scene.visible("Очередь загрузок")
+                    scene.rightClick(scene.action("Загрузки"))
+                    settle()
+                    assertEquals(1L, state.visibleTitle)
+                    assertEquals(BrowseSection.Catalog, state.section)
                 }
             } finally {
                 jobs.cancel()
@@ -2164,32 +2232,74 @@ class DesktopRenderTest {
         }
     }
 
+    @Test fun guestThreadFromNarrowTitleReturnsToTheComment() = runBlocking(Dispatchers.Swing) {
+        val state = startOffline(signedIn = false)
+        state.open(3)
+        state.awaitLoaded()
+        withScene(state, 360, 640) {
+            val comment = "Особенно понравился эпизод у пристани."
+            settle()
+            scrollToTitleSection("Комментарии")
+            awaitLabel(comment, clickable = true)
+            scene.click(scene.action(comment))
+            awaitLabel("Показать спойлер", clickable = true)
+            scene.assertAbsent("Сохранённые обсуждения")
+            capture("live-thread")
+            scene.click(scene.action("Показать спойлер"))
+            settle()
+            capture("live-thread-revealed")
+            press(Key.Escape)
+            awaitDismissal("Рен")
+            scene.action(comment)
+        }
+    }
+
     @Test fun guestThreadCopiesAreOptInHideSpoilersAndRespectClearing() = runBlocking(Dispatchers.Swing) {
         val state = startOffline(signedIn = false)
         val threads = state.socialCopies().threads
         assertNull(threads.recordingGeneration())
-        state.open(3)
-        state.awaitLoaded()
-        val title = checkNotNull(state.details).info.title
         withScene(state, 960, 540) {
-            openTitleMaterials()
-            scene.click(scene.action("Все обсуждения"))
-            awaitLabel("Ответы · 1")
-            scene.click(scene.action("Сохранённые обсуждения"))
+            settle()
+            scene.click(scene.action("Настройки"))
+            settle()
+            goToSettingsSection("Сохранённые обсуждения")
             val switch = "Сохранять открытые обсуждения"
-            awaitLabel(switch)
+            awaitLabel(switch, clickable = true)
             scene.click(scene.action(switch))
+            awaitLabel("Только чтение", clickable = true)
+            scene.click(scene.action("Только чтение"))
             awaitLabel("Сохранённых обсуждений пока нет.")
             capture("offline-threads")
             press(Key.Escape)
+            press(Key.Escape)
+            state.open(3)
+            state.awaitLoaded()
+            val title = checkNotNull(state.details).info.title
+            openTitleMaterials()
+            scene.click(scene.action("Все обсуждения"))
+            awaitLabel("Ответы · 1")
+            scene.assertAbsent("Сохранённые обсуждения")
             scene.click(scene.action("Ответы · 1"))
             awaitLabel("Показать спойлер")
+            scene.assertAbsent("Сохранённые обсуждения")
+            capture("live-thread")
             withTimeout(5_000) { while (threads.list().isEmpty()) { delay(5); settle() } }
             assertEquals(title, threads.list().single().animeTitle)
             press(Key.Escape)
             assertEquals(3L, state.selected)
-            scene.click(scene.action("Сохранённые обсуждения"))
-            // The background title is already clickable while the saved thread is read from disk.
+            assertEquals(DesktopPanel.Comments, state.panel)
+            scene.focused("Ответы · 1")
+            press(Key.Escape)
+            assertNull(state.panel)
+            scene.focused("Все обсуждения")
+            press(Key.Escape)
+            scene.focused("Материалы")
+            press(Key.Escape)
+            scene.click(scene.action("Настройки"))
+            settle()
+            goToSettingsSection("Сохранённые обсуждения")
+            awaitLabel("Только чтение", clickable = true)
+            scene.click(scene.action("Только чтение"))
             withTimeout(5_000) {
                 while (scene.semanticsOwners.last().rootSemanticsNode.descendants().none {
                     title in it.labels() && it.isEnabledAction() && !it.boundsInRoot.isEmpty
@@ -2204,6 +2314,7 @@ class DesktopRenderTest {
             scene.assertAbsent(spoiler)
             scene.click(scene.action("Показать спойлер"))
             awaitLabel(spoiler)
+            press(Key.Escape)
             press(Key.Escape)
             scene.click(scene.action("Очистить обсуждения"))
             awaitLabel("Новые обсуждения продолжат сохраняться.")
@@ -2222,14 +2333,7 @@ class DesktopRenderTest {
             awaitLabel(switch)
             assertNull(threads.recordingGeneration())
             press(Key.Escape)
-            assertEquals(DesktopPanel.Comments, state.panel)
-            scene.action("Сохранённые обсуждения")
-            press(Key.Escape)
             assertNull(state.panel)
-            scene.focused("Все обсуждения")
-            press(Key.Escape)
-            scene.focused("Материалы")
-            assertEquals(3L, state.selected)
         }
     }
 
@@ -2443,7 +2547,7 @@ class DesktopRenderTest {
             scene.click(scene.action("Настройки"))
             settle()
             scene.assertSectionPage("Настройки", "Пока нет новостей")
-            scene.click(scene.action("Назад"))
+            press(Key.Escape)
             settle()
             scene.assertSectionPage("Новости")
             scene.visible("Пока нет новостей")
@@ -2720,9 +2824,9 @@ class DesktopRenderTest {
         withScene(state, 840, 480) {
             openTitleMaterials()
             scene.click(scene.action("Все обсуждения"))
-            awaitLabel("Сохранённые обсуждения", clickable = true)
+            awaitLabel("Ответы · 1", clickable = true)
             assertEquals(DesktopPanel.Comments, state.panel)
-            scene.assertAbsent("Все обсуждения", "Рецензии", "Новости", "Видео о тайтле")
+            scene.assertAbsent("Сохранённые обсуждения", "Все обсуждения", "Рецензии", "Новости", "Видео о тайтле")
             press(Key.Escape)
             assertNull(state.panel)
             scene.focused("Все обсуждения")
@@ -3521,7 +3625,7 @@ class DesktopRenderTest {
             assertEquals(CatalogTarget.Recommendations, state.list)
             awaitLabel(titles[1], clickable = true)
             scene.assertMainPage("Рекомендации")
-            scene.focused("Назад")
+            scene.focused("Каталог")
             press(Key.F, ctrl = true)
             assertNull(state.panel)
             press(Key.DirectionDown)
@@ -4394,7 +4498,8 @@ class DesktopRenderTest {
             assertEquals(anime.id, state.selected)
             assertNotNull(state.player.session)
             scene.action("Серии")
-            scene.rightClick(scene.action("Назад"))
+            scene.assertAbsent("Назад")
+            scene.rightClick(scene.action("Серии"))
             withTimeout(5_000) { while (state.player.session != null) delay(5) }
             settle()
             assertNull(state.player.session)
@@ -4533,10 +4638,11 @@ class DesktopRenderTest {
     private fun ImageComposeScene.assertSectionPage(title: String, vararg absent: String) {
         val nodes = semanticsOwners.flatMap { it.rootSemanticsNode.descendants() }
         assertTrue("Unexpected dialog on $title", nodes.none { SemanticsProperties.PaneTitle in it.config })
-        val back = action("Назад").boundsInRoot
+        assertAbsent("Назад")
+        val controls = action("Свернуть").boundsInRoot
         assertTrue("Missing page title $title", nodes.any {
             it.config.getOrNull(SemanticsProperties.Text).orEmpty().any { text -> text.text == title || text.text.startsWith("$title · ") } &&
-                it.boundsInRoot.top < back.bottom
+                it.boundsInRoot.top < controls.bottom
         })
         assertAbsent(*absent)
     }
@@ -4547,17 +4653,18 @@ class DesktopRenderTest {
             owner.rootSemanticsNode.descendants().none { SemanticsProperties.PaneTitle in it.config }
         })
         val tabs = listOf("Каталог", "История", "График", "Загрузки")
-        val controls = tabs + listOf("Назад", "Меню", "Настройки", "Свернуть", "Закрыть окно")
+        val controls = tabs + listOf("Меню", "Настройки", "Свернуть", "Закрыть окно")
         controls.forEach { action(it) }
         assertAbsent("Поиск", "Фильтры")
         tabs.forEach { assertEquals(false, action(it).config.getOrNull(SemanticsProperties.Selected)) }
-        val back = action("Назад").boundsInRoot
-        assertTrue("Back must precede all four tabs", tabs.all { action(it).boundsInRoot.left >= back.right })
+        assertAbsent("Назад")
+        val first = action(tabs.first()).boundsInRoot
+        assertTrue("Empty slot before the first tab: $first", first.left in 0f..ToolbarTarget.value)
         val left = tabs.maxOf { action(it).boundsInRoot.right }
         val right = action("Меню").boundsInRoot.left
         assertTrue("Missing window caption $title", root.descendants().any {
             title in it.labels() && it.boundsInRoot.left >= left && it.boundsInRoot.right <= right &&
-                it.boundsInRoot.top < back.bottom
+                it.boundsInRoot.top < first.bottom
         })
     }
 

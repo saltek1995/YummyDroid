@@ -1,7 +1,9 @@
 package me.yummydroid.app.data
 
+import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
@@ -46,8 +48,10 @@ class ProviderStreamResolverTest {
         assertEquals(720, cvh.selectedVideoHeight)
         assertEquals(listOf(1080, 720, 480), cvh.availableQualities.map { it.height })
         assertEquals("https://player.cdnvideohub.com", cvh.headers["Origin"])
-        assertEquals("https://backup.example.test/cvh/720p.mp4", cvh.alternatives.first().url)
-        assertEquals(cvh.headers, cvh.alternatives.first().headers)
+        assertEquals("https://cdn.example.test/cvh/720p.mp4", cvh.url)
+        assertEquals(listOf("https://cdn.example.test/cvh/master.m3u8", "https://cdn.example.test/cvh/master.mpd"),
+            cvh.alternatives.map { it.url })
+        assertTrue(cvh.alternatives.all { it.headers == cvh.headers })
         assertEquals(6, requests.size)
 
         val auto = ClientStreamResolver(client, screenHeightPx = 800)
@@ -326,7 +330,7 @@ class ProviderStreamResolverTest {
     }
 
     @Test
-    fun cvhAutoPreservesHlsPreferenceAndRetainsSingleAdvertisedFailover() = runBlocking {
+    fun cvhAutoPreservesHlsPreferenceAndIgnoresAdvertisedBackup() = runBlocking {
         var requests = 0
         val resolver = resolver { request ->
             requests++
@@ -340,24 +344,27 @@ class ProviderStreamResolverTest {
             TEST_SITE_BASE_URL, PreferredQuality.Auto)
         assertEquals("https://cdn.example.test/cvh/master.m3u8", stream.url)
         assertEquals("application/x-mpegURL", stream.mimeType)
-        assertEquals(listOf("https://backup.example.test/cvh/master.m3u8"), stream.fallbackUrls)
-        assertEquals(CvhMediaRequestRecovery("cdn.example.test", "backup.example.test"), stream.cvhRequestRecovery)
-        assertEquals(2, requests) // No probe or eager request to the backup/media CDN.
+        assertTrue(stream.alternatives.all { it.url.startsWith("https://cdn.example.test/cvh/") })
+        assertEquals(2, requests)
         assertEquals("hls", CvhSourcesDto(hlsUrl = "hls").bestStream(PreferredQuality.Auto)?.url)
         assertEquals("dash", CvhSourcesDto(dashUrl = "dash").bestStream(PreferredQuality.Auto)?.url)
         assertEquals("application/dash+xml", stream.alternatives.first { it.url.endsWith(".mpd") }.mimeType)
     }
 
     @Test
-    fun cvhFailoverChangesOnlyHostnameAndRejectsMalformedBackups() {
-        val source = "https://cdn.example.test:8443/a%20b/master.mpd?token=abc%2Fdef#x"
-        assertEquals("https://backup.example.test:8443/a%20b/master.mpd?token=abc%2Fdef#x",
-            cvhFailoverUrl(source, "backup.example.test"))
-        for (host in listOf(null, "", "cdn.example.test", "CDN.EXAMPLE.TEST",
-            "https://backup.example.test", "backup.example.test/path", "backup.example.test?x=1",
-            "user@backup.example.test", "backup.example.test:8443")) {
-            assertEquals(null, cvhFailoverUrl(source, host))
+    fun cvhMissingEpisodeStopsAtPlaylistWithoutDiscoveringAnotherVideo() = runBlocking {
+        val requests = mutableListOf<String>()
+        val resolver = resolver { request ->
+            requests += request.url.encodedPath
+            response(request, CVH_PLAYLIST_RESPONSE.replace("\"episode\":14", "\"episode\":13"), "application/json")
         }
+        val error = assertFailsWith<IOException> {
+            PlaybackRoute.Cvh.resolveAdaptively(browserAvailable = true, primary = {
+                resolver.resolveCvh(CVH_SOURCE_URL, video("CVH", "MiraiDUB"), TEST_SITE_BASE_URL, PreferredQuality.Auto)
+            }, discover = { error("Missing episode must not open the browser") })
+        }
+        assertTrue(error.message.orEmpty().contains("episode 14"))
+        assertEquals(listOf("/api/v1/player/sv/playlist"), requests)
     }
 
     private fun resolver(responseFor: (Request) -> Response): ProviderStreamResolver {

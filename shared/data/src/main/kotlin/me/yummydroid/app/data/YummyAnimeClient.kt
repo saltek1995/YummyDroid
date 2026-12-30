@@ -500,6 +500,8 @@ suspend fun <T> OkHttpClient.withCancellableResponse(
 ): T = withContext(Dispatchers.IO) {
     coroutineScope {
         val policy = coroutineContext[HttpRequestPolicy]
+        if (policy is DownloadSourceRequestPolicy) AllohaDownloadPacer.shared.beforeRequest(request)
+        // Another task may have received a refusal while this one waited for a slot.
         policy?.beforeRequest()
         val call = newCall(request)
         val finished = CompletableDeferred<Unit>()

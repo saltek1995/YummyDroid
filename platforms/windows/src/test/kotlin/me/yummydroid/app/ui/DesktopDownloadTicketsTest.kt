@@ -6,6 +6,7 @@ import java.nio.file.Files
 import me.yummydroid.app.DownloadPlanMember
 import me.yummydroid.app.DownloadPlanSlot
 import me.yummydroid.app.DownloadTaskState
+import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.VideoVariant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,6 +29,50 @@ class DesktopDownloadTicketsTest {
     )
 
     private fun File.sidecar(ticket: DesktopDownloadTicket) = resolve(desktopMp4FileName(ticket.video) + ".info")
+
+    @Test
+    fun unnamedPlayerRetainsOnlyItsSourceHostAndFixedFileStatus() {
+        val original = ticket(7).video.copy(url = "https://media.example.test/private/7.mp4?token=secret")
+        val pending = DesktopDownloadTicket(original, "Title", 1, pendingState = DownloadTaskState.Paused)
+        DesktopDownloadTickets.save(folder.root, pending)
+        val restored = DesktopDownloadTickets.read(folder.root).single()
+        assertEquals("", restored.video.url)
+        assertEquals("media.example.test", restored.sourceKey)
+        assertTrue(restored.fixedFile)
+        assertTrue(restored.canResume)
+        assertFalse(ticket(7).canResume)
+        val metadata = folder.root.sidecar(pending).readText()
+        assertFalse(metadata.contains("private"))
+        assertFalse(metadata.contains("secret"))
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopDownloadTickets.save(folder.root, pending.copy(sourceKey = original.url))
+        }
+        assertEquals(metadata, folder.root.sidecar(pending).readText())
+    }
+
+    @Test
+    fun legacyCheckpointCannotBeUsedForAnotherPlayerVoiceEpisodeOrHeight() {
+        val video = ticket(7).video.copy(player = "Provider", url = "https://media.example.test/7.mp4")
+        val pending = DesktopDownloadTicket(
+            video, "Title", 1, quality = PreferredQuality.P720, legacyName = true, pendingState = DownloadTaskState.Paused,
+        )
+        DesktopDownloadTickets.save(folder.root, pending)
+        val original = folder.root.sidecar(pending).readText()
+        fun storageQuality(item: VideoVariant) =
+            DesktopDownloadTickets.transferQuality(folder.root, item, PreferredQuality.P720)
+        assertEquals(PreferredQuality.Auto, storageQuality(video.copy(url = video.url + "?renewed")))
+        for (different in listOf(
+            video.copy(playerId = 99), video.copy(player = "Another provider"),
+            video.copy(episode = "4"), video.copy(dubbing = "Another voice"),
+        )) {
+            assertEquals(PreferredQuality.P720, storageQuality(different))
+        }
+        assertEquals(
+            PreferredQuality.P480,
+            DesktopDownloadTickets.transferQuality(folder.root, video, PreferredQuality.P480),
+        )
+        assertEquals(original, folder.root.sidecar(pending).readText())
+    }
 
     @Test
     fun legacyAndPlanTicketsCoexistAndRejectUnsafePlanMetadata() {

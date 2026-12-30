@@ -30,7 +30,7 @@ class DownloadPlanSelectionTest {
     }
 
     @Test
-    fun sourceSelectionSurvivesSavingAndRestrictsPlanRestorationAndFallback() {
+    fun savedPlanAllowsOnlyTheOriginalVideoEvenIfTheSameProviderOffersAReplacement() {
         val chosen = downloadPlanTestVideo(1, "CVH", "Voice A", "1", 720)
         val other = chosen.copy(id = 2, player = "Kodik")
         val videos = listOf(chosen, other)
@@ -47,7 +47,13 @@ class DownloadPlanSelectionTest {
             assertEquals(listOf(chosen), item.sourceCandidates(videos))
             assertNull(item.resolveVideo(listOf(other)))
             val replacement = chosen.copy(id = 3)
-            assertEquals(replacement, item.resolveVideo(listOf(other, replacement)))
+            assertNull(item.resolveVideo(listOf(other, replacement)))
+            assertNull(item.resolveVideo(listOf(chosen.copy(playerId = 999))))
+            assertNull(item.resolveVideo(listOf(chosen.copy(animeId = 999))))
+            assertNull(item.resolveVideo(listOf(chosen.copy(episode = "2"))))
+            val renewed = chosen.copy(url = "https://example.test/renewed.mp4")
+            assertEquals(renewed, item.resolveVideo(listOf(renewed, replacement)))
+            assertEquals(emptyList(), item.copy(sourceKeys = emptySet()).sourceCandidates(listOf(replacement)))
         } finally {
             directory.deleteRecursively()
         }

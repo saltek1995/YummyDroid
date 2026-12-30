@@ -31,7 +31,7 @@ class DesktopDownloadStatusTest {
             val queue = fixtureDownloads(this, folder.root) { _, _, _, _, report ->
                 requests++
                 report(120, 400)
-                throw DownloadSourceCoolingDown(System.currentTimeMillis() + 270_000L)
+                throw DownloadSourceCoolingDown(System.currentTimeMillis() + 270_000L, 403)
             }
             assertTrue(queue.enqueue(video))
             val task = queue.tasks.single()
@@ -39,7 +39,8 @@ class DesktopDownloadStatusTest {
             task.report(399, 400)
             assertEquals(DownloadQueueState.Queued, task.queueState)
             assertEquals(120L to 400L, task.progress)
-            assertEquals(DownloadExecutionStatus.WaitingForSource(1, 5), task.executionStatus)
+            assertEquals(DownloadExecutionStatus.WaitingForSource(1, 5, 403), task.executionStatus)
+            assertTrue(requireNotNull(task.executionMessage(ContentLanguage.Russian)).contains("HTTP 403"))
             assertTrue(requireNotNull(task.executionMessage(ContentLanguage.English)).contains("5 min"))
             assertEquals(DownloadQueueAction.Pause, task.queueState.primaryAction)
 

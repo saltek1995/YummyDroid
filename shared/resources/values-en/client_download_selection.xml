@@ -3,8 +3,11 @@
     <string name="client_download_empty">No episodes available</string>
     <string name="client_download_available">Available · %1$d of %2$d</string>
     <string name="client_download_quality">Download quality</string>
-    <string name="client_download_quality_hint">Best selects the highest available resolution. If you choose a resolution, only episodes available in that quality will download.</string>
-    <string name="client_download_quality_value">Quality · %1$s</string>
+    <string name="client_download_quality_hint">Only episodes in the selected quality will be queued. Retries keep the same source and quality.</string>
+    <string name="client_download_original">Original</string>
+    <string name="client_download_playback_only">This format is only available in the player. Choose another source to download.</string>
+    <string name="client_download_source_unavailable">The selected source is no longer available. Reopen download selection.</string>
+
     <string name="client_download_numbers">Episode numbers</string>
     <string name="client_download_invalid">Enter episode numbers, for example 1–8, 12</string>
     <string name="client_download_missing">No episodes with these numbers are available</string>

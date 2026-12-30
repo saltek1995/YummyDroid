@@ -8,7 +8,6 @@ import androidx.compose.ui.input.key.*
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
@@ -160,7 +159,6 @@ internal fun BoxScope.PlayerOverlay(
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                PlaybackIcon(Icons.AutoMirrored.Filled.ArrowBack, uiText(R.string.ui_back), onClick = events.back)
                 Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                     Text(item.title, color = Color.White, style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -371,13 +369,28 @@ internal fun PlaybackPicker(
         PlaybackMenu.Voices, PlaybackMenu.Sources -> {
             val voices = menu == PlaybackMenu.Voices
             val variants = if (voices) choices.voices else choices.sources
+            var voiceSources by remember(menu, choices) { mutableStateOf<List<VideoVariant>>(emptyList()) }
+            if (voiceSources.isNotEmpty()) {
+                PlaybackSourceChoiceDialog(voiceSources, onDismiss = { voiceSources = emptyList() }) { chosen ->
+                    dismiss()
+                    select(chosen)
+                }
+                return
+            }
             if (variants.size < 2) {
                 LaunchedEffect(menu) { dismiss() }
                 return
             }
             PlaybackChoices(variants, variants.indexOf(item.video), {
                 if (voices) it.matchingVoiceTitle else sourceName(it)
-            }) { dismiss(); if (item.video != it) select(it) }
+            }) { target ->
+                val options = if (voices) choices.sourceChoicesForVoice(target) else emptyList()
+                if (options.isNotEmpty()) voiceSources = options
+                else {
+                    dismiss()
+                    if (item.video != target) select(target)
+                }
+            }
         }
         PlaybackMenu.Quality -> {
             val options = listOf(PlaybackQualityChoice(PreferredQuality.Auto, item.video)) + item.qualityChoices()

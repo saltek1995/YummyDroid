@@ -102,7 +102,7 @@ class CommunityReadingDialogTest {
         awaitText("A studio interview")
         assertPage("News article")
         compose.onNodeWithText("Reporter").assertHasClickAction()
-        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("News article").pressPageBack()
         compose.onNodeWithText("A studio interview").assertDoesNotExist()
         assertPage("News")
         category.assertIsSelected()
@@ -321,7 +321,7 @@ class CommunityReadingDialogTest {
     private fun assertPage(title: String) {
         compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithText(title).assertIsDisplayed()
-        compose.onNodeWithContentDescription("Back").assertIsDisplayed().assertHasClickAction()
+        compose.onNodeWithContentDescription("Back").assertDoesNotExist()
     }
 
     private fun labelled(label: String) = hasText(label) or hasContentDescription(label)

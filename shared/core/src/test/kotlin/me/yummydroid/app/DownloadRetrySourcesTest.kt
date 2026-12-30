@@ -5,16 +5,15 @@ import java.net.SocketTimeoutException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertSame
-import kotlin.test.assertTrue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import me.yummydroid.app.data.DownloadSourcePolicy
 import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.SourceQuality
 import me.yummydroid.app.data.VideoVariant
+import me.yummydroid.app.data.downloadSourceKey
 
 class DownloadRetrySourcesTest {
     private val original = VideoVariant(
@@ -26,32 +25,30 @@ class DownloadRetrySourcesTest {
     private val mirror = original.copy(id = 2, url = "https://media.example.test/2.mp4")
 
     @Test
-    fun aRetryAndARepeatedAttemptAfterCooldownBothReplaceTheWholeCatalogue() = runBlocking {
+    fun retryAndRepeatedAttemptAfterCooldownRefreshOnlyTheSelectedVideo() = runBlocking {
         var refreshes = 0
         val sources = DownloadRetrySources(
             listOf(original), original, PreferredQuality.P1080, DownloadSourcePolicy.ProviderResolver,
         ) {
-            if (++refreshes == 1) listOf(renewed, mirror) else listOf(renewed)
+            if (++refreshes == 1) listOf(mirror, renewed) else listOf(renewed)
         }
         assertEquals(original, sources.forAttempt(1) { false }?.selected)
         assertEquals(0, refreshes)
         val retry = sources.forAttempt(2) { false }!!
-        assertEquals(mirror, retry.selected)
-        assertEquals(listOf(renewed, mirror), retry.candidates)
-        assertTrue(sources.hasAlternative)
+        assertEquals(renewed, retry.selected)
+        assertEquals(listOf(renewed), retry.candidates)
         assertEquals(renewed, sources.forAttempt(2) { false }?.selected)
-        assertFalse(sources.hasAlternative)
         assertEquals(2, refreshes)
     }
 
     @Test
-    fun restoredTicketCanUseANewSourceWithUnknownQualityForTheSameVoiceAndEpisode() = runBlocking {
+    fun restoredTicketUsesTheSavedSourceKeyWhenTheUrlWasDiscarded() = runBlocking {
         val ticket = original.copy(url = "")
-        val current = mirror.copy(sourceQualities = emptyList())
+        val current = renewed.copy(sourceQualities = emptyList())
         val sources = DownloadRetrySources(
             listOf(ticket), ticket, PreferredQuality.P1080, DownloadSourcePolicy.Mp4ProviderResolver,
-            refreshOnStart = true,
-        ) { listOf(current, renewed.copy(dubbing = "Voice B")) }
+            refreshOnStart = true, requestedSourceKey = original.downloadSourceKey,
+        ) { listOf(mirror, current.copy(url = "https://other.example.test/1.mp4"), current) }
         assertEquals(DownloadAttemptSources(current, listOf(current)), sources.forAttempt(1) { false })
     }
 
@@ -59,18 +56,21 @@ class DownloadRetrySourcesTest {
     fun aRemovedOrIneligibleSourceCannotBringBackItsOriginalAddress() = runBlocking {
         for (offered in listOf(
             emptyList(),
+            listOf(mirror),
+            listOf(renewed.copy(player = "Other")),
+            listOf(renewed.copy(playerId = 4)),
+            listOf(renewed.copy(url = "https://other.example.test/1.mp4")),
             listOf(renewed.copy(animeId = 33)),
             listOf(renewed.copy(episode = "2")),
             listOf(renewed.copy(dubbing = "Voice B")),
             listOf(renewed.copy(url = "")),
-            listOf(renewed.copy(sourceQualities = listOf(SourceQuality(720)))),
+            listOf(mirror, renewed.copy(sourceQualities = listOf(SourceQuality(720)))),
         )) {
             val sources = DownloadRetrySources(
                 listOf(original, mirror), original, PreferredQuality.P1080, DownloadSourcePolicy.ProviderResolver,
                 refreshOnStart = true,
             ) { offered }
             assertNull(sources.forAttempt(1) { false })
-            assertFalse(sources.hasAlternative)
         }
     }
 
@@ -86,7 +86,7 @@ class DownloadRetrySourcesTest {
         }
         val transfers = mutableListOf<VideoVariant>()
         val result = DownloadExecutionLimits().execute(
-            hasAlternative = { sources.hasAlternative }, shouldStop = { false }, wait = {},
+            shouldStop = { false }, wait = {},
         ) { attempt ->
             val selected = sources.forAttempt(attempt) { false }!!.selected
             transfers += selected
@@ -105,7 +105,7 @@ class DownloadRetrySourcesTest {
             refreshOnStart = true,
         ) { throw failure }
         val outcome = DownloadExecutionLimits().execute(
-            hasAlternative = { sources.hasAlternative }, shouldStop = { false }, wait = { error("stale mirrors") },
+            shouldStop = { false }, wait = { error("stale mirrors") },
         ) { attempt ->
             Result.success(sources.forAttempt(attempt) { false })
         }

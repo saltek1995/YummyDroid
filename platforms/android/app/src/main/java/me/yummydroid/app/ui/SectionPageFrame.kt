@@ -19,7 +19,7 @@ internal fun SectionPageFrame(title: String, onBack: () -> Unit, content: @Compo
         ) { start, end, obstacles ->
             val camera = obstacles.forRow(6.dp, 6.dp + ToolbarTarget)
             StandaloneSectionPage(
-                title, onBack, Modifier.padding(start = start, end = end),
+                title, Modifier.padding(start = start, end = end),
                 camera = camera?.copy(left = camera.left - start, right = camera.right - start), content = content,
             )
         }

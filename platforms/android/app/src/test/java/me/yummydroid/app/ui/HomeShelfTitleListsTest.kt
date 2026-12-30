@@ -603,14 +603,17 @@ class HomeShelfTitleListsTest {
             shelfResume = watchHistoryProgress(10, 20, updatedAtMs = 30).copy(animeTitle = "Маяк"),
         )
         compose.setContent { YummyDroidTheme { YummyDroidApp(state, false, false, 0, actions) } }
-        compose.onNodeWithContentDescription("Каталог").assertIsDisplayed().assertIsSelected()
+        val catalogTab = compose.onNodeWithContentDescription("Каталог").assertIsDisplayed().assertIsSelected()
+        val originalTab = catalogTab.getUnclippedBoundsInRoot()
         compose.onNodeWithText(catalog.first().title).assertIsDisplayed()
         compose.captureCatalogPage("$device-page-catalog")
         compose.onNodeWithContentDescription("Меню").performClick()
         compose.onNodeWithText("Рекомендации").performScrollTo().performClick()
         awaitTitle("Тихий город")
         compose.onNode(isDialog()).assertDoesNotExist()
-        listOf("Каталог", "История", "График", "Загрузки", "Назад").forEach {
+        compose.onNodeWithContentDescription("Назад").assertDoesNotExist()
+        assertEquals(originalTab, catalogTab.assertIsDisplayed().getUnclippedBoundsInRoot())
+        listOf("История", "График", "Загрузки").forEach {
             compose.onNodeWithContentDescription(it).assertIsDisplayed()
         }
         compose.onNodeWithText("Выбор сайта").assertIsDisplayed().assertIsSelected()

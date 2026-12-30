@@ -95,8 +95,6 @@ internal class ClientShelf(
     refresh: (() -> Unit)? = null,
     refreshing: Boolean = false,
     settingsFocus: FocusRequester? = null,
-    back: (() -> Unit)? = null,
-    backFocus: FocusRequester? = null,
     pageTools: ShelfPageTools? = null,
     private val position: () -> Float = { sections.indexOf(page.section).coerceAtLeast(0).toFloat() },
 ) {
@@ -106,7 +104,7 @@ internal class ClientShelf(
         onSearch = search, onFilters = filters,
         onShortcuts = menu.takeUnless { page.offline }, onSettings = settings, onProfile = account,
         onRefreshHistory = refresh.takeIf { page.refreshHistory }, historyRefreshing = refreshing,
-        settingsFocus = settingsFocus, onBack = back, backFocus = backFocus, pageTools = pageTools,
+        settingsFocus = settingsFocus, nestedPage = page.section == null, pageTools = pageTools,
     )
 
     @Composable

@@ -57,7 +57,7 @@ public class ClientBoundaryTest {
         "ClientVerificationKt.loginVerification",
         "data/ClientCatalogRequestsKt.signInWithPassword",
         "PlaybackRecovery.afterFailure",
-        "player/PlaybackMirrors.next",
+        "ClientDownloadQueueKt.admitDownload",
         "data/DownloadSourcePolicyKt.supportsDownload",
         "data/ClientDirectTransfer.download",
         "data/OfflinePlaybackFilesKt.withOfflineDownloads",

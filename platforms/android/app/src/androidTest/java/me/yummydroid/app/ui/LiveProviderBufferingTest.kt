@@ -190,7 +190,7 @@ class LiveProviderBufferingTest {
             }.addNetworkInterceptor(interceptor).build(),
         )
         val resolveStarted = SystemClock.elapsedRealtime()
-        val resolvedStream = try {
+        val stream = try {
             runBlocking(rawJournal?.let { me.yummydroid.app.data.AllohaBootstrapDiagnostics(it::bootstrap) }
                 ?: kotlin.coroutines.EmptyCoroutineContext) {
                 withTimeout(90_000L) {
@@ -205,9 +205,6 @@ class LiveProviderBufferingTest {
             throw AssertionError("Live resolution stopped: ${error.javaClass.simpleName}; status=$status; terminal=${terminalReason[0]}")
         }
         val baselineCvh = arguments.getString("baselineCvh") == "true"
-        val stream = if (baselineCvh || arguments.getString("disableCvhRecovery") == "true") {
-            resolvedStream.copy(cvhRequestRecovery = null)
-        } else resolvedStream
         mediaHost.set(android.net.Uri.parse(stream.url).host)
         if (arguments.getString("liveRequireNativeBootstrap") == "true") {
             assertTrue("Expected minimal Alloha bootstrap, not browser-player fallback", rawJournal?.nativeBootstrapReady == true)

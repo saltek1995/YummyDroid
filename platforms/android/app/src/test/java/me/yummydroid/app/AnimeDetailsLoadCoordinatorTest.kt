@@ -193,7 +193,7 @@ class AnimeDetailsLoadCoordinatorTest {
     }
 
     @Test
-    fun missingPersistedSourceFallsBackInsidePersistedVoice() {
+    fun missingPersistedSourceRemainsPinnedUntilAnExplicitChoice() {
         val default = video(id = 1, player = "Alloha", dubbing = "Voice A")
         val sameVoice = video(id = 2, player = "CVH", dubbing = "Voice B")
         val unavailableSelection = PlaybackSelection(
@@ -205,7 +205,7 @@ class AnimeDetailsLoadCoordinatorTest {
         )
 
         assertEquals(
-            sameVoice.groupKey,
+            unavailableSelection.groupKey,
             selectInitialVideoGroup(
                 videos = listOf(default, sameVoice),
                 offlineMode = false,
@@ -260,7 +260,7 @@ class AnimeDetailsLoadCoordinatorTest {
         )
 
         assertEquals(
-            default.groupKey,
+            unavailableSelection.groupKey,
             selectInitialVideoGroup(
                 videos = listOf(default, sameProviderDifferentVoice),
                 offlineMode = false,
@@ -279,15 +279,18 @@ class AnimeDetailsLoadCoordinatorTest {
     }
 
     @Test
-    fun historyKeepsVoiceButUsesProviderPriorityUnlessSourceWasChosenManually() {
+    fun historyKeepsItsProviderEvenWhenAnotherOneHasHigherPriority() {
         val history = video(id = 1, player = "Alloha", dubbing = "Previous voice")
         val cvh = video(id = 2, player = "CVH", dubbing = "Previous voice")
         val other = video(id = 3, player = "CVH", dubbing = "Other voice")
         val videos = listOf(other, history, cvh)
-        assertEquals(cvh.groupKey, resolveSelectedPlaybackGroup(videos, null, history.groupKey, other.groupKey))
-        assertEquals(cvh.groupKey, resolveSelectedPlaybackGroup(videos, null, null, history.groupKey))
+        assertEquals(history.groupKey, resolveSelectedPlaybackGroup(videos, null, history.groupKey, other.groupKey))
+        assertEquals(history.groupKey, resolveSelectedPlaybackGroup(videos, null, null, history.groupKey))
         assertEquals(history.groupKey, resolveSelectedPlaybackGroup(videos, history.toPlaybackSelection(100),
             history.groupKey, other.groupKey))
+        assertEquals(history.groupKey, resolveSelectedPlaybackGroup(
+            listOf(cvh, other), null, history.groupKey, other.groupKey,
+        ))
         val downloadedHistory = history.copy(localPlaybackUrl = "file:///previous.mp4")
         assertEquals(history.groupKey, resolveSelectedPlaybackGroup(
             listOf(other.copy(localPlaybackUrl = "file:///other.mp4"), downloadedHistory, cvh),

@@ -95,9 +95,39 @@ class WindowsPlaybackBrowserTest {
         send("@request\n2\nGET\nhttps://other.invalid/private/start\n")
         assertEquals("", replies.receive().headers)
         page.setCookie(target, "token=deleted; Max-Age=0; Path=/private")
+        assertEquals("other=kept", page.cookie(target))
         assertNull(page.cookie("https://frame.invalid/private/next"))
+        send("@request\n3\nGET\n$target\nCookie: token=old; other=kept\r\n")
+        assertEquals("Cookie: other=kept", replies.receive().headers)
         page.close()
         assertNull(page.cookie(target))
+    }
+
+    @Test
+    fun expiredCookieClearsOnlyMatchingWebViewHeadersUntilReplaced() = browserTest { page ->
+        val target = "https://frame.invalid/private/start"
+        val sibling = "https://frame.invalid/private/next"
+        val outside = "https://frame.invalid/private2/start"
+        val other = "https://other.invalid/private/start"
+        page.load(config)
+        for ((index, url) in listOf(target, sibling, outside, other).withIndex()) {
+            send("@request\n${index + 1}\nGET\n$url\nCookie: token=old$index\r\n")
+            assertEquals("", replies.receive().headers)
+        }
+        page.setCookie(target, "token=new; Secure; Path=/private")
+        assertEquals("token=new", page.cookie(target))
+        assertEquals("token=new", page.cookie(sibling))
+        page.setCookie(target, "token=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Secure; Path=/private")
+        assertNull(page.cookie(target))
+        assertNull(page.cookie(sibling))
+        assertEquals("token=old2", page.cookie(outside))
+        assertEquals("token=old3", page.cookie(other))
+        send("@request\n5\nGET\n$target\nCookie: token=old0\r\n")
+        assertEquals("Cookie: ", replies.receive().headers)
+        assertNull(page.cookie(target))
+        page.setCookie(target, "token=renewed; Secure; Path=/private")
+        assertEquals("token=renewed", page.cookie(target))
+        assertEquals("token=renewed", page.cookie(sibling))
     }
 
     @Test

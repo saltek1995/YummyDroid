@@ -80,7 +80,7 @@ class GenericStreamResolverTest {
     }
 
     @Test
-    fun typedVideoElementsPreserveRelativeManifestAndPerFormatAlternatives() = runBlocking {
+    fun typedVideoElementsPreserveRelativeManifestAndExplicitQualityOnly() = runBlocking {
         val html = """
             <video>
               <source type="application/vnd.apple.mpegurl" src="media/main?id=1&amp;token=abc%2Fdef">
@@ -93,10 +93,7 @@ class GenericStreamResolverTest {
         val auto = resolver.resolve(url, TEST_SITE_BASE_URL)
         assertEquals("https://player.test/watch/media/main?id=1&token=abc%2Fdef", auto.url)
         assertTrue(auto.isHlsStream())
-        val dash = auto.alternatives.single()
-        assertEquals("https://cdn.test/other", dash.url)
-        assertEquals("application/dash+xml", dash.mimeType)
-        assertEquals(url, dash.headers["Referer"])
+        assertTrue(auto.alternatives.isEmpty())
         val fixed = resolver.resolve(url, TEST_SITE_BASE_URL, PreferredQuality.P720)
         assertEquals("https://player.test/watch/episode-720p.webm", fixed.url)
         assertEquals(720, fixed.selectedVideoHeight)
@@ -141,10 +138,7 @@ class GenericStreamResolverTest {
         assertEquals(720, fixed.selectedVideoHeight)
         assertEquals(1080, fixed.maxVideoHeight)
         assertEquals(setOf(720, 1080), fixed.availableQualities.map { it.height }.toSet())
-        val mirror = fixed.alternatives.single()
-        assertEquals("https://cdn.test/backup.mp4", mirror.url)
-        assertEquals("video/mp4", mirror.mimeType)
-        assertEquals(720, mirror.videoHeight)
+        assertTrue(fixed.alternatives.isEmpty())
         assertEquals("https://player.test/high.m4v", resolver.resolve(url, TEST_SITE_BASE_URL).url)
     }
 

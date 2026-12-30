@@ -8,6 +8,7 @@ import me.yummydroid.app.data.EpisodeCoverage
 import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.data.canMaybeProvideDownloadQuality
+import me.yummydroid.app.data.cleanVideoSourceLabel
 import me.yummydroid.app.data.compactEpisodeNumberRanges
 import me.yummydroid.app.data.directDownloadUrl
 import me.yummydroid.app.data.downloadCoverageQualityTitles
@@ -18,8 +19,8 @@ import me.yummydroid.app.data.downloadSourceKey
 import me.yummydroid.app.data.episodeCoverage
 import me.yummydroid.app.data.episodeSlotCoverage
 import me.yummydroid.app.data.hasDownloadedQuality
+import me.yummydroid.app.data.isPlaybackOnlySource
 import me.yummydroid.app.data.matchingEpisodeKey
-import me.yummydroid.app.data.matchingVoiceKey
 import me.yummydroid.app.data.maxKnownSourceQualityHeight
 import me.yummydroid.app.data.mimeTypeFromUrl
 import me.yummydroid.app.data.normalizedDownloadQualities
@@ -38,6 +39,8 @@ data class DownloadPlanItem(
     val groupKey: String,
     val qualityName: String = PreferredQuality.Auto.name,
     val sourceKeys: Set<String> = emptySet(),
+    val playerId: Long? = null,
+    val animeId: Long? = null,
 )
 
 val DownloadPlanItem.preferredQuality: PreferredQuality
@@ -64,10 +67,15 @@ data class DownloadPlan(
 
     fun itemFor(task: DownloadTaskIdentity): DownloadPlanItem? {
         if (task.animeId != animeId || task.planId != id) return null
-        if (task.episodeKey.isBlank()) return items.singleOrNull { it.videoId == task.videoId }
-        val episode = task.episodeKey.removePrefix("index:")
-        val matches = items.filter { it.slot.episodeKey == episode && (task.voiceKey.isBlank() || task.voiceKey == it.voiceKey) }
-        return matches.singleOrNull() ?: matches.singleOrNull { it.videoId == task.videoId }
+        return items.singleOrNull { item ->
+            item.videoId == task.videoId && (item.animeId == null || item.animeId == animeId) &&
+                (task.episodeKey.isBlank() || task.episodeKey.removePrefix("index:") == item.slot.episodeKey) &&
+                (task.voiceKey.isBlank() || task.voiceKey == item.voiceKey) &&
+                (task.groupKey.isBlank() || task.groupKey == item.groupKey) &&
+                (task.playerId == null || item.playerId == null || item.playerId == task.playerId) &&
+                (task.sourceKey.isBlank() || item.sourceKeys.isEmpty() || task.sourceKey in item.sourceKeys) &&
+                task.preferredQualityName == item.qualityName
+        }
     }
 
     fun reconcile(tasks: List<DownloadTaskUi>): DownloadPlan? {
@@ -154,13 +162,11 @@ private fun List<VideoVariant>.episodeRepresentatives(
     choices.firstOrNull { it.id in unavailable } ?: choices.minWith(order)
 }
 
-// Legacy requests persist only the player group. Other players may supply
-// missing episodes of the requested voice, but never substitute another voice.
+// Legacy requests identify only a group. An ambiguous group cannot identify a provider.
 fun List<VideoVariant>.selectDownloadAllTargets(preferredGroupKey: String): List<VideoVariant> {
-    val voice = firstOrNull { it.groupKey == preferredGroupKey }?.matchingVoiceKey
-    val candidates = if (voice == null) this else filter { it.matchingVoiceKey == voice }
-    val priority = downloadSourcePriority(preferredGroupKey.takeIf { voice != null && it.isNotBlank() })
-        .thenBy(VideoVariant::index)
+    val candidates = filter { it.groupKey == preferredGroupKey && it.id > 0 }
+    if (candidates.any { it.isPlaybackOnlySource } || candidates.distinctBy { it.playerId to it.downloadSourceKey }.size != 1) return emptyList()
+    val priority = downloadSourcePriority(preferredGroupKey).thenBy(VideoVariant::index)
     return candidates.episodeRepresentatives(VideoVariant::matchingEpisodeKey, priority)
         .sortedWith(compareBy<VideoVariant> { it.matchingEpisodeKey.toDoubleOrNull() ?: Double.MAX_VALUE }
             .thenBy { it.matchingEpisodeKey })
@@ -192,7 +198,7 @@ fun List<VideoVariant>.downloadTicketGroups(
             video.downloadNumber == first.downloadNumber && video.playerId == first.playerId &&
                 video.player == first.player && video.dubbing == first.dubbing
         }
-        first.takeIf { it.id > 0 && consistent }
+        first.takeIf { it.id > 0 && consistent && copies.none { video -> video.isPlaybackOnlySource } }
     }
     val order = downloadSourcePriority(preferredGroup).then(downloadPlanSourceComparator())
     return unique.groupBy(VideoVariant::downloadPlanVoiceKey).values.map { group ->
@@ -211,7 +217,7 @@ fun buildDownloadVoiceCoverages(
     val qualityOrder = normalizedDownloadQualities(acceptableQualities)
     val selectedKey = selectedVoiceKey?.takeIf { it.isNotBlank() }
     val siteVoiceOrder = videos.siteVoiceOrderIndex()
-    return videos
+    return videos.filterNot { it.isPlaybackOnlySource }
         .groupBy { it.downloadPlanVoiceKey }
         .mapNotNull { (voiceKey, voiceVideos) ->
             val episodes = voiceVideos
@@ -246,17 +252,25 @@ fun DownloadPlanItem.resolveVideo(
     videos: List<VideoVariant>,
     canProvide: (VideoVariant, PreferredQuality) -> Boolean = VideoVariant::canMaybeProvideDownloadQuality,
 ): VideoVariant? {
-    val quality = preferredQuality
-    val allowed = sourceCandidates(videos)
-    return allowed.firstOrNull { it.id == videoId && canProvide(it, quality) }
-        ?: allowed.selectDownloadPlanCandidate(quality, canProvide)
+    val quality = PreferredQuality.fromName(qualityName) ?: return null
+    val video = sourceCandidates(videos).singleOrNull() ?: return null
+    if (quality == PreferredQuality.Auto && video.hasTicketQualityChoice()) return null
+    return video.takeIf { canProvide(it, quality) }
 }
 
-fun DownloadPlanItem.sourceCandidates(videos: List<VideoVariant>): List<VideoVariant> =
-    videos.filter {
-        it.downloadEpisodeKey == normalizedEpisodeKey && it.downloadPlanVoiceKey == voiceKey &&
+fun DownloadPlanItem.sourceCandidates(videos: List<VideoVariant>): List<VideoVariant> {
+    if (videoId <= 0L) return emptyList()
+    val matches = videos.filter { it.id == videoId && (animeId == null || it.animeId == animeId) }
+    val first = matches.firstOrNull() ?: return emptyList()
+    if (sourceKeys.size != 1 && first.player.cleanVideoSourceLabel().isBlank()) return emptyList()
+    val consistent = matches.all {
+        !it.isPlaybackOnlySource && it.groupKey == groupKey && it.downloadPlanVoiceKey == voiceKey && it.downloadEpisodeKey == normalizedEpisodeKey &&
+            it.playerId == first.playerId && it.downloadSourceKey == first.downloadSourceKey &&
+            it.animeId == first.animeId && (playerId == null || it.playerId == playerId) &&
             (sourceKeys.isEmpty() || it.downloadSourceKey in sourceKeys)
     }
+    return if (consistent) listOf(first) else emptyList()
+}
 
 private fun List<VideoVariant>.selectDownloadPlanCandidate(
     preferredQuality: PreferredQuality,
@@ -279,7 +293,8 @@ fun buildDownloadPlan(
     selectedSourcesByVoice: Map<String, Set<String>> = emptyMap(),
     canProvide: (VideoVariant, PreferredQuality) -> Boolean = VideoVariant::canMaybeProvideDownloadQuality,
 ): DownloadPlanBuildResult {
-    if (acceptableQualities.isEmpty()) {
+    val quality = acceptableQualities.distinct().singleOrNull()
+    if (quality == null) {
         return buildEmptyQualityDownloadPlanResult(
             animeId = animeId,
             animeTitle = animeTitle,
@@ -287,19 +302,26 @@ fun buildDownloadPlan(
             onlyMissing = onlyMissing,
         )
     }
-    val qualityOrder = normalizedDownloadQualities(acceptableQualities)
     val orderedVoices = voiceOrder
         .filter { it in selectedVoiceKeys }
         .distinct()
-    val matchingTitle = videos.filter { it.animeId == animeId }
+    val matchingTitle = videos.filter { it.animeId == animeId && !it.isPlaybackOnlySource }
     val videosByEpisode = matchingTitle.groupBy(VideoVariant::downloadEpisodeKey)
     val episodeSlots = matchingTitle.sortedDownloadEpisodeSlots()
+    // Resolve each source once for the whole plan, before checking availability by episode.
+    val byVoice = matchingTitle.groupBy(VideoVariant::downloadPlanVoiceKey)
+    val providers = orderedVoices.associateWith { voice ->
+        val requested = selectedSourcesByVoice[voice]
+        byVoice[voice].orEmpty()
+            .filter { requested == null || requested.singleOrNull() == it.downloadSourceKey }
+            .minWithOrNull(downloadPlanSourceComparator())
+    }
     val context = DownloadPlanBuildContext(
-        qualityOrder = qualityOrder,
+        quality = quality,
         orderedVoices = orderedVoices,
         onlyMissing = onlyMissing,
         episodeSelectionsByVoice = episodeSelectionsByVoice,
-        selectedSourcesByVoice = selectedSourcesByVoice,
+        providers = providers,
         canProvide = canProvide,
     )
     val accumulator = DownloadPlanAccumulator()
@@ -320,7 +342,7 @@ fun buildDownloadPlan(
         plan = createDownloadPlan(
             animeId = animeId,
             animeTitle = animeTitle,
-            qualityOrder = qualityOrder,
+            qualityOrder = listOf(quality),
             onlyMissing = onlyMissing,
             items = accumulator.items,
         ),
@@ -356,11 +378,11 @@ private fun buildEmptyQualityDownloadPlanResult(
 }
 
 private data class DownloadPlanBuildContext(
-    val qualityOrder: List<PreferredQuality>,
+    val quality: PreferredQuality,
     val orderedVoices: List<String>,
     val onlyMissing: Boolean,
     val episodeSelectionsByVoice: Map<String, DownloadEpisodeSelection>,
-    val selectedSourcesByVoice: Map<String, Set<String>>,
+    val providers: Map<String, VideoVariant?>,
     val canProvide: (VideoVariant, PreferredQuality) -> Boolean,
     val sourceComparator: Comparator<VideoVariant> = downloadPlanSourceComparator(),
 )
@@ -422,59 +444,22 @@ private fun planDownloadEpisode(
         return DownloadEpisodePlanDecision.MissingVoice
     }
 
-    val allowedVoices = context.orderedVoices.filter { voiceKey ->
-        context.episodeSelectionsByVoice[voiceKey]?.allows(episodeOrder) ?: true
+    val voice = context.orderedVoices.firstOrNull { key ->
+        context.episodeSelectionsByVoice[key]?.allows(episodeOrder) ?: true
+    } ?: return DownloadEpisodePlanDecision.ExcludedBySelection
+    val provider = context.providers[voice] ?: return DownloadEpisodePlanDecision.MissingVoice
+    val candidates = episodeVideos.filter {
+        it.downloadPlanVoiceKey == voice && it.playerId == provider.playerId &&
+            it.downloadSourceKey == provider.downloadSourceKey
     }
-    if (allowedVoices.isEmpty()) {
-        return DownloadEpisodePlanDecision.ExcludedBySelection
-    }
-
-    if (context.onlyMissing && episodeVideos.hasDownloadedPlanQuality(context.qualityOrder, allowedVoices)) {
+    if (candidates.isEmpty()) return DownloadEpisodePlanDecision.MissingVoice
+    if (context.onlyMissing && candidates.any { it.hasDownloadedQuality(context.quality) }) {
         return DownloadEpisodePlanDecision.AlreadyDownloaded
     }
-
-    val candidatesByVoice = episodeVideos
-        .filter { video -> context.selectedSourcesByVoice[video.downloadPlanVoiceKey]?.contains(video.downloadSourceKey) != false }
-        .groupBy { it.downloadPlanVoiceKey }
-    val selectedCandidate = selectDownloadPlanCandidate(
-        allowedVoices = allowedVoices,
-        candidatesByVoice = candidatesByVoice,
-        qualityOrder = context.qualityOrder,
-        sourceComparator = context.sourceComparator,
-        canProvide = context.canProvide,
-    )
-    if (selectedCandidate != null) {
-        val (candidate, quality) = selectedCandidate
-        return DownloadEpisodePlanDecision.Schedule(candidate.toDownloadPlanItem(episodeKey, quality).copy(
-            sourceKeys = context.selectedSourcesByVoice[candidate.downloadPlanVoiceKey].orEmpty(),
-        ))
-    }
-
-    val hasSelectedVoice = allowedVoices.any { candidatesByVoice[it].orEmpty().isNotEmpty() }
-    return if (hasSelectedVoice && context.qualityOrder.any { it.height != null }) {
-        DownloadEpisodePlanDecision.MissingQuality
-    } else {
-        DownloadEpisodePlanDecision.MissingVoice
-    }
-}
-
-private fun selectDownloadPlanCandidate(
-    allowedVoices: List<String>,
-    candidatesByVoice: Map<String, List<VideoVariant>>,
-    qualityOrder: List<PreferredQuality>,
-    sourceComparator: Comparator<VideoVariant>,
-    canProvide: (VideoVariant, PreferredQuality) -> Boolean,
-): Pair<VideoVariant, PreferredQuality>? {
-    allowedVoices.forEach { voiceKey ->
-        val voiceVideos = candidatesByVoice[voiceKey].orEmpty()
-        qualityOrder.forEach { quality ->
-            val candidate = voiceVideos.selectDownloadPlanCandidate(quality, canProvide, sourceComparator)
-            if (candidate != null) {
-                return candidate to quality
-            }
-        }
-    }
-    return null
+    val candidate = candidates.selectDownloadPlanCandidate(context.quality, context.canProvide, context.sourceComparator)
+        ?: return if (context.quality.height != null) DownloadEpisodePlanDecision.MissingQuality
+        else DownloadEpisodePlanDecision.MissingVoice
+    return DownloadEpisodePlanDecision.Schedule(candidate.toDownloadPlanItem(episodeKey, context.quality))
 }
 
 private fun VideoVariant.toDownloadPlanItem(
@@ -489,14 +474,10 @@ private fun VideoVariant.toDownloadPlanItem(
         voiceTitle = downloadPlanVoiceTitle,
         groupKey = groupKey,
         qualityName = quality.name,
+        sourceKeys = setOf(downloadSourceKey),
+        playerId = playerId,
+        animeId = animeId,
     )
-}
-
-private fun List<VideoVariant>.hasDownloadedPlanQuality(
-    qualityOrder: List<PreferredQuality>,
-    allowedVoices: List<String>,
-): Boolean {
-    return any { video -> video.downloadPlanVoiceKey in allowedVoices && qualityOrder.any { video.hasDownloadedQuality(it) } }
 }
 
 private fun createDownloadPlan(
@@ -535,7 +516,8 @@ data class DownloadPlanExecution(
 // A file ticket for a fixed MP4 cannot request another rendition. Manifests
 // and player pages support a choice. A saved episode plan, in contrast,
 // already contains a validated preference for each selected source.
-fun VideoVariant.hasTicketQualityChoice() = directDownloadUrl()?.mimeTypeFromUrl() != "video/mp4"
+fun VideoVariant.hasTicketQualityChoice() = directDownloadUrl()?.mimeTypeFromUrl() != "video/mp4" ||
+    sourceQualities.mapNotNull { it.height }.distinct().size > 1
 
 /** An unfinished transfer reserves its episode independently of the missing-files filter. */
 fun unavailableDownloadIds(queued: Set<Long>, downloaded: Set<Long>, onlyMissing: Boolean): Set<Long> =
@@ -553,9 +535,9 @@ fun DownloadPlan.resolveExecution(
     val unavailable = mutableListOf<DownloadPlanItem>()
     items.distinctBy { it.slot }.forEach { item ->
         if (item.slot in results) return@forEach
-        val candidates = byEpisode[item.normalizedEpisodeKey].orEmpty()
+        val candidates = item.sourceCandidates(byEpisode[item.normalizedEpisodeKey].orEmpty())
         if (candidates.any { it.downloadPlanVoiceKey == item.voiceKey && it.id in reserved }) return@forEach
-        if (onlyMissing && candidates.hasDownloadedPlanQuality(listOf(item.preferredQuality), listOf(item.voiceKey))) return@forEach
+        if (onlyMissing && candidates.any { it.hasDownloadedQuality(item.preferredQuality) }) return@forEach
         val video = item.resolveVideo(candidates, canProvide)
         if (video == null) unavailable += item else targets += ResolvedDownloadPlanItem(item, video)
     }

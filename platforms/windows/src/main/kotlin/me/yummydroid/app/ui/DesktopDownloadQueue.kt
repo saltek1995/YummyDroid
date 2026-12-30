@@ -31,7 +31,6 @@ import me.yummydroid.app.DownloadPauseReason
 import me.yummydroid.app.DownloadPlanProgress
 import me.yummydroid.app.DownloadPlanResults
 import me.yummydroid.app.DownloadQueueEntry
-import me.yummydroid.app.DownloadTaskIdentity
 import me.yummydroid.app.DownloadTaskRequest
 import me.yummydroid.app.DownloadTaskState
 import me.yummydroid.app.DownloadTaskUpdate
@@ -48,7 +47,7 @@ import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.DownloadPlan
 import me.yummydroid.app.resolveExecution
-import me.yummydroid.app.sourceCandidates
+import me.yummydroid.app.hasTicketQualityChoice
 import me.yummydroid.app.DownloadRetrySources
 import me.yummydroid.app.reservedDownloadIds
 import me.yummydroid.app.data.DownloadSourcePolicy
@@ -61,7 +60,12 @@ import me.yummydroid.app.data.resolveSampledDownloadQualities
 import me.yummydroid.app.data.transferDownloadPlaybacks
 import me.yummydroid.app.data.withoutLocalPlayback
 import me.yummydroid.app.data.isCompletedVideoSize
-import me.yummydroid.app.data.downloadVoiceSlotKey
+import me.yummydroid.app.data.isDashStream
+import me.yummydroid.app.data.isHlsStream
+import me.yummydroid.app.data.downloadEpisodeKey
+import me.yummydroid.app.data.downloadPlanVoiceKey
+import me.yummydroid.app.data.downloadSourceKey
+import me.yummydroid.app.data.matchesDownloadSource
 import me.yummydroid.app.releasesDownload
 
 private val desktopQualityHeights = PreferredQuality.entries.mapNotNull { it.height }.joinToString("|")
@@ -79,26 +83,25 @@ internal class DesktopDownloads(
     ) -> File = ::downloadDesktopMp4,
 ) {
     class Task(
-        video: VideoVariant,
+        val video: VideoVariant,
         val title: String = "",
         val createdAt: Long = System.currentTimeMillis(),
         val quality: PreferredQuality = PreferredQuality.Auto,
         val batch: DownloadPlanProgress.Entry? = null,
-        val candidates: List<VideoVariant> = listOf(video),
-        legacyName: Boolean = false,
+        val legacyName: Boolean = false,
+        val sourceKey: String = video.downloadSourceKey,
+        val fixedFile: Boolean = quality.height == null && !video.hasTicketQualityChoice(),
     ) : DownloadQueueEntry {
-        var video by mutableStateOf(video)
-            private set
-        override val identity get() = if (batch == null) DownloadTaskIdentity(video.animeId, video.id) else snapshot.identity
-        var legacyName = legacyName
-            private set
+        override val identity get() = snapshot.identity
         val storageQuality get() = quality.desktopStorageQuality(legacyName)
         val name get() = desktopMp4FileName(video, storageQuality)
         private var snapshot by mutableStateOf(
             (batch?.let { it.member?.request(video, quality, title, it.status.value.completed) }
                 ?: DownloadTaskRequest(
-                    video.animeId, video.id, title, video.episode, quality.title, preferredQualityName = quality.name,
-                )).createTask(video.id).copy(createdAtMs = createdAt, updatedAtMs = createdAt),
+                    video.animeId, video.id, title, video.episode, quality.title, groupKey = video.groupKey,
+                    preferredQualityName = quality.name, playerId = video.playerId,
+                    episodeKey = video.downloadEpisodeKey, voiceKey = video.downloadPlanVoiceKey,
+                )).createTask(video.id).copy(sourceKey = sourceKey, createdAtMs = createdAt, updatedAtMs = createdAt),
         )
         var unsupportedMedia by mutableStateOf(false)
             private set
@@ -111,7 +114,8 @@ internal class DesktopDownloads(
         val paused get() = snapshot.isWaiting
         val failed get() = snapshot.state == DownloadTaskState.Failed
         val released get() = snapshot.state.releasesDownload
-        val autoResume get() = snapshot.shouldResumeAutomatically(includeInterrupted = true)
+        val autoResume get() = (quality.height != null || fixedFile) &&
+            snapshot.shouldResumeAutomatically(includeInterrupted = true)
         fun shouldPause(reason: DownloadPauseReason) = snapshot.shouldPause(reason)
         var executionStatus by mutableStateOf<DownloadExecutionStatus?>(null)
             private set
@@ -126,14 +130,8 @@ internal class DesktopDownloads(
 
         fun ticket() = DesktopDownloadTicket(
             video, title, createdAt, quality = quality, pendingState = snapshot.state, legacyName = legacyName,
-            member = batch?.member,
+            member = batch?.member, sourceKey = sourceKey, fixedFile = fixedFile,
         )
-
-        fun selectSource(selected: VideoVariant) {
-            if (selected.id != video.id) legacyName = false
-            video = selected
-            snapshot = snapshot.copy(videoId = selected.id, episodeTitle = selected.episode, groupKey = selected.groupKey)
-        }
 
         fun updateExecutionStatus(status: DownloadExecutionStatus) {
             if (!active) return
@@ -238,7 +236,7 @@ internal class DesktopDownloads(
     }
 
     fun enqueue(video: VideoVariant, title: String = ""): Boolean {
-        if (!canDownloadDesktopVideo(video)) return false
+        if (!canDownloadDesktopVideo(video) || video.hasTicketQualityChoice()) return false
         return enqueue(Task(video, title), resolve = false)
     }
 
@@ -275,55 +273,26 @@ internal class DesktopDownloads(
             val entry = progress.entry(index)
             val task = Task(
                 target.video.withoutLocalPlayback(), plan.animeTitle, quality = target.quality, batch = entry,
-                candidates = target.item.sourceCandidates(catalog),
             )
             if (!enqueue(task, resolve = false)) entry.record(DownloadTaskState.Interrupted)
         }
         return progress.status
     }
 
-    // Each mirror has its own file, resumable checkpoint and metadata. Reserve its real ID
-    // before writing bytes so pause, restart and offline playback refer to the same file.
-    private suspend fun selectSource(owner: Viewer, task: Task, selected: VideoVariant) {
-        if (selected.id == task.video.id) {
-            task.selectSource(selected)
-            return
-        }
-        owner.updates.withLock {
-            check(owner === viewer && task.active && task in owner.queue)
-            check(owner.queue.none { it !== task && it.video.animeId == selected.animeId && it.video.id == selected.id })
-            val previous = task.ticket()
-            val ticket = previous.copy(video = selected, legacyName = false)
-            withContext(NonCancellable) {
-                withContext(Dispatchers.IO) {
-                    if (owner.directory.hasRecording(ticket) || owner.directory.resolve(ticket.mediaName).isRecording()) {
-                        throw IOException("Видео уже загружено.")
-                    }
-                    discardDesktopMp4Partial(previous.video, owner.directory, previous.storageQuality)
-                    DesktopDownloadTickets.save(owner.directory, ticket)
-                    DesktopDownloadTickets.remove(owner.directory, previous.video, previous.storageQuality)
-                }
-                task.selectSource(selected)
-                if (!owner.restored) owner.touched.add(task.name)
-            }
-        }
-        kotlinx.coroutines.currentCoroutineContext().ensureActive()
-    }
-
     private fun enqueue(task: Task, resolve: Boolean): Boolean {
         if (!scope.isActive) return false
         val owner = viewer
-        // A standalone request must not overwrite a plan's physical checkpoint.
+        // A reused video ID does not authorize replacing another task's checkpoint.
         if (owner.queue.any {
                 it.video.animeId == task.video.animeId && it.video.id == task.video.id &&
-                    it.identity.planId != task.identity.planId
+                    (it.identity != task.identity || it.name != task.name)
             }
         ) return false
         when (val admission = owner.queue.admitDownload(task.identity, resumeStopped = resolve || task.batch == null)) {
             DownloadAdmission.New -> Unit
             is DownloadAdmission.Keep -> return false
             is DownloadAdmission.Resume -> {
-                if (admission.existing.quality != task.quality || admission.existing.name != task.name) return false
+                if (admission.existing.identity != task.identity) return false
                 task.batch?.record(DownloadTaskState.Queued)
                 owner.queue.remove(admission.existing)
                 owner.queue.removeAll(admission.redundant)
@@ -343,6 +312,7 @@ internal class DesktopDownloads(
                             true
                         } else {
                             check(!owner.directory.resolve(ticket.mediaName).isRecording())
+                            check(ticket.canResume && DesktopDownloadTickets.canUseCheckpoint(owner.directory, ticket))
                             DesktopDownloadTickets.save(owner.directory, ticket)
                             false
                         }
@@ -354,8 +324,8 @@ internal class DesktopDownloads(
             var transferred: File? = null
             try {
                 val sources = DownloadRetrySources(
-                    task.candidates, task.video, task.quality, DownloadSourcePolicy.Mp4ProviderResolver,
-                    refreshOnStart = resolve,
+                    listOf(task.video), task.video, task.quality, DownloadSourcePolicy.Mp4ProviderResolver,
+                    refreshOnStart = resolve, requestedSourceKey = task.sourceKey,
                 ) {
                     val fetch = resolveVideos ?: throw IOException("Не удалось обновить список серий")
                     fetch(owner.id, task.video)
@@ -363,13 +333,16 @@ internal class DesktopDownloads(
                 fun stopped() = owner !== viewer || !task.active
                 val outcome = owner.limits.execute(
                     output = task.name,
-                    hasAlternative = { sources.hasAlternative },
                     shouldStop = ::stopped,
                     onStatus = { if (!stopped()) task.updateExecutionStatus(it) },
                 ) { attempt ->
                     if (prepared.await() ?: throw IOException("Не удалось сохранить задание")) return@execute Result.success(Unit)
                     val (candidate, choices) = sources.forAttempt(attempt, ::stopped)
                         ?: throw IOException("Серия недоступна")
+                    // Legacy Auto tickets have no selected rendition. Only a fixed MP4 can be resumed safely.
+                    if (task.quality.height == null && candidate.hasTicketQualityChoice()) {
+                        throw IOException("Не удалось определить сохранённое качество.")
+                    }
                     val playbacks = resolveDownloadPlaybacks(
                         candidate, choices, task.quality, waitingFor = cooldowns::waitingFor,
                         resolve = ::resolveCandidate,
@@ -380,8 +353,11 @@ internal class DesktopDownloads(
                     ) { playback ->
                         ensureActive()
                         if (viewer !== owner) throw CancellationException("Viewer changed")
+                        check(playback.video.matchesDownloadSource(task.video, task.sourceKey))
+                        if (task.quality.height == null && (playback.stream.isHlsStream() || playback.stream.isDashStream())) {
+                            throw IOException("Не удалось определить сохранённое качество.")
+                        }
                         cooldowns.withDownloadSource(playback.video) {
-                            selectSource(owner, task, playback.video)
                             transfer(playback, owner.directory, task.quality, owner.limits.bandwidthLimiter) { bytes, total ->
                                 if (isActive) task.report(bytes, total)
                             }
@@ -450,7 +426,8 @@ internal class DesktopDownloads(
             withContext(Dispatchers.IO) {
                 try {
                     if (Files.isDirectory(owner.directory.toPath(), NOFOLLOW_LINKS) &&
-                        !owner.directory.resolve(task.name).isRecording()
+                        !owner.directory.resolve(task.name).isRecording() && stopped.canResume &&
+                        DesktopDownloadTickets.canUseCheckpoint(owner.directory, stopped)
                     ) DesktopDownloadTickets.save(owner.directory, stopped)
                 } catch (_: IOException) {
                     // A read-only directory must not turn a failed transfer into success.
@@ -493,8 +470,11 @@ internal class DesktopDownloads(
                 try {
                     val accepted = withContext(Dispatchers.IO) {
                         if (Files.isDirectory(owner.directory.toPath(), NOFOLLOW_LINKS)) {
-                            discardDesktopMp4Partial(task.video, owner.directory, task.storageQuality)
                             val ticket = task.ticket()
+                            if (!DesktopDownloadTickets.canUseCheckpoint(owner.directory, ticket)) {
+                                return@withContext DownloadTaskState.Cancelled
+                            }
+                            discardDesktopMp4Partial(task.video, owner.directory, task.storageQuality)
                             if (owner.directory.resolve(task.name).isRecording()) {
                                 owner.directory.recordCompletion(ticket)
                                 return@withContext DownloadTaskState.Completed
@@ -522,7 +502,7 @@ internal class DesktopDownloads(
         if (task.queueState.canResume && task in viewer.queue) {
             val replacement = Task(
                 task.video, task.title, task.createdAt, task.quality, batch = task.batch,
-                candidates = task.candidates, legacyName = task.legacyName,
+                legacyName = task.legacyName, sourceKey = task.sourceKey, fixedFile = task.fixedFile,
             )
             enqueue(replacement, resolve = true)
         }
@@ -616,9 +596,10 @@ internal class DesktopDownloads(
                     }
                     Task(
                         ticket.video, ticket.title, ticket.createdAt, ticket.quality,
-                        batch = entry, legacyName = ticket.legacyName,
+                        batch = entry, legacyName = ticket.legacyName, sourceKey = ticket.sourceKey,
+                        fixedFile = ticket.fixedFile,
                     ).apply {
-                        restore(ticket.pendingState, pending.saved)
+                        restore(if (ticket.canResume) ticket.pendingState else DownloadTaskState.Failed, pending.saved)
                         job = Job().apply { complete() }
                     }
                 }
@@ -677,12 +658,12 @@ internal class DesktopDownloads(
     private fun File.hasRecording(ticket: DesktopDownloadTicket): Boolean {
         fun matches(name: String): Boolean {
             if (!resolve(name).isRecording()) return false
-            if (ticket.quality == PreferredQuality.Auto) return true
             // A legacy MP4 may have been written for any quality. Never infer its height
             // from the new request or relabel an unverified recording as that request.
             return try {
-                val saved = DesktopDownloadTickets.ticketFor(this, name) ?: return false
-                saved.quality == ticket.quality && saved.video.downloadVoiceSlotKey == ticket.video.downloadVoiceSlotKey
+                val saved = DesktopDownloadTickets.ticketFor(this, name)
+                    ?: return ticket.quality == PreferredQuality.Auto
+                saved.sameMediaAs(ticket)
             } catch (_: IOException) {
                 false
             }

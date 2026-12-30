@@ -88,7 +88,7 @@ internal fun FirstStepsDialog(onDismiss: () -> Unit) {
     val progress = uiText(R.string.first_steps_progress, index + 1, Lesson.entries.size, uiText(lesson.title))
     ShelfDialog(
         maxPanelWidth = 540.dp,
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (index > 0) index-- else onDismiss() },
         paneTitle = progress,
         text = {
             key(lesson) {
@@ -96,11 +96,6 @@ internal fun FirstStepsDialog(onDismiss: () -> Unit) {
                     Text(progress)
                     LessonContent(lesson)
                 }
-            }
-        },
-        dismissButton = {
-            if (index > 0) {
-                DialogActionButton(uiText(R.string.ui_back), { index = lesson.ordinal - 1 }, compact = true)
             }
         },
         confirmButton = {

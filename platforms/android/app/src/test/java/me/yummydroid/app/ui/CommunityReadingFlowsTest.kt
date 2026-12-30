@@ -179,7 +179,7 @@ class CommunityReadingFlowsTest {
         assertPage("Reviews")
         compose.onNodeWithText("First title").assertIsDisplayed()
         compose.runOnIdle { assertFalse(dismissed) }
-        compose.onNodeWithContentDescription("Back").performClick()
+        pressPageBack()
         compose.runOnIdle { assertTrue(dismissed) }
         assertEquals(listOf("/reviews", "/reviews/7"), requests.map { it.url.encodedPath })
     }
@@ -212,7 +212,7 @@ class CommunityReadingFlowsTest {
         pressPageBack()
         assertPage("Reporter")
         compose.onNodeWithText("Studio tour").assertHasClickAction().assertIsDisplayed()
-        compose.onNodeWithContentDescription("Back").performClick()
+        pressPageBack()
         assertPage("Video bloggers")
         compose.onNodeWithText("Reporter").assertHasClickAction().assertIsDisplayed()
         compose.runOnIdle { assertEquals(0, exits) }
@@ -250,7 +250,7 @@ class CommunityReadingFlowsTest {
         compose.onNodeWithText("Post 9").assertIsDisplayed().performClick()
         awaitText("Last article")
         assertPage("News article")
-        compose.onNodeWithContentDescription("Back").performClick()
+        pressPageBack()
         assertPage("News")
         compose.onNodeWithText("Post 9").assertIsDisplayed()
         compose.onNodeWithContentDescription("Category").assertIsSelected()
@@ -302,7 +302,7 @@ class CommunityReadingFlowsTest {
     private fun assertPage(title: String) {
         compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithText(title).assertIsDisplayed()
-        compose.onNodeWithContentDescription("Back").assertIsDisplayed().assertHasClickAction()
+        compose.onNodeWithContentDescription("Back").assertDoesNotExist()
     }
 
     private fun pressPageBack() {

@@ -38,7 +38,7 @@ class AllohaSessionCaptureTest {
         assertEquals("rotated", descriptor.initialToken)
         assertEquals("guard", descriptor.guardToken)
         assertEquals(1700000000000, descriptor.expiresAtEpochMs)
-        assertEquals(setOf("media.test", "backup.test"), descriptor.mediaHosts)
+        assertEquals(setOf("media.test"), descriptor.mediaHosts)
         assertEquals("https://alloha.test", descriptor.webSocketHeaders["Origin"])
     }
 
@@ -98,7 +98,7 @@ class AllohaSessionCaptureTest {
         assertFalse(capture.observeRequest("https://guard-only.test/chunk.ts", mapOf("Authorizations" to "Bearer guard")))
         assertFalse(capture.observeRequest("https://wrong-guard.test/chunk.ts", mapOf("Accepts-Controls" to "token", "Authorizations" to "Bearer wrong")))
         val hosts = assertNotNull(capture.descriptor(stream) { emptyMap() }).mediaHosts
-        assertEquals(setOf("media.test", "backup.test", "segments.test", "keys.test"), hosts)
+        assertEquals(setOf("media.test", "segments.test", "keys.test"), hosts)
     }
 
     @Test
@@ -120,7 +120,7 @@ class AllohaSessionCaptureTest {
         capture.record("""{"socketUrl":"wss://socket.test/channel?sid=two&v=2.1","startTemplate":"{\"type\":\"playback_start\"}","token":"next"}""")
         assertFalse(capture.observeRequest("https://stale-query.test/chunk", mapOf("Accepts-Controls" to "query")))
         val descriptor = assertNotNull(capture.descriptor(stream) { emptyMap() })
-        assertEquals(setOf("media.test", "backup.test"), descriptor.mediaHosts)
+        assertEquals(setOf("media.test"), descriptor.mediaHosts)
         assertNull(descriptor.guardToken)
         assertEquals("next", descriptor.initialToken)
     }
@@ -133,7 +133,7 @@ class AllohaSessionCaptureTest {
         val hosts = assertNotNull(capture.descriptor(stream) { emptyMap() }).mediaHosts
         assertFalse("candidate0.test" in hosts)
         assertTrue("candidate64.test" in hosts)
-        assertEquals(66, hosts.size)
+        assertEquals(65, hosts.size)
     }
 
     @Test
@@ -181,6 +181,8 @@ class AllohaSessionCaptureTest {
         record("""{"socketUrl":"wss://socket.test/channel?sid=one&v=2.1","startTemplate":"{\"type\":\"playback_start\"}","token":"token","query":"query","guard":"guard"}""")
     }
 
-    private val stream = ResolvedVideoStream("https://media.test/master.m3u8", "application/x-mpegURL",
-        emptyMap(), fallbackUrls = listOf("https://backup.test/master.m3u8"))
+    private val stream = ResolvedVideoStream(
+        "https://media.test/master.m3u8", "application/x-mpegURL", emptyMap(), selectedVideoHeight = 720,
+        alternatives = listOf(PlaybackStreamAlternative("https://other.test/low.m3u8", null, emptyMap(), 480)),
+    )
 }

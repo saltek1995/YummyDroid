@@ -42,6 +42,8 @@ internal class ClientTitleEpisodes(
     val retry: () -> Unit = {},
 )
 
+private data class EpisodeSourceChoice(val sources: List<VideoVariant>, val resumeMs: Long?)
+
 @Composable
 internal fun ClientTitleEpisodeDialog(
     episodes: ClientTitleEpisodes,
@@ -52,11 +54,22 @@ internal fun ClientTitleEpisodeDialog(
     val catalog = episodes.catalog
     // Keep the grid stable after loading, but never size an error message like a grid.
     val reserveGrid = remember { catalog == null } && episodes.failure == null
-    var pending by remember(catalog, episodes.selectedGroup) { mutableStateOf<HeroResumeTarget?>(null) }
+    val viewer = LocalViewerId.current
+    var pending by remember(viewer, catalog, episodes.selectedGroup, offline) { mutableStateOf<HeroResumeTarget?>(null) }
+    var sourceChoice by remember(viewer, catalog, episodes.selectedGroup, offline) { mutableStateOf<EpisodeSourceChoice?>(null) }
     fun play(video: VideoVariant, position: Long) {
         pending = null
+        if (episodes.selectedGroup != null && episodes.selectedGroup != video.matchingVoiceKey &&
+            video.groupKey != episodes.selectedGroup) episodes.onSelect(video.groupKey)
         beforePlay()
         episodes.onPlay(video, position)
+    }
+    fun request(video: VideoVariant, position: Long?) {
+        val choices = catalog?.sourceChoicesFor(video, episodes.selectedGroup, offline).orEmpty()
+        if (choices.isNotEmpty()) {
+            sourceChoice = EpisodeSourceChoice(choices, position)
+        } else if (position != null) pending = HeroResumeTarget(video, position)
+        else play(video, 0L)
     }
     ClientEpisodeDialog(onDismiss, reserveGrid, episodes.failure != null) {
         when {
@@ -76,13 +89,20 @@ internal fun ClientTitleEpisodeDialog(
                 selectedGroup = episodes.selectedGroup,
                 playbackHistory = episodes.history,
                 forcedOfflineMode = offline,
-                onPlayVideo = { play(it, 0L) },
-                onPlayVideoWithResumeChoice = { video, position -> pending = HeroResumeTarget(video, position) },
+                onPlayVideo = { request(it, null) },
+                onPlayVideoWithResumeChoice = ::request,
                 onSelectGroup = episodes.onSelect,
                 initialEpisode = episodes.resume?.video,
                 inDialog = true,
                 resume = episodes.resume,
             )
+        }
+    }
+    sourceChoice?.let { choice ->
+        PlaybackSourceChoiceDialog(choice.sources, onDismiss = { sourceChoice = null }) { chosen ->
+            val position = choice.resumeMs
+            sourceChoice = null
+            if (position == null) play(chosen, 0L) else pending = HeroResumeTarget(chosen, position)
         }
     }
     pending?.let { target ->
@@ -94,6 +114,25 @@ internal fun ClientTitleEpisodeDialog(
             title = target.video.episodeVoiceTitle(),
         )
     }
+}
+
+@Composable
+internal fun PlaybackSourceChoiceDialog(
+    sources: List<VideoVariant>,
+    onDismiss: () -> Unit,
+    onChoose: (VideoVariant) -> Unit,
+) {
+    SettingsPickerDialog(
+        title = uiText(R.string.player_source), options = sources.indices.toList(), selected = 0,
+        optionTitle = { index ->
+            val video = sources[index]
+            val source = if (video.isOfflineAvailable) uiText(R.string.ui_downloaded)
+                else video.playbackSourceLabel(false)
+            listOf(video.episodeVoiceTitle(), source).joinToString(" · ")
+        },
+        onSelected = { onChoose(sources[it]) },
+        onDismiss = onDismiss, dismissOnSelection = false,
+    )
 }
 
 @Composable
@@ -195,6 +234,13 @@ internal fun ClientEpisodePicker(
     val animeId = allVideos.first().animeId
     val voices = if (onSelectGroup == null) emptyMap() else catalog.voices
     val chooseVoice = onSelectGroup?.takeIf { voices.isNotEmpty() }
+    var voiceSources by remember(catalog, selectedGroup, viewer) { mutableStateOf<List<VideoVariant>>(emptyList()) }
+    if (chooseVoice != null && voiceSources.isNotEmpty()) {
+        PlaybackSourceChoiceDialog(voiceSources, onDismiss = { voiceSources = emptyList() }) { chosen ->
+            voiceSources = emptyList()
+            chooseVoice(chosen.groupKey)
+        }
+    }
     val canFilter = chooseVoice != null
     val window = currentWindowLayout()
     val keyboard = window.hardwareKeyboard && !window.television
@@ -347,7 +393,11 @@ internal fun ClientEpisodePicker(
                             val slot = if (canFilter) 0 else anchor - layout.pageStart
                             down = focusRequesterAt(slot) ?: FocusRequester.Default
                         },
-                        onSelectVoice = { voice -> chooseVoice(catalog.groupForVoice(voice, selectedGroup)) },
+                        onSelectVoice = { voice ->
+                            val options = catalog.sourceChoicesForVoice(voice, selectedGroup)
+                            if (options.isEmpty()) chooseVoice(catalog.groupForVoice(voice, selectedGroup))
+                            else voiceSources = options
+                        },
                         compact = compactControls,
                         restoreFocus = { restoreVoiceFocus = keepFocus },
                     )

@@ -16,7 +16,7 @@ import okhttp3.Response
 private val digestPattern = Regex("[0-9a-f]{64}")
 
 // If-Range goes back through OkHttp's ASCII-only request header builder.
-private fun String?.resumableEtag(): String? = strongDirectDownloadEtag()?.takeIf { tag ->
+internal fun String?.resumableEtag(): String? = strongDirectDownloadEtag()?.takeIf { tag ->
     tag.length <= 1024 && tag.all { it.code < 127 }
 }
 
@@ -79,7 +79,7 @@ fun hasDirectVideoHeader(header: ByteArray, length: Long, extension: String): Bo
     }
 }
 
-private fun Response.validateDirectMediaType(extension: String) {
+internal fun Response.validateDirectMediaType(extension: String) {
     val types = headers("Content-Type")
     if (types.size > 1) throw InvalidDirectTransfer()
     val declared = types.singleOrNull()?.let { it.toMediaTypeOrNull() ?: throw InvalidDirectTransfer() }
@@ -124,6 +124,7 @@ class ClientDirectTransfer(
         // Older URL-only checkpoints predate header-aware identities.
         it.isUsable() && (it.request == requestId || (headers.isEmpty() && it.request == url.sha256Hex()))
     }
+    private val replacingSource = saved == null && checkpoint?.isUsable() == true
 
     internal val request: Request = saved?.let {
         source.newBuilder()
@@ -139,23 +140,26 @@ class ClientDirectTransfer(
         partialHeader: () -> ByteArray,
         writeBody: suspend (Response, DirectTransferPlan) -> Long,
     ): DirectTransferResult {
-        if (saved == null) discard()
+        var preservePrevious = replacingSource
         try {
             return client.withCancellableResponse(request) { response ->
                 val plan = plan(response)
-                // Invalidate old bytes before a new validator can be recorded.
-                if (saved != null && plan.startingBytes == 0L) discard()
-                if (partialSize() != plan.startingBytes) throw InvalidDirectTransfer()
                 if (!plan.alreadyComplete) {
                     val prefix = response.peekBody(HEADER_BYTES.toLong()).bytes()
                     if (plan.startingBytes == 0L) {
                         if (!hasDirectVideoHeader(prefix, plan.totalBytes, extension)) throw InvalidDirectTransfer()
+                        // Even a 200 response from a mirror can be an error page. Only replace
+                        // the old checkpoint once the new media header has been verified.
+                        currentCoroutineContext().ensureActive()
+                        discard()
+                        preservePrevious = false
                     } else {
                         // A range starts inside the file, so it need not repeat the container signature.
                         val text = prefix.decodeToString().trimStart().lowercase()
                         if (text.startsWith("<html") || text.startsWith("<!doctype")) throw InvalidDirectTransfer()
                     }
                 }
+                if (partialSize() != plan.startingBytes) throw InvalidDirectTransfer()
                 val size = if (plan.alreadyComplete) plan.startingBytes else writeBody(response, plan)
                 if (!isCompletedVideoSize(size) || partialSize() != size ||
                     (plan.totalBytes >= 0L && plan.totalBytes != size) ||
@@ -166,7 +170,7 @@ class ClientDirectTransfer(
                 DirectTransferResult(size, plan.alreadyComplete)
             }
         } catch (failure: InvalidDirectTransfer) {
-            discard()
+            if (!preservePrevious) discard()
             throw failure
         }
     }

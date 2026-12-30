@@ -23,8 +23,8 @@ class PlaybackSourceCoordinatorTest {
         val current = sourceVideo(1, "Kodik")
         val external = sourceVideo(2, "YouTube", "https://youtube.com/embed/m5CO8P0E-RM")
         val videos = listOf(external, current)
-        val coordinator = coordinator()
-        assertEquals(listOf(current), coordinator.candidates(current, videos, emptySet()))
+        assertEquals(listOf(current), current.playbackMetadataCandidates(videos))
+        assertTrue(external.playbackMetadataCandidates(videos).isEmpty())
     }
 
     @Test
@@ -39,11 +39,11 @@ class PlaybackSourceCoordinatorTest {
             },
         )
         coordinator.rememberManualSource(online)
-        val candidates = coordinator.candidates(online, listOf(downloaded), emptySet())
+        val candidates = online.playbackMetadataCandidates(listOf(downloaded))
         assertEquals(listOf(online), candidates)
         assertFalse(downloaded.hasSamePlaybackSourceAs(online))
         assertFalse(downloaded.matchesSourceSelectionKey(online.sourceSelectionKey))
-        val result = coordinator.resolve(online, candidates, PreferredQuality.Auto)
+        val result = coordinator.resolve(online, PreferredQuality.Auto, candidates)
         assertFalse(result.video.isOfflineAvailable)
     }
 
@@ -63,10 +63,8 @@ class PlaybackSourceCoordinatorTest {
         assertEquals(123L, storedSelection?.updatedAtMs)
 
         val restored = coordinator(readPlaybackSelection = { storedSelection })
-        assertEquals(
-            listOf(kodik, cvh),
-            restored.candidates(cvh, listOf(cvh, kodik), emptySet()),
-        )
+        assertEquals(kodik.sourceSelectionKey, restored.manualSourceKey(cvh))
+        assertEquals(listOf(cvh), cvh.playbackMetadataCandidates(listOf(cvh, kodik)))
     }
 
     @Test
@@ -75,9 +73,9 @@ class PlaybackSourceCoordinatorTest {
         val kodik = sourceVideo(id = 2, player = "Kodik", url = "https://kodik.test/720p")
         val coordinator = coordinator(readPlaybackSelection = { cvh.toPlaybackSelection(45L) })
         coordinator.rememberManualSource(kodik)
-        assertEquals(kodik, coordinator.candidates(cvh, listOf(cvh, kodik), emptySet()).first())
+        assertEquals(kodik.sourceSelectionKey, coordinator.manualSourceKey(cvh))
         coordinator.clearViewerSelections()
-        assertEquals(cvh, coordinator.candidates(kodik, listOf(kodik, cvh), emptySet()).first())
+        assertEquals(cvh.sourceSelectionKey, coordinator.manualSourceKey(kodik))
     }
 
     @Test
@@ -99,8 +97,8 @@ class PlaybackSourceCoordinatorTest {
             },
         )
 
-        coordinator.candidates(cvh, listOf(cvh, kodik), emptySet())
-        coordinator.candidates(cvh, listOf(cvh, kodik), emptySet())
+        coordinator.manualSourceKey(cvh)
+        coordinator.manualSourceKey(cvh)
 
         assertEquals(1, readCount)
     }
@@ -124,7 +122,6 @@ class PlaybackSourceCoordinatorTest {
 
         val result = coordinator.resolve(
             requested = localVideo,
-            candidates = listOf(localVideo),
             preferredQuality = PreferredQuality.Auto,
         )
 
@@ -135,25 +132,13 @@ class PlaybackSourceCoordinatorTest {
     }
 
     @Test
-    fun candidatePoolKeepsEpisodeAndVoiceAndHonorsManualSource() {
-        val cvh = sourceVideo(id = 1, player = "CVH")
-        val kodik = sourceVideo(id = 2, player = "Kodik", url = "https://kodik.test/720p")
-        val otherEpisode = sourceVideo(id = 3, player = "Alloha").copy(episode = "6")
-        val otherVoice = sourceVideo(id = 4, player = "Alloha").copy(dubbing = "AniDUB")
-        val coordinator = coordinator()
-        coordinator.rememberManualSource(kodik)
-
-        val candidates = coordinator.candidates(
-            requested = cvh,
-            allVideos = listOf(cvh, otherEpisode, otherVoice, kodik),
-            excludedSourceKeys = emptySet(),
-        )
-
-        assertEquals(listOf(kodik, cvh), candidates)
-        assertEquals(
-            listOf(kodik),
-            coordinator.candidates(cvh, listOf(cvh, kodik), setOf(cvh.playbackSourceKey)),
-        )
+    fun metadataIsLimitedToTheSameVideoEvenOnTheSameProvider() {
+        val selected = sourceVideo(1, "Kodik")
+        val renewed = selected.copy(url = selected.url + "?token=new")
+        val others = listOf(selected.copy(id = 3), selected.copy(episode = "6"), selected.copy(dubbing = "Other"),
+            selected.copy(player = "Alloha"), selected.copy(url = "https://mirror.test/iframe"))
+        assertEquals(listOf(renewed), selected.playbackMetadataCandidates(others + renewed))
+        assertEquals(listOf(selected), selected.playbackMetadataCandidates(others))
     }
 
     @Test
@@ -171,8 +156,8 @@ class PlaybackSourceCoordinatorTest {
 
         val failure = assertFailsWith<IllegalStateException> {
             coordinator.resolve(
-                requested = cvh,
-                candidates = listOf(cvh, kodik),
+                requested = kodik,
+                metadataCandidates = listOf(cvh, kodik),
                 preferredQuality = PreferredQuality.P1080,
             )
         }
@@ -195,15 +180,13 @@ class PlaybackSourceCoordinatorTest {
         })
         coordinator.rememberManualSource(alloha)
         repeat(2) {
-            coordinator.resetRuntime(clearSourceCache = true)
             val failure = assertFailsWith<java.io.IOException> {
-                coordinator.resolve(alloha, listOf(alloha, kodik), PreferredQuality.Auto, fastStart = true)
+                coordinator.resolve(alloha, PreferredQuality.Auto, listOf(alloha, kodik), fastStart = true)
             }
             assertSame(actualFailure, failure)
         }
         coordinator.rememberManualSource(kodik)
-        coordinator.resetRuntime(clearSourceCache = true)
-        val recovered = coordinator.resolve(kodik, listOf(alloha, kodik), PreferredQuality.Auto, fastStart = true)
+        val recovered = coordinator.resolve(kodik, PreferredQuality.Auto, listOf(alloha, kodik), fastStart = true)
         assertEquals(kodik, recovered.video)
         assertEquals(listOf(alloha, alloha, kodik), calls)
     }
@@ -222,8 +205,8 @@ class PlaybackSourceCoordinatorTest {
         coordinator.rememberManualSource(kodik)
 
         val result = coordinator.resolve(
-            requested = cvh,
-            candidates = listOf(cvh, kodik),
+            requested = kodik,
+            metadataCandidates = listOf(cvh, kodik),
             preferredQuality = PreferredQuality.Auto,
         )
 
@@ -232,7 +215,7 @@ class PlaybackSourceCoordinatorTest {
     }
 
     @Test
-    fun fastStartResolvesProvidersInPriorityOrderWithoutMetadata() = runBlocking {
+    fun fastStartResolvesOnlyTheRequestedVideoWithoutMetadata() = runBlocking {
         val kodik = sourceVideo(id = 1, player = "Kodik", url = "https://kodik.test/720p")
         val cvh = sourceVideo(id = 2, player = "CVH", url = "https://cvh.test/iframe")
         val alloha = sourceVideo(id = 3, player = "Alloha", url = "https://alloha.test/iframe")
@@ -247,12 +230,12 @@ class PlaybackSourceCoordinatorTest {
 
         val result = coordinator.resolve(
             requested = kodik,
-            candidates = listOf(kodik, cvh, alloha),
+            metadataCandidates = listOf(kodik, cvh, alloha),
             preferredQuality = PreferredQuality.Auto,
             fastStart = true,
         )
 
-        assertEquals(listOf(cvh, kodik), calls.flatMap(ResolveCall::candidates))
+        assertEquals(listOf(kodik), calls.flatMap(ResolveCall::candidates))
         assertTrue(calls.all { it.candidates.size == 1 })
         assertTrue(calls.all { it.metadataCandidates.isEmpty() })
         assertTrue(calls.none(ResolveCall::waitForRuntimeSubtitles))
@@ -260,43 +243,38 @@ class PlaybackSourceCoordinatorTest {
     }
 
     @Test
-    fun automaticCandidateRestrictionDoesNotPenalizeTheRequestedProvider() = runBlocking {
+    fun restrictionAppliesOnlyToTheRequestedVideoProvider() = runBlocking {
         val requested = sourceVideo(1, "Kodik")
-        val attempted = sourceVideo(2, "CVH")
+        val other = sourceVideo(2, "CVH")
         val recovery = PlaybackRecovery { 1_000L }
         val coordinator = coordinator(resolveBestPlayback = { candidates, _, _, _ ->
-            assertEquals(listOf(attempted), candidates)
+            assertEquals(listOf(requested), candidates)
             throw me.yummydroid.app.data.PlaybackHttpException(429, 12_000L)
         }).apply { bindRecovery(recovery) }
         val failure = assertFailsWith<Exception> {
-            coordinator.resolve(requested, listOf(requested, attempted), PreferredQuality.Auto, fastStart = true)
+            coordinator.resolve(requested, PreferredQuality.Auto, listOf(requested, other), fastStart = true)
         }
         val step = recovery.afterResolutionFailure(requested, failure, false, { "Unavailable" }, { "Timeout" })
         assertTrue(step is RecoveryStep.Stop)
-        assertEquals(11_000L, recovery.remainingCooldownMs(attempted))
-        assertEquals(0L, recovery.remainingCooldownMs(requested))
+        assertEquals(11_000L, recovery.remainingCooldownMs(requested))
+        assertEquals(0L, recovery.remainingCooldownMs(other))
         assertEquals(RecoveryStep.Retry(2_000L), recovery.afterFailure(
-            requested, PlaybackFailure(PlaybackFailureKind.SourceUnavailable), false))
+            other, PlaybackFailure(PlaybackFailureKind.SourceUnavailable), false))
     }
 
     @Test
-    fun cachedAutomaticProviderDoesNotOverrideProviderPriority() = runBlocking {
-        val cvh = sourceVideo(id = 1, player = "CVH", index = 1)
-        val alloha = sourceVideo(id = 2, player = "Alloha", index = 2)
-        val firstCandidates = mutableListOf<VideoVariant>()
-        val coordinator = coordinator(
-            resolveBestPlayback = { candidates, _, _, _ ->
-                firstCandidates += candidates.first()
-                ResolvedPlayback(candidates.first(), stream("https://stream.test/master.m3u8"))
-            },
-        )
-        assertTrue(coordinator.confirm(alloha, alloha))
-
-        coordinator.resolve(cvh, listOf(cvh, alloha), PreferredQuality.Auto)
-        coordinator.resetRuntime(clearSourceCache = true)
-        coordinator.resolve(cvh, listOf(cvh, alloha), PreferredQuality.Auto)
-
-        assertEquals(listOf(cvh, cvh), firstCandidates)
+    fun savedAndPreviouslyConfirmedSourcesCannotOverrideAnExplicitRequest() = runBlocking {
+        val selected = sourceVideo(1, "Kodik")
+        val previous = sourceVideo(2, "Alloha")
+        val coordinator = coordinator(resolveBestPlayback = { candidates, _, metadata, _ ->
+            assertEquals(listOf(selected), candidates)
+            assertEquals(listOf(selected), metadata)
+            ResolvedPlayback(candidates.single(), stream("https://stream.test/master.m3u8"))
+        })
+        coordinator.rememberManualSource(previous)
+        assertTrue(coordinator.confirm(previous, previous))
+        val playback = coordinator.resolve(selected, PreferredQuality.Auto, listOf(previous, selected))
+        assertEquals(selected, playback.video)
     }
 
     @Test
@@ -310,10 +288,8 @@ class PlaybackSourceCoordinatorTest {
             stream("https://stream.test/episode.m3u8").copy(maxVideoHeight = if (wait) 1080 else 720)
         }
         val coordinator = coordinator(resolveBestPlayback = resolver::resolveBestPlayback)
-        val pool = coordinator.candidates(selected, others + selected, emptySet())
         val playback = coordinator.resolve(
-            selected, coordinator.sessionCandidates(selected, pool, locked = true),
-            PreferredQuality.Auto, metadataCandidates = others, fastStart = true,
+            selected, PreferredQuality.Auto, metadataCandidates = others, fastStart = true,
         )
         val refreshed = resolver.resolvePlaybackMetadata(playback, others, PreferredQuality.Auto)
         assertEquals(selected, refreshed.video)
@@ -331,7 +307,7 @@ class PlaybackSourceCoordinatorTest {
         })
         coordinator.rememberManualSource(selected)
         assertFailsWith<IllegalStateException> {
-            coordinator.resolve(selected, listOf(selected, other), PreferredQuality.Auto)
+            coordinator.resolve(selected, PreferredQuality.Auto, listOf(selected, other))
         }
         Unit
     }
@@ -342,6 +318,7 @@ class PlaybackSourceCoordinatorTest {
         val kodik = sourceVideo(id = 2, player = "Kodik", url = "https://kodik.test/720p")
 
         assertFalse(coordinator().confirm(cvh, kodik))
+        assertFalse(coordinator().confirm(cvh, cvh.copy(id = 4)))
     }
 
     @Test
@@ -353,7 +330,7 @@ class PlaybackSourceCoordinatorTest {
 
         assertFailsWith<CancellationException> {
             runBlocking {
-                coordinator.resolve(cvh, listOf(cvh), PreferredQuality.Auto)
+                coordinator.resolve(cvh, PreferredQuality.Auto, listOf(cvh))
             }
         }
     }

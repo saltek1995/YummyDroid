@@ -83,6 +83,7 @@ private class WebViewCaptureSession(
     private val knownPlaybackUrls = ConcurrentHashMap.newKeySet<String>()
     private val capturedEmbeddedSubtitleTracks = linkedSetOf<ResolvedEmbeddedSubtitleTrack>()
     private val isAllohaIframe = sourceUrl.isAllohaIframeUrl()
+    private val downloadingAlloha = isAllohaIframe && continuation.context[HttpRequestPolicy] is DownloadSourceRequestPolicy
     private val sourcePath = sourceUrl.toHttpUrlOrNull()?.encodedPath.orEmpty()
     private val isVkIframe = sourcePath.equals("/iframeVK.html", ignoreCase = true)
     private val isCvhIframe = sourcePath.contains("iframeCVH", ignoreCase = true)
@@ -252,6 +253,7 @@ private class WebViewCaptureSession(
         if (isBlockedRequest(url)) return
         val policy = continuation.context[HttpRequestPolicy] ?: return
         // Subtitle playlists also end in .m3u8; they are not the video source.
+        if (downloadingAlloha && statusCode == 403 && isOptionalSubtitleRequest(url)) return
         if (policy is PlaybackResolveRequestPolicy && isOptionalSubtitleRequest(url)) {
             try {
                 policy.subtitlePolicy().onResponse(statusCode)
@@ -314,6 +316,9 @@ private class WebViewCaptureSession(
         url: String,
         requestHeaders: Map<String, String>,
     ): PageResponse? {
+        // Sidecar subtitles are not written to the offline video. Do not fetch them or
+        // adopt their request headers as media-session credentials.
+        if (downloadingAlloha && isOptionalSubtitleRequest(url)) return emptyInterceptedResponse()
         val sessionChanged = isAllohaIframe && allohaSessionCapture.observeRequest(url, requestHeaders)
         val playbackHeaders = forwardedPlaybackHeaders(url, requestHeaders)
         capturedRequestHeaders[url] = playbackHeaders
@@ -347,7 +352,7 @@ private class WebViewCaptureSession(
         if (!isAllohaIframe || !url.isCapturedPlaybackUrl()) return
         handler.post {
             val playback = capturedPlayback ?: return@post
-            if (playback.url != url && url !in playback.fallbackUrls) return@post
+            if (playback.url != url) return@post
             capturedPlayback = playback.withHeadersFor(url, playbackHeaders)
             onSessionReadinessChanged()
         }
@@ -499,22 +504,15 @@ private class WebViewCaptureSession(
     private fun capturePlayback(playback: CapturedPlayback) {
         if (termination.isTerminated || isBlockedRequest(playback.url)) return
         knownPlaybackUrls.add(playback.url)
-        knownPlaybackUrls.addAll(playback.fallbackUrls)
-        val enrichedPlayback = if (isAllohaIframe) playback.withCapturedAllohaPlaybackHeaders() else playback
+        playback.alternatives.mapTo(knownPlaybackUrls) { it.url }
+        val enrichedPlayback = if (isAllohaIframe) {
+            capturedRequestHeaders[playback.url]?.let { playback.copy(headers = it) } ?: playback
+        } else playback
         val mergedPlayback = capturedPlayback?.mergeWith(enrichedPlayback) ?: enrichedPlayback
         if (capturedPlayback == mergedPlayback) return
         capturedPlayback = mergedPlayback
         markDiscoveryStage("stream")
         scheduleFinishAfterDiscoveryIdle()
-    }
-
-    private fun CapturedPlayback.withCapturedAllohaPlaybackHeaders(): CapturedPlayback {
-        return (listOf(url) + fallbackUrls)
-            .firstNotNullOfOrNull { playbackUrl ->
-                capturedRequestHeaders[playbackUrl]
-                    ?.let { headers -> withHeadersFor(playbackUrl, headers) }
-            }
-            ?: this
     }
 
     private fun captureSubtitleTracks(tracks: List<ResolvedSubtitleTrack>) {
@@ -596,10 +594,7 @@ private class WebViewCaptureSession(
 
     private fun capturedPlaybackResult(playback: CapturedPlayback, deadlineReached: Boolean): Result<ResolvedVideoStream>? {
         val browserLanguage = browserAcceptLanguage()
-        // The page can preload a lower rendition before discovery completes. Its first
-        // request supplies session headers, not the user's quality preference.
-        val selected = playback.preferredVariant(preferredQuality, capturedRequestHeaders)
-        val stream = playbackStream(selected, browserLanguage)
+        val stream = playbackStream(playback, browserLanguage)
         val telemetry = telemetryDescriptor(browserLanguage)
         val descriptor = sessionDescriptor(stream, browserLanguage)
         if (!isAllohaSessionReady(descriptor, telemetry, deadlineReached)) return null
@@ -734,68 +729,39 @@ private class WebViewCaptureSession(
 }
 
 fun CapturedPlayback.mergeWith(newer: CapturedPlayback): CapturedPlayback {
+    if (providerAudioId != null && newer.providerAudioId != null && newer.providerAudioId != providerAudioId) return this
     if (url != newer.url) {
+        // Prefer provider metadata over a preload and a manifest over a raw initialization
+        // fragment. Requests of equal authority cannot replace the selected stream.
         return when {
-            skipPlaybackProbe && !newer.skipPlaybackProbe -> this
-            // A DASH/HLS player can request initialization fragments immediately after the manifest.
-            !newer.skipPlaybackProbe && newer.url.isProgressivePlaybackUrl() &&
-                url.looksLikeAdaptiveStreamUrl(mimeType) -> this
-            else -> newer
+            selectedVideoHeight != null -> this
+            newer.selectedVideoHeight != null -> newer
+            !skipPlaybackProbe && newer.skipPlaybackProbe -> newer
+            !skipPlaybackProbe && url.isProgressivePlaybackUrl() &&
+                newer.url.looksLikeAdaptiveStreamUrl(newer.mimeType) -> newer
+            else -> this
         }
     }
+    val audio = providerAudioId ?: newer.providerAudioId
+    val selectedHeight = selectedVideoHeight ?: newer.selectedVideoHeight
     return newer.copy(
         mimeType = newer.mimeType ?: mimeType,
         headers = newer.headers.ifEmpty { headers },
         maxVideoHeight = maxOfOrNull(maxVideoHeight, newer.maxVideoHeight),
         availableQualities = (availableQualities + newer.availableQualities).normalizedSourceQualities(),
-        selectedVideoHeight = newer.selectedVideoHeight ?: selectedVideoHeight,
-        fallbackUrls = (newer.fallbackUrls + fallbackUrls).distinct(),
-        fallbackUrlHeights = fallbackUrlHeights + newer.fallbackUrlHeights,
-        providerAudioId = newer.providerAudioId ?: providerAudioId,
-        fallbackUrlAudioIds = fallbackUrlAudioIds + newer.fallbackUrlAudioIds,
+        selectedVideoHeight = selectedHeight,
+        alternatives = (alternatives + newer.alternatives)
+            .filter { it.providerAudioId == audio && it.videoHeight != selectedHeight && it.url != url }
+            .distinctBy { it.videoHeight },
+        providerAudioId = audio,
         skipPlaybackProbe = skipPlaybackProbe || newer.skipPlaybackProbe,
     )
-}
-
-internal fun CapturedPlayback.preferredVariant(
-    quality: PreferredQuality,
-    observed: Map<String, Map<String, String>>,
-): CapturedPlayback {
-    if (fallbackUrlHeights.isEmpty()) return this
-    val candidates = listOf(url) + fallbackUrls
-    val best = candidates.selectForPreferredQuality(quality, height = {
-        if (it == url) selectedVideoHeight else fallbackUrlHeights[it]
-    }) ?: return this
-    if (best == url) return this
-    val sameOrigin = best.urlOrigin() == url.urlOrigin()
-    val targetHeaders = observed[best] ?: if (sameOrigin) headers else emptyMap()
-    return withHeadersFor(best, targetHeaders)
 }
 
 fun CapturedPlayback.withHeadersFor(
     playbackUrl: String,
     playbackHeaders: Map<String, String>,
-): CapturedPlayback {
-    return when {
-        url == playbackUrl -> copy(headers = playbackHeaders)
-        playbackUrl in fallbackUrls -> copy(
-            url = playbackUrl,
-            headers = playbackHeaders,
-            selectedVideoHeight = fallbackUrlHeights[playbackUrl]
-                ?: playbackUrl.detectVideoHeight()
-                ?: selectedVideoHeight,
-            fallbackUrls = listOf(url) + fallbackUrls.filterNot { it == playbackUrl },
-            fallbackUrlHeights = (fallbackUrlHeights - playbackUrl) + listOfNotNull(
-                selectedVideoHeight?.let { height -> url to height },
-            ),
-            providerAudioId = fallbackUrlAudioIds[playbackUrl],
-            fallbackUrlAudioIds = (fallbackUrlAudioIds - playbackUrl) + listOfNotNull(
-                providerAudioId?.let { audioId -> url to audioId },
-            ),
-        )
-        else -> this
-    }
-}
+): CapturedPlayback = if (url == playbackUrl) copy(headers = playbackHeaders) else this
 
 class WebViewSessionTermination(private val context: CoroutineContext = EmptyCoroutineContext) {
     private val terminated = AtomicBoolean(false)
@@ -1070,9 +1036,25 @@ internal val STREAM_PLAYER_DISCOVERY_BRIDGE_SCRIPT = """
 fun String.extractAllohaRuntimeStreams(baseUrl: String): List<AllohaRuntimeStream> {
     val payload = runCatching { VIDEO_RESOLVER_JSON.parseToJsonElement(this) as? JsonObject }.getOrNull()
         ?: return emptyList()
-    return payload.allohaRuntimeSourceContainers()
+    val selectedSource = payload["currentSource"] as? JsonObject ?: payload.defaultAllohaSource()
+    val selectedAudio = selectedSource?.allohaAudioId()
+    val streams = payload.allohaRuntimeSourceContainers()
         .flatMap { source -> source.collectAllohaRuntimeStreams(baseUrl, inheritedHeight = null, inheritedAudioId = null) }
-        .distinctBy { it.url }
+        .filter { selectedAudio == null || it.providerAudioId == selectedAudio }
+        .groupBy { it.url }
+        .values.map { matches ->
+            val first = matches.first()
+            // Some pages omit the track id from currentSource but include it for the same URL in hlsSource.
+            if (first.providerAudioId != null || matches.size == 1) first else {
+                first.copy(providerAudioId = matches.mapNotNull { it.providerAudioId }.distinct().singleOrNull())
+            }
+        }
+    val audio = selectedAudio ?: streams.firstOrNull()?.providerAudioId
+    // When the provider omits track IDs, two separate quality maps need not be the same dub.
+    val sourceStreams = if (audio == null && selectedSource?.get("quality") is JsonObject) {
+        selectedSource.collectAllohaRuntimeStreams(baseUrl, inheritedHeight = null, inheritedAudioId = null)
+    } else streams
+    return sourceStreams.filter { it.providerAudioId == audio }.distinctBy { it.url }.distinctBy { it.height }
 }
 
 internal fun String.isAllohaRuntimeStatePayload(): Boolean {
@@ -1084,6 +1066,7 @@ internal fun String.isAllohaRuntimeStatePayload(): Boolean {
 private fun JsonObject.allohaRuntimeSourceContainers(): List<JsonElement> {
     return listOfNotNull(
         this["currentSource"],
+        defaultAllohaSource(),
         this["hlsSource"],
         this["sources"],
         this["source"],
@@ -1096,22 +1079,25 @@ private fun JsonElement.collectAllohaRuntimeStreams(
     inheritedAudioId: String?,
 ): List<AllohaRuntimeStream> {
     return when (this) {
-        is JsonArray -> flatMapIndexed { sourceIndex, source ->
-            source.collectAllohaRuntimeStreams(baseUrl, inheritedHeight, inheritedAudioId)
-                .map { stream -> stream.copy(mirrorIndex = stream.mirrorIndex + sourceIndex * ALLOHA_MIRROR_INDEX_BLOCK) }
+        is JsonArray -> if (inheritedHeight != null) {
+            firstOrNull()?.collectAllohaRuntimeStreams(baseUrl, inheritedHeight, inheritedAudioId).orEmpty()
+        } else {
+            flatMap { source -> source.collectAllohaRuntimeStreams(baseUrl, inheritedHeight, inheritedAudioId) }
         }
         is JsonObject -> collectAllohaRuntimeObjectStreams(baseUrl, inheritedHeight, inheritedAudioId)
         is JsonPrimitive -> collectAllohaRuntimePrimitiveStreams(baseUrl, inheritedHeight, inheritedAudioId)
     }
 }
 
+private fun JsonObject.allohaAudioId(): String? =
+    (this["audioId"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+
 private fun JsonObject.collectAllohaRuntimeObjectStreams(
     baseUrl: String,
     inheritedHeight: Int?,
     inheritedAudioId: String?,
 ): List<AllohaRuntimeStream> {
-    val audioId = (this["audioId"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
-        ?: inheritedAudioId
+    val audioId = allohaAudioId() ?: inheritedAudioId
     (this["quality"] as? JsonObject)
         ?.entries
         ?.flatMap { (qualityLabel, qualityValue) ->
@@ -1141,12 +1127,8 @@ private fun JsonPrimitive.collectAllohaRuntimePrimitiveStreams(
     inheritedAudioId: String?,
 ): List<AllohaRuntimeStream> {
     val height = inheritedHeight?.validVideoQualityHeight() ?: return emptyList()
-    return contentOrNull
-        ?.extractDirectStreamUrls(baseUrl)
-        .orEmpty()
-        .mapIndexed { mirrorIndex, url ->
-            AllohaRuntimeStream(url = url, height = height, mirrorIndex = mirrorIndex, providerAudioId = inheritedAudioId)
-        }
+    val url = contentOrNull?.substringBefore(" or ")?.extractDirectStreamUrls(baseUrl)?.firstOrNull() ?: return emptyList()
+    return listOf(AllohaRuntimeStream(url = url, height = height, providerAudioId = inheritedAudioId))
 }
 
 private fun JsonElement.allohaRuntimeHeight(): Int? {
@@ -1175,25 +1157,6 @@ private fun String.isAllohaSubtitleMetadataKey(): Boolean {
     val key = lowercase()
     return "subtitle" in key || "caption" in key || "texttrack" in key
 }
-
-internal fun List<AllohaRuntimeStream>.sortedForPreferredQuality(
-    preferredQuality: PreferredQuality,
-): List<AllohaRuntimeStream> {
-    val remaining = toMutableList()
-    val sorted = mutableListOf<AllohaRuntimeStream>()
-    while (remaining.isNotEmpty()) {
-        val selected = remaining.selectForPreferredQuality(
-            preferredQuality = preferredQuality,
-            height = AllohaRuntimeStream::height,
-            priority = { -it.mirrorIndex },
-        ) ?: break
-        sorted += selected
-        remaining.remove(selected)
-    }
-    return sorted.distinctBy { it.url }
-}
-
-private const val ALLOHA_MIRROR_INDEX_BLOCK = 1_000
 
 private val ALLOHA_RUNTIME_CONTAINER_KEYS = setOf(
     "hlsSource",

@@ -7,7 +7,7 @@ import me.yummydroid.app.data.matchingVoiceKey
 
 class DownloadPlanPriorityTest {
     @Test
-    fun voicePriorityWinsOverHigherQualityFromLowerPriorityVoice() {
+    fun missingQualityNeverSubstitutesAnotherVoiceOrResolution() {
         val firstVoice720 = downloadPlanTestVideo(
             id = 1,
             player = "CVH",
@@ -27,19 +27,18 @@ class DownloadPlanPriorityTest {
             animeId = 100,
             animeTitle = "Anime",
             videos = listOf(firstVoice720, secondVoice1080),
-            acceptableQualities = listOf(PreferredQuality.P1080, PreferredQuality.P720),
+            acceptableQualities = listOf(PreferredQuality.P1080),
             selectedVoiceKeys = setOf(firstVoice720.matchingVoiceKey, secondVoice1080.matchingVoiceKey),
             voiceOrder = listOf(firstVoice720.matchingVoiceKey, secondVoice1080.matchingVoiceKey),
             onlyMissing = false,
         )
 
-        assertEquals(1, result.scheduledCount)
-        assertEquals(firstVoice720.id, result.plan.items.single().videoId)
-        assertEquals(PreferredQuality.P720.name, result.plan.items.single().qualityName)
+        assertEquals(0, result.scheduledCount)
+        assertEquals(1, result.missingQualityCoverage.count)
     }
 
     @Test
-    fun highestSelectedQualityWinsInsideSameVoice() {
+    fun multipleQualitiesRequireAnExplicitChoice() {
         val low = downloadPlanTestVideo(
             id = 1,
             player = "Kodik",
@@ -65,9 +64,8 @@ class DownloadPlanPriorityTest {
             onlyMissing = false,
         )
 
-        assertEquals(1, result.scheduledCount)
-        assertEquals(high.id, result.plan.items.single().videoId)
-        assertEquals(PreferredQuality.P1080.name, result.plan.items.single().qualityName)
+        assertEquals(0, result.scheduledCount)
+        assertEquals(0, result.plan.items.size)
     }
 
     @Test

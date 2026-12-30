@@ -11,7 +11,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import me.yummydroid.app.PipPlayerHandle
 import me.yummydroid.app.data.AppSettings
-import me.yummydroid.app.data.CvhMediaRequestRecovery
 import me.yummydroid.app.data.PlaybackProvider
 import me.yummydroid.app.data.PlayerBufferPreset
 import me.yummydroid.app.data.PreferredQuality
@@ -92,8 +91,7 @@ class RealDecoderBufferingTest {
             val client = base.newBuilder().sslSocketFactory(clientTls.sslSocketFactory(), clientTls.trustManager).build()
             val url = server.url("/video.mp4").toString()
             val stream = ResolvedVideoStream(url, "video/mp4", emptyMap(),
-                provider = if (earlierTransport) PlaybackProvider.Unknown else PlaybackProvider.Cvh,
-                cvhRequestRecovery = if (earlierTransport) null else CvhMediaRequestRecovery(server.hostName, server.hostName))
+                provider = if (earlierTransport) PlaybackProvider.Unknown else PlaybackProvider.Cvh)
             val reusable = onMain { createVideoPlayer(instrumentation.targetContext, stream, client,
                 YummyRenderersFactory(instrumentation.targetContext), preset.toLoadControl()) }
             val player = reusable.player

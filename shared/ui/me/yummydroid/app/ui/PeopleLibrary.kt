@@ -51,14 +51,11 @@ internal fun PeopleLibrary.Lists(
         val lists = remember(page, marks) { page.entries.map { marks?.titleIds(it).orEmpty() } }
         val preferred = page.selectedIndex.takeIf { !lists.getOrNull(it).isNullOrEmpty() }
             ?: lists.indexOfFirst { it.isNotEmpty() }
-        PeopleSectionHeader(
-            heading, back, subtitle = marks?.let { uiText(R.string.people_anime_total, it.size) },
-            focusBack = preferred < 0,
-        )
+        PeopleSectionHeader(heading, subtitle = marks?.let { uiText(R.string.people_anime_total, it.size) })
         when {
-            result == null -> PeopleLoading()
-            result.isFailure -> PeopleRetry(result.exceptionOrNull()) { attempt++ }
-            preferred < 0 -> Text(uiText(R.string.people_anime_lists_empty))
+            result == null -> PeopleLoading(Modifier.peopleStatusFocus())
+            result.isFailure -> PeopleRetry(result.exceptionOrNull(), focus = true) { attempt++ }
+            preferred < 0 -> Text(uiText(R.string.people_anime_lists_empty), Modifier.peopleStatusFocus())
             else -> Column(Modifier.fillMaxWidth().navigationVerticalScroll(rememberScrollState())) {
                 page.entries.forEachIndexed { index, list ->
                     val title = list?.localizedTitle() ?: cardFavoritesLabel()

@@ -19,10 +19,22 @@ data class AllohaBootstrapPage(
 )
 
 /** The metadata response, not array order, identifies the provider-selected translation. */
-internal fun JsonObject.withAllohaBootstrapSelection(): JsonObject {
+internal fun JsonObject.defaultAllohaSource(): JsonObject? {
     val sources = (this["hlsSource"] as? JsonArray)?.filterIsInstance<JsonObject>().orEmpty()
-    val selected = sources.firstOrNull { (it["default"] as? JsonPrimitive)?.booleanOrNull == true }
-        ?: sources.firstOrNull() ?: return this
+    return sources.firstOrNull { (it["default"] as? JsonPrimitive)?.booleanOrNull == true }
+        ?: sources.firstOrNull()
+}
+
+internal fun JsonObject.withAllohaBootstrapSelection(): JsonObject {
+    val current = this["currentSource"] as? JsonObject
+    val currentId = (current?.get("audioId") as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+    val selected = when {
+        current?.get("quality") is JsonObject -> current
+        currentId != null -> (this["hlsSource"] as? JsonArray)?.filterIsInstance<JsonObject>()
+            ?.firstOrNull { (it["audioId"] as? JsonPrimitive)?.contentOrNull == currentId }
+            ?: return this
+        else -> defaultAllohaSource() ?: return this
+    }
     // Quality selection must stay inside the selected translation. Other audio sources
     // are not mirrors, even when they happen to offer a higher resolution.
     return JsonObject(this + mapOf("currentSource" to selected, "hlsSource" to JsonArray(listOf(selected))))

@@ -10,6 +10,7 @@ import androidx.core.content.edit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import me.yummydroid.app.data.AppSettingsStorage
 import org.junit.runner.RunWith
@@ -45,7 +46,10 @@ class NotificationCompatibilityTest {
             assertEquals(SubscriptionNotificationChannels.EPISODE_CHANNEL_ID, alert.channelId)
             assertEquals(Notification.BADGE_ICON_SMALL, alert.badgeIconType)
         } else {
-            assertTrue(alert.defaults and NotificationCompat.DEFAULT_SOUND != 0)
+            // API 24–25 has no channels. Sound is stored only in the legacy notification flags.
+            @Suppress("DEPRECATION")
+            val defaults = alert.defaults
+            assertTrue(defaults and NotificationCompat.DEFAULT_SOUND != 0)
         }
 
         EpisodeNotifications.clear(app)
@@ -54,11 +58,18 @@ class NotificationCompatibilityTest {
 
     @Test
     fun downloadCommandAndForegroundProgressWorkWithOrWithoutChannels() {
-        DownloadServiceStarter.enqueueVideo(app, animeId = 1, videoId = 2, queue = DownloadCenter.controller)
+        val target = DownloadTaskIdentity(
+            1, 2, "CVH|Voice", preferredQualityName = "P720", episodeKey = "3", voiceKey = "voice",
+            playerId = 4, sourceKey = "cvh",
+        )
+        DownloadServiceStarter.enqueueVideo(app, target, queue = DownloadCenter.controller)
         val intent = assertNotNull(shadowOf(app).nextStartedService)
         val commandId = assertNotNull(intent.getStringExtra(DOWNLOAD_EXTRA_COMMAND_ID))
         try {
             assertEquals(DownloadService::class.java.name, intent.component?.className)
+            assertEquals(target, intent.downloadTarget())
+            intent.removeExtra(DOWNLOAD_EXTRA_VIDEO_ID)
+            assertNull(intent.downloadTarget())
             val service = Robolectric.buildService(DownloadService::class.java).get()
             val controller = DownloadNotificationController(service, AppSettingsStorage(app))
             controller.createChannel()

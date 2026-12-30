@@ -23,16 +23,13 @@ data class PageSubtitle(
 
 private data class PageMediaCandidate(val source: PageMediaSource, val subtitles: List<PageSubtitle>)
 
-/** A static response can supply several qualities of one episode, with mirrors at the same height. */
+/** A static response can supply several qualities of one episode. */
 data class PageMediaSelection(
     val selected: PageMediaSource,
     val sources: List<PageMediaSource>,
     val availableQualities: List<SourceQuality>,
     val subtitles: List<PageSubtitle> = emptyList(),
-) {
-    val alternatives: List<PageMediaSource>
-        get() = sources.filter { it.url != selected.url && it.height == selected.height }
-}
+)
 
 fun String.selectPageMedia(
     baseUrl: String,

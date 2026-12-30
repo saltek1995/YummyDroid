@@ -13,7 +13,13 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
+import me.yummydroid.app.DownloadExecutionStatus
 import me.yummydroid.app.data.DownloadBandwidthLimiter
+import me.yummydroid.app.data.NoOpDownloadBandwidthLimiter
+import me.yummydroid.app.data.PreferredQuality
+import me.yummydroid.app.data.ResolvedPlayback
+import me.yummydroid.app.data.ResolvedVideoStream
 import me.yummydroid.app.data.VideoVariant
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -48,7 +54,7 @@ class DesktopMp4TransferTest {
     )
 
     @Test
-    fun forbiddenMirrorKeepsItsOwnDeadlineAndPublishesOnlyTheSuccessfulFile() = runBlocking {
+    fun forbiddenSourceWaitsWithoutSwitchingToAnotherProvider() = runBlocking {
         val first = video().copy(player = "Primary", dubbing = "AniLibria")
         val second = first.copy(id = 2L, player = "Alternate", playerId = 2L, url = "https://media.example.test/2.mp4")
         val requests = mutableListOf<String>()
@@ -66,23 +72,46 @@ class DesktopMp4TransferTest {
                 transferResolvedDesktopMp4(selected, directory, client, quality, limiter, report)
             }
             val videos = listOf(first, second)
-            val plan = fixturePlan(videos)
+            val plan = fixturePlan(listOf(first))
             assertEquals(first.id, plan.items.single().videoId)
             val batch = queue.enqueuePlan(plan, videos)
-            queue.tasks.single().job.join()
+            val task = queue.tasks.single()
+            try {
+                withTimeout(5_000) {
+                    while (task.executionStatus !is DownloadExecutionStatus.WaitingForSource) yield()
+                }
+                assertEquals(403, (task.executionStatus as DownloadExecutionStatus.WaitingForSource).httpStatus)
+            } finally {
+                queue.pause(task)
+                task.job.join()
+            }
             assertEquals(1, batch.value.total)
-            assertEquals(listOf("/1.mp4", "/2.mp4"), requests)
+            assertEquals(listOf("/1.mp4"), requests)
             val reopened = DesktopPreferences(store).downloadCooldowns
             assertFalse(reopened.isAvailable(first))
             assertTrue(reopened.isAvailable(second))
             val saved = DesktopDownloadTickets.read(folder.root).single()
-            assertTrue(saved.complete)
-            assertEquals(second.id, saved.video.id)
+            assertFalse(saved.complete)
+            assertEquals(first.id, saved.video.id)
             assertFalse(folder.root.resolve(desktopMp4FileName(first)).exists())
-            assertArrayEquals(mp4, folder.root.resolve(desktopMp4FileName(second)).readBytes())
+            assertFalse(folder.root.resolve(desktopMp4FileName(second)).exists())
         } finally {
             store.removeNode()
         }
+    }
+
+    @Test
+    fun resolvedM4vUsesTheSameCheckedMp4Writer() = runBlocking {
+        val item = video("https://media.example.test/source.M4V?token=private")
+        val source = ResolvedVideoStream(item.url, null, emptyMap())
+        val client = offlineClient { request ->
+            assertEquals("/source.M4V", request.url.encodedPath)
+            response(request, 200, mp4)
+        }
+        val saved = transferResolvedDesktopMp4(
+            ResolvedPlayback(item, source), folder.root, client, PreferredQuality.Auto, NoOpDownloadBandwidthLimiter,
+        ) { _, _ -> }
+        assertArrayEquals(mp4, saved.readBytes())
     }
 
     @Test

@@ -93,7 +93,7 @@ internal fun CatalogPage(
             }
         } else {
             CatalogPageChrome(
-                title = title, state = frame.state, onBack = onBack, onMenu = frame.menu, pageTools = pageTools,
+                title = title, state = frame.state, onMenu = frame.menu, pageTools = pageTools,
                 owner = frame.owner, recoveryNonce = frame.runtime.activeLayerFocusRequestNonce,
                 onSettings = frame.runtime.onOpenSettings,
                 onProfile = if (frame.state.auth.profile != null || frame.state.forcedOfflineMode)

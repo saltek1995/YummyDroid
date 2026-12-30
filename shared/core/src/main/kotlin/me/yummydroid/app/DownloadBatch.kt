@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.VideoVariant
+import me.yummydroid.app.data.downloadSourceKey
 
 enum class DownloadTaskInterruption { Cancelled, Paused }
 
@@ -13,8 +14,7 @@ enum class DownloadTaskInterruption { Cancelled, Paused }
 val DownloadTaskState.releasesDownload: Boolean
     get() = this == DownloadTaskState.Completed || this == DownloadTaskState.Cancelled
 
-// The owner and title scope the plan. A mirror, refreshed video ID or quality
-// label must never create another position within it.
+// The plan binds each position to one video and quality.
 @Serializable
 data class DownloadPlanSlot(val episodeKey: String, val voiceKey: String)
 
@@ -39,12 +39,12 @@ data class DownloadPlanMember(
         completed: Int,
         episodeTitle: String = video.episode,
         qualityTitle: String = quality.title,
-        compatibleVideoIds: Set<Long> = emptySet(),
     ) = DownloadTaskRequest(
         animeId = video.animeId, videoId = video.id, title = title, episodeTitle = episodeTitle,
         qualityTitle = qualityTitle, groupKey = video.groupKey, preferredQualityName = quality.name,
         planId = planId, batchKey = planId, batchTotal = total, batchCompleted = completed,
-        episodeKey = slot.episodeKey, voiceKey = slot.voiceKey, compatibleVideoIds = compatibleVideoIds,
+        episodeKey = slot.episodeKey, voiceKey = slot.voiceKey, playerId = video.playerId,
+        sourceKey = video.downloadSourceKey,
     )
 }
 

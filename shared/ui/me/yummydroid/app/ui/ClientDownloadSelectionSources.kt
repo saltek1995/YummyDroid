@@ -4,7 +4,9 @@ import me.yummydroid.app.DownloadTicketGroup
 import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.data.downloadPlanVoiceKey
-import me.yummydroid.app.data.downloadPlanVoiceTitle
+import me.yummydroid.app.data.cleanVideoSourceLabel
+import me.yummydroid.app.data.downloadSourceKey
+import me.yummydroid.app.data.matchingDubbingTitle
 import me.yummydroid.app.data.hasDownloadedQuality
 import me.yummydroid.app.downloadNumber
 import me.yummydroid.app.downloadTicketGroups
@@ -12,9 +14,16 @@ import me.yummydroid.app.hasTicketQualityChoice
 import me.yummydroid.app.parseDownloadEpisodeSelection
 import me.yummydroid.app.unavailableDownloadIds
 
+internal data class DownloadProviderKey(val playerId: Long, val source: String)
+
+internal val VideoVariant.downloadProvider: DownloadProviderKey
+    get() = DownloadProviderKey(playerId, downloadSourceKey)
+
 internal class DownloadVoiceChoice(group: DownloadTicketGroup, saved: Set<Long>) {
     val key = group.source.downloadPlanVoiceKey
-    val label = group.source.downloadPlanVoiceTitle
+    val label = group.source.matchingDubbingTitle
+    val provider = group.source.downloadProvider
+    val providerLabel = group.source.player.cleanVideoSourceLabel().ifBlank { provider.source }
     val episodes = group.episodes
     val available = group.available.mapTo(linkedSetOf(), VideoVariant::id)
     val variants = group.variants
@@ -27,12 +36,20 @@ internal class DownloadVoiceChoice(group: DownloadTicketGroup, saved: Set<Long>)
 
     fun selected(ids: Set<Long>): List<VideoVariant> = episodes.filter { it.id in ids && it.id in available }
 
-    // Only the representative appears in the grid. The probe and plan need every
-    // unambiguous alternative for those exact episodes, including specials.
-    fun selectedVariants(ids: Set<Long>): List<VideoVariant> {
-        val numbers = selected(ids).mapTo(hashSetOf()) { it.downloadNumber }
-        return variants.filter { it.downloadNumber in numbers }
-    }
+    fun selectedVariants(ids: Set<Long>): List<VideoVariant> = selected(ids)
+
+    // Start from the validated catalogue, so a conflicting ID cannot reappear after filtering.
+    fun providers(
+        downloaded: Set<Long>,
+        queued: Set<Long>,
+        onlyMissing: Boolean,
+        quality: PreferredQuality,
+    ): List<DownloadVoiceChoice> = variants.groupBy { it.downloadProvider }.values.map { group ->
+        downloadVoiceChoices(group, null, downloaded, queued, onlyMissing, quality).single()
+    }.sortedBy { it.episodes.first().providerRank }
+
+    fun sourceTitle(others: List<DownloadVoiceChoice>): String =
+        if (others.count { it.providerLabel == providerLabel } > 1) "$providerLabel · ${provider.playerId}" else providerLabel
 
     // Match displayed episode numbers, never positions in a sparse list.
     // Even a range such as 1–2147483647 stays bounded by the catalog size.

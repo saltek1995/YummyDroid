@@ -4,7 +4,7 @@
     <string name="open_subtitles_pick">Выберите файл, чтобы скачать и включить субтитры. У OpenSubtitles есть суточный лимит загрузок.</string>
     <string name="open_subtitles_edit">Изменить запрос</string>
     <string name="open_subtitles_downloads">Загрузок: %1$d</string>
-    <string name="open_subtitles_previous">Назад</string>
+    <string name="open_subtitles_previous">Предыдущая</string>
     <string name="open_subtitles_next">Далее</string>
     <string name="open_subtitles_privacy">При поиске OpenSubtitles получит название, язык и выбранные параметры серии. Видео и ссылки на него не отправляются.</string>
     <string name="open_subtitles_title">Название</string>

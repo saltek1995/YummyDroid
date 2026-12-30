@@ -45,6 +45,127 @@ class DashDownloadsTest {
     }
 
     @Test
+    fun separateHlsAudioRefusalKeepsBothTracksAndRetriesOnlyMissingMedia() = withStorage { root, storage ->
+        val source = stream.copy(
+            url = "https://cdn.example/show/main.m3u8", mimeType = "application/x-mpegURL", providerAudioId = "selected",
+        )
+        val master = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="dub",NAME="other",DEFAULT=YES,URI="other.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="dub",NAME="selected",URI="sound.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=4000000,RESOLUTION=1280x720,AUDIO="dub"
+            picture.m3u8
+        """.trimIndent()
+        fun playlist(name: String) = """
+            #EXTM3U
+            #EXT-X-MAP:URI="$name.mp4"
+            #EXTINF:12,
+            $name.m4s?token=private
+            #EXT-X-ENDLIST
+        """.trimIndent()
+        val requested = mutableListOf<String>()
+        var denied = true
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val name = request.url.pathSegments.last()
+            requested += name
+            assertEquals(source.url, request.tag(DownloadOrigin::class.java)?.url.toString())
+            assertEquals("https://site.example/", request.header("Referer"))
+            val body = when (name) {
+                "main.m3u8" -> master
+                "picture.m3u8", "sound.m3u8" -> playlist(name.substringBefore('.'))
+                "picture.mp4", "picture.m4s", "sound.mp4", "sound.m4s" -> name
+                else -> error("Unexpected request $name")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("offline")
+                .code(if (denied && name == "sound.m4s") 429 else 200).body(body.toResponseBody()).build()
+        }.build()
+        val target = storage.targetFile(video, "mp4", "720p")
+        val dash = File(target.parentFile, target.name + ".dash-0.part").apply { writeText("prior DASH") }
+        val progress = mutableListOf<Float>()
+        suspend fun download() = client.downloadHlsAsSingleVideoFile(
+            storage, video, source, PreferredQuality.P720, { progress += it.fraction },
+            { false }, { false }, NoOpDownloadBandwidthLimiter,
+        ) { picture, audio, output, height, duration, _ ->
+            assertFalse(target.exists())
+            assertEquals("picture.mp4picture.m4s", picture.readText())
+            assertEquals("sound.mp4sound.m4s", audio?.readText())
+            assertEquals(720, height)
+            assertEquals(12_000_000L, duration)
+            output.writeBytes(ByteArray(MIN_COMPLETED_VIDEO_BYTES.toInt()))
+        }
+        val failure = assertFailsWith<DownloadTransferFailure> { download() }
+        assertEquals(429, failure.statusCode)
+        val playlists = listOf("main.m3u8", "picture.m3u8", "sound.m3u8")
+        assertEquals(playlists + listOf("picture.mp4", "picture.m4s", "sound.mp4", "sound.m4s"), requested)
+        assertFalse(target.exists())
+        assertEquals("prior DASH", dash.readText())
+        val states = root.walk().filter { it.extension == "state" }.toList()
+        assertEquals(2, states.size)
+        assertTrue(states.none { it.readText().contains("private") })
+        denied = false
+        requested.clear()
+        assertEquals(target, download())
+        assertEquals(playlists + "sound.m4s", requested)
+        assertEquals(1f, progress.last())
+        assertTrue(progress.dropLast(1).all { it < 1f })
+        assertEquals(listOf(target), root.walk().filter { it.isFile }.toList())
+    }
+
+    @Test
+    fun renewedHlsUrlsVerifyBothTracksAndSkipCommittedInteriorAfterRefusal() = withStorage { root, storage ->
+        val source = testAllohaHlsStream("https://cdn.test/master.m3u8")
+        val master = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="dub",URI="sound.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=4000000,RESOLUTION=1920x1080,AUDIO="audio"
+            picture.m3u8
+        """.trimIndent()
+        val requests = mutableListOf<String>()
+        var generation = 1
+        fun playlist(name: String) = buildString {
+            appendLine("#EXTM3U")
+            appendLine("#EXT-X-MAP:URI=\"$name.mp4?v=$generation\"")
+            for (i in 1..4) appendLine("#EXTINF:3,\n$name-$i.m4s?v=$generation")
+            appendLine("#EXT-X-ENDLIST")
+        }
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val name = request.url.pathSegments.last()
+            val body = when (name) {
+                "master.m3u8" -> master
+                "sound.m3u8", "picture.m3u8" -> playlist(name.substringBefore('.'))
+                else -> {
+                    assertEquals("$generation", request.url.queryParameter("v"))
+                    requests += name
+                    name
+                }
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("offline")
+                .code(if (generation == 1 && name == "sound-4.m4s") 403 else 200).body(body.toResponseBody()).build()
+        }.build()
+        suspend fun download() = http.downloadHlsAsSingleVideoFile(
+            storage, video, source, PreferredQuality.P1080, {}, { false }, { false }, NoOpDownloadBandwidthLimiter,
+        ) { picture, audio, output, height, _, _ ->
+            fun bytes(name: String) = "$name.mp4" + (1..4).joinToString("") { "$name-$it.m4s" }
+            assertEquals(bytes("picture"), picture.readText())
+            assertEquals(bytes("sound"), audio?.readText())
+            assertEquals(1080, height)
+            output.writeBytes(ByteArray(MIN_COMPLETED_VIDEO_BYTES.toInt()))
+        }
+        assertEquals(403, assertFailsWith<DownloadTransferFailure> { download() }.statusCode)
+        assertEquals(2, root.walk().count { it.extension == "state" })
+        requests.clear()
+        generation++
+        val target = download()
+        assertEquals(
+            listOf("picture.mp4", "picture-1.m4s", "picture-4.m4s", "sound.mp4", "sound-1.m4s", "sound-3.m4s", "sound-4.m4s"),
+            requests,
+        )
+        assertEquals(listOf(target), root.walk().filter { it.isFile }.toList())
+    }
+
+    @Test
     fun pausedDownloadResumesAtLastCommittedResourceAndPublishesOnlyAfterRemux() = withStorage { root, storage ->
         val requested = mutableListOf<String>()
         val client = client { request ->

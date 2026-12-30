@@ -12,12 +12,12 @@ import me.yummydroid.app.data.PosterCardSize
 
 class AdaptiveCatalogTest {
     @Test
-    fun sectionCameraLayoutKeepsBackAndPageCommandsInTheirOwnSlots() {
+    fun nestedHeadersFitOnlyTheVisibleCommandsAroundTheCamera() {
         fun layout(width: Int, left: Int, right: Int, buttons: Int, offline: Boolean = false) =
             ClientToolbarLayout(
                 width.dp, 800.dp, Density(1f), if (offline) 0 else 4,
                 actions = ClientToolbarActions(
-                    null, {}, {}, if (offline) null else ({}), offline = offline, onBack = {},
+                    null, {}, {}, if (offline) null else ({}), offline = offline, nestedPage = true,
                     pageTools = if (buttons == 0) null else ShelfPageTools(
                         ShelfPageAction({}), leading = if (buttons == 2) ShelfPageAction({}) else null,
                     ),
@@ -29,20 +29,53 @@ class AdaptiveCatalogTest {
             val phone = layout(360, 160, 200, buttons)
             assertEquals(0.dp, phone.topInset)
             assertEquals(null, phone.scrollWidth)
-            // At 360 dp the third trailing slot only fits after reclaiming the outer margin.
-            assertEquals(maxOf(1, buttons), phone.split?.beforeCamera)
+            assertTrue(phone.showCaption && phone.hideSearch)
+            assertFalse(phone.expandedSearch || phone.captionAfterFirst)
+            // A fifth action requires reclaiming the outer margins for the third trailing slot.
+            assertEquals(if (buttons == 0) 1 else 2, phone.split?.beforeCamera)
             assertEquals(0.dp, layout(411, 0, 40, buttons).topInset)
             assertEquals(0.dp, layout(411, 371, 411, buttons).topInset)
             assertEquals(0.dp, layout(360, 160, 200, buttons, offline = true).topInset)
         }
+        val caption = layout(411, 187, 232, 0)
+        assertEquals(187.dp - caption.start - 4.dp, caption.split?.captionWidth)
         val tight = layout(290, 117, 125, 1)
         assertEquals(1, tight.split?.beforeCamera)
         assertEquals(null, tight.scrollWidth)
         val wide = layout(840, 78, 118, 2)
         assertTrue(wide.topTabs)
-        assertEquals(0, wide.split?.sectionGap?.before)
+        assertEquals(1, wide.split?.sectionGap?.before)
         assertEquals(0.dp, wide.topInset)
         assertEquals(44.dp, layout(320, 60, 250, 2).topInset)
+    }
+
+    @Test
+    fun nestedHeadersUseTheFullCaptionAndScrollOnlyWhenRealCommandsOverflow() {
+        val actions = ClientToolbarActions(
+            null, {}, {}, {}, nestedPage = true, pageTools = ShelfPageTools(ShelfPageAction({})),
+        )
+        fun phone(width: Int) = ClientToolbarLayout(width.dp, 600.dp, Density(1f), 4, actions, preferTopTabs = false)
+        assertEquals(null, phone(250).scrollWidth)
+        assertEquals(ToolbarTarget * 4 + 40.dp, phone(240).scrollWidth)
+        val camera = TopCutout(160.dp, 200.dp, 44.dp)
+        assertEquals(ToolbarSplit(captionWidth = 144.dp),
+            camera.splitToolbar(360.dp, 12.dp, tools = 0, withCaption = true))
+        assertEquals(ToolbarSplit(captionWidth = 184.dp, captionAtEnd = true),
+            camera.splitToolbar(400.dp, 12.dp, tools = 0, withCaption = true))
+    }
+
+    @Test
+    fun windowControlsLeaveTheStartOfTheTitleFreeForDragging() {
+        fun desktop(visible: Boolean) = ClientToolbarLayout(
+            460.dp, 320.dp, Density(1f), 4,
+            ClientToolbarActions(null, {}, {}, {}, nestedPage = true, visible = visible), controlCount = 3,
+        )
+        assertFalse(desktop(true).separateControls)
+        val title = desktop(false)
+        assertEquals(0.dp, title.start)
+        assertEquals(0, title.sections)
+        assertEquals(windowControlPitch(460.dp), title.controlPitch)
+        assertTrue(title.showCaption && !title.separateControls)
     }
 
     @Test

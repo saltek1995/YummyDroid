@@ -1905,7 +1905,7 @@ PLme/yummydroid/app/data/ResolvedStreamPostProcessor;->looksLikeAdaptiveManifest
 PLme/yummydroid/app/data/ResolvedStreamPostProcessor;->process(Lme/yummydroid/app/data/ResolvedVideoStream;ZZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 PLme/yummydroid/app/data/ResolvedStreamPostProcessor;->withDetectedSourceMetadata(Lme/yummydroid/app/data/ResolvedVideoStream;ZZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 PLme/yummydroid/app/data/ResolvedStreamPostProcessor;->withFirstPlayableUrl(Lme/yummydroid/app/data/ResolvedVideoStream;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-PLme/yummydroid/app/data/ResolvedVideoStream;->copy(Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Ljava/lang/Integer;Ljava/util/List;Ljava/lang/Integer;Ljava/util/List;ZLjava/util/List;Ljava/util/List;ZLjava/util/Set;ZLme/yummydroid/app/data/PlaybackProvider;Lme/yummydroid/app/data/PlaybackSessionDescriptor;Ljava/util/List;JLjava/lang/String;Lme/yummydroid/app/data/CvhMediaRequestRecovery;Z)Lme/yummydroid/app/data/ResolvedVideoStream;
+PLme/yummydroid/app/data/ResolvedVideoStream;->copy(Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Ljava/lang/Integer;Ljava/util/List;Ljava/lang/Integer;ZLjava/util/List;Ljava/util/List;ZLjava/util/Set;ZLme/yummydroid/app/data/PlaybackProvider;Lme/yummydroid/app/data/PlaybackSessionDescriptor;Ljava/util/List;JLjava/lang/String;Z)Lme/yummydroid/app/data/ResolvedVideoStream;
 PLme/yummydroid/app/data/ResolvedVideoStream;->equals(Ljava/lang/Object;)Z
 PLme/yummydroid/app/data/ResolvedVideoStream;->getAvailableQualities()Ljava/util/List;
 PLme/yummydroid/app/data/ResolvedVideoStream;->getEmbeddedSubtitles()Ljava/util/List;

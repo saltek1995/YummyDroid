@@ -32,9 +32,9 @@ data class PlaybackFailure(
     val sessionRejected: Boolean = false,
     val playbackGeneration: Long? = null,
 ) {
-    val canTryMirror: Boolean
+    val isTransientSourceFailure: Boolean
         get() = kind == PlaybackFailureKind.SourceUnavailable && !sessionRejected &&
-            retryAtEpochMs == null && httpStatusCode !in deniedMirrorStatuses
+            retryAtEpochMs == null && httpStatusCode !in restrictedSourceStatuses
 
     fun safeMessage(): String? = httpStatusCode?.takeIf { it in 100..599 }?.let { "HTTP $it" }
         ?: message.safePlaybackMessage()
@@ -58,7 +58,7 @@ data class PlaybackFailure(
     }
 }
 
-private val deniedMirrorStatuses = setOf(401, 403, 429, 451)
+private val restrictedSourceStatuses = setOf(401, 403, 429, 451)
 
 fun playbackHttpFailure(
     status: Int,

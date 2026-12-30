@@ -11,6 +11,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -33,6 +34,59 @@ class MediaDownloadRequestsTest {
         override fun seek(positionMs: Long) = error("Unexpected seek")
         override fun ended() = error("A download must not mark the episode as watched")
         override fun close() { closes++ }
+    }
+
+    @Test
+    fun productionTransportRejectsPrivateAndDowngradedMediaDestinations() {
+        val origin = "https://cdn.test/video/movie.mp4".toHttpUrl()
+        assertTrue(origin.permitsVideoRedirect("../media/movie.mp4"))
+        assertTrue(origin.permitsVideoRedirect("https://media.test/episode"))
+        val client = publicVideoDownloadClient()
+        assertTrue(!client.followSslRedirects)
+        assertTrue(client.dns.lookup("127.0.0.1").isEmpty())
+        for (invalid in listOf(
+            "http://cdn.test/file", "https://user:pass@cdn.test/file", "https://127.0.0.1/private",
+            "https://192.168.0.1/config", "https://host.local/file", "https://localhost/file", "https://[::1]/file",
+        )) {
+            assertTrue(!origin.permitsVideoRedirect(invalid))
+            val request = okhttp3.Request.Builder().url(invalid).build()
+            assertFailsWith<IOException> { client.newCall(request).execute().close() }
+        }
+        assertTrue(!origin.permitsVideoRedirect(null))
+        assertTrue(!origin.permitsVideoRedirect("file:///private"))
+    }
+
+    @Test
+    fun transferHonoursCookieRotationAndDeletionWithoutSharingStateOrCrossingOrigins() = runBlocking {
+        MockWebServer().use { origin ->
+            MockWebServer().use { cdn ->
+                val stream = ResolvedVideoStream(
+                    origin.url("/vod/master.m3u8").toString(), "application/x-mpegURL",
+                    mapOf("Cookie" to "sid=initial; lang=ru"),
+                    sessionDescriptor = RotatingSession(setOf(origin.port, cdn.port)),
+                    provider = PlaybackProvider.Alloha,
+                )
+                origin.enqueue(MockResponse().addHeader("Set-Cookie", "sid=updated; Path=/vod"))
+                origin.enqueue(MockResponse().setResponseCode(302).addHeader("Location", cdn.url("/vod/part")))
+                cdn.enqueue(MockResponse().addHeader("Set-Cookie", "sid=other; Path=/vod"))
+                origin.enqueue(MockResponse().addHeader("Set-Cookie", "sid=; Max-Age=0; Path=/vod"))
+                repeat(3) { origin.enqueue(MockResponse()) }
+                val client = defaultVideoDownloadClient()
+                client.withDownloadSession(stream) {
+                    for (path in listOf("/vod/master.m3u8", "/vod/1", "/vod/2", "/vod/3", "/other/4")) {
+                        withCancellableResponse(stream.downloadRequest(origin.url(path).toString())) { assertEquals(200, it.code) }
+                    }
+                }
+                client.withDownloadSession(stream) {
+                    withCancellableResponse(stream.downloadRequest(stream.url)) { assertEquals(200, it.code) }
+                }
+                assertNull(cdn.takeRequest().getHeader("Cookie"))
+                val initial = "sid=initial; lang=ru"
+                val updated = "sid=updated; lang=ru"
+                assertEquals(listOf(initial, updated, updated, "lang=ru", initial, initial),
+                    List(6) { origin.takeRequest().getHeader("Cookie") })
+            }
+        }
     }
 
     @Test
@@ -74,6 +128,72 @@ class MediaDownloadRequestsTest {
                     client.withDownloadSession(stream.copy(sessionDescriptor = null)) { assertSame(client, this) }
                 }
             }
+        }
+    }
+
+    @Test
+    fun fifthFragmentRefusalClosesSessionAndResumesFromCommittedPrefixAfterDeadline() = runBlocking {
+        MockWebServer().use { server ->
+            val session = RotatingSession(setOf(server.port))
+            val stream = ResolvedVideoStream(
+                server.url("/movie.m3u8").toString(), "application/x-mpegURL", emptyMap(), sessionDescriptor = session,
+            )
+            val video = VideoVariant(
+                id = 1, animeId = 20, player = "Alloha", dubbing = "Studio", episode = "1",
+                url = stream.url, index = 1, durationSeconds = null, views = 0,
+            )
+            val playlist = buildString {
+                appendLine("#EXTM3U")
+                appendLine("#EXT-X-MAP:URI=\"init.mp4\"")
+                for (i in 1..5) appendLine("#EXTINF:4,\n$i.m4s")
+                appendLine("#EXT-X-ENDLIST")
+            }
+            server.enqueue(MockResponse().setBody(playlist))
+            for (part in 0..4) server.enqueue(MockResponse().setBody("part-$part"))
+            server.enqueue(MockResponse().setResponseCode(403).addHeader("Retry-After", "360"))
+            server.enqueue(MockResponse().setBody(playlist))
+            server.enqueue(MockResponse().setBody("part-5"))
+            var clock = 1_000L
+            var deadline = 0L
+            val cooldowns = DownloadSourceCooldowns({ deadline }, { _, until -> deadline = until }, { clock })
+            val client = defaultVideoDownloadClient()
+            var saved: HlsCheckpoint? = null
+            val file = java.io.ByteArrayOutputStream()
+            suspend fun attempt() = cooldowns.withDownloadSource(video) {
+                client.withDownloadSession(stream) {
+                    val media = downloadMediaPlaylist(stream, PreferredQuality.Auto)
+                    val plan = media.text.toHlsSingleFilePlan(media.url, 0)
+                    val parts = listOfNotNull(plan.initUrl) + plan.segments.map { it.url }
+                    val cursor = ClientHlsTransfer(plan)
+                    if (saved != null) assertTrue(cursor.restore(saved, file.size().toLong()))
+                    cursor.writeRemaining(
+                        append = { index, committed ->
+                            assertEquals(committed, file.size().toLong())
+                            withCancellableResponse(stream.downloadRequest(parts[index])) {
+                                assertEquals(200, it.code)
+                                file.write(it.body.bytes())
+                            }
+                            file.size().toLong()
+                        },
+                        persist = { saved = it },
+                    )
+                }
+            }
+            val refused = assertFailsWith<DownloadSourceCoolingDown> { attempt() }
+            assertEquals(403, refused.statusCode)
+            assertEquals(361_000L, deadline)
+            assertEquals(5, saved?.completed)
+            assertEquals(1, session.closes)
+            clock = deadline - 1
+            assertNull(assertFailsWith<DownloadSourceCoolingDown> { attempt() }.statusCode)
+            assertEquals(7, server.requestCount)
+            assertEquals(1, session.opens)
+            clock = deadline
+            assertEquals(36L, attempt())
+            assertEquals(2, session.closes)
+            assertEquals((0..5).joinToString("") { "part-$it" }, file.toString("UTF-8"))
+            assertEquals(9, server.requestCount)
+            assertEquals(listOf(stream.url, server.url("/5.m4s").toString()), session.requests.takeLast(2))
         }
     }
 

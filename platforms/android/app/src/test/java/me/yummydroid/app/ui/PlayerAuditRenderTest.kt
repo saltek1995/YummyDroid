@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.*
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsActions
@@ -127,6 +128,7 @@ class PlayerAuditRenderTest : ClientPlayerFixture() {
         checkError("640x300")
     }
 
+    @OptIn(ExperimentalTestApi::class)
     @Test @Config(qualifiers = "ru-rRU-w840dp-h720dp-land-mdpi")
     fun tabletKeepsTheWholeRowAndRestoresTheSourceButton() {
         player()
@@ -135,9 +137,21 @@ class PlayerAuditRenderTest : ClientPlayerFixture() {
         compose.onNodeWithText("Mirror").assertIsDisplayed()
         capture("840x720-sources", compose.onNode(isDialog()))
         compose.onNodeWithText("Primary").performClick()
-        button("Источник").assertIsFocused()
         assertTrue(selections.isEmpty())
-        button("Назад").performClick()
+        button("Источник").assertIsFocused().performKeyInput { pressKey(Key.Back) }
+        assertEquals(1, back)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test @Config(qualifiers = "ru-rRU-w960dp-h540dp-land-television-mdpi")
+    fun escapeHidesPlayingControlsBeforeLeavingTheOfflinePlayer() {
+        player(offline = true)
+        compose.runOnIdle { snapshot.value = snapshot.value.copy(positionMs = 60_000L) }
+        button(play).performClick()
+        button(play).assertIsFocused().performKeyInput { pressKey(Key.Escape) }
+        button(play).assertDoesNotExist()
+        assertEquals(0, back)
+        compose.onNode(isFocused()).performKeyInput { pressKey(Key.Escape) }
         assertEquals(1, back)
     }
 
@@ -199,10 +213,13 @@ class PlayerAuditRenderTest : ClientPlayerFixture() {
             val source = visibleLabel("Primary")
             assertTrue(voice.bottom <= source.top && source.right <= episode.left)
         }
-        assertTrue(button("Назад").fetchSemanticsNode().boundsInRoot.right <= header.left && header.bottom <= metadata.top)
+        button("Назад").assertDoesNotExist()
+        assertTrue(header.bottom <= metadata.top)
         val timeline = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
             .assertIsDisplayed().assertIsEnabled().fetchSemanticsNode().boundsInRoot
         val elapsed = visibleLabel("00:32")
+        assertEquals(elapsed.left, header.left)
+        assertEquals(header.left, metadata.left)
         val duration = visibleLabel("02:00")
         assertTrue(timeline.bottom <= bar.first().top, "Timeline $timeline overlaps controls $bar")
         // Material expands slider semantics into the padding for accessibility. Check the actual
@@ -248,6 +265,7 @@ class PlayerAuditRenderTest : ClientPlayerFixture() {
         val retry = compose.onNodeWithTag(PLAYER_SHELL_ERROR_RETRY_TAG)
         val frame = capture("$viewport-error", retry)
         retry.assertIsDisplayed().assertIsFocused().assertHasClickAction()
+        button("Назад").assertDoesNotExist()
         val body = compose.onNodeWithText(message).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val action = retry.fetchSemanticsNode().boundsInRoot
         assertFalse(body.overlaps(action))

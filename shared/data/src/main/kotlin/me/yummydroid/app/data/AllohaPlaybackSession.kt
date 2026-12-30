@@ -38,6 +38,14 @@ data class AllohaSessionDescriptor(
 ) : PlaybackSessionDescriptor {
     override fun open(client: OkHttpClient): PlaybackRuntimeSession =
         AllohaPlaybackSession(this, client)
+
+    override fun openForDownload(client: OkHttpClient, videoHeight: Int?, audioId: String?): PlaybackRuntimeSession =
+        AllohaPlaybackSession(
+            this, client, downloadSelection = PlaybackRuntimeState(
+                providerResolution = videoHeight?.takeIf { it > 0 }?.toString(),
+                providerAudioId = audioId?.takeIf { it.isNotBlank() },
+            ),
+        )
 }
 
 internal class AllohaPlaybackSession(
@@ -47,6 +55,7 @@ internal class AllohaPlaybackSession(
     heartbeatIntervalMs: Long = 30_000,
     private val initialTokenWaitMs: Long = 5_000,
     private val reconnectBaseMs: Long = 1_000,
+    downloadSelection: PlaybackRuntimeState? = null,
 ) : PlaybackRuntimeSession {
     private val lock = ReentrantLock()
     private val tokenChanged = lock.newCondition()
@@ -71,7 +80,9 @@ internal class AllohaPlaybackSession(
     private val scheduler = Executors.newSingleThreadScheduledExecutor { task ->
         Thread(task, "alloha-playback").apply { isDaemon = true }
     }
-    private var state = PlaybackRuntimeState()
+    // Set the chosen rendition before the asynchronous socket handshake can start.
+    private val isDownload = downloadSelection != null
+    private var state = downloadSelection ?: PlaybackRuntimeState()
     // A handoff continues an already started session. Sending init again triggers a
     // second configuration update and invalidates media loads on the new connection.
     // Wait for this socket's own configuration before starting the first HLS request.
@@ -329,18 +340,20 @@ internal class AllohaPlaybackSession(
         connected = false
         socket?.cancel()
         socket = null
+        // Unlike the player, the queue cannot recover from a rejected fragment without a
+        // provider cooldown. Wait for this socket's replacement configuration first.
+        if (isDownload) token = null
         val disconnectedAt = now()
         val retryAt = response?.let { httpRetryAfterEpochMs(it.headers.toMultimap(), disconnectedAt) }
-        // A rejected handshake alone does not invalidate the current media token. Keep it
-        // usable while the same bounded reconnect path handles transient socket failures.
-        if (response?.code == 429 || (response?.code == 403 && retryAt != null && retryAt > disconnectedAt)) {
+        // The download queue owns retries. Only interactive playback can keep an existing
+        // media token while reconnecting after a bare handshake refusal.
+        if (response?.code == 429 || (response?.code == 403 && (isDownload || retryAt != null && retryAt > disconnectedAt))) {
             stop(PlaybackSessionRestrictedException(response.code, retryAt))
             return@withLock
         }
         if (finished) return@withLock
         if (attempts >= 30) {
-            // Like the website, stop reconnecting without invalidating an existing media
-            // token. A failed control socket is not evidence of rejected media access.
+            // Interactive playback may still have usable buffered media and a current token.
             reconnectExhausted = true
             if (token == null) stop(IOException("Playback session reconnection limit reached"))
             return@withLock

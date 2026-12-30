@@ -4,15 +4,14 @@ import kotlin.math.floor
 import me.yummydroid.app.PlayerEpisodeResumeChoice
 import me.yummydroid.app.PlaybackQualityPreferences
 import me.yummydroid.app.data.PlaybackProgress
-import me.yummydroid.app.hasSamePlaybackContextAs
+import me.yummydroid.app.hasSameEpisodeProviderAs
+import me.yummydroid.app.data.matchesPlaybackMetadataSource
 import me.yummydroid.app.player.playerSelection
 import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.data.episodeOrderValue
 import me.yummydroid.app.data.matchingEpisodeKey
-import me.yummydroid.app.data.matchingVoiceKey
 import me.yummydroid.app.data.forOfflineQuality
 import me.yummydroid.app.data.PreferredQuality
-import me.yummydroid.app.data.matchingSourceKey
 import me.yummydroid.app.data.primaryOfflineFile
 import me.yummydroid.app.data.qualityHeight
 import me.yummydroid.app.data.selectForPreferredQuality
@@ -33,8 +32,11 @@ internal fun VideoVariant.planPlaybackChange(
     history: (Long) -> List<PlaybackProgress>,
 ): PlaybackChange? {
     if (choicePending || request.video.animeId != animeId) return null
+    if (request.kind == PlaybackChangeKind.Episode && !request.video.hasSameEpisodeProviderAs(this)) return null
     if (request.video != this && videos.none {
-            it.id == request.video.id && it.hasSamePlaybackContextAs(request.video)
+            it.matchesPlaybackMetadataSource(request.video) ||
+                it.isOfflineAvailable && !request.video.isOfflineAvailable &&
+                it.withoutLocalPlayback().matchesPlaybackMetadataSource(request.video)
         }) return null
     val change = request.withRecordingQuality(videos, screenHeightPx)
     return PlaybackChange(change, episodeResumeChoiceFor(change.video, change.quality, history))
@@ -43,7 +45,7 @@ internal fun VideoVariant.planPlaybackChange(
 internal fun PlayerEpisodeResumeChoice.confirmEpisode(current: VideoVariant, position: Long, playing: Boolean) =
     current.playerSelection(video, 0, preferredQuality, playing).copy(positionMs = position.coerceAtLeast(0L))
 
-/** Returns whether a cached automatic choice must be discarded. */
+/** Persist only explicit source and voice changes. */
 internal fun PlayerSelection.rememberPlaybackChange(
     qualityPreferences: PlaybackQualityPreferences,
     rememberSource: (VideoVariant) -> Unit,
@@ -62,7 +64,7 @@ internal fun PlayerSelection.withRecordingQuality(
     // A concrete quality menu row already points to the exact file chosen by the viewer.
     if (kind == PlaybackChangeKind.Quality && quality.height != null) return this
     val selected = video.offlinePlaybackCandidates(
-        videos, quality, lockSource = true, screenHeightPx = screenHeightPx,
+        videos, quality, screenHeightPx = screenHeightPx,
     ).firstOrNull() ?: video.forOfflineQuality(quality, screenHeightPx)
     return if (selected == video) this else copy(video = selected)
 }
@@ -146,18 +148,14 @@ internal fun <T : Any> clientEpisodeQueue(
         variant.animeId == selected.animeId && (!flexible || !variant.isExternalVideo)
     }
     if (title.isEmpty() || (!flexible && (selected.animeId <= 0 || current !in title))) return single
-    val preferred = selectedGroup?.takeIf { flexible }?.let { key ->
-        title.firstOrNull { video(it).groupKey == key && video(it).matchingVoiceKey != selected.matchingVoiceKey }?.let(video)
-    } ?: selected
-    val source = if (flexible) {
-        title.filter {
-            val candidate = video(it)
-            if (selected.isOfflineAvailable) candidate.matchingVoiceKey == preferred.matchingVoiceKey
-            else candidate.matchingSourceKey == preferred.matchingSourceKey
-        }
-    } else {
-        title.filter { video(it).sameQueueSourceAs(selected) }
+    val source = title.filter {
+        val candidate = video(it)
+        if (flexible) candidate.hasSameEpisodeProviderAs(selected)
+        else candidate.sameQueueSourceAs(selected)
     }
+    val preferred = if (flexible && selectedGroup != null && selectedGroup != selected.groupKey) {
+        source.firstOrNull { video(it).groupKey == selectedGroup }?.let(video) ?: selected
+    } else selected
     val byKey = source.groupBy { video(it).matchingEpisodeKey }
     val recordingCounts = if (policy == EpisodeQueuePolicy.UniqueRecording) {
         source.distinctBy { item -> video(item).let { Triple(it.id, it.matchingEpisodeKey, it.episodeOrderValue()) } }

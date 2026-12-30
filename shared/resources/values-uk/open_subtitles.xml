@@ -4,7 +4,7 @@
     <string name="open_subtitles_pick">Виберіть файл, щоб завантажити й увімкнути субтитри. OpenSubtitles має добовий ліміт завантажень.</string>
     <string name="open_subtitles_edit">Змінити запит</string>
     <string name="open_subtitles_downloads">Завантажень: %1$d</string>
-    <string name="open_subtitles_previous">Назад</string>
+    <string name="open_subtitles_previous">Попередня</string>
     <string name="open_subtitles_next">Далі</string>
     <string name="open_subtitles_privacy">Під час пошуку OpenSubtitles отримає назву, мову й вибрані параметри серії. Відео й посилання на нього не надсилаються.</string>
     <string name="open_subtitles_title">Назва</string>

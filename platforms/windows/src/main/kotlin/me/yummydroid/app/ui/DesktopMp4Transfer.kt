@@ -75,6 +75,12 @@ private class Mp4Files(video: VideoVariant, downloads: File, storageQuality: Pre
         Files.deleteIfExists(staging)
     }
 
+    fun discardAll() {
+        discard()
+        discardDesktopHlsPartial(target)
+        discardDesktopDashPartial(target)
+    }
+
     fun partialSize(): Long = if (Files.notExists(partial, NOFOLLOW_LINKS)) 0L
         else Files.readAttributes(partial, BasicFileAttributes::class.java, NOFOLLOW_LINKS).size()
 
@@ -113,9 +119,7 @@ internal fun discardDesktopMp4Partial(
 ) {
     val files = Mp4Files(video, downloads, storageQuality)
     if (!Files.notExists(files.directory, NOFOLLOW_LINKS)) files.locked {
-        files.discard()
-        discardDesktopHlsPartial(files.target)
-        discardDesktopDashPartial(files.target)
+        files.discardAll()
     }
 }
 
@@ -149,15 +153,13 @@ internal suspend fun transferResolvedDesktopMp4(
     val source = desktopWebUri(resolved.url)?.takeUnless {
         resolved.isBrowserFrame || PlaybackUrlPolicy.isAdvertising(resolved.url, declaredMedia = true)
     } ?: throw IOException("Нет подходящей ссылки для загрузки.")
-    val stream = resolved
+    val stream = resolved.requireDesktopDownloadFormat()
     val files = Mp4Files(video, downloads, DesktopDownloadTickets.transferQuality(downloads, video, quality))
     Files.createDirectories(files.directory)
     files.locked {
         if (Files.exists(files.target, NOFOLLOW_LINKS)) throw IOException("Видео уже загружено.")
         client.withDownloadSession(stream) {
-            if (!stream.isDashStream()) discardDesktopDashPartial(files.target)
             if (stream.isHlsStream()) {
-                files.discard()
                 return@withDownloadSession transferDesktopHlsLocked(
                     source, files.target, this, onProgress, quality, limiter, stream,
                 ) { input, output, fragmented, duration, segmentStarts ->
@@ -165,13 +167,8 @@ internal suspend fun transferResolvedDesktopMp4(
                     indexDesktopVideo(input, output, fragmented, duration, segmentStarts)
                 }
             }
-            discardDesktopHlsPartial(files.target)
             if (stream.isDashStream()) {
-                files.discard()
                 return@withDownloadSession transferDesktopDashLocked(stream, files.target, this, quality, limiter, onProgress)
-            }
-            if (stream.mimeType != "video/mp4" && !source.path.endsWith(".mp4", ignoreCase = true)) {
-                throw IOException("Нет подходящей ссылки для загрузки.")
             }
             stream.downloadQualityInfo().requireExact(quality)
             val transfer = ClientDirectTransfer(source.toString(), stream.headers, checkpoint = files.saved())
@@ -189,6 +186,9 @@ internal suspend fun transferResolvedDesktopMp4(
             } finally {
                 if (!files.hasCheckpoint() || Files.exists(files.target, NOFOLLOW_LINKS)) files.discard()
             }
+        }.also {
+            // A refreshed link can change format. Keep each resumable input until one file is published.
+            files.discardAll()
         }
     }
 }

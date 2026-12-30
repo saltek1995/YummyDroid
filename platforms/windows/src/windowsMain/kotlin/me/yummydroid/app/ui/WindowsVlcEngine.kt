@@ -16,6 +16,8 @@ import kotlinx.coroutines.sync.Mutex
 import me.yummydroid.app.PlaybackFailure
 import me.yummydroid.app.PlaybackFailureKind
 import me.yummydroid.app.playbackSourceFailure
+import me.yummydroid.app.data.PlaybackProvider
+import me.yummydroid.app.data.yummyDashAudioRole
 import me.yummydroid.app.data.PlaybackRuntimeSession
 import me.yummydroid.app.data.PlaybackRuntimeState
 import me.yummydroid.app.data.ResolvedSubtitleTrack
@@ -307,7 +309,8 @@ internal class WindowsVlcEngine(
             }
             // LibVLC 3 only accepts User-Agent and Referer as native media options.
             val customHeaders = input.headers.keys.any { !it.equals("User-Agent", true) && !it.equals("Referer", true) }
-            if (session != null || input.cvhRequestRecovery != null || customHeaders) {
+            val filterAudio = input.provider.yummyDashAudioRole(input.providerAudioId) != null
+            if (session != null || input.provider == PlaybackProvider.Cvh || customHeaders || filterAudio) {
                 source = WindowsVlcDataSource(input, session, mediaClient)
             }
         }
@@ -364,7 +367,7 @@ internal class WindowsVlcEngine(
         check(!frames.failed)
         if (encounteredError || nativeState == STATE_ERROR || phase == VideoPhase.Ended && !frames.displayed) {
             // LibVLC's generic input error also covers decoder failures. Only the transport
-            // can positively identify a failed request and permit a mirror.
+            // can positively identify a failed request that merits refreshing the URL.
             error("LibVLC media input failed")
         }
         check(phase != VideoPhase.Failed)
@@ -413,7 +416,7 @@ internal class WindowsVlcEngine(
             isLoading = source?.loading ?: networkInput,
         )
         if (stall != null) {
-            failure = source?.failure?.takeUnless { it.canTryMirror }
+            failure = source?.failure?.takeUnless { it.isTransientSourceFailure }
                 ?: PlaybackFailure(PlaybackFailureKind.BufferingTimeout, playWhenReady = playWhenReady)
             failPlayback()
             return

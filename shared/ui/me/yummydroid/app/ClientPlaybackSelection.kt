@@ -47,34 +47,32 @@ internal fun selectInitialVideoSelection(
     } else {
         videos
     }
-    playableVideos.preferredPlaybackSelection(playbackSelection)?.groupKey?.let { restoredGroup ->
+    playableVideos.restoredPlaybackGroup(playbackSelection, offlineMode)?.let { restoredGroup ->
         return InitialVideoSelection(groupKey = restoredGroup, restoredGroupKey = restoredGroup)
     }
     return InitialVideoSelection(groupKey = playableVideos.siteDefaultVideo()?.groupKey, restoredGroupKey = null)
 }
 
-/** An explicit choice wins. Otherwise history supplies a voice, and site order supplies its source. */
+/** Only a history entry lacking both a known video and a group needs an initial source. */
 internal fun InitialVideoSelection.withHistory(
     videos: List<VideoVariant>, history: PlaybackProgress?, offlineMode: Boolean,
 ): String? {
     if (restoredGroupKey != null) return restoredGroupKey
     val saved = history?.takeIf { it.animeId == videos.firstOrNull()?.animeId } ?: return groupKey
-    val previous = videos.firstOrNull { saved.videoId > 0 && saved.videoId == it.id }
-        ?: saved.resolveResumeTarget(videos)?.video
-    return videos.automaticGroupForVoice(previous?.groupKey ?: saved.groupKey, offlineMode) ?: groupKey
+    val previous = videos.firstOrNull { saved.videoId > 0 && saved.videoId == it.id }?.groupKey
+        ?: saved.groupKey.takeIf { it.isNotBlank() }
+        ?: saved.resolveResumeTarget(videos)?.video?.groupKey
+    return videos.retainedGroup(previous, offlineMode) ?: groupKey
 }
 
-internal fun List<VideoVariant>.preferredPlaybackSelection(selection: PlaybackSelection?): VideoVariant? {
+private fun List<VideoVariant>.restoredPlaybackGroup(selection: PlaybackSelection?, offlineMode: Boolean): String? {
     val preferred = selection?.takeIf { it.animeId == firstOrNull()?.animeId } ?: return null
-    val voiceCandidates = if (preferred.voiceKey.isBlank()) {
-        this
-    } else {
-        filter { it.matchingVoiceKey == preferred.voiceKey }
-    }
-    if (voiceCandidates.isEmpty()) return null
-    return voiceCandidates.firstOrNull { it.matchesSourceSelectionKey(preferred.sourceKey) }
-        ?: voiceCandidates.firstOrNull { it.groupKey == preferred.groupKey }
-        ?: voiceCandidates.siteDefaultVideo()
+    val voice = filter { it.matchingVoiceKey == preferred.voiceKey }
+    // A group identifies both the player and the voice. A title can still show the missing
+    // group's episodes, but launching another provider now requires an explicit selection.
+    return voice.firstOrNull { it.groupKey == preferred.groupKey }?.groupKey
+        ?: voice.firstOrNull { it.matchesSourceSelectionKey(preferred.sourceKey) && !it.isOfflineAvailable }?.groupKey
+        ?: preferred.groupKey.takeIf { !offlineMode && it.isNotBlank() }
 }
 
 internal fun resolveSelectedPlaybackGroup(
@@ -86,26 +84,16 @@ internal fun resolveSelectedPlaybackGroup(
     offlineMode: Boolean = false,
 ): String? {
     val playableVideos = if (offlineMode) videos.filter(VideoVariant::isOfflineAvailable) else videos
-    fun String?.validGroup(): String? = takeIf { key ->
-        !key.isNullOrBlank() && playableVideos.any { it.groupKey == key }
-    }
-
-    val currentGroup = currentGroupKey.validGroup()
+    val currentGroup = videos.retainedGroup(currentGroupKey, offlineMode)
     val changedDuringRefresh = currentGroup?.takeIf { it != groupAtRefreshStart }
     return changedDuringRefresh
-        ?: playableVideos.preferredPlaybackSelection(playbackSelection)?.groupKey
-        ?: videos.automaticGroupForVoice(progressGroupKey, offlineMode)
-        ?: videos.automaticGroupForVoice(currentGroup, offlineMode)
+        ?: playableVideos.restoredPlaybackGroup(playbackSelection, offlineMode)
+        ?: videos.retainedGroup(progressGroupKey, offlineMode)
+        ?: currentGroup
 }
 
-private fun List<VideoVariant>.automaticGroupForVoice(groupKey: String?, offlineMode: Boolean): String? {
-    val previous = firstOrNull { it.groupKey == groupKey } ?: return null
-    val available = filter { it.matchingVoiceKey == previous.matchingVoiceKey && (!offlineMode || it.isOfflineAvailable) }
-    val best = available.siteDefaultVideo() ?: return null
-    return if (previous.providerRank == best.providerRank && (!offlineMode || previous.isOfflineAvailable)) {
-        previous.groupKey
-    } else best.groupKey
-}
+private fun List<VideoVariant>.retainedGroup(key: String?, offlineMode: Boolean): String? =
+    key?.takeIf { it.isNotBlank() && isNotEmpty() && (!offlineMode || any { video -> video.groupKey == key && video.isOfflineAvailable }) }
 
 internal class PlaybackQualityPreferences {
     private val selections = mutableMapOf<Long, PreferredQuality>()

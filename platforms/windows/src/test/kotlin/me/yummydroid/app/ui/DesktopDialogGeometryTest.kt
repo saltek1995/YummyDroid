@@ -88,13 +88,14 @@ class DesktopDialogGeometryTest {
                     } else {
                         val title = russianText(section.labelResource())
                         val heading = nodes.single { it.hasText(title) }.boundsInWindow
-                        val back = nodes.single {
+                        assertTrue(nodes.none {
                             SemanticsActions.OnClick in it.config &&
                                 "Назад" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
-                        }.boundsInWindow
+                        }, context)
                         val list = nodes.single { SemanticsActions.ScrollToIndex in it.config }.boundsInWindow
                         val gutter = shelfHorizontalPadding(width.dp).value
-                        assertTrue(back.right <= heading.left && heading.bottom <= list.top, context)
+                        assertEquals(width / 2f, heading.center.x, 1f, "$context $heading")
+                        assertTrue(heading.bottom <= list.top, "$context $heading")
                         assertEquals(gutter, list.left, 1f, context)
                         // The list reserves a separate strip for the desktop scrollbar.
                         assertTrue(list.right in (width - gutter - 12f)..(width - gutter), "$context $list")

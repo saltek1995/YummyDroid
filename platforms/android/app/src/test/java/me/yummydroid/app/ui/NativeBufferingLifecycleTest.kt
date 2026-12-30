@@ -58,23 +58,23 @@ class NativeBufferingLifecycleTest {
     }
 
     @Test
-    fun retainedSurfaceCannotSpendAMirrorAndQueuedDuplicateErrorsAreIgnored() {
+    fun onlyTheActiveSurfaceReportsOneErrorEvenWhenMirrorsArePresent() {
         val active = mutableStateOf(false)
-        val loaded = mutableListOf<Triple<String, Long, Boolean>>()
+        val failures = mutableListOf<Pair<Long, Int>>()
         val stream = ResolvedVideoStream("https://fixture.invalid/main.mp4", null, emptyMap(),
-            fallbackUrls = listOf("https://a.test/p.mp4", "https://b.test/p.mp4"))
+            alternatives = listOf(me.yummydroid.app.data.PlaybackStreamAlternative("https://a.test/p.mp4", null, emptyMap())))
         player.playWhenReadyValue = false
         harness.setContent {
             NativePlayerLifecycle(binding(mutableListOf(), stream = stream, acceptsFailures = active.value,
-                loadFallback = { media, position, play -> loaded += Triple(media.url, position, play) }))
+                onError = { position, error -> failures += position to error.errorCode }))
         }
         harness.flush()
         player.emitSourceError()
-        assertEquals(0, loaded.size)
+        assertEquals(0, failures.size)
         active.value = true
         harness.flush()
         repeat(2) { player.emitSourceError() }
-        assertEquals(listOf(Triple("https://a.test/p.mp4", 100_000L, false)), loaded)
+        assertEquals(listOf(100_000L to PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED), failures)
     }
 
     @Test
@@ -386,13 +386,12 @@ class NativeBufferingLifecycleTest {
         onAdvance: () -> Unit = {},
         stream: ResolvedVideoStream = ResolvedVideoStream("https://fixture.invalid/paused.mp4", null, emptyMap()),
         acceptsFailures: Boolean = true,
-        loadFallback: ((ResolvedVideoStream, Long, Boolean) -> Unit)? = null,
+        onError: (Long, PlaybackException) -> Unit = { _, _ -> },
     ) = NativePlayerLifecycleBinding(
         player = player,
         localPlayer = localPlayer,
         stream = stream,
         acceptsFailures = acceptsFailures,
-        loadFallback = loadFallback,
         videoId = 1L,
         pipPlayerHandle = object : PipPlayerHandle {
             override val isPlaying = false
@@ -419,7 +418,7 @@ class NativeBufferingLifecycleTest {
             onPlaybackEnded = onEnd,
             onBufferingTimeout = timeouts::add,
             onAutoAdvance = onAdvance,
-            onPlaybackError = { _, _ -> },
+            onPlaybackError = onError,
             onProgressSnapshot = onSnapshot,
             onCheckpoint = onCheckpoint,
             onDispose = {},

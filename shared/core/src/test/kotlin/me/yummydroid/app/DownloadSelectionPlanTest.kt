@@ -6,6 +6,7 @@ import me.yummydroid.app.data.OfflineVideoFile
 import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.data.downloadPlanVoiceKey
+import me.yummydroid.app.data.downloadSourceKey
 
 class DownloadSelectionPlanTest {
     private val first = VideoVariant(
@@ -14,14 +15,15 @@ class DownloadSelectionPlanTest {
     )
 
     @Test
-    fun legacyBatchStaysWithTheRequestedVoiceAndUsesNumericEpisodeOrder() {
+    fun legacyBatchStaysWithTheExactGroupAndUsesNumericEpisodeOrder() {
         val preferred = first.copy(id = 2, player = "Kodik", episode = "01.0")
         val tenth = first.copy(id = 10, episode = "10")
         val second = first.copy(id = 3, episode = "2")
         val other = first.copy(id = 4, episode = "3", dubbing = "Other")
         val videos = listOf(tenth, other, first, second, preferred)
-        assertEquals(listOf(preferred, second, tenth), videos.selectDownloadAllTargets(preferred.groupKey))
-        assertEquals(listOf(first, second, other, tenth), videos.selectDownloadAllTargets("missing"))
+        assertEquals(listOf(preferred), videos.selectDownloadAllTargets(preferred.groupKey))
+        assertEquals(listOf(first, second, tenth), videos.selectDownloadAllTargets(first.groupKey))
+        assertEquals(emptyList(), videos.selectDownloadAllTargets("missing"))
     }
 
     @Test
@@ -48,8 +50,8 @@ class DownloadSelectionPlanTest {
         val unrelated = listOf(wrongTitle, wrongVoice, requested.copy(id = 4L, index = 2))
         assertEquals(listOf(legacy), plan.resolveExecution(unrelated).unavailable)
         val catalog = unrelated + alternative
-        assertEquals(alternative, plan.resolveExecution(catalog, setOf(3L)).targets.single().video)
-        assertEquals(0, plan.resolveExecution(catalog + requested, setOf(2L)).total)
+        assertEquals(listOf(legacy), plan.resolveExecution(catalog, setOf(3L)).unavailable)
+        assertEquals(requested, plan.resolveExecution(catalog + requested, setOf(2L)).targets.single().video)
         assertEquals(requested, plan.resolveExecution(catalog + requested).targets.single().video)
     }
 
@@ -82,16 +84,48 @@ class DownloadSelectionPlanTest {
     }
 
     @Test
-    fun planUsesTheHostCapabilityForSelectionAndProviderChangesOnResume() {
+    fun yummyDoesNotAppearInTicketsOrReplaceAnExplicitSourceWhenBuildingAPlan() {
+        val yummy = first.copy(id = 3, player = "Yummy", playerId = 44, url = "https://cdn.test/film.mp4")
+        val videos = listOf(yummy, first)
+        val voice = yummy.downloadPlanVoiceKey
+        val group = videos.downloadTicketGroups(emptySet(), compareBy { it.id }, yummy.groupKey).single()
+        assertEquals(listOf(first), group.variants)
+        assertEquals(emptyList(), videos.selectDownloadAllTargets(yummy.groupKey))
+        fun plan(source: VideoVariant) = buildDownloadPlan(
+            42, "Title", videos, listOf(PreferredQuality.P720), setOf(voice), listOf(voice), onlyMissing = true,
+            selectedSourcesByVoice = mapOf(voice to setOf(source.downloadSourceKey)),
+        ) { _, _ -> true }
+        assertEquals(0, plan(yummy).scheduledCount)
+        val item = plan(first).plan.items.single()
+        assertEquals(first.id, item.videoId)
+        val restored = item.copy(videoId = yummy.id, playerId = yummy.playerId, groupKey = yummy.groupKey,
+            sourceKeys = setOf(yummy.downloadSourceKey))
+        assertEquals(emptyList(), restored.sourceCandidates(videos))
+    }
+
+    @Test
+    fun planNeverChangesTheSelectedProviderWhenCapabilitiesChange() {
         val alternate = first.copy(id = 2, player = "Kodik")
         val voice = first.downloadPlanVoiceKey
         val videos = listOf(first, alternate)
-        val result = buildDownloadPlan(
+        fun plan(source: VideoVariant) = buildDownloadPlan(
             42, "Title", videos, listOf(PreferredQuality.P720), setOf(voice), listOf(voice), onlyMissing = true,
+            selectedSourcesByVoice = mapOf(voice to setOf(source.downloadSourceKey)),
         ) { video, quality -> video.id == alternate.id && quality == PreferredQuality.P720 }
+        assertEquals(0, plan(first).scheduledCount)
+        val result = plan(alternate)
         assertEquals(alternate.id, result.plan.items.single().videoId)
         val resumed = result.plan.resolveExecution(videos) { video, _ -> video.id == first.id }
-        assertEquals(first, resumed.targets.single().video)
+        assertEquals(result.plan.items, resumed.unavailable)
+        val item = result.plan.items.single()
+        for (invalid in listOf(
+            alternate.copy(id = 3), alternate.copy(playerId = 12), alternate.copy(player = "Other"),
+            alternate.copy(episode = "2"), alternate.copy(dubbing = "Other"), alternate.copy(animeId = 77),
+        )) {
+            assertEquals(emptyList(), item.sourceCandidates(listOf(invalid)))
+        }
+        assertEquals(null, item.copy(qualityName = "Bad").resolveVideo(videos) { _, _ -> true })
+        assertEquals(null, item.copy(qualityName = "Auto").resolveVideo(videos) { _, _ -> true })
         assertEquals(result.plan.items, result.plan.resolveExecution(videos) { _, _ -> false }.unavailable)
     }
 }

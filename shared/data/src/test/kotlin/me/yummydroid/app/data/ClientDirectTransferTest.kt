@@ -30,6 +30,60 @@ class ClientDirectTransferTest {
         byteArrayOf(0, 0, 0, 16) + "mdat".encodeToByteArray() + ByteArray(8)
 
     @Test
+    fun rejectedReplacementAddressLeavesTheOriginalCheckpointAndFileIntact() = runBlocking {
+        val replacement = ClientDirectTransfer("$url&renewed", sourceHeaders, checkpoint)
+        assertNull(replacement.saved)
+        for (code in listOf(403, 429, 503, null)) {
+            var discarded = false
+            val client = OkHttpClient.Builder().addInterceptor { chain ->
+                if (code == null) throw java.net.SocketTimeoutException()
+                response(code, 0).newBuilder().request(chain.request()).build()
+            }.build()
+            assertFailsWith<IOException> {
+                replacement.download(client, { discarded = true }, { 400L }, { mp4 }) { _, _ ->
+                    error("Refused response reached the file writer")
+                }
+            }
+            assertFalse(discarded)
+        }
+    }
+
+    @Test
+    fun replacementMustProvideAVideoHeaderBeforeItCanReplaceTheOriginalPrefix() = runBlocking {
+        val replacement = ClientDirectTransfer("$url&renewed", sourceHeaders, checkpoint)
+        var stored = mp4.copyOf(400)
+        val original = stored
+        var discards = 0
+        suspend fun download(mime: String, bytes: ByteArray): DirectTransferResult {
+            val client = OkHttpClient.Builder().addInterceptor { chain ->
+                response(200).newBuilder().request(chain.request()).header("Content-Type", mime)
+                    .body(Buffer().write(bytes).asResponseBody(contentLength = bytes.size.toLong())).build()
+            }.build()
+            return replacement.download(client, {
+                discards++
+                stored = byteArrayOf()
+            }, { stored.size.toLong() }, { stored.inputStream().directVideoHeader() }) { response, plan ->
+                assertEquals(0L, plan.startingBytes)
+                assertTrue(stored.isEmpty())
+                stored = response.body.bytes()
+                stored.size.toLong()
+            }
+        }
+        for ((mime, bytes) in listOf(
+            "text/html" to mp4,
+            "video/mp4" to "<html>denied</html>".encodeToByteArray(),
+            "video/mp4" to mp4.copyOf(7),
+        )) {
+            assertFailsWith<InvalidDirectTransfer> { download(mime, bytes) }
+            assertContentEquals(original, stored)
+            assertEquals(0, discards)
+        }
+        assertEquals(DirectTransferResult(mp4.size.toLong(), false), download("video/mp4", mp4))
+        assertContentEquals(mp4, stored)
+        assertEquals(1, discards)
+    }
+
+    @Test
     fun sourceHeadersArePreservedButOnlyACheckpointCanSetTheRange() {
         assertEquals("Bearer token", fresh.request.header("Authorization"))
         assertEquals("identity", fresh.request.header("Accept-Encoding"))

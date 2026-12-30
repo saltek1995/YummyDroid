@@ -88,8 +88,7 @@ internal class ClientToolbarActions(
     val offline: Boolean = false,
     val catalogEnabled: Boolean = true,
     val settingsFocus: FocusRequester? = null,
-    val onBack: (() -> Unit)? = null,
-    val backFocus: FocusRequester? = null,
+    val nestedPage: Boolean = false,
     val pageTools: ShelfPageTools? = null,
     val visible: Boolean = true,
 )
@@ -108,7 +107,7 @@ internal class ClientToolbarLayout(
     windowWidth: Dp = width,
 ) {
     val gutter = shelfHorizontalPadding(width)
-    val sections = sectionCount.takeIf { it > 1 } ?: 0
+    val sections = sectionCount.takeIf { actions.visible && it > 1 } ?: 0
     val topTabs: Boolean
     val topInset: Dp
     val bottomInset: Dp
@@ -133,12 +132,15 @@ internal class ClientToolbarLayout(
 
     init {
         val windowControls = controlCount > 0
-        val hasBack = actions.onBack != null
+        val nested = actions.nestedPage
         val hasMenu = actions.onShortcuts != null
         val content = width - gutter * 2
+        fun omitSearch(top: Boolean) = nested || (!top && !actions.catalogEnabled)
+        fun tools(top: Boolean) = if (!actions.visible) 0 else shelfToolCount(
+            actions.offline || omitSearch(top), hasMenu, actions.onRefreshHistory != null,
+        ) + (actions.pageTools?.slots ?: 0)
         // Reserve History's refresh on every primary tab so switching sections never moves the row.
-        val pageSlots = actions.pageTools?.slots ?: 0
-        val reservedTools = if (hasBack) shelfToolCount(true, hasMenu) + 1 + pageSlots
+        val reservedTools = if (nested || !actions.visible) tools(true)
             else shelfToolCount(actions.offline, hasMenu, !actions.offline)
         val reserved = sections + reservedTools
         val singleRow = content - ToolbarCaptionMinWidth
@@ -146,16 +148,11 @@ internal class ClientToolbarLayout(
         val candidates = obstacles.filter { it.right > contentStart + gutter && it.left < contentStart + width - gutter }
         fun camera(top: Boolean) = candidates.forRow(toolbarPadding(top), toolbarPadding(top) + ToolbarTarget)
             ?.let { it.copy(left = it.left - contentStart, right = it.right - contentStart) }
-        fun omitSearch(top: Boolean) = hasBack || (!top && !actions.catalogEnabled)
-        fun tools(top: Boolean) = shelfToolCount(
-            actions.offline || omitSearch(top),
-            hasMenu, actions.onRefreshHistory != null,
-        ) + pageSlots
         val first = camera(preferTop)
         // With no tabs in offline mode, put the first action on the opposite edge.
-        val leading = if (preferTop && sections == 0 && !hasBack) 1 else 0
-        val tabCount = sections + leading + if (hasBack) 1 else 0
-        val toolCount = tools(preferTop) - leading
+        val leading = preferTop && sections == 0 && !nested && !windowControls && actions.visible
+        val tabCount = if (leading) 1 else sections
+        val toolCount = tools(preferTop) - if (leading) 1 else 0
         val preferred = with(density) {
             val normal = toolbarPitch(content).roundToPx().toDp()
             if (preferTop && first != null) {
@@ -166,24 +163,18 @@ internal class ClientToolbarLayout(
         }
         val phoneInset = toolbarEdgePadding(gutter, ToolbarTarget)
         val plannedInset = if (preferTop) toolbarEdgePadding(gutter, preferred) else phoneInset
-        // Back is the first anchored slot even when all section tabs are in the footer.
-        // The tabs themselves number their gaps starting after Back.
-        fun TopCutout.plan(top: Boolean, inset: Dp): ToolbarSplit? {
-            if (!hasBack) return if (top) splitToolbar(width, inset, toolCount, tabCount, true, preferred)
-                else splitToolbar(width, inset, tools(false))
-            val result = splitToolbar(
-                width, inset, tools(top), sections = if (top) tabCount else 1,
-                pitch = if (top) preferred else ToolbarTarget,
-            ) ?: return null
-            val gap = result.sectionGap ?: return result
-            return result.copy(sectionGap = gap.copy(before = gap.before - 1))
+        fun TopCutout.plan(top: Boolean, inset: Dp): ToolbarSplit? = when {
+            top -> splitToolbar(width, inset, toolCount, tabCount, true, preferred)
+            // A nested phone header has a caption before the tools and all tabs in the footer.
+            nested -> splitToolbar(width, inset, tools(false), withCaption = true, pitch = ToolbarTarget)
+            else -> splitToolbar(width, inset, tools(false))
         }
         val plan = first?.plan(preferTop, plannedInset)
         topTabs = preferTop && (first == null || plan != null || sections == 0)
         val cutout = if (topTabs == preferTop) first else camera(false)
         val normal = if (topTabs == preferTop) plan else cutout?.plan(false, phoneInset)
         // Reclaim the outer margins before moving an entire phone toolbar below the camera.
-        split = normal ?: if (hasBack && !topTabs) cutout?.plan(false, 0.dp) else null
+        split = normal ?: if (nested && !topTabs) cutout?.plan(false, 0.dp) else null
         topInset = if (split == null) cutout?.bottom ?: 0.dp else 0.dp
         captionHeight = if (!topTabs && shelfSectionCaptionsFit(width, height, sections, density.fontScale)) {
             with(density) { 17.sp.toDp() }
@@ -195,8 +186,8 @@ internal class ClientToolbarLayout(
 
         // Keep native controls in the command row until the pointer targets would be too small.
         val compactTarget = ToolbarTarget + 1.dp
-        val singleScale = singleRow / (compactTarget * (reserved + controlCount))
         val resizable = windowControls && actions.visible
+        val singleScale = if (resizable) singleRow / (compactTarget * (reserved + controlCount)) else 1f
         separateControls = resizable && singleScale < 0.75f
         val scale = when {
             !resizable -> 1f
@@ -204,7 +195,7 @@ internal class ClientToolbarLayout(
             else -> singleScale.coerceAtMost(1f)
         }
         rowDensity = if (scale == 1f) density else Density(density.density * scale, density.fontScale)
-        val slots = tools(topTabs) + (if (hasBack) 1 else 0) + (if (topTabs) sections else 0)
+        val slots = tools(topTabs) + if (topTabs) sections else 0
         val safeInset = when {
             topTabs -> plannedInset
             normal == null && split != null -> 0.dp
@@ -232,7 +223,7 @@ internal class ClientToolbarLayout(
             else toolbarEdgePadding(gutter / scale, controlPitch) * scale
         val inset = when {
             split != null -> safeInset
-            !actions.visible -> toolbarEdgePadding(gutter, ToolbarTarget)
+            !actions.visible -> 0.dp
             else -> toolbarEdgePadding(gutter / scale, pitch) * scale
         }
         hideSearch = omitSearch(topTabs)
@@ -250,15 +241,15 @@ internal class ClientToolbarLayout(
             (BrowseGridVerticalGap.roundToPx() - BrowseGridTopContentPadding.roundToPx() - buttonInsetPx).toDp()
         }
         spacing = when {
-            topTabs || hasBack -> 0.dp
+            topTabs || nested || slots == 0 -> 0.dp
             expandedSearch -> 6.dp
             else -> ((available - ToolbarTarget * slots) / slots).coerceIn(0.dp, if (split != null) 4.dp else 6.dp)
         }
-        val minimum = ToolbarTarget * slots + if (hasBack) 40.dp else 0.dp
+        val minimum = ToolbarTarget * slots + if (nested) 40.dp else 0.dp
         scrollWidth = minimum.takeIf { !topTabs && split == null && available + (gutter - inset) * 2 < minimum }
-        spacerBefore = if (topTabs || expandedSearch || hasBack) null else split?.beforeCamera ?: (slots / 2)
-        captionAfterFirst = topTabs && sections == 0 && !hasBack && !windowControls
-        showCaption = topTabs || hasBack
+        spacerBefore = if (topTabs || expandedSearch || nested) null else split?.beforeCamera ?: (slots / 2)
+        captionAfterFirst = topTabs && leading
+        showCaption = topTabs || nested
     }
 }
 
@@ -293,13 +284,13 @@ internal data class ToolbarSplit(
 
 internal fun TopCutout.splitToolbar(
     width: Dp, gutter: Dp, tools: Int, sections: Int = 0,
-    topTabs: Boolean = sections > 0, pitch: Dp = toolbarPitch(width - gutter * 2),
+    withCaption: Boolean = sections > 0, pitch: Dp = toolbarPitch(width - gutter * 2),
 ): ToolbarSplit? {
     val gap = CameraClearance
     val slot = YummySizes.actionSize + gap
     val leading = (left - gutter - gap).coerceAtLeast(0.dp)
     val trailing = (width - right - gutter - gap).coerceAtLeast(0.dp)
-    if (topTabs) {
+    if (withCaption) {
         // Keep both groups at their normal edges. Give up caption space first.
         val buttonInset = (pitch - YummySizes.actionSize) / 2
         val after = ((trailing + buttonInset) / pitch).toInt().coerceIn(0, tools)
@@ -335,7 +326,7 @@ internal fun TopCutout.splitToolbar(
             leading >= needed -> ToolbarSplit(end = (width - left + gap - gutter).coerceAtLeast(0.dp))
             pitch > YummySizes.actionSize -> {
                 val smaller = if (pitch > slot) slot else YummySizes.actionSize
-                splitToolbar(width, gutter, tools, sections, topTabs, smaller)?.let {
+                splitToolbar(width, gutter, tools, sections, withCaption, smaller)?.let {
                     it.copy(compactPitch = it.compactPitch ?: smaller)
                 }
             }

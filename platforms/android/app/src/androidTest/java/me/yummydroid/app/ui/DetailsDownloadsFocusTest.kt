@@ -639,6 +639,35 @@ class DetailsDownloadsFocusTest {
         }
     }
 
+    @Test fun yummyIsWatchableButDoesNotOccupyADownloadSlotForTheSameVoice() {
+        val hero = model(hasVideo = true, progress = false)
+        val frame = checkNotNull(hero.watchVideo).copy(player = "Плеер Yummy", url = "https://yummyplayer.me/player/1/1")
+        val alternate = frame.copy(id = 2L, player = "CVH", url = "https://example.test/1.mp4")
+        var videos by mutableStateOf(listOf(frame))
+        lateinit var result: DetailsContentPresentation
+        compose.setContent {
+            YummyDroidTheme {
+                result = rememberDetailsContentPresentation(DetailsContentModel(
+                    details = hero.details, screenUiState = remember { DetailsScreenUiState() },
+                    interactive = true, activeFocusRequestNonce = 0, retainedFocusRequestNonce = 0,
+                    settings = YummyDroidUiState().settings, videos = LoadState.Ready(videos),
+                    selectedGroup = frame.groupKey, auth = AuthUiState(), animeMark = LoadState.Ready(null),
+                    detailsExtras = LoadState.Loading, forcedOfflineMode = false, playbackProgress = null,
+                    playbackHistory = emptyList(),
+                ))
+            }
+        }
+        compose.runOnIdle {
+            assertEquals(frame.id, result.watchVideo?.id)
+            assertTrue(result.downloadVideos.isEmpty())
+            videos = listOf(frame, alternate)
+        }
+        compose.runOnIdle {
+            assertEquals(setOf(frame.id, alternate.id), result.playableVideos.map { it.id }.toSet())
+            assertEquals(listOf(alternate.id), result.downloadVideos.map { it.id })
+        }
+    }
+
     @Test fun availabilityUsesAllPlayableVoicesAndHidesWhenEveryAiredEpisodeIsPresent() {
         val hero = model(hasVideo = true, progress = false)
         val first = checkNotNull(hero.watchVideo).copy(localPlaybackUrl = "file:///1.mp4")

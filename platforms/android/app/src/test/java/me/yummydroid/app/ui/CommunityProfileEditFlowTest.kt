@@ -1,6 +1,5 @@
 package me.yummydroid.app.ui
 
-import androidx.activity.ComponentDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -38,7 +37,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import org.robolectric.shadows.ShadowDialog
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = ComposeTestApplication::class, qualifiers = "w320dp-h480dp-mdpi")
@@ -57,7 +55,8 @@ class CommunityProfileEditFlowTest {
     fun retryLoadsSettingsAndSavesTheEditedProfileOnce() {
         compose.setContent { Editor(failFirstLoad = true) }
         node("Could not load profile settings.").assertIsDisplayed()
-        node("Back").assertIsDisplayed().assertHasClickAction()
+        node("Back").assertDoesNotExist()
+        node("Retry").assertIsDisplayed().assertHasClickAction()
         compose.captureDialog("phone-profile-edit-retry")
         tap("Retry")
         node("Save").assertHasNoClickAction()
@@ -70,6 +69,18 @@ class CommunityProfileEditFlowTest {
             assertEquals("Updated", saved?.about)
             assertTrue(dismissed)
             assertTrue(pictures.isEmpty())
+        }
+    }
+
+    @Test
+    fun backClosesFailedEditorWithoutRetryingOrWriting() {
+        compose.setContent { Editor(failFirstLoad = true) }
+        node("Retry").assertIsDisplayed()
+        back()
+        compose.runOnIdle {
+            assertTrue(dismissed)
+            assertEquals(1, loads)
+            assertTrue(writes.isEmpty())
         }
     }
 
@@ -209,10 +220,7 @@ class CommunityProfileEditFlowTest {
         compose.onNodeWithContentDescription(label).performScrollTo().assertIsDisplayed().performClick()
 
     private fun back() {
-        compose.runOnIdle {
-            ShadowDialog.getShownDialogs().filterIsInstance<ComponentDialog>().last { it.isShowing }
-                .onBackPressedDispatcher.onBackPressed()
-        }
+        compose.runOnIdle { pressDialogBack() }
         compose.waitForIdle()
     }
 }

@@ -284,6 +284,7 @@ internal fun DetailsHeroActionPanel(
         watchVideo = model.watchVideo,
         resumeTarget = model.resumeTarget,
         downloadAvailable = model.canDownload && model.downloadVideos.isNotEmpty(),
+        downloadVideo = model.downloadVideos.firstOrNull(),
         hasWatchProgress = model.hasWatchProgress,
     )
     var resetFocusPending by remember(model.details.id, model.auth.profile?.id, model.interactive) {

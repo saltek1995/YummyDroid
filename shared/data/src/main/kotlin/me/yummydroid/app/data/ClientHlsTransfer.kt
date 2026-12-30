@@ -1,9 +1,11 @@
 package me.yummydroid.app.data
 
 import java.io.IOException
+import java.nio.channels.FileChannel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.Serializable
+import okhttp3.OkHttpClient
 
 /** Only durable bytes count. The initialization map, when present, is part zero. */
 @Serializable
@@ -13,6 +15,7 @@ data class HlsCheckpoint(
     val completed: Int,
     val bytes: Long,
     val total: Long,
+    val continuity: HlsContinuity? = null,
 )
 
 /** One cursor for segmented video and audio. Storage owns truncation and atomic checkpoint writes. */
@@ -43,6 +46,7 @@ class ClientHlsTransfer private constructor(
 
     private val offset = if (hasInit) 1 else 0
     private var completed = 0
+    private var continuity: HlsContinuity? = null
     var committed = 0L
         private set
     val nextSegmentIndex get() = mediaCount(completed)
@@ -81,7 +85,16 @@ class ClientHlsTransfer private constructor(
     fun restore(saved: HlsCheckpoint?, actualSize: Long): Boolean {
         completed = 0
         committed = 0
-        if (saved == null || saved.version != 1 || saved.signature != signature ||
+        continuity = null
+        if (saved == null || saved.signature != signature || !validPrefix(saved, actualSize)) return false
+        committed = saved.bytes
+        completed = saved.completed
+        continuity = saved.continuity?.takeIf { it.validFor(saved) }
+        return true
+    }
+
+    private fun validPrefix(saved: HlsCheckpoint, actualSize: Long): Boolean {
+        if (saved.version != 1 ||
             saved.completed !in 1..parts || saved.total != total ||
             saved.bytes !in 1L..minOf(actualSize, fileLimit)
         ) return false
@@ -92,10 +105,39 @@ class ClientHlsTransfer private constructor(
             minimum += length ?: 1L
             maximum += minOf(length ?: partLimit, fileLimit - maximum)
         }
-        if (saved.bytes !in minimum..maximum) return false
-        committed = saved.bytes
-        completed = saved.completed
-        return true
+        return saved.bytes in minimum..maximum
+    }
+
+    /** Storage must not truncate or replace the old prefix until verification returns. */
+    suspend fun restoreForDownload(
+        saved: HlsCheckpoint?,
+        actualSize: Long,
+        renewal: HlsRenewal?,
+        client: OkHttpClient,
+        stream: ResolvedVideoStream,
+        limiter: DownloadBandwidthLimiter,
+        openPartial: () -> FileChannel,
+    ): Boolean {
+        val knownIdentity = saved?.continuity?.identity
+        val changedIdentity = knownIdentity != null && renewal != null && knownIdentity != renewal.identity
+        if (!changedIdentity && restore(saved, actualSize)) return true
+        // A temporary loss of provider metadata does not prove that the file changed.
+        // Leave the durable checkpoint intact until a fresh session can verify it.
+        if (renewal == null && saved?.continuity != null && saved.version == 1 &&
+            saved.completed >= 2 && saved.bytes in 1L..actualSize && saved.continuity.validFor(saved)
+        ) throw IOException("Cannot verify the renewed HLS playlist")
+        if (renewal != null && saved != null && knownIdentity == renewal.identity &&
+            hasInit && renewal.parts.size == parts && validPrefix(saved, actualSize)
+        ) {
+            val matches = renewal.matchesPrefix(saved, client, stream, limiter, openPartial)
+            currentCoroutineContext().ensureActive()
+            if (matches) return restore(saved.copy(signature = signature), actualSize)
+        }
+        restore(null, 0)
+        if (hasInit && renewal != null && renewal.parts.size == parts) {
+            continuity = HlsContinuity(renewal.identity, 0, 0, 0)
+        }
+        return false
     }
 
     /** Append returns the new file length. Publish progress only after persisting the corresponding prefix. */
@@ -111,8 +153,9 @@ class ClientHlsTransfer private constructor(
             if (size <= committed || size > fileLimit || size - committed > partLimit ||
                 (expected != null && size - committed != expected)
             ) throw IOException("Incomplete media part")
-            val checkpoint = HlsCheckpoint(1, signature, completed + 1, size, total)
+            val checkpoint = HlsCheckpoint(1, signature, completed + 1, size, total, continuity?.after(completed, committed, size))
             persist(checkpoint)
+            continuity = checkpoint.continuity
             committed = size
             completed++
             onCommit(checkpoint)

@@ -10,21 +10,23 @@ import java.util.concurrent.TimeUnit
 import me.yummydroid.app.data.DownloadBandwidthLimiter
 import me.yummydroid.app.data.DownloadSourcePolicy
 import me.yummydroid.app.data.supportsDownload
+import me.yummydroid.app.data.withDownloadFileHeight
+import me.yummydroid.app.data.UnsupportedDownloadFormat
+import me.yummydroid.app.data.mimeTypeFromUrl
+import me.yummydroid.app.data.playbackMimeType
 import me.yummydroid.app.data.directDownloadUrl
 import me.yummydroid.app.data.AppSettings
 import java.io.File
 import java.io.IOException
 import okhttp3.OkHttpClient
-import java.net.InetAddress
 import java.net.URI
 import me.yummydroid.app.player.playbackWebUri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.VideoVariant
-import me.yummydroid.app.data.defaultVideoDownloadClient
+import me.yummydroid.app.data.publicVideoDownloadClient
 import me.yummydroid.app.data.externalVideoUrl
-import okhttp3.Dns
 
 internal fun desktopPlaybackSource(video: VideoVariant): URI? {
     val url = if (video.isExternalVideo) video.externalVideoUrl() else video.playbackRequest()?.url
@@ -99,32 +101,24 @@ internal fun desktopMp4FileName(video: VideoVariant, quality: PreferredQuality =
     return "YummyDroid-${video.animeId}-${video.id}$suffix.mp4"
 }
 
-internal val desktopDownloadClient by lazy {
-    defaultVideoDownloadClient().newBuilder()
-        .followRedirects(true)
-        .followSslRedirects(false)
-        .addNetworkInterceptor { chain ->
-            val request = chain.request()
-            if (desktopWebUri(request.url.toString()) == null) throw IOException("Недоступный адрес загрузки.")
-            chain.proceed(request)
-        }
-        .dns(object : Dns {
-            override fun lookup(hostname: String): List<InetAddress> =
-                Dns.SYSTEM.lookup(hostname).filterNot {
-                    it.isAnyLocalAddress || it.isLoopbackAddress || it.isLinkLocalAddress ||
-                        it.isSiteLocalAddress || it.isMulticastAddress ||
-                        (it.address.size == 16 && (it.address[0].toInt() and 0xfe) == 0xfc)
-                }
-        })
-        .build()
-}
+internal val desktopDownloadClient by lazy { publicVideoDownloadClient() }
 
 internal fun hasDesktopMp4Header(header: ByteArray, length: Long): Boolean =
     me.yummydroid.app.data.hasMp4Header(header, length)
 
+internal fun ResolvedVideoStream.requireDesktopDownloadFormat(): ResolvedVideoStream {
+    if (mimeType?.substringBefore(';')?.trim().equals("text/html", ignoreCase = true)) throw UnsupportedDownloadFormat()
+    return when (mimeType.playbackMimeType() ?: url.mimeTypeFromUrl()) {
+        "video/mp4", "application/x-mpegURL", "application/dash+xml" -> this
+        else -> throw UnsupportedDownloadFormat()
+    }
+}
+
 internal suspend fun resolveDesktopDownloadStream(video: VideoVariant, quality: PreferredQuality): ResolvedVideoStream =
     withContext(Dispatchers.IO) {
         resolveDesktopMedia(video, quality, desktopDownloadClient, embedded = true)
+            .requireDesktopDownloadFormat()
+            .withDownloadFileHeight(video, desktopDownloadClient)
     }
 
 /** Save a standalone MP4. A total of -1 means unknown, 0 means indexing a completed stream. */

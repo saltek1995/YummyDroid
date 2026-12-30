@@ -22,23 +22,122 @@ import kotlin.test.assertTrue
 
 class WebViewStreamResolverTest {
     @Test
+    fun qualitySelectionCannotSwitchTranslationsOrInferAnUnknownAudioId() {
+        val source = "https://cdn.test/selected.m3u8"
+        val other = "https://cdn.test/different.m3u8"
+        for ((selectedId, otherId) in listOf("dub" to "other", null to "other", "dub" to null, null to null)) {
+            fun entry(id: String?, height: Int, url: String) =
+                """{"audioId":${id?.let { "\"$it\"" }},"quality":{"$height":"$url"}}"""
+            val body = """{"currentSource":${entry(selectedId, 480, source)},"hlsSource":[${entry(otherId, 1080, other)}]}"""
+            val playback = inspectRuntime(body, PreferredQuality.P1080)
+            assertEquals(source, playback.url)
+            assertEquals(selectedId, playback.providerAudioId)
+            assertEquals(480, playback.maxVideoHeight)
+            assertEquals(listOf(480), playback.availableQualities.map { it.height })
+            assertTrue(playback.alternatives.isEmpty())
+        }
+    }
+
+    @Test
+    fun onlyTheFirstUrlPerQualityIsKeptWithoutSharingCrossOriginHeaders() {
+        val body = """{"currentSource":{"audioId":"dub","quality":{
+            "480":"https://cdn.test/low.m3u8",
+            "720":["https://media.test/hd.mp4","https://mirror.test/hd.mp4"],
+            "1080":"https://cdn.test/high.m3u8 or https://mirror.test/high.m3u8"
+        }}}"""
+        val capture = inspectRuntime(body, PreferredQuality.P480)
+        assertEquals("https://cdn.test/low.m3u8", capture.url)
+        val variants = capture.toStream(emptyList(), emptyList(), false).alternatives
+        assertEquals(listOf(720, 1080), variants.map { it.videoHeight })
+        assertEquals(listOf("https://media.test/hd.mp4", "https://cdn.test/high.m3u8"), variants.map { it.url })
+        assertTrue(variants.all { it.providerAudioId == "dub" })
+        assertEquals("video/mp4", variants.first().mimeType)
+        assertFalse("Cookie" in variants.first().headers)
+        assertEquals("scoped", capture.headers["Cookie"])
+    }
+
+    private fun inspectRuntime(body: String, quality: PreferredQuality): CapturedPlayback {
+        val page = "https://alloha.example/player"
+        val base = "https://site.test/"
+        val inspector = PlayerMetadataInspector(
+            SubtitleMetadataParser({ base }, VIDEO_RESOLVER_JSON),
+            PlaybackRequestHeaders({ base }) { null },
+        ) { base }
+        return requireNotNull(inspector.inspect(
+            PlayerMetadataDocument(page, body, mapOf("Cookie" to "scoped")), page, base, quality,
+        ).playback)
+    }
+
+    @Test
+    fun currentOrDefaultTranslationTakesPrecedenceOverHigherResolutionInRuntimeMetadata() {
+        val low = """{"audioId":"low","quality":{"480":"https://cdn.test/low.m3u8"}}"""
+        val high = """{"audioId":"high","default":true,"quality":{"1080":"https://cdn.test/high.m3u8"}}"""
+        val active = """{"currentSource":$low,"hlsSource":[$high,$low]}"""
+        val default = """{"hlsSource":[$low,$high]}"""
+        val lowDefault = """{"hlsSource":[
+            {"audioId":"high","quality":{"1080":"https://cdn.test/high.m3u8"}},
+            {"audioId":"low","default":true,"quality":{"480":"https://cdn.test/low.m3u8"}}
+        ]}"""
+        fun ids(body: String) = body.extractAllohaRuntimeStreams("https://player.test/")
+            .map { it.providerAudioId }
+        assertEquals(listOf("low"), ids(active))
+        assertEquals(listOf("high"), ids(default))
+        assertEquals(listOf("low"), ids(lowDefault))
+    }
+
+    @Test
+    fun missingCurrentAudioCanOnlyBeFilledFromAnUnambiguousMatchForTheSameUrl() {
+        val plain = """{"quality":{"480":"https://cdn.test/low.m3u8"}}"""
+        fun source(id: String) = """{"audioId":"$id","quality":{"480":"https://cdn.test/low.m3u8"}}"""
+        fun inferred(others: String) = """{"currentSource":$plain,"hlsSource":[$others]}"""
+            .extractAllohaRuntimeStreams("https://player.test/").single().providerAudioId
+        assertEquals("dub", inferred(source("dub")))
+        assertNull(inferred(listOf(source("dub"), source("other")).joinToString()))
+    }
+
+    @Test
+    fun explicitAudioIdIsMatchedBeforeDeduplicatingSharedUrls() {
+        val body = """{"currentSource":{"audioId":73},"hlsSource":[
+            {"audioId":"default","default":true,"quality":{"720":"https://cdn.test/shared.m3u8"}},
+            {"audioId":73,"quality":{"720":"https://cdn.test/shared.m3u8","480":"https://cdn.test/low.m3u8"}}
+        ]}"""
+        val playback = inspectRuntime(body, PreferredQuality.P720)
+        assertEquals("https://cdn.test/shared.m3u8", playback.url)
+        assertEquals("73", playback.providerAudioId)
+        assertEquals("73", playback.alternatives.single().providerAudioId)
+        assertTrue(body.replaceFirst("73", "99").extractAllohaRuntimeStreams("https://player.test/").isEmpty())
+    }
+
+    @Test
+    fun invalidPrimaryDoesNotPromoteAMirror() {
+        val body = """{"currentSource":{"audioId":"dub","quality":{
+            "720":"unavailable or https://mirror.test/hd.m3u8",
+            "480":["unavailable","https://mirror.test/low.m3u8"]
+        }}}"""
+        assertTrue(body.extractAllohaRuntimeStreams("https://player.test/").isEmpty())
+    }
+
+    @Test
     fun pagePreloadDoesNotOverrideAutoOrExplicitQuality() {
-        val root = "https://media.example.org/"
-        val variants = listOf(1080, 720, 480, 360).associateBy { "$root$it.m3u8" }
-        val high = variants.keys.first()
-        val preload = "${root}480.m3u8"
-        val playback = CapturedPlayback(
-            url = high, mimeType = null, headers = emptyMap(), maxVideoHeight = 1080,
-            selectedVideoHeight = 1080, fallbackUrls = variants.keys.drop(1), fallbackUrlHeights = variants - high,
-        ).withHeadersFor(preload, mapOf("Referer" to root))
-        val observed = mapOf(high to mapOf("Referer" to "${root}hd/"))
-        assertEquals(480, playback.selectedVideoHeight)
-        val auto = playback.preferredVariant(PreferredQuality.Auto.providerQuality(2160), observed)
-        assertEquals(high, auto.url)
-        assertEquals(observed[high], auto.headers)
-        assertEquals(1080, auto.selectedVideoHeight)
-        assertEquals(720, playback.preferredVariant(PreferredQuality.Auto.providerQuality(900), observed).selectedVideoHeight)
-        assertEquals(360, playback.preferredVariant(PreferredQuality.P360, observed).selectedVideoHeight)
+        val body = """{"hlsSource":[{"quality":{
+            "1080":"https://cdn.test/high.m3u8",
+            "720":"https://cdn.test/medium.m3u8",
+            "480":"https://cdn.test/preload.m3u8",
+            "360":"https://cdn.test/low.m3u8"
+        }}]}"""
+        val requests = listOf(
+            PreferredQuality.Auto.providerQuality(2160) to 1080,
+            PreferredQuality.Auto.providerQuality(900) to 720,
+            PreferredQuality.P360 to 360,
+        )
+        for ((quality, expected) in requests) {
+            val capture = inspectRuntime(body, quality)
+            val playback = capture.withHeadersFor("https://cdn.test/preload.m3u8", mapOf("Cookie" to "preload"))
+            assertEquals(expected, playback.selectedVideoHeight)
+            assertEquals(capture, playback)
+            assertEquals("scoped", playback.headers["Cookie"])
+            assertEquals(3, playback.alternatives.size)
+        }
     }
 
     @Test
@@ -119,18 +218,81 @@ class WebViewStreamResolverTest {
         }
     }
 
+    @Test
+    fun allohaDownloadSkipsSidecarsButStopsAtTheFirstMediaRefusal() = runBlocking {
+        withTimeout(5_000) {
+            val browser = DiscoveryBrowser()
+            val policy = DownloadSourceRequestPolicy(restrict = { code, _ -> DownloadSourceCoolingDown(1000L, code) })
+            val result = async(policy) { runCatching { browser.resolve("https://alloha.example/embed/1") } }
+            val config = browser.loaded.await()
+            val caption = "https://cdn.test/subtitles.vtt"
+            assertTrue(config.intercept(PageRequest(caption, "GET", emptyMap()))?.body?.isEmpty() == true)
+            config.httpError(caption, 403)
+            policy.beforeRequest()
+            config.httpError("https://cdn.test/master.m3u8", 403)
+            assertTrue(result.await().isFailure)
+            assertTrue(browser.closed.isCompleted)
+        }
+    }
+
+    @Test
+    fun allohaHandoffIgnoresPreloadsBeforeAndAfterMetadata() = runBlocking {
+        withTimeout(5_000) {
+            val browser = DiscoveryBrowser()
+            val page = "https://alloha.example/embed/1"
+            val result = async { browser.resolve(page) }
+            val config = browser.loaded.await()
+            val nonce = requireNotNull(config.documentScript).substringAfter("__yummyCaptureNonce = \"").substringBefore('"')
+            val selected = "https://cdn.test/selected.m3u8"
+            val lower = "https://lower.test/low.m3u8"
+            val mirror = "https://mirror.test/backup.m3u8"
+            val other = "https://other.test/audio.m3u8"
+            val body = """{"hlsSource":[
+                {"audioId":"active","quality":{"720":"$selected or $mirror","480":"$lower"}},
+                {"audioId":"other","quality":{"720":"$other"}}
+            ]}"""
+            val session = """{
+                "pageUrl":"$page","captureNonce":"$nonce","providerReadiness":{"contentOnly":true},
+                "socketUrl":"wss://socket.test/channel?sid=one&v=2.1","startTemplate":"{\"type\":\"playback_start\"}",
+                "telemetry":{"token":"t","domain":"site.test","fileId":"file","pageEpochMs":1,"statInfo":{},
+                    "envelope":{"token":"t","domain":"site.test","clientSessionId":"s","clientRequestId":"r","env":{}}}
+            }"""
+            fun preload(url: String) {
+                config.intercept(PageRequest(url, "GET", mapOf("Authorization" to "preload")))
+            }
+            preload(lower)
+            config.message("captureResponse", listOf(page, "application/json", body))
+            preload(mirror)
+            preload(other)
+            config.message("captureResponse", listOf(lower, "application/x-mpegURL", "#EXTM3U\n#EXTINF:5,\nchunk.ts"))
+            config.message("captureSession", listOf(session))
+            browser.handoff.await()
+            config.message("handoffSession", listOf(session))
+            val stream = result.await()
+            assertEquals(selected, stream.url)
+            assertEquals("active", stream.providerAudioId)
+            assertEquals(720, stream.selectedVideoHeight)
+            assertEquals(lower, stream.alternatives.single().url)
+            assertFalse("Authorization" in stream.headers)
+            assertEquals(setOf("cdn.test"), (stream.sessionDescriptor as AllohaSessionDescriptor).mediaHosts)
+        }
+    }
+
     private class DiscoveryBrowser : PlaybackBrowserHost, PlaybackPage {
         override val dispatcher = Dispatchers.Default.limitedParallelism(1)
         override val userAgent = "Test browser"
         override val version = "1"
         val loaded = CompletableDeferred<PageConfig>()
+        val handoff = CompletableDeferred<Unit>()
         val closed = CompletableDeferred<Unit>()
 
         override fun newPage() = this
         override fun load(config: PageConfig) { loaded.complete(config) }
         override fun cookie(url: String): String? = null
         override suspend fun setCookie(url: String, value: String) = Unit
-        override fun evaluate(script: String) = Unit
+        override fun evaluate(script: String) {
+            if ("__yummySessionHandoff" in script) handoff.complete(Unit)
+        }
         override fun close() { closed.complete(Unit) }
 
         suspend fun resolve(source: String): ResolvedVideoStream {
@@ -317,8 +479,9 @@ class WebViewStreamResolverTest {
                 SourceQuality(height = 1080),
             ),
             selectedVideoHeight = 480,
-            fallbackUrls = listOf("https://cdn.example.test/720/master.m3u8"),
-            fallbackUrlHeights = mapOf("https://cdn.example.test/720/master.m3u8" to 720),
+            alternatives = listOf(
+                PlaybackStreamAlternative("https://cdn.example.test/720/master.m3u8", null, emptyMap(), 720),
+            ),
             skipPlaybackProbe = true,
         )
         val networkPlayback = CapturedPlayback(
@@ -334,8 +497,7 @@ class WebViewStreamResolverTest {
         assertEquals(listOf(1080, 720, 480, 360), merged.availableQualities.mapNotNull(SourceQuality::height))
         assertEquals(480, merged.selectedVideoHeight)
         assertEquals(1080, merged.maxVideoHeight)
-        assertEquals(listOf("https://cdn.example.test/720/master.m3u8"), merged.fallbackUrls)
-        assertEquals(mapOf("https://cdn.example.test/720/master.m3u8" to 720), merged.fallbackUrlHeights)
+        assertEquals(runtimePlayback.alternatives, merged.alternatives)
         assertTrue(merged.skipPlaybackProbe)
     }
 
@@ -365,51 +527,20 @@ class WebViewStreamResolverTest {
     }
 
     @Test
-    fun allohaFallbackHeadersPromoteActualRequestedUrl() {
-        val selectedUrl = "https://cdn.example.test/1080/master.m3u8"
-        val fallbackUrl = "https://cdn.example.test/480/master.m3u8"
+    fun onlyTheSelectedUrlCanRefreshHeaders() {
+        val selected = "https://cdn.example.test/1080/master.m3u8"
+        val lower = "https://cdn.example.test/480/master.m3u8"
         val playback = CapturedPlayback(
-            url = selectedUrl,
-            mimeType = "application/x-mpegURL",
-            headers = emptyMap(),
-            maxVideoHeight = 1080,
-            selectedVideoHeight = 1080,
-            fallbackUrls = listOf(fallbackUrl),
-            fallbackUrlHeights = mapOf(fallbackUrl to 480),
-            skipPlaybackProbe = true,
+            selected, "application/x-mpegURL", emptyMap(), 1080, selectedVideoHeight = 1080,
+            alternatives = listOf(PlaybackStreamAlternative(lower, null, emptyMap(), 480, "active")),
+            skipPlaybackProbe = true, providerAudioId = "active",
         )
-        val fallbackHeaders = mapOf("Authorization" to "captured", "Referer" to "https://alloha.yani.tv/")
-
-        val updated = playback.withHeadersFor(
-            playbackUrl = fallbackUrl,
-            playbackHeaders = fallbackHeaders,
-        )
-
-        assertEquals(fallbackUrl, updated.url)
-        assertEquals(fallbackHeaders, updated.headers)
-        assertEquals(listOf(selectedUrl), updated.fallbackUrls)
-        assertEquals(480, updated.selectedVideoHeight)
-        assertEquals(mapOf(selectedUrl to 1080), updated.fallbackUrlHeights)
-    }
-
-    @Test
-    fun fallbackHeadersCanStillPromoteFallbackWhenRequested() {
-        val selectedUrl = "https://cdn.example.test/1080/master.m3u8"
-        val fallbackUrl = "https://cdn.example.test/480/master.m3u8"
-        val playback = CapturedPlayback(
-            url = selectedUrl,
-            mimeType = "application/x-mpegURL",
-            headers = emptyMap(),
-            maxVideoHeight = 1080,
-            fallbackUrls = listOf(fallbackUrl),
-        )
-
-        val updated = playback.withHeadersFor(
-            playbackUrl = fallbackUrl,
-            playbackHeaders = mapOf("Referer" to "https://player.example.test/"),
-        )
-
-        assertEquals(fallbackUrl, updated.url)
-        assertEquals(listOf(selectedUrl), updated.fallbackUrls)
+        val headers = mapOf("Authorization" to "captured")
+        assertEquals(playback.copy(headers = headers), playback.withHeadersFor(selected, headers))
+        for (different in listOf(lower, "https://mirror.test/1080/master.m3u8", "https://cdn.example.test/other.m3u8")) {
+            assertEquals(playback, playback.withHeadersFor(different, headers))
+            assertEquals(playback, playback.mergeWith(playback.copy(url = different, headers = headers)))
+        }
+        assertEquals(playback, playback.mergeWith(playback.copy(providerAudioId = "other", headers = headers)))
     }
 }

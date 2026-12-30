@@ -2,6 +2,7 @@ package me.yummydroid.app
 
 import me.yummydroid.app.data.DEFAULT_SEEK_SECONDS
 import android.content.Context
+import android.os.Bundle
 import android.view.Menu
 import androidx.annotation.OptIn
 import androidx.media3.cast.DefaultCastOptionsProvider
@@ -121,6 +122,11 @@ class YummyCastOptionsProvider : OptionsProvider {
 
 @OptIn(UnstableApi::class)
 class YummyCastExpandedControlsActivity : ExpandedControllerActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        supportActionBar?.setDisplayHomeAsUpEnabled(false)
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) window.hideAppSystemBars()

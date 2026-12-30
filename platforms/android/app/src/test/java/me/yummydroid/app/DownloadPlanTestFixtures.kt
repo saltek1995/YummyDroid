@@ -14,7 +14,7 @@ internal fun downloadPlanTestVideo(
         id = id,
         animeId = 100,
         player = player,
-        playerId = id,
+        playerId = player.hashCode().toLong().and(0xffffffffL) + 1,
         dubbing = dubbing,
         episode = episode,
         url = "https://example.test/$id",

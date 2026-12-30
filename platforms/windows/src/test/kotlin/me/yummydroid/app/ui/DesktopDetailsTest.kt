@@ -26,12 +26,12 @@ class DesktopDetailsTest {
     )
 
     @Test
-    fun manualVoicePrecedesHistoryAndSurvivesAChangeOfProvider() {
+    fun missingManualSourceCannotBeReplacedByHistoryOrAnotherProvider() {
         val chosen = redubbed.toPlaybackSelection(20L)
         val backup = redubbed.copy(id = 9L, player = "Другой источник")
         assertEquals(redubbed.groupKey, EpisodeCatalog(listOf(saved, redubbed)).initialGroup(history, chosen))
-        assertEquals(backup.groupKey, EpisodeCatalog(listOf(saved, backup)).initialGroup(history, chosen))
-        assertEquals(saved.groupKey, EpisodeCatalog(listOf(saved)).initialGroup(history, chosen))
+        assertEquals(chosen.groupKey, EpisodeCatalog(listOf(saved, backup)).initialGroup(history, chosen))
+        assertEquals(chosen.groupKey, EpisodeCatalog(listOf(saved)).initialGroup(history, chosen))
     }
 
     @Test
@@ -59,12 +59,14 @@ class DesktopDetailsTest {
     }
 
     @Test
-    fun missingSourceUsesTheSameVoiceAndDoesNotMatchAnUnrelatedSeries() {
+    fun missingSourceRequiresAnExplicitChoiceEvenForTheSameVoice() {
         val foreign = saved.copy(animeId = 8L)
         val sources = DesktopEpisodeSources(7L, listOf(foreign, redubbed, alternative))
         val old = history.copy(episode = "2,0", positionMs = 122_000L)
-        assertEquals(alternative.groupKey, sources.initialGroup(old))
-        assertEquals(HeroResumeTarget(alternative, 115_000L), sources.resume(old, sources.initialGroup(old)))
+        assertEquals(saved.groupKey, sources.initialGroup(old))
+        assertNull(sources.resume(old, sources.initialGroup(old)))
+        assertEquals(listOf(alternative), sources.catalog.sourceChoicesFor(alternative, saved.groupKey, false))
+        assertEquals(HeroResumeTarget(alternative, 115_000L), sources.resume(old, alternative.groupKey))
         assertNull(sources.resume(history.copy(animeId = 8L), saved.groupKey))
         assertNull(sources.resume(history.copy(positionMs = 0L), saved.groupKey))
         assertEquals(listOf(redubbed, alternative), sources.downloads)
@@ -85,7 +87,7 @@ class DesktopDetailsTest {
     }
 
     @Test
-    fun resolvablePagesAreOfferedButAnInteractiveOnlyFrameIsNotADownload() {
+    fun resolvableEpisodePagesRequireDiscoveryBeforeDownload() {
         val empty = DesktopEpisodeSources(7L, emptyList())
         assertNull(empty.initialGroup(history))
         assertNull(empty.resume(history, null))
@@ -99,5 +101,6 @@ class DesktopDetailsTest {
         val interactive = DesktopEpisodeSources(7L, listOf(frame))
         assertEquals(frame, interactive.catalog.videos.heroStartVideo(null))
         assertTrue(interactive.downloads.isEmpty())
+        assertNull(desktopDownloadSource(frame))
     }
 }

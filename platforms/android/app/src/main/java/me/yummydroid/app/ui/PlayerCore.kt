@@ -40,6 +40,10 @@ import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.ui.PlayerView
 import me.yummydroid.app.R
 import me.yummydroid.app.data.APP_USER_AGENT
+import me.yummydroid.app.data.CvhMediaResponseInterceptor
+import me.yummydroid.app.data.YummyDashAudioInterceptor
+import me.yummydroid.app.data.yummyDashAudioRole
+import me.yummydroid.app.data.PlaybackProvider
 import me.yummydroid.app.data.PlayerDecoderMode
 import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.selectForPreferredQuality
@@ -49,6 +53,7 @@ import me.yummydroid.app.data.PlaybackRuntimeSession
 import me.yummydroid.app.data.PlaybackRuntimeState
 import me.yummydroid.app.data.PlaybackSessionDescriptor
 import me.yummydroid.app.player.mergePlaybackRequestHeaders
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 
 internal typealias PlayerViewContent = @Composable (Modifier, (PlayerView) -> Unit) -> Unit
@@ -259,7 +264,7 @@ private data class StreamRequestProperties(
     val userAgent: String,
     val headers: Map<String, String>,
     val session: PlaybackRuntimeSession? = null,
-    val client: OkHttpClient? = null,
+    val client: OkHttpClient,
     val cvhProgressiveUri: String? = null,
     val deferredSubtitles: Map<String, me.yummydroid.app.data.DeferredPlaybackSubtitle> = emptyMap(),
 )
@@ -270,9 +275,8 @@ internal class StreamHttpDataSourceFactory(
     stream: ResolvedVideoStream,
 ) : DataSource.Factory {
     @Volatile
-    private var requestProperties = stream.requestProperties()
+    private var requestProperties = stream.requestProperties(httpClient)
     private var descriptor: PlaybackSessionDescriptor? = null
-    private var recoveryKey: Pair<Long, me.yummydroid.app.data.CvhMediaRequestRecovery>? = null
     val runtimeSession: PlaybackRuntimeSession? get() = requestProperties.session
 
     /** Caller closes the retired lease after replacing/cancelling the old media load. */
@@ -280,19 +284,8 @@ internal class StreamHttpDataSourceFactory(
         val nextDescriptor = stream.sessionDescriptor.takeIf { activateSession }
         val previous = requestProperties.session
         val next = if (descriptor === nextDescriptor) previous else nextDescriptor?.open(httpClient)
-        val nextRecoveryKey = stream.cvhRequestRecovery?.let { stream.playbackGeneration to it }
-        val client = if (nextRecoveryKey == recoveryKey) requestProperties.client else {
-            stream.cvhRequestRecovery?.let {
-                it.createClient(httpClient)
-            }
-        }
-        recoveryKey = nextRecoveryKey
         descriptor = nextDescriptor
-        requestProperties = stream.requestProperties().copy(session = next, client = client,
-            cvhProgressiveUri = stream.url.takeIf {
-                stream.cvhRequestRecovery != null &&
-                    stream.mimeType?.substringBefore(';')?.trim().equals("video/mp4", ignoreCase = true)
-            })
+        requestProperties = stream.requestProperties(httpClient, next)
         return previous.takeIf { it !== next }
     }
 
@@ -306,7 +299,7 @@ internal class StreamHttpDataSourceFactory(
     override fun createDataSource(): DataSource {
         val properties = requestProperties
         val resolveHeaders = properties.headerResolver()
-        val delegate = OkHttpDataSource.Factory(properties.client ?: httpClient)
+        val delegate = OkHttpDataSource.Factory(properties.client)
             .setUserAgent(properties.userAgent)
             .createDataSource()
         // HLS can reuse one DataSource. Read the originating lease for EVERY open,
@@ -413,16 +406,34 @@ internal fun createVideoPlayer(
     return ReusableVideoPlayer(player, httpDataSourceFactory, mediaSourceFactory, networkProgress) { bandwidthMeter.bitrateEstimate }
 }
 
-private fun ResolvedVideoStream.requestProperties(): StreamRequestProperties {
+private fun ResolvedVideoStream.requestProperties(
+    httpClient: OkHttpClient,
+    session: PlaybackRuntimeSession? = null,
+): StreamRequestProperties {
     val userAgent = headers.entries
         .firstOrNull { (name, _) -> name.equals("User-Agent", ignoreCase = true) }
         ?.value
         ?.takeIf(String::isNotBlank)
         ?: APP_USER_AGENT
     val requestHeaders = headers.filterKeys { name -> !name.isMedia3ManagedRequestHeader() }
-    return StreamRequestProperties(userAgent, requestHeaders, deferredSubtitles = subtitles.mapNotNull { track ->
-        track.deferredLoad?.let { track.uri to it }
-    }.toMap())
+    val cvhHost = if (provider == PlaybackProvider.Cvh) url.toHttpUrlOrNull()?.host else null
+    val role = provider.yummyDashAudioRole(providerAudioId)
+    return StreamRequestProperties(
+        userAgent = userAgent,
+        headers = requestHeaders,
+        session = session,
+        client = when {
+            cvhHost != null -> httpClient.newBuilder().addInterceptor(CvhMediaResponseInterceptor(cvhHost)).build()
+            role != null -> httpClient.newBuilder().apply {
+                interceptors().add(0, YummyDashAudioInterceptor(url, role))
+            }.build()
+            else -> httpClient
+        },
+        cvhProgressiveUri = url.takeIf {
+            cvhHost != null && mimeType?.substringBefore(';')?.trim().equals("video/mp4", ignoreCase = true)
+        },
+        deferredSubtitles = subtitles.mapNotNull { track -> track.deferredLoad?.let { track.uri to it } }.toMap(),
+    )
 }
 
 private fun String.isMedia3ManagedRequestHeader(): Boolean {

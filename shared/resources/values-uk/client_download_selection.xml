@@ -3,8 +3,11 @@
     <string name="client_download_empty">Немає доступних серій</string>
     <string name="client_download_available">Доступно %1$d із %2$d</string>
     <string name="client_download_quality">Якість завантаження</string>
-    <string name="client_download_quality_hint">«Найкраща» вибирає найвищу доступну роздільну здатність. Якщо вибрати конкретну якість, завантажаться лише доступні в ній серії.</string>
-    <string name="client_download_quality_value">Якість · %1$s</string>
+    <string name="client_download_quality_hint">До черги потраплять лише серії вибраної якості. Джерело та якість збережуться під час повторної спроби.</string>
+    <string name="client_download_original">Оригінал</string>
+    <string name="client_download_playback_only">Цей формат доступний лише для перегляду в плеєрі. Для завантаження виберіть інше джерело.</string>
+    <string name="client_download_source_unavailable">Вибране джерело більше недоступне. Відкрийте вибір завантаження знову.</string>
+
     <string name="client_download_numbers">Номери серій</string>
     <string name="client_download_invalid">Вкажіть номери серій, наприклад 1–8, 12</string>
     <string name="client_download_missing">Немає доступних серій із такими номерами</string>

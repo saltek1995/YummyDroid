@@ -132,10 +132,7 @@ class ClientStreamResolverTest {
         assertEquals(720, stream.selectedVideoHeight)
         assertEquals(listOf(1080, 720), stream.availableQualities.map { it.height })
         assertEquals("https://player.test", stream.headers["Origin"])
-        val mirror = stream.alternatives.single()
-        assertEquals("https://mirror.test/mid.webm", mirror.url)
-        assertEquals("video/webm", mirror.mimeType)
-        assertEquals(video.url, mirror.headers["Referer"])
+        assertEquals(emptyList(), stream.alternatives)
         assertEquals("https://player.test/show/signs.vtt", stream.subtitles.single().uri)
         assertEquals("ru", stream.subtitles.single().language)
     }
@@ -158,6 +155,10 @@ class ClientStreamResolverTest {
     @Test
     fun browserAdapterOwnsInteractiveFramesAndRecoversDynamicPagesOnly() = runBlocking {
         val events = mutableListOf<String>()
+        val discovered = ResolvedVideoStream(
+            url = "https://media.test/episode.mp4", mimeType = "video/mp4",
+            headers = emptyMap(), skipPlaybackProbe = true,
+        )
         val browser = object : PlaybackBrowser {
             override val available = true
 
@@ -168,10 +169,7 @@ class ClientStreamResolverTest {
                 waitForRuntimeSubtitles: Boolean,
             ): ResolvedVideoStream {
                 events += "discover:$preferredQuality:$waitForRuntimeSubtitles"
-                return ResolvedVideoStream(
-                    url = "https://media.test/episode.mp4", mimeType = "video/mp4",
-                    headers = mapOf("Referer" to sourceUrl), skipPlaybackProbe = true,
-                )
+                return discovered.copy(headers = mapOf("Referer" to sourceUrl))
             }
 
             override suspend fun bootstrapAlloha(
@@ -192,9 +190,18 @@ class ClientStreamResolverTest {
                 events += "completed"
             }
         }
+        var player = "https://yummyplayer.me/player/5029/1?default_audio=491"
         val client = client { request ->
             events += request.url.encodedPath
             when (request.url.encodedPath) {
+                "/player/5029/1" -> response(request, """<script src="/player.js"></script>""")
+                "/api/v1/media/5029/episodes" -> response(request, """[
+                    {"episode":"2","status":"ready","dubs":[{"studio":491,"status":"ready","player":"/wrong.mp4"}]},
+                    {"episode":"1","status":"ready","dubs":[
+                        {"studio":4910,"status":"ready","player":"/wrong-voice.mp4"},
+                        {"studio":491,"status":"ready","player":"$player"}
+                    ]}
+                ]""")
                 "/static" -> response(request, """<video src="media.mp4"></video>""")
                 "/dynamic" -> response(request, """<script src="/player.js"></script>""")
                 "/restricted" -> response(request, "", 429)
@@ -213,9 +220,41 @@ class ClientStreamResolverTest {
         }
         resolver.resolve(video.copy(url = "https://alloha.test/episode"), PreferredQuality.Auto, waitForRuntimeSubtitles = false)
         assertEquals(
-            listOf("/static", "/dynamic", "discover:P720:false", "/restricted", "prepare", "bootstrap", "discover:Auto:true", "completed"),
+            listOf("/player/5029/1", "/static", "/dynamic", "discover:P720:false", "/restricted", "prepare", "bootstrap", "discover:Auto:true", "completed"),
             events,
         )
+        val episode = video.copy(url = player, player = "Yummy")
+        val download = DownloadSourceCooldowns(read = { 0L }, write = { _, _ -> error("Unexpected restriction") })
+        suspend fun resolveMedia() = download.withDownloadSource(episode) {
+            resolver.resolve(episode, PreferredQuality.P720, waitForRuntimeSubtitles = false)
+        }
+        assertTrue(!episode.supportsDownload())
+        events.clear()
+        assertTrue(resolver.resolve(episode).isYummyFrame)
+        assertFailsWith<UnsupportedDownloadFormat> { resolveMedia() }
+        assertEquals(listOf("/player/5029/1", "/api/v1/media/5029/episodes"), events)
+        for (invalid in listOf("blob:https://media.test/1", "https://media.test/ads/spot.m3u8",
+            "https://media.test/file.mp4?default_audio=4910", "https://media.test/manifest.bmp",
+            "https://127.0.0.1/video.mp4", "https://media.test/frame?file=.mp4")) {
+            player = invalid
+            assertTrue(resolver.resolve(episode).isYummyFrame)
+        }
+        for (extension in listOf("mp4", "m3u8", "mpd")) {
+            player = "https://media.test/720p/episode.$extension"
+            assertFailsWith<UnsupportedDownloadFormat> { resolveMedia() }
+            resolver.resolve(episode).let { stream ->
+                assertEquals(player, stream.url)
+                assertEquals(episode.url, stream.headers["Referer"])
+                assertEquals("491", stream.providerAudioId)
+                assertEquals(PlaybackProvider.Yummy, stream.provider)
+                assertTrue(!stream.isBrowserFrame)
+            }
+        }
+        assertTrue(events.chunked(2).all { it == listOf("/player/5029/1", "/api/v1/media/5029/episodes") })
+        val refreshed = episode.copy(url = episode.url + "&parent_origin=new")
+        assertTrue(refreshed.matchesDownloadSource(episode))
+        assertTrue(!episode.copy(url = episode.url.replace("491", "4910")).matchesDownloadSource(episode))
+        assertTrue(!episode.copy(url = frame.url).matchesDownloadSource(episode))
     }
 
     @Test

@@ -4,16 +4,11 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckBox
-import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
-import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -28,8 +23,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -58,7 +51,6 @@ private class ThreadPreferences {
 @Composable
 private fun rememberThreadPreferences(
     storage: CommentSnapshotStorage,
-    onEnabled: (Long) -> Unit = {},
 ): ThreadPreferences {
     val state = remember(storage) { ThreadPreferences() }
     state.pending?.let { request ->
@@ -66,7 +58,7 @@ private fun rememberThreadPreferences(
             try {
                 when (request) {
                     ThreadRequest.Load -> Unit
-                    ThreadRequest.Enable -> storage.setEnabled(true)?.let(onEnabled)
+                    ThreadRequest.Enable -> storage.setEnabled(true)
                     ThreadRequest.Clear -> storage.clear()
                     ThreadRequest.Disable -> storage.setEnabled(false)
                 }
@@ -213,19 +205,15 @@ internal fun SavedThreadsBrowser(
     storage: CommentSnapshotStorage,
     profileId: Long?,
     animeId: Long?,
-    managedInSettings: Boolean = true,
-    revision: Int = 0,
-    saveFailed: Boolean = false,
-    onEnabled: (Long) -> Unit = {},
     onDismiss: () -> Unit,
 ) = key(profileId, animeId) {
-    val state = rememberThreadPreferences(storage, onEnabled)
+    val state = rememberThreadPreferences(storage)
     val scroll = rememberLazyListState()
     // Restore only the row identity. The active viewer's cache must still contain the copy.
     var returnTo by rememberSaveable(storage) { mutableStateOf<String?>(null) }
     var reading by rememberSaveable(storage) { mutableStateOf(false) }
     val threads = if (state.enabled && state.pending == null && state.failed == null) {
-        produceState<List<SavedCommentThread>?>(null, storage, animeId, revision) {
+        produceState<List<SavedCommentThread>?>(null, storage, animeId) {
             try {
                 value = storage.list(animeId)
             } catch (cancelled: CancellationException) {
@@ -239,23 +227,13 @@ internal fun SavedThreadsBrowser(
     val guest = profileId == null
     when {
         reading && selected != null -> SavedThreadReader(selected) { reading = false }
-        state.confirmation != null -> ThreadRemovalDialog(state, guest)
         else -> WithDialogScroll(scroll) {
             ShelfDialog(uiText(R.string.saved_threads_title), onDismiss, maxPanelWidth = 560.dp) {
-                if (saveFailed) Text(uiText(R.string.saved_threads_error), color = MaterialTheme.colorScheme.error)
                 when {
                     state.pending != null || threads == null -> LoadingIndicator()
                     state.failed != null -> ThreadError(state)
                     else -> ClientList(scroll, Modifier.heightIn(max = 480.dp)) {
-                        if (!managedInSettings) {
-                            item {
-                                ThreadControls(state, preferred = selected == null)
-                            }
-                            item {
-                                val scope = uiText(if (guest) R.string.saved_threads_guest else R.string.saved_threads_profile)
-                                CommunityCaption(if (animeId == null) scope else scope + " " + uiText(R.string.saved_threads_all_titles))
-                            }
-                        } else if (!state.enabled) item {
+                        if (!state.enabled) item {
                             Column {
                                 ThreadPrivacy(guest)
                                 DialogActionButton(
@@ -277,7 +255,7 @@ internal fun SavedThreadsBrowser(
                             }
                         }
                         itemsIndexed(threads, key = { _, row -> row.rowKey }) { index, thread ->
-                            val preferred = if (selected == null) managedInSettings && index == 0 else selected === thread
+                            val preferred = if (selected == null) index == 0 else selected === thread
                             DialogContentRow(Modifier.navigationEntryFocus(preferred), {
                                 returnTo = thread.rowKey
                                 reading = true
@@ -287,24 +265,6 @@ internal fun SavedThreadsBrowser(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun ThreadControls(state: ThreadPreferences, preferred: Boolean) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
-        DialogMenuRow(
-            if (state.enabled) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
-            uiText(R.string.saved_threads_enable),
-            subtitle = uiText(R.string.saved_threads_summary),
-            preferred = preferred,
-            modifier = Modifier.weight(1f).semantics { selected = state.enabled },
-            onClick = state::toggle,
-        )
-        if (state.enabled) DialogActionIconButton(
-            Icons.Default.DeleteOutline, uiText(R.string.saved_threads_clear),
-            { state.confirmation = ThreadRequest.Clear }, enabled = !state.cleared,
-        )
     }
 }
 

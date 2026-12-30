@@ -605,6 +605,7 @@ private suspend fun YummyAnimeRepository.probeDownloadSource(
     quality: PreferredQuality,
 ): ResolvedVideoStream = withDownloadSource(video) {
     repositoryResolveVideoStream(video, quality, waitForRuntimeSubtitles = false)
+        .withDownloadFileHeight(video, downloadClient)
 }
 
 internal suspend fun YummyAnimeRepository.repositoryResolveBestPlaybackSource(
@@ -639,6 +640,7 @@ internal suspend fun YummyAnimeRepository.repositoryResolveDownloadPlaybacks(
 ) { candidate, quality ->
     withDownloadSource(candidate) {
         repositoryResolveVideoStream(candidate, quality, waitForRuntimeSubtitles = true)
+            .withDownloadFileHeight(candidate, downloadClient)
             .withSourceSubtitleVideo(candidate)
     }
 }
@@ -687,7 +689,7 @@ class YummyAnimeRepository(
     @Volatile
     internal var contentLanguage: ContentLanguage = ContentLanguage.Russian
 
-    internal val downloadClient = defaultVideoDownloadClient()
+    internal val downloadClient = publicVideoDownloadClient()
 
     fun updateContentLanguage(language: ContentLanguage) {
         repositoryUpdateContentLanguage(language)

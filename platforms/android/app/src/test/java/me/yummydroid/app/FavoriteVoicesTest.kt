@@ -7,7 +7,7 @@ import me.yummydroid.app.data.VideoVariant
 
 class PlaybackVoicePreferenceTest {
     @Test
-    fun savedVoiceSurvivesSourceChangesAndKeepsProviderPriority() {
+    fun savedSourceAndHistoryBothKeepTheSameProvider() {
         val site = video(1, "CVH", "North")
         val otherSource = video(2, "Alloha", "South")
         val preferred = video(3, "Kodik", "SOUTH")
@@ -15,9 +15,9 @@ class PlaybackVoicePreferenceTest {
         val selection = otherSource.toPlaybackSelection(10L)
         assertEquals(site.groupKey, selectInitialVideoGroup(videos, false))
         assertEquals(otherSource.groupKey, selectInitialVideoGroup(videos, false, selection))
-        assertEquals(preferred.groupKey, selectInitialVideoGroup(listOf(site, preferred), false, selection))
+        assertEquals(selection.groupKey, selectInitialVideoGroup(listOf(site, preferred), false, selection))
         assertEquals(
-            preferred.groupKey,
+            otherSource.groupKey,
             resolveSelectedPlaybackGroup(videos, null, otherSource.groupKey, site.groupKey),
         )
     }

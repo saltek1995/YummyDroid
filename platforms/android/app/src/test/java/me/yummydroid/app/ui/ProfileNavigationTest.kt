@@ -76,6 +76,8 @@ class ProfileNavigationTest {
                     {"id":10,"user_id":0,"name":"Сора","text":"[spoiler]О развязке[/spoiler]","likes":2}
                 ]}"""
                 "/users/id7" -> """{"id":7,"nickname":"Мика","about":"Люблю старую анимацию и истории о космосе."}"""
+                "/users/7/friends/friends" -> """[{"id":8,"nickname":"Юки"}]"""
+                "/users/id8" -> """{"id":8,"nickname":"Юки","about":"Смотрю аниме с друзьями."}"""
                 "/users/7/stats/genres" -> """[
                     {"title":"Приключения","count":44},{"title":"Фантастика","count":35},
                     {"title":"Драма","count":21},{"title":"Музыка","count":12}
@@ -134,6 +136,17 @@ class ProfileNavigationTest {
         compose.onNodeWithContentDescription(label(R.string.social_author) + " · Мика").performClick()
         awaitText("Люблю старую анимацию и истории о космосе.")
         captureProfile("phone-public-profile")
+        node(R.string.people_friends).performClick()
+        awaitText("Юки")
+        compose.onNodeWithContentDescription(label(R.string.ui_back)).assertDoesNotExist()
+        compose.onNodeWithText("Юки").performClick()
+        awaitText("Смотрю аниме с друзьями.")
+        compose.onNodeWithContentDescription(label(R.string.ui_back)).assertDoesNotExist()
+        back()
+        awaitText("Друзья · Мика")
+        compose.onNodeWithText("Юки").assertHasClickAction()
+        back()
+        awaitText("Люблю старую анимацию и истории о космосе.")
         node(R.string.people_stats).performClick()
         awaitText("Фантастика")
         captureProfile("phone-watch-stats")
@@ -442,7 +455,7 @@ class ProfileNavigationTest {
     private fun assertSectionPage(title: Int) {
         compose.onNode(isDialog()).assertDoesNotExist()
         node(title).assertIsDisplayed()
-        compose.onNodeWithContentDescription(label(R.string.ui_back)).assertIsDisplayed().assertHasClickAction()
+        compose.onNodeWithContentDescription(label(R.string.ui_back)).assertDoesNotExist()
     }
 
     private fun pressPageBack() {

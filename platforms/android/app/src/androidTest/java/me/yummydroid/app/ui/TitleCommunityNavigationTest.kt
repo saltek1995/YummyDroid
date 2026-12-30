@@ -164,9 +164,10 @@ class TitleCommunityNavigationTest {
             val pageTitle = pageTitles[route]
             if (pageTitle != null) {
                 compose.assertCatalogPage(pageTitle)
-                val back = compose.onNodeWithContentDescription("Back").assertIsDisplayed().assertHasClickAction()
-                if (phone) back.performSemanticsAction(SemanticsActions.OnClick)
-                else compose.runOnIdle { assertTrue(checkNotNull(handler)(InputActionEvent(InputAction.Back))) }
+                compose.onNodeWithContentDescription("Back").assertDoesNotExist()
+                compose.runOnIdle {
+                    assertTrue(checkNotNull(handler)(InputActionEvent(InputAction.Back, followsPointerInput = phone)))
+                }
             } else {
                 empty.pressDialogBack()
             }

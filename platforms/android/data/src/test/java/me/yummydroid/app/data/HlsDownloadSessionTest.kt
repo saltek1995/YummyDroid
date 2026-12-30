@@ -10,10 +10,92 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 
+internal fun testAllohaHlsStream(url: String): ResolvedVideoStream {
+    val telemetry = AllohaHttpTelemetryDescriptor(
+        "https://player.test/", emptyMap(), "private", "player.test", "file-57",
+        environment = JsonObject(emptyMap()), statInfo = JsonObject(emptyMap()), pageEpochMs = 0,
+    )
+    return ResolvedVideoStream(
+        url, "application/x-mpegURL", emptyMap(), selectedVideoHeight = 1080,
+        provider = PlaybackProvider.Alloha, providerAudioId = "dub",
+        sessionDescriptor = AllohaSessionDescriptor(
+            "wss://player.test/socket", emptyMap(), "{}", null, null, null, emptySet(), telemetry = telemetry,
+        ),
+    )
+}
+
 class HlsDownloadSessionTest {
+    private fun playlist(prefix: String) = buildString {
+        appendLine("#EXTM3U")
+        appendLine("#EXT-X-MAP:URI=\"$prefix/init.mp4\"")
+        for (index in 1..20) appendLine("#EXTINF:4,\n$prefix/$index.m4s")
+        appendLine("#EXT-X-ENDLIST")
+    }
+
+    @Test
+    fun allohaResumeSurvivesASecondRefusalDuringVerification() = withTarget { target ->
+        MockWebServer().use { server ->
+            val client = defaultVideoDownloadClient().newBuilder().addInterceptor { chain ->
+                val request = chain.request()
+                assertEquals("cdn.test", request.url.host)
+                val local = request.newBuilder().url(server.url(request.url.encodedPath)).build()
+                chain.proceed(local).newBuilder().request(request).build()
+            }.build()
+            val stream = testAllohaHlsStream("https://cdn.test/master.m3u8")
+            val limiter = NoOpDownloadBandwidthLimiter
+            fun attempt() = runBlocking {
+                val resolved = client.resolveHlsDownloadPlan(stream, PreferredQuality.Auto)
+                assertTrue(resolved.renewal != null)
+                val session = HlsDownloadSession(target, resolved.plan, "1080p", "Voice")
+                session.prepareResume(resolved.renewal, client, stream, limiter)
+                client.writeHlsDownload(session, stream, {}, { false }, limiter)
+                session.complete()
+            }
+            fun payload(data: String) = server.enqueue(MockResponse().setBody(data))
+            payload(playlist("private-1"))
+            payload("init")
+            for (i in 1..13) payload("fragment-$i")
+            server.enqueue(MockResponse().setResponseCode(403))
+            assertFailsWith<IOException> { attempt() }
+            val prefix = "init" + (1..13).joinToString("") { "fragment-$it" }
+            val temp = target.partFile()
+            assertEquals(prefix, temp.readText())
+            val saved = temp.hlsStateFile().readText()
+            assertFalse(saved.contains("private"))
+            payload(playlist("missing-info"))
+            runBlocking {
+                val incomplete = stream.copy(sessionDescriptor = null)
+                val refreshed = client.resolveHlsDownloadPlan(incomplete, PreferredQuality.Auto)
+                assertTrue(refreshed.renewal == null)
+                val session = HlsDownloadSession(target, refreshed.plan, "1080p", "Voice")
+                assertFailsWith<IOException> { session.prepareResume(refreshed.renewal, client, incomplete, limiter) }
+            }
+            assertEquals(prefix, temp.readText())
+            assertEquals(saved, temp.hlsStateFile().readText())
+            payload(playlist("private-2"))
+            payload("init")
+            server.enqueue(MockResponse().setResponseCode(403))
+            assertFailsWith<IOException> { attempt() }
+            assertEquals(prefix, temp.readText())
+            assertEquals(saved, temp.hlsStateFile().readText())
+            payload(playlist("private-3"))
+            payload("init")
+            payload("fragment-1")
+            payload("fragment-13")
+            for (i in 14..20) payload("fragment-$i")
+            attempt()
+            val requests = List(server.requestCount) { server.takeRequest().path }
+            assertEquals(listOf("/master.m3u8", "/private-3/init.mp4", "/private-3/1.m4s", "/private-3/13.m4s") +
+                (14..20).map { "/private-3/$it.m4s" }, requests.takeLast(11))
+            assertEquals(prefix + (14..20).joinToString("") { "fragment-$it" }, target.readText())
+            assertFalse(temp.hlsStateFile().exists())
+        }
+    }
+
     private val plan = HlsSingleFilePlan(
         mediaSequence = 0, initUrl = "https://example.test/init", outputExtension = "mp4", variantBandwidth = 0,
         segments = (0..2).map { HlsMediaSegment("https://example.test/$it", null, 6.0) },
@@ -43,6 +125,51 @@ class HlsDownloadSessionTest {
         session.prepareResume()
         session.write("init", "segment")
         return session
+    }
+
+    @Test
+    fun singleHlsKeepsAnOlderDirectTransferUntilItPublishes() = withTarget { file ->
+        MockWebServer().use { server ->
+            val storage = OfflineAnimeStorage(file.parentFile!!)
+            val video = VideoVariant(
+                id = 12, animeId = 23, player = "test", dubbing = "voice", episode = "1",
+                url = server.url("/media.m3u8").toString(), index = 0, durationSeconds = 12, views = 0,
+            )
+            val stream = ResolvedVideoStream(video.url, "application/x-mpegURL", emptyMap(), selectedVideoHeight = 720)
+            val target = storage.targetFile(video, "mp4", "720p")
+            val legacy = target.partFile().apply { writeText("direct media") }
+            val identity = File(legacy.parentFile, "${legacy.name}.identity").apply { writeText("direct identity") }
+            val playlist = """
+                #EXTM3U
+                #EXT-X-MAP:URI="init.mp4"
+                #EXTINF:12,
+                segment.m4s
+                #EXT-X-ENDLIST
+            """.trimIndent()
+            val client = defaultVideoDownloadClient()
+            fun attempt() = runBlocking {
+                client.downloadHlsAsSingleVideoFile(
+                    storage, video, stream, PreferredQuality.P720, {}, { false }, { false }, NoOpDownloadBandwidthLimiter,
+                )
+            }
+            server.enqueue(MockResponse().setBody(playlist))
+            server.enqueue(MockResponse().setBody("init"))
+            server.enqueue(MockResponse().setResponseCode(503))
+            assertFailsWith<TransientDownloadFailure> { attempt() }
+            assertEquals("direct media", legacy.readText())
+            assertEquals("direct identity", identity.readText())
+            assertFalse(target.exists())
+            server.enqueue(MockResponse().setBody(playlist))
+            server.enqueue(MockResponse().setBody("segment"))
+            assertEquals(target, attempt())
+            assertEquals("initsegment", target.readText())
+            assertFalse(legacy.exists())
+            assertFalse(identity.exists())
+            assertEquals(
+                listOf("/media.m3u8", "/init.mp4", "/segment.m4s", "/media.m3u8", "/segment.m4s"),
+                List(server.requestCount) { server.takeRequest().path },
+            )
+        }
     }
 
     @Test
@@ -151,6 +278,7 @@ class HlsDownloadSessionTest {
                 video.mp4
                 #EXT-X-BYTERANGE:2
                 video.mp4
+                #EXT-X-ENDLIST
             """.trimIndent()))
             val parts = mapOf("0-1" to "ab", "2-4" to "cde", "5-6" to "fg")
             parts.forEach { (range, payload) ->
@@ -183,7 +311,7 @@ class HlsDownloadSessionTest {
         MockWebServer().use { origin ->
             MockWebServer().use { cdn ->
                 origin.enqueue(MockResponse().setResponseCode(302).setHeader("Location", cdn.url("/media/index.m3u8")))
-                cdn.enqueue(MockResponse().setBody("#EXTM3U\n#EXTINF:5,\npart.ts"))
+                cdn.enqueue(MockResponse().setBody("#EXTM3U\n#EXTINF:5,\npart.ts\n#EXT-X-ENDLIST"))
                 cdn.enqueue(MockResponse().setBody("video"))
                 val stream = ResolvedVideoStream(
                     origin.url("/entry").toString(), null,

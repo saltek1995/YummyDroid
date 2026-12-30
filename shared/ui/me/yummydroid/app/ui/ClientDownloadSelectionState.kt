@@ -11,8 +11,10 @@ import me.yummydroid.app.DownloadPlan
 import me.yummydroid.app.DownloadPlanBuildResult
 import me.yummydroid.app.R
 import me.yummydroid.app.buildDownloadPlan
+import me.yummydroid.app.hasTicketQualityChoice
 import me.yummydroid.app.data.DownloadSourceCoolingDown
 import me.yummydroid.app.data.PreferredQuality
+import me.yummydroid.app.data.UnsupportedDownloadFormat
 import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.data.downloadPlanVoiceKey
 import me.yummydroid.app.data.downloadQualitySamples
@@ -22,12 +24,14 @@ import me.yummydroid.app.data.withoutLocalPlayback
 internal enum class DownloadPlanStep {
     Episodes,
     Voice,
+    Source,
     Quality,
 }
 
 internal data class DownloadPlanDialogUiState(
     val step: DownloadPlanStep,
     val voices: List<DownloadVoiceChoice>,
+    val providers: List<DownloadVoiceChoice>,
     val episodeRange: String,
     val onlyMissing: Boolean,
     val selectedQuality: PreferredQuality,
@@ -37,7 +41,7 @@ internal data class DownloadPlanDialogUiState(
     val planResult: DownloadPlanBuildResult?,
     val grid: DownloadEpisodeGridSelection,
 ) {
-    val canSubmit get() = (planResult?.scheduledCount ?: 0) > 0
+    val canSubmit get() = step == DownloadPlanStep.Episodes && (planResult?.scheduledCount ?: 0) > 0
     val qualityUnavailable get() = qualityOptions.isNotEmpty() && selectedQuality !in qualityOptions
     val preparing get() = grid.checked.isNotEmpty() && planResult == null && qualityError == null && !qualityUnavailable
 }
@@ -53,6 +57,7 @@ internal class DownloadPlanDialogUiActions(
     val onStepChange: (DownloadPlanStep) -> Unit,
     val onOnlyMissingToggle: () -> Unit,
     val onVoiceSelected: (DownloadVoiceChoice) -> Unit,
+    val onSourceSelected: (DownloadVoiceChoice) -> Unit,
     val onQualitySelected: (PreferredQuality) -> Unit,
     val onConfirm: () -> Unit,
     val onRangeChange: (String) -> Unit,
@@ -68,6 +73,14 @@ internal data class DownloadPlanBuildRequest(
     val voice: String,
     val onlyMissing: Boolean,
 ) {
+    init {
+        require(videos.isNotEmpty() && videos.all {
+            it.downloadProvider == videos.first().downloadProvider && it.downloadPlanVoiceKey == voice &&
+                it.animeId == animeId && it.id > 0
+        })
+        require(quality.height != null || videos.none { it.hasTicketQualityChoice() })
+    }
+
     fun build(): DownloadPlanBuildResult = buildDownloadPlan(
         animeId = animeId,
         animeTitle = animeTitle,
@@ -76,17 +89,22 @@ internal data class DownloadPlanBuildRequest(
         selectedVoiceKeys = setOf(voice),
         voiceOrder = listOf(voice),
         onlyMissing = onlyMissing,
-        selectedSourcesByVoice = mapOf(voice to videos.mapTo(linkedSetOf()) { it.downloadSourceKey }),
+        selectedSourcesByVoice = mapOf(voice to setOf(videos.first().downloadSourceKey)),
     )
 }
 
 internal class DownloadPlanDialogMutableState(
     initialVoice: DownloadVoiceChoice,
     selected: PreferredQuality,
+    initialProvider: DownloadProviderKey = initialVoice.provider,
 ) {
     var step by mutableStateOf(DownloadPlanStep.Episodes)
     var onlyMissing by mutableStateOf(true)
     var selectedVoiceKey by mutableStateOf(initialVoice.key)
+        private set
+    var pendingVoiceKey by mutableStateOf<String?>(null)
+        private set
+    var selectedProvider by mutableStateOf(initialProvider)
         private set
     var episodeRange by mutableStateOf("")
         private set
@@ -99,16 +117,43 @@ internal class DownloadPlanDialogMutableState(
     var probeRevision by mutableIntStateOf(0)
 
     fun selectVoice(voice: DownloadVoiceChoice) {
-        if (voice.key != selectedVoiceKey) {
+        if (voice.variants.none { it.downloadProvider == selectedProvider }) {
+            pendingVoiceKey = voice.key
+            step = DownloadPlanStep.Source
+            return
+        }
+        applySelection(voice.key, selectedProvider)
+    }
+
+    fun changeStep(next: DownloadPlanStep) {
+        if (pendingVoiceKey != null && next == DownloadPlanStep.Episodes) {
+            pendingVoiceKey = null
+            step = DownloadPlanStep.Voice
+        } else step = next
+    }
+
+    fun selectProvider(source: DownloadVoiceChoice) {
+        require(source.key == (pendingVoiceKey ?: selectedVoiceKey))
+        applySelection(source.key, source.provider)
+    }
+
+    private fun applySelection(voice: String, provider: DownloadProviderKey) {
+        pendingVoiceKey = null
+        if (voice != selectedVoiceKey || provider != selectedProvider) {
             episodeRange = ""
             picked = null
-            selectedVoiceKey = voice.key
+            selectedVoiceKey = voice
+            selectedProvider = provider
         }
         step = DownloadPlanStep.Episodes
     }
 
-    fun selectQuality(quality: PreferredQuality) {
+    fun pinQuality(quality: PreferredQuality) {
         selectedQuality = quality
+    }
+
+    fun selectQuality(quality: PreferredQuality) {
+        pinQuality(quality)
         step = DownloadPlanStep.Episodes
     }
 
@@ -138,7 +183,7 @@ internal class DownloadPlanDialogMutableState(
 internal fun downloadPlanQualityOptions(
     resolvedQualitiesByVoice: Map<String, List<PreferredQuality>>,
     selectedVoice: String,
-): List<PreferredQuality> = listOf(PreferredQuality.Auto) + resolvedQualitiesByVoice[selectedVoice].orEmpty()
+): List<PreferredQuality> = resolvedQualitiesByVoice[selectedVoice].orEmpty()
     .filter { it.height != null }.distinctBy { it.height }.sortedByDescending { it.height }
 
 private data class DownloadPlanQualityResult(
@@ -162,7 +207,12 @@ private fun rememberDownloadQualities(
         result = try {
             val qualities = resolve(setOf(voice), samples)
             currentCoroutineContext().ensureActive()
-            DownloadPlanQualityResult(downloadPlanQualityOptions(qualities, voice))
+            val options = downloadPlanQualityOptions(qualities, voice)
+            when {
+                options.isNotEmpty() -> DownloadPlanQualityResult(options)
+                variants.none { it.hasTicketQualityChoice() } -> DownloadPlanQualityResult(listOf(PreferredQuality.Auto))
+                else -> DownloadPlanQualityResult(error = IllegalStateException("Unknown source quality"))
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -210,44 +260,63 @@ internal fun DownloadPlanDialog(
         }
         return
     }
-    val online = remember(catalog) { catalog.map(VideoVariant::withoutLocalPlayback) }
-    val state = remember(animeId, group, online) { DownloadPlanDialogMutableState(initial.first(), selected) }
+    val state = remember(animeId) {
+        val voice = initial.first()
+        val provider = selectedVideo?.downloadProvider?.takeIf { key -> voice.variants.any { it.downloadProvider == key } }
+        DownloadPlanDialogMutableState(voice, selected, provider ?: voice.provider)
+    }
     val quality = state.selectedQuality
     val voices = if (state.onlyMissing && quality == selected) initial else remember(
         catalog, group, downloaded, queued, state.onlyMissing, quality,
     ) {
         downloadVoiceChoices(catalog, group, downloaded, queued, state.onlyMissing, quality)
     }
-    val source = voices.first { it.key == state.selectedVoiceKey }
+    val voice = voices.firstOrNull { it.key == state.selectedVoiceKey }
+    val providers = remember(voice, downloaded, queued, state.onlyMissing, quality) {
+        voice?.providers(downloaded, queued, state.onlyMissing, quality).orEmpty()
+    }
+    val source = providers.firstOrNull { it.provider == state.selectedProvider }
+    val pendingVoice = state.pendingVoiceKey?.let { key -> voices.firstOrNull { it.key == key } }
+    val providerOptions = remember(pendingVoice, providers, downloaded, queued, state.onlyMissing, quality) {
+        pendingVoice?.providers(downloaded, queued, state.onlyMissing, quality) ?: providers
+    }
+    if (source == null || state.pendingVoiceKey != null && pendingVoice == null) {
+        ShelfDialog(uiText(R.string.client_download_title), onDismiss) {
+            Text(uiText(R.string.client_download_source_unavailable))
+        }
+        return
+    }
     val grid = remember(source, state.picked, state.episodeRange) { state.grid(source) }
     val variants = remember(grid) { source.selectedVariants(grid.checked) }
-    val probe = remember(grid, state.step) {
-        when {
-            variants.isNotEmpty() -> variants
-            state.step != DownloadPlanStep.Quality -> emptyList()
-            source.available.isNotEmpty() -> source.selectedVariants(source.available)
-            else -> source.variants
-        }
-    }
+    val probe = remember(grid) { variants.ifEmpty { source.episodes } }
     val sample = rememberDownloadQualities(source.key, probe, state.probeRevision, onResolveSampledQualities)
     val retryAt = (sample?.error as? DownloadSourceCoolingDown)?.retryAtMs ?: 0L
     val error = when {
         sample?.error == null -> null
+        sample.error is UnsupportedDownloadFormat -> uiText(R.string.client_download_playback_only)
         retryAt > 0L -> uiText(R.string.ui_download_source_cooldown,
             ((retryAt - System.currentTimeMillis()).coerceAtLeast(0L) + 59_999L) / 60_000L)
         else -> uiText(R.string.ui_some_sources_did_not_respond)
     }
     val options = sample?.options.orEmpty()
-    val request = if (variants.isNotEmpty() && quality in options) {
-        DownloadPlanBuildRequest(animeId, animeTitle, variants, quality, source.key, state.onlyMissing)
+    // The global "best" preference only seeds the picker. Once visible, the height stays fixed.
+    val effectiveQuality = if (quality == PreferredQuality.Auto) options.firstOrNull() ?: quality else quality
+    LaunchedEffect(effectiveQuality) {
+        if (state.selectedQuality == PreferredQuality.Auto && effectiveQuality.height != null) {
+            state.pinQuality(effectiveQuality)
+        }
+    }
+    val request = if (variants.isNotEmpty() && effectiveQuality in options) {
+        DownloadPlanBuildRequest(animeId, animeTitle, variants, effectiveQuality, source.key, state.onlyMissing)
     } else null
     val result = rememberDownloadPlan(request)
     val presentation = DownloadPlanDialogUiState(
         step = state.step,
         voices = voices,
+        providers = providerOptions,
         episodeRange = state.episodeRange,
         onlyMissing = state.onlyMissing,
-        selectedQuality = quality,
+        selectedQuality = effectiveQuality,
         qualityOptions = options,
         qualityError = error,
         retryAtMs = retryAt,
@@ -256,10 +325,11 @@ internal fun DownloadPlanDialog(
     )
     DownloadPlanDialogContent(presentation, DownloadPlanDialogUiActions(
         onDismiss = onDismiss,
-        onStepChange = { state.step = it },
+        onStepChange = state::changeStep,
         retry = { state.probeRevision++ },
         onOnlyMissingToggle = { state.onlyMissing = !state.onlyMissing },
         onVoiceSelected = state::selectVoice,
+        onSourceSelected = state::selectProvider,
         onQualitySelected = state::selectQuality,
         onRangeChange = state::enterRange,
         onEpisodesSelected = state::selectEpisodes,

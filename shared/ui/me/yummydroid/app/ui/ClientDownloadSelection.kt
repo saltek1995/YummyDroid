@@ -114,16 +114,20 @@ internal fun DownloadPlanDialogContent(
     val inGrid = state.step == DownloadPlanStep.Episodes
     val title = when (state.step) {
         DownloadPlanStep.Voice -> uiText(R.string.ui_choose_voice)
+        DownloadPlanStep.Source -> uiText(R.string.ui_source)
         DownloadPlanStep.Quality -> uiText(R.string.client_download_quality)
         DownloadPlanStep.Episodes -> uiText(R.string.ui_download_plan)
     }
     val onDismiss = if (inGrid) actions.onDismiss else ({ actions.onStepChange(DownloadPlanStep.Episodes) })
-    val episodeScroll = key(source.key) { rememberLazyListState() }
-    var anchor by key(source.key) { rememberSaveable { mutableIntStateOf(0) } }
+    val episodeScroll = key(source.key, source.provider) { rememberLazyListState() }
+    var anchor by key(source.key, source.provider) { rememberSaveable { mutableIntStateOf(0) } }
     val loadingOptions = state.step == DownloadPlanStep.Quality && state.qualityOptions.isEmpty()
     val scroll = if (inGrid) episodeScroll else key(state.step, loadingOptions) {
-        val first = if (state.step == DownloadPlanStep.Voice) state.voices.indexOf(source)
-            else state.qualityOptions.indexOf(state.selectedQuality)
+        val first = when (state.step) {
+            DownloadPlanStep.Voice -> state.voices.indexOfFirst { it.key == source.key }
+            DownloadPlanStep.Source -> state.providers.indexOf(source)
+            else -> state.qualityOptions.indexOf(state.selectedQuality)
+        }
         rememberLazyListState(first.coerceAtLeast(0))
     }
     val submit = remember { FocusRequester() }
@@ -143,8 +147,11 @@ internal fun DownloadPlanDialogContent(
                                 Text(uiText(R.string.client_download_quality_hint), color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             ClientList(scroll, Modifier.heightIn(max = 560.dp), spacing = YummySpacing.md) {
-                                if (state.step == DownloadPlanStep.Voice) downloadPlanVoiceItems(state, actions)
-                                else downloadPlanQualityItems(state, actions)
+                                when (state.step) {
+                                    DownloadPlanStep.Voice -> downloadPlanVoiceItems(state, actions)
+                                    DownloadPlanStep.Source -> downloadPlanSourceItems(state, actions)
+                                    else -> downloadPlanQualityItems(state, actions)
+                                }
                             }
                         }
                     }
@@ -212,15 +219,34 @@ private fun LazyListScope.downloadPlanVoiceItems(
 ) {
     items(state.voices, key = { it.key }) { voice ->
         val available = remember(voice) { voice.selected(voice.available).episodeCoverage() }
-        val selected = voice == state.grid.source
+        val selected = voice.key == state.grid.source.key
         DialogMenuRow(
             if (selected) Icons.Default.Check else Icons.Default.RecordVoiceOver,
-            voice.label,
+            voice.label.ifBlank { uiText(R.string.client_unnamed_voice) },
             subtitle = available.annotate(uiText(R.string.client_download_available, available.count, voice.episodes.size)),
             preferred = selected,
             subtitleMaxLines = Int.MAX_VALUE,
             modifier = Modifier.semantics { this.selected = selected },
             onClick = { actions.onVoiceSelected(voice) },
+        )
+    }
+}
+
+private fun LazyListScope.downloadPlanSourceItems(
+    state: DownloadPlanDialogUiState,
+    actions: DownloadPlanDialogUiActions,
+) {
+    items(state.providers, key = { "${it.provider.playerId}:${it.provider.source}" }) { source ->
+        val selected = source.key == state.grid.source.key && source.provider == state.grid.source.provider
+        val available = remember(source) { source.selected(source.available).episodeCoverage() }
+        DialogMenuRow(
+            if (selected) Icons.Default.RadioButtonChecked else Icons.Default.RadioButtonUnchecked,
+            source.sourceTitle(state.providers),
+            subtitle = available.annotate(uiText(R.string.client_download_available, available.count, source.episodes.size)),
+            preferred = selected || (state.providers.first() == source && state.grid.source.key != source.key),
+            subtitleMaxLines = Int.MAX_VALUE,
+            modifier = Modifier.semantics { this.selected = selected },
+            onClick = { actions.onSourceSelected(source) },
         )
     }
 }

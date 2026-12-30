@@ -26,6 +26,17 @@ data class HlsSingleFilePlan(
     val segments: List<HlsMediaSegment>,
     val initRange: LongRange? = null,
 ) {
+    /** A matching timeline permits byte verification, never reuse on its own. */
+    internal fun renewalTimeline(): String? {
+        if (initUrl == null || mediaSequence < 0 || outputExtension != "mp4" ||
+            segments.any { it.encryption != null || !it.durationSeconds.isFinite() || it.durationSeconds <= 0 }
+        ) return null
+        return buildString {
+            append(mediaSequence).append('|').append(variantBandwidth).append('|').append(initRange)
+            for (segment in segments) append('|').append(segment.durationSeconds).append('@').append(segment.byteRange)
+        }.checkpointSignature()
+    }
+
     fun signature(): String {
         return buildString {
             append(mediaSequence)
@@ -69,6 +80,14 @@ fun Long.toAesIv(): ByteArray {
         value = value ushr 8
     }
     return result
+}
+
+fun String.completeHlsDownloadPlan(baseUrl: String, variantBandwidth: Int): HlsSingleFilePlan {
+    val lines = removePrefix("\uFEFF").lineSequence().map(String::trim).filter(String::isNotEmpty)
+    if (lines.firstOrNull() != "#EXTM3U" || lines.lastOrNull { !it.startsWith('#') || it.startsWith("#EXT") } != "#EXT-X-ENDLIST" ||
+        lines.any { it == "#EXT-X-DISCONTINUITY" || it.startsWith("#EXT-X-STREAM-INF:") || it.startsWith("#EXT-X-GAP") }
+    ) throw IOException("Incomplete or discontinuous HLS media playlist")
+    return removePrefix("\uFEFF").toHlsSingleFilePlan(baseUrl, variantBandwidth)
 }
 
 fun String.toHlsSingleFilePlan(baseUrl: String, variantBandwidth: Int): HlsSingleFilePlan {

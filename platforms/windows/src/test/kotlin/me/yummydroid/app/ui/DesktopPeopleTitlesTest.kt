@@ -1,12 +1,17 @@
 package me.yummydroid.app.ui
 
-import me.yummydroid.app.data.PublicTitleLists
-
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerButtons
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -23,10 +28,67 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.swing.Swing
 import kotlinx.coroutines.withTimeout
+import me.yummydroid.app.data.PublicTitleLists
 import me.yummydroid.app.ui.theme.YummyDroidTheme
 
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
 class DesktopPeopleTitlesTest {
+    private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
+
+    @Test
+    fun emptyListsFocusTheirMessageAndReturnToTheProfileOnEscapeOrRightClick() = runBlocking(Dispatchers.Swing) {
+        val api = offlineCommunityApi { request ->
+            assertNull(request.header("Authorization"))
+            assertEquals("/users/8/lists", request.url.encodedPath)
+            "[]"
+        }
+        val library = PeopleLibrary(PublicTitleLists(api, null), onAnime = { error("Unexpected title") })
+        val navigation = DesktopPeopleNavigation(null, 8)
+        val profile = navigation.page
+        val scene = ImageComposeScene(960, 600, Density(1f), coroutineContext = coroutineContext) {
+            YummyDroidTheme {
+                (navigation.page as? PeopleRoute.Lists)?.let {
+                    library.Lists(it, null, navigation) { navigation.back { error("Profile dismissed") } }
+                }
+            }
+        }
+        var time = 0L
+        fun render() {
+            scene.render(time).close()
+            time += 100_000_000L
+        }
+        suspend fun openLists(): SemanticsNode = withTimeout(5_000) {
+            navigation.open(PeopleRoute.Lists(8))
+            var message: SemanticsNode?
+            do {
+                render()
+                val nodes = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+                assertTrue(nodes.none { "Назад" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() })
+                message = nodes.find { node ->
+                    node.config.getOrNull(SemanticsProperties.Focused) == true &&
+                        node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "Списки пока пусты" }
+                }
+                if (message == null) delay(5)
+            } while (message == null)
+            checkNotNull(message)
+        }
+        try {
+            openLists()
+            scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyDown))
+            scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyUp))
+            render()
+            assertEquals(profile, navigation.page)
+            val point = openLists().boundsInWindow.center
+            scene.sendPointerEvent(PointerEventType.Press, point, buttons = PointerButtons(isSecondaryPressed = true),
+                button = PointerButton.Secondary)
+            scene.sendPointerEvent(PointerEventType.Release, point, buttons = PointerButtons(), button = PointerButton.Secondary)
+            render()
+            assertEquals(profile, navigation.page)
+        } finally {
+            scene.close()
+        }
+    }
+
     @Test
     fun guestCanPageRetryAndReturnToTheSelectedPosterWithoutReloading() = runBlocking(Dispatchers.Swing) {
         val requests = AtomicInteger()
@@ -62,7 +124,6 @@ class DesktopPeopleTitlesTest {
                 time += 100_000_000L
             }
         }
-        fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
         suspend fun action(label: String, focused: Boolean = false): SemanticsNode = withTimeout(5_000) {
             var result: SemanticsNode?
             do {

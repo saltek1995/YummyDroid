@@ -5,6 +5,10 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 enum class PlaybackProvider { Unknown, Alloha, Cvh, Kodik, Aksor, Sibnet, Vk, Yummy }
 
+/** Yummy is available for local viewing only, even when the catalogue supplies a direct media URL. */
+val VideoVariant.isPlaybackOnlySource: Boolean
+    get() = playbackProvider() == PlaybackProvider.Yummy
+
 fun VideoVariant.playbackProvider(): PlaybackProvider {
     val name = player.cleanVideoSourceLabel().lowercase()
     return when {
@@ -52,11 +56,11 @@ fun VideoVariant.playbackRequest(
     } catch (_: java.net.URISyntaxException) {
         return null
     }
-    val host = uri.host?.lowercase() ?: return null
+    if (uri.host == null) return null
     if ((!uri.scheme.equals("https", true) && !uri.scheme.equals("http", true)) ||
         uri.rawUserInfo != null || uri.port == 0 || uri.port > 65535
     ) return null
-    val target = if (knownSite(host)) absolute.rewriteKnownSiteHost(siteBaseUrl) else absolute
+    val target = absolute
     return try {
         PlaybackRequest(target, playbackRoute(target, playbackProvider(), knownSite))
     } catch (_: IOException) {

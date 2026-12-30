@@ -32,7 +32,7 @@ import me.yummydroid.app.ui.theme.YummySpacing
 
 @Composable
 internal fun PreferredQuality.downloadLabel(): String =
-    if (this == PreferredQuality.Auto) uiText(R.string.settings_best_quality) else title
+    if (this == PreferredQuality.Auto) uiText(R.string.client_download_original) else title
 
 @Composable
 internal fun DownloadSelectionGrid(
@@ -45,7 +45,7 @@ internal fun DownloadSelectionGrid(
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         // Keep room for a complete episode row and the pager, even when the voice wraps.
-        val scrollHeader = maxHeight < 288.dp * episodeTextScale()
+        val scrollHeader = maxHeight < 340.dp * episodeTextScale()
         Column(verticalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
             if (!scrollHeader) DownloadSelectionHeader(state, actions)
             DownloadSelectionPages(state, actions, scroll, submit, anchor, onAnchorChange, scrollHeader)
@@ -65,34 +65,59 @@ private fun DownloadSelectionHeader(state: DownloadPlanDialogUiState, actions: D
         checked.isEmpty() -> uiText(R.string.client_download_missing)
         else -> null
     }
-    val quality = state.selectedQuality
-    FlowRow(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm),
-        verticalArrangement = Arrangement.spacedBy(YummySpacing.sm),
-    ) {
-        if (state.voices.size > 1) {
-            DialogContentRow(Modifier.weight(1f).widthIn(min = 156.dp).navigationEntryFocus(true), { actions.onStepChange(DownloadPlanStep.Voice) }) {
-                Icon(Icons.Default.RecordVoiceOver, null, tint = MaterialTheme.colorScheme.primary)
-                Text(source.label, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Icon(Icons.Default.ExpandMore, uiText(R.string.ui_choose_voice))
+    val voice = source.label.ifBlank { uiText(R.string.client_unnamed_voice) }
+    val provider = source.sourceTitle(state.providers)
+    val chooseSource = state.providers.size > 1
+    val quality = when {
+        state.selectedQuality.height != null -> state.selectedQuality.title
+        state.qualityOptions.singleOrNull() == PreferredQuality.Auto -> state.selectedQuality.downloadLabel()
+        else -> uiText(R.string.client_download_quality)
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val wide = maxWidth >= 500.dp * episodeTextScale()
+        val voiceRow: @Composable (Modifier) -> Unit = { modifier ->
+            if (state.voices.size > 1) {
+                DialogContentRow(modifier.navigationEntryFocus(true), { actions.onStepChange(DownloadPlanStep.Voice) }) {
+                    Icon(Icons.Default.RecordVoiceOver, null, tint = MaterialTheme.colorScheme.primary)
+                    Text(voice, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Icon(Icons.Default.ExpandMore, uiText(R.string.ui_choose_voice))
+                }
+            } else {
+                Text(voice, modifier, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-        } else {
-            Text(source.label, Modifier.weight(1f).widthIn(min = 100.dp).align(Alignment.CenterVertically), color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        if (source.hasQualityChoice || quality != PreferredQuality.Auto || state.qualityOptions.size > 1) {
-            DialogActionButton(
-                uiText(R.string.client_download_quality_value, quality.downloadLabel()),
-                { actions.onStepChange(DownloadPlanStep.Quality) },
-                Modifier.widthIn(max = 200.dp).align(Alignment.CenterVertically), compact = true,
-                enabled = source.available.isNotEmpty() || source.hasLocalFiles,
-            )
+        Column(verticalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
+            if (!wide) voiceRow(Modifier.fillMaxWidth())
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
+                if (wide) voiceRow(Modifier.weight(1.35f))
+                if (chooseSource) {
+                    DialogContentRow(Modifier.weight(1.2f).navigationEntryFocus(state.voices.size == 1),
+                        { actions.onStepChange(DownloadPlanStep.Source) }) {
+                        Text(provider, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Icon(Icons.Default.ExpandMore, uiText(R.string.ui_source))
+                    }
+                } else {
+                    Row(Modifier.weight(1.2f), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
+                        Icon(Icons.Default.Dns, uiText(R.string.ui_source), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(provider, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                if (state.qualityOptions.size > 1 || state.qualityUnavailable) {
+                    DialogContentRow(Modifier.weight(1f), { actions.onStepChange(DownloadPlanStep.Quality) }) {
+                        Text(quality, Modifier.weight(1f))
+                        Icon(Icons.Default.ExpandMore, uiText(R.string.client_download_quality))
+                    }
+                } else {
+                    Text(quality, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         }
     }
     if (source.episodes.size > 1) {
         DownloadSelectionTools(
-            numbers, actions.onRangeChange, error, focusNumbers = state.voices.size == 1,
+            numbers, actions.onRangeChange, error, focusNumbers = state.voices.size == 1 && !chooseSource,
             canSelect = source.available.isNotEmpty(), canClear = checked.isNotEmpty() || numbers.isNotEmpty(),
             selectAll = { actions.onEpisodesSelected(source.available) }, clear = { actions.onEpisodesSelected(emptySet()) },
         )

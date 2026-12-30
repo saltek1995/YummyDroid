@@ -22,7 +22,7 @@ class DownloadPlanModelTest {
                 onPlanCancellation = { persistence.persistCancellation(storage, it) },
             )
             val request = DownloadTaskRequest(
-                1L, 15L, "Anime", "1", planId = selected.id, batchKey = selected.id, episodeKey = "1", voiceKey = "a",
+                1L, first.videoId, "Anime", "1", planId = selected.id, batchKey = selected.id, episodeKey = "1", voiceKey = "a",
             )
             val child = queue.addTask(request)
             queue.requestPause(child)
@@ -44,12 +44,12 @@ class DownloadPlanModelTest {
     }
 
     @Test
-    fun checkpointKeepsTheSecondVoiceAndTheOriginalTotalWhenAProviderIdChanges() {
+    fun checkpointReportsAMissingVideoWithoutReplacingItOrLosingTheOriginalTotal() {
         val directory = Files.createTempDirectory("download-plan-retry").toFile()
         try {
             val storage = DownloadPlanStorage(directory)
             val first = DownloadPlanItem("index:1", "1", 10L, "a", "A", "A")
-            val second = DownloadPlanItem("1", "1", 20L, "anilibria", "AniLibria", "B")
+            val second = DownloadPlanItem("1", "1", 20L, "anilibria", "AniLibria", "CVH|AniLibria", "P720")
             val selected = plan(PreferredQuality.P720.name).copy(items = listOf(first, second))
             storage.save(selected)
             storage.record(selected.id, first.slot, DownloadTaskState.Completed)
@@ -57,9 +57,13 @@ class DownloadPlanModelTest {
             storage.record(selected.id, second.slot, DownloadTaskState.Paused)
             val restored = DownloadPlanStorage(directory).read(selected.id)!!
             assertEquals(listOf(second), restored.items)
-            val video = downloadPlanTestVideo(30, "CVH", "AniLibria", "1", 720).copy(animeId = selected.animeId)
+            val video = downloadPlanTestVideo(20, "CVH", "AniLibria", "1", 720).copy(animeId = selected.animeId)
+            val missing = restored.resolveExecution(listOf(video.copy(id = 30)))
+            assertEquals(emptyList(), missing.targets)
+            assertEquals(listOf(second), missing.unavailable)
+            assertEquals(1, missing.start().status.value.failed)
             val resolved = restored.resolveExecution(listOf(video))
-            assertEquals(30L, resolved.targets.single().video.id)
+            assertEquals(20L, resolved.targets.single().video.id)
             val progress = resolved.start()
             assertEquals(2, progress.total)
             assertEquals(1, progress.status.value.completed)
@@ -80,7 +84,7 @@ class DownloadPlanModelTest {
 
     @Test
     fun unavailablePlanEpisodesRemainFailuresInsteadOfDisappearingAsAlreadyDownloaded() {
-        val first = DownloadPlanItem("1", "Episode 1", 10L, "anilibria", "AniLibria", "group")
+        val first = DownloadPlanItem("1", "Episode 1", 10L, "anilibria", "AniLibria", "CVH|AniLibria", "P720")
         val second = first.copy(episodeKey = "2", videoId = 20L)
         val selected = plan(PreferredQuality.P720.name).copy(items = listOf(first, second))
         val video = downloadPlanTestVideo(10L, "CVH", "AniLibria", "1", 720).copy(animeId = selected.animeId)
@@ -150,7 +154,7 @@ class DownloadPlanModelTest {
     }
 
     @Test
-    fun invalidLegacyQualityFallsBackToAuto() {
+    fun invalidLegacySummaryQualityStillHasADisplayLabel() {
         val plan = plan(preferredQualityName = "invalid")
 
         assertEquals(listOf(PreferredQuality.Auto), plan.acceptableQualities)

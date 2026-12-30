@@ -17,6 +17,7 @@ import me.yummydroid.app.data.AppSettingsStorage
 import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.data.YummyAnimeRepository
+import me.yummydroid.app.data.matchesDownloadSource
 import me.yummydroid.app.data.matchingEpisodeKey
 
 // DownloadNetworkPolicy
@@ -65,13 +66,12 @@ internal class DownloadVideoProcessor(
         taskId: Long,
         detailsTitle: String,
         details: AnimeDetails,
-        videos: List<VideoVariant>,
         video: VideoVariant,
         preferredQuality: PreferredQuality,
         parentTaskId: Long?,
     ) {
         val completed = DownloadService.commands.runVideo(video.id, video.matchingEpisodeKey) {
-            processVideo(taskId, detailsTitle, details, videos, video, preferredQuality, parentTaskId)
+            processVideo(taskId, detailsTitle, details, video, preferredQuality, parentTaskId)
         }
         if (!completed) {
             taskRuntime.updateInterruptedTask(taskId, DownloadTaskInterruption.Cancelled, waitingForUnmetered = false)
@@ -83,26 +83,29 @@ internal class DownloadVideoProcessor(
         taskId: Long,
         detailsTitle: String,
         details: AnimeDetails,
-        videos: List<VideoVariant>,
         video: VideoVariant,
         preferredQuality: PreferredQuality,
         parentTaskId: Long?,
     ) {
-        val sources = DownloadRetrySources(videos, video, preferredQuality, DownloadSourcePolicy.ProviderResolver) {
-            repository.refreshDownloadTitle(details.id, queue.profileId).second
+        val sources = DownloadRetrySources(listOf(video), video, preferredQuality, DownloadSourcePolicy.ProviderResolver) {
+            val (refreshed, videos) = repository.refreshDownloadTitle(details.id, queue.profileId)
+            if (refreshed.id == details.id) videos else emptyList()
         }
-        fun errorText(failure: Throwable) = failure.message?.takeIf { it.isNotBlank() }
-            ?: taskRuntime.text(R.string.ui_error)
+        fun errorText(failure: Throwable) = failure.downloadHttpStatus()?.let {
+            "${taskRuntime.text(R.string.help_download_failed)} (HTTP $it)"
+        } ?: failure.message?.takeIf { it.isNotBlank() } ?: taskRuntime.text(R.string.ui_error)
         val outcome = executionLimits.execute(
-            hasAlternative = { sources.hasAlternative },
             shouldStop = { handleCheckpointInterruption(taskId, parentTaskId) || pauseIfNetworkUnavailable(taskId) },
             onStatus = { taskRuntime.updateExecutionStatus(taskId, it) },
         ) { attempt ->
-            val (candidate, choices) = sources.forAttempt(attempt) {
+            val candidate = sources.forAttempt(attempt) {
                 taskRuntime.isTaskOrParentStopRequested(taskId, parentTaskId)
-            } ?: throw IOException(taskRuntime.text(R.string.ui_no_episodes_to_download))
+            }?.selected ?: throw IOException(taskRuntime.text(R.string.ui_no_episodes_to_download))
+            if (preferredQuality == PreferredQuality.Auto && candidate.hasTicketQualityChoice()) {
+                throw IOException(taskRuntime.text(R.string.ui_no_episodes_to_download))
+            }
             taskRuntime.updateAttemptSource(taskId, detailsTitle, candidate, preferredQuality)
-            downloadAttempt(taskId, parentTaskId, details, choices, candidate, preferredQuality, attempt)
+            downloadAttempt(taskId, parentTaskId, details, candidate, preferredQuality, attempt)
         } ?: return
         val downloaded = outcome.result.getOrElse {
             taskRuntime.markTaskFailed(taskId, errorText(it), outcome.number)
@@ -128,7 +131,6 @@ internal class DownloadVideoProcessor(
         taskId: Long,
         parentTaskId: Long?,
         details: AnimeDetails,
-        videos: List<VideoVariant>,
         video: VideoVariant,
         preferredQuality: PreferredQuality,
         attempt: Int,
@@ -139,7 +141,7 @@ internal class DownloadVideoProcessor(
         return runCatching {
             repository.downloadVideo(
                 details = details,
-                videos = videos,
+                videos = listOf(video),
                 video = video,
                 preferredQuality = preferredQuality,
                 onProgress = { progressVideo, progress ->
@@ -161,7 +163,11 @@ internal class DownloadVideoProcessor(
                 deletePartialOnCancel = {
                     taskRuntime.isTaskOrParentCancelRequested(taskId, parentTaskId)
                 },
-            )
+            ).also { downloaded ->
+                if (!downloaded.matchesDownloadSource(video) || downloaded.completedDownloadFile(preferredQuality) == null) {
+                    throw IOException(taskRuntime.text(R.string.help_download_failed))
+                }
+            }
         }.onFailure { failure ->
             operationContext.ensureActive()
             if (failure is CancellationException) throw failure

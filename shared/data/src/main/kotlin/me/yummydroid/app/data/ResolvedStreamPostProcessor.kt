@@ -1,6 +1,7 @@
 package me.yummydroid.app.data
 
 import java.io.IOException
+import kotlinx.coroutines.currentCoroutineContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -25,37 +26,23 @@ class ResolvedStreamPostProcessor(
         deferSubtitles: Boolean = false,
         playbackHeight: Int? = null,
     ): ResolvedVideoStream {
-        return stream.withFirstPlayableUrl().withDetectedSourceMetadata(validateSubtitles, deferSubtitles, playbackHeight)
+        return stream.withValidatedUrl().withDetectedSourceMetadata(validateSubtitles, deferSubtitles, playbackHeight)
     }
 
-    private suspend fun ResolvedVideoStream.withFirstPlayableUrl(): ResolvedVideoStream {
+    private suspend fun ResolvedVideoStream.withValidatedUrl(): ResolvedVideoStream {
         if (skipPlaybackProbe) {
             return copy(
                 mimeType = mimeType ?: url.mimeTypeFromUrl(),
                 maxVideoHeight = maxOfOrNull(maxVideoHeight, url.detectVideoHeight()),
             )
         }
-        val candidates = (listOf(url) + fallbackUrls)
-            .map(String::trim)
-            .filter(String::isNotBlank)
-            .distinct()
-        var lastFailure: Throwable? = null
-        val playable = candidates.firstNotNullOfOrNull { candidateUrl ->
-            val candidate = copy(
-                url = candidateUrl,
-                mimeType = candidateUrl.mimeTypeFromUrl() ?: mimeType,
-                maxVideoHeight = maxOfOrNull(maxVideoHeight, candidateUrl.detectVideoHeight()),
-            )
-            runCatching { validatePlayableStream(candidate) }
-                .onFailure { throwable ->
-                    throwable.throwIfResolutionStopped()
-                    lastFailure = throwable
-                }
-                .map { candidate }
-                .getOrNull()
-        }
-            ?: throw lastFailure ?: IOException("Player did not return a video URL")
-        return playable.copy(fallbackUrls = candidates.filterNot { it == playable.url })
+        val selected = copy(
+            url = url.trim(),
+            mimeType = url.mimeTypeFromUrl() ?: mimeType,
+            maxVideoHeight = maxOfOrNull(maxVideoHeight, url.detectVideoHeight()),
+        )
+        validatePlayableStream(selected)
+        return selected
     }
 
     private suspend fun validatePlayableStream(stream: ResolvedVideoStream) {
@@ -103,7 +90,10 @@ class ResolvedStreamPostProcessor(
     ): ResolvedVideoStream {
         // A session-bound master can only be opened by the engine after the session starts.
         val selectHls = playbackHeight != null && isHlsStream() && sessionDescriptor == null
-        val manifest = if (skipPlaybackProbe && !selectHls) null else loadAdaptiveManifestOrNull()
+        val needsDownloadHeights = currentCoroutineContext()[HttpRequestPolicy] is DownloadSourceRequestPolicy &&
+            sessionDescriptor == null && selectedVideoHeight == null && availableQualities.none { it.height != null } &&
+            (isHlsStream() || isDashStream())
+        val manifest = if (!skipPlaybackProbe || selectHls || needsDownloadHeights) loadAdaptiveManifestOrNull() else null
         val manifestText = manifest?.text
         val variant = if (selectHls && manifest != null && manifest.text.isHlsManifestBody()) {
             manifest.text.hlsVariants(manifest.url).selectForQuality(PreferredQuality.Auto, playbackHeight)

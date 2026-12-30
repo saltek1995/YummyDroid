@@ -77,23 +77,26 @@ class ClientStreamResolver(
     ): ResolvedVideoStream {
         if (video.isExternalVideo) throw IOException("${video.externalVideoService} videos open externally")
         val url = video.url.trim().let { if (it.startsWith("//")) "https:$it" else it }
-        // Site reachability probes have their own HTTP semantics (including reachable 403).
         val resolveStartedNanos = System.nanoTime()
-        val siteBaseUrls = siteDomainResolver?.orderedBaseUrlsFor(url) ?: listOf(DEFAULT_SITE_BASE_URL)
+        val source = url.toHttpUrlOrNull()
+        val siteBaseUrl = if (source != null && siteDomainResolver?.isKnownSiteHost(source.host) == true) {
+            source.toString().urlOrigin() ?: throw IOException("Invalid video origin")
+        } else fallbackSiteBaseUrl()
         val domainsReadyNanos = System.nanoTime()
         val policy = currentCoroutineContext()[HttpRequestPolicy] ?: PlaybackResolveRequestPolicy(
-            // Other providers may recover through a site mirror or their browser player.
             // HTTP 403 alone is not proof of a provider-wide rate limit.
             stopOnForbidden = video.url.isAllohaIframeUrl(),
         )
+        if (policy is DownloadSourceRequestPolicy && video.isPlaybackOnlySource) throw UnsupportedDownloadFormat()
         return withContext(Dispatchers.IO + policy) {
             suspend fun resolveStream(): ResolvedVideoStream {
-                val stream = resolveInternal(video, preferredQuality, waitForRuntimeSubtitles, siteBaseUrls, screenHeightPx)
+                val stream = resolveInternal(video, preferredQuality, waitForRuntimeSubtitles, siteBaseUrl, screenHeightPx)
                 // An interactive frame owns its media session. Never probe its HTML as a manifest.
                 if (stream.isBrowserFrame) return stream
                 val streamReadyNanos = System.nanoTime()
                 val processed = streamPostProcessor.process(
-                    stream, validateSubtitles = waitForRuntimeSubtitles || stream.runtimeMetadataResolved,
+                    stream, validateSubtitles = (waitForRuntimeSubtitles || stream.runtimeMetadataResolved) &&
+                        !(policy is DownloadSourceRequestPolicy && video.playbackProvider() == PlaybackProvider.Alloha),
                     deferSubtitles = stream.provider == PlaybackProvider.Alloha &&
                         stream.runtimeMetadataResolved && stream.skipPlaybackProbe && policy is PlaybackResolveRequestPolicy,
                     // A native track selector reads the master itself, with its provider session active.
@@ -121,38 +124,15 @@ class ClientStreamResolver(
         video: VideoVariant,
         preferredQuality: PreferredQuality,
         waitForRuntimeSubtitles: Boolean,
-        siteBaseUrls: List<String>,
+        siteBaseUrl: String,
         screenHeightPx: Int?,
-    ): ResolvedVideoStream = withContext(Dispatchers.IO) {
-        var lastFailure: Throwable? = null
-        val attemptedSourceUrls = mutableSetOf<String>()
-        for (siteBaseUrl in siteBaseUrls) {
-            val request = if (siteDomainResolver == null) {
-                video.playbackRequest(siteBaseUrl)
-            } else {
-                video.playbackRequest(siteBaseUrl, siteDomainResolver::isKnownSiteHost)
-            }
-            if (request == null) throw IOException("Invalid video URL")
-            // Changing the site origin cannot repair an unchanged external iframe URL.
-            if (!attemptedSourceUrls.add(request.url)) continue
-            try {
-                val stream = resolveInternalForBaseUrl(
-                    video = video,
-                    request = request,
-                    siteBaseUrl = siteBaseUrl,
-                    preferredQuality = preferredQuality,
-                    waitForRuntimeSubtitles = waitForRuntimeSubtitles,
-                    screenHeightPx = screenHeightPx,
-                )
-                if (!stream.isYummyFrame) siteDomainResolver?.markAvailable(siteBaseUrl)
-                return@withContext stream
-            } catch (throwable: Throwable) {
-                throwable.throwIfResolutionStopped()
-                lastFailure = throwable
-                siteDomainResolver?.markUnavailable(siteBaseUrl)
-            }
-        }
-        throw lastFailure ?: IOException("Could not select a working site domain")
+    ): ResolvedVideoStream {
+        val request = if (siteDomainResolver == null) video.playbackRequest(siteBaseUrl)
+            else video.playbackRequest(siteBaseUrl, siteDomainResolver::isKnownSiteHost)
+        return resolveInternalForBaseUrl(
+            video, request ?: throw IOException("Invalid video URL"), siteBaseUrl,
+            preferredQuality, waitForRuntimeSubtitles, screenHeightPx,
+        )
     }
 
     private suspend fun resolveInternalForBaseUrl(
@@ -179,7 +159,16 @@ class ClientStreamResolver(
                     PlaybackRoute.Page -> page()
                     PlaybackRoute.YummyFrame -> {
                         val frame = resolveYummyFrame(sourceUrl)
-                        if (browser != null) frame else page()
+                        val resolved = try {
+                            genericStreamResolver.yummyEpisode(frame, siteBaseUrl, preferredQuality, screenHeightPx)
+                        } catch (failure: PlayerLayoutChanged) {
+                            if (browser == null) throw failure
+                            null
+                        } ?: frame
+                        if (resolved.isBrowserFrame && browser == null) {
+                            throw PlayerLayoutChanged("YummyPlayer: no direct media for the selected episode")
+                        }
+                        resolved
                     }
                     PlaybackRoute.Vk -> discover()
                     PlaybackRoute.Cvh -> providerStreamResolver.resolveCvh(sourceUrl, video, siteBaseUrl, providerQuality)
@@ -194,11 +183,8 @@ class ClientStreamResolver(
     }
 
     private fun resolveYummyFrame(sourceUrl: String): ResolvedVideoStream {
-        val iframe = sourceUrl.toHttpUrlOrNull()
-        if (iframe == null || !iframe.isHttps || iframe.host != "yummyplayer.me" || iframe.port != 443 ||
-            iframe.username.isNotEmpty() || iframe.password.isNotEmpty() ||
-            !YUMMY_EPISODE_PATH.matches(iframe.encodedPath)
-        ) throw IOException("YummyPlayer: invalid episode URL")
+        if (!sourceUrl.isYummyEpisodeFrame()) throw IOException("YummyPlayer: invalid episode URL")
+        val iframe = checkNotNull(sourceUrl.toHttpUrlOrNull())
         return ResolvedVideoStream(
             url = iframe.toString(),
             mimeType = "text/html",
@@ -223,6 +209,12 @@ fun String.subtitleLabelFromUrl(): String {
 }
 
 private val YUMMY_EPISODE_PATH = Regex("""/player/[0-9]+/[0-9]+(?:[.,][0-9]+)?/?""")
+
+internal fun String.isYummyEpisodeFrame(): Boolean {
+    val iframe = (if (startsWith("//")) "https:$this" else this).toHttpUrlOrNull() ?: return false
+    return iframe.isHttps && iframe.host == "yummyplayer.me" && iframe.port == 443 &&
+        iframe.username.isEmpty() && iframe.password.isEmpty() && YUMMY_EPISODE_PATH.matches(iframe.encodedPath)
+}
 
 fun maxOfOrNull(vararg values: Int?): Int? {
     return values.filterNotNull().maxOrNull()

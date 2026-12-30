@@ -1,6 +1,5 @@
 package me.yummydroid.app.ui
 
-import androidx.activity.ComponentDialog
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,7 +26,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadow.api.Shadow
-import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowViewRootImpl
 
 @RunWith(RobolectricTestRunner::class)
@@ -53,7 +51,8 @@ class FirstStepsDialogTest {
         hint("mark it as watched or unwatched")
         compose.onNodeWithText("share a link", substring = true).assertDoesNotExist()
         node("Watch later").assertDoesNotExist()
-        tap("Back")
+        node("Back").assertDoesNotExist()
+        compose.runOnIdle { pressDialogBack() }
         node("1 of 5 · Find an anime").assertIsDisplayed()
         tap("Next")
         tap("Next")
@@ -87,10 +86,7 @@ class FirstStepsDialogTest {
         compose.runOnIdle { language.value = ContentLanguage.Ukrainian }
         node("Фільтри").assertIsSelected()
         hint("Розгорніть «Жанри»")
-        compose.runOnIdle {
-            ShadowDialog.getShownDialogs().filterIsInstance<ComponentDialog>().last { it.isShowing }
-                .onBackPressedDispatcher.onBackPressed()
-        }
+        compose.runOnIdle { pressDialogBack() }
         node("Фільтри").assertDoesNotExist()
         node("Перші кроки").assertIsDisplayed()
     }
@@ -132,7 +128,7 @@ class FirstStepsDialogTest {
 
     private fun focusGuide() {
         compose.runOnIdle {
-            val dialog = ShadowDialog.getShownDialogs().filterIsInstance<ComponentDialog>().last { it.isShowing }
+            val dialog = frontDialog()
             val decor = checkNotNull(dialog.window).decorView
             Shadow.extract<ShadowViewRootImpl>(decor.parent).callWindowFocusChanged(true)
             decor.requestFocusFromTouch()

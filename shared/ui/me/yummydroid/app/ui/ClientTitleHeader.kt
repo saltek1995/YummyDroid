@@ -22,7 +22,7 @@ import me.yummydroid.app.ui.components.dpadClickable
 import me.yummydroid.app.ui.theme.YummyRadii
 
 /** Insets for a heading whose first line shares the window caption. */
-internal data class ClientTitleCaption(val top: Dp, val start: Dp, val end: Dp, val rowHeight: Dp)
+internal data class ClientTitleCaption(val top: Dp, val end: Dp, val rowHeight: Dp)
 
 @Composable
 internal fun ClientTitleHeader(

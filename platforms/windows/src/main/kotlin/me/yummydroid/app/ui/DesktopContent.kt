@@ -128,7 +128,7 @@ internal fun DesktopContent(state: DesktopState, frame: DesktopFrame = DesktopFr
                         ShelfOverlay(header = {
                             if (foreground) {
                                 Box(Modifier.onSizeChanged { toolbarHeight = with(density) { it.height.toDp() } }) {
-                                    WindowToolbar(state, frame, navigation, pager, toolbarHeight, sectionHeader, back)
+                                    WindowToolbar(state, frame, navigation, pager, toolbarHeight, sectionHeader)
                                 }
                             } else Spacer(Modifier.height(toolbarHeight))
                         }) {
@@ -156,7 +156,7 @@ internal fun DesktopContent(state: DesktopState, frame: DesktopFrame = DesktopFr
                                 details, view.history,
                                 { video, from -> if (current()) state.play(video, from) },
                                 onReset = { if (current()) state.resetTitleProgress(details.info.id) },
-                                backFocus = navigation.back,
+                                headingFocus = navigation.titleHeading,
                                 onRelated = { if (current()) state.open(it) },
                                 onSite = openSite@{ link ->
                                     if (!current()) return@openSite
@@ -170,14 +170,7 @@ internal fun DesktopContent(state: DesktopState, frame: DesktopFrame = DesktopFr
                                 onMaterialPage = { if (current()) state.openTitleMaterial(it) },
                                 downloads = state.downloads,
                                 onDownload = { plan, videos ->
-                                    if (current()) {
-                                        val count = state.downloads.enqueuePlan(plan, videos).value.total
-                                        state.message = when (count) {
-                                            0 -> desktopText(language, R.string.download_none_queued)
-                                            1 -> desktopText(language, R.string.download_one_queued)
-                                            else -> desktopText(language, R.string.download_batch_queued, count)
-                                        }
-                                    }
+                                    if (current()) state.startDownload(plan, videos)
                                 },
                                 api = state.catalog.api,
                                 token = state.token,
@@ -200,12 +193,8 @@ internal fun DesktopContent(state: DesktopState, frame: DesktopFrame = DesktopFr
                         } else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             if (view.loading) LoadingIndicator()
                             else {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(YummySpacing.md)) {
+                                Box(Modifier.focusRequester(navigation.titleHeading)) {
                                     Retry(view.error) { if (active && state.detailsScroll === view.scroll) state.reload() }
-                                    DialogActionButton(uiText(R.string.ui_back), {
-                                        if (active && state.detailsScroll === view.scroll) back()
-                                    })
                                 }
                             }
                         }
@@ -359,7 +348,7 @@ private fun DesktopHomePage(
 @Composable
 private fun WindowToolbar(
     state: DesktopState, frame: DesktopFrame, navigation: DesktopNavigation,
-    pager: BrowsePagerBinding, toolbarHeight: Dp, sectionHeader: DesktopSectionHeader, back: () -> Unit,
+    pager: BrowsePagerBinding, toolbarHeight: Dp, sectionHeader: DesktopSectionHeader,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val sections = state.sections
@@ -382,7 +371,6 @@ private fun WindowToolbar(
             settingsFocus = navigation.settings,
             search = { state.panel = DesktopPanel.Search }, filters = { state.openFilters() },
             clear = { state.applySearch("") }, refresh = state::refreshHistoryNow, refreshing = state.historyLoading,
-            back = back.takeIf { !state.initializing && (listPage || !showTabs) }, backFocus = navigation.back,
             pageTools = when {
                 !showTabs || !listPage -> null
                 page != null -> sectionHeader.tools

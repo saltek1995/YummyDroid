@@ -1,7 +1,7 @@
 package me.yummydroid.app.player
 
 import kotlinx.coroutines.flow.StateFlow
-import me.yummydroid.app.data.CvhMediaRequestRecovery
+import me.yummydroid.app.data.PlaybackProvider
 import me.yummydroid.app.data.PlayerBufferPreset
 import me.yummydroid.app.data.ResolvedSubtitleTrack
 import me.yummydroid.app.data.SubtitleAppearance
@@ -18,7 +18,7 @@ class VideoInput(
     val sessionDescriptor: me.yummydroid.app.data.PlaybackSessionDescriptor? = null,
     val providerAudioId: String? = null,
     val mimeType: String? = null,
-    val cvhRequestRecovery: CvhMediaRequestRecovery? = null,
+    val provider: PlaybackProvider = PlaybackProvider.Unknown,
     val bufferPreset: PlayerBufferPreset = PlayerBufferPreset.Standard,
     val durationSeconds: Int? = null,
 )

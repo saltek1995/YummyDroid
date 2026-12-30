@@ -20,7 +20,9 @@ import me.yummydroid.app.data.matchingEpisodeKey
 import me.yummydroid.app.data.matchingVoiceKey
 import me.yummydroid.app.data.normalizedVoiceKey
 import me.yummydroid.app.data.siteDefaultVideo
+import me.yummydroid.app.sourceSelectionKey
 import me.yummydroid.app.player.preferredForVoice
+import me.yummydroid.app.player.sourceChoicesForVoice
 
 // PlayerVideoSelection
 internal val VideoVariant.playerOrder: Double get() = episodeOrderValue() ?: Double.MAX_VALUE
@@ -52,11 +54,10 @@ internal fun List<VideoVariant>.sortedForPlayer(
     preferredGroupKey: String?,
     preferredVoiceKey: String? = matchingVoiceKeyForGroup(preferredGroupKey),
 ): List<VideoVariant> {
-    val voiceKey = preferredVoiceKey?.takeIf { it.isNotBlank() }
-    val scopedVideos = voiceKey
-        ?.let { key -> filter { it.matchingVoiceKey == key } }
-        ?.takeIf { it.isNotEmpty() }
-        ?: this
+    val scopedVideos = filter {
+        (preferredGroupKey == null || it.groupKey == preferredGroupKey) &&
+            (preferredVoiceKey == null || it.matchingVoiceKey == preferredVoiceKey)
+    }
     return scopedVideos.groupBy { it.matchingEpisodeKey }
         .values
         .mapNotNull { variants -> variants.preferredEpisodeVariant(preferredGroupKey, null) }
@@ -84,6 +85,8 @@ internal fun List<VideoVariant>.pickerVoiceKey(selectedGroup: String?): String? 
     if (selectedGroup != null) {
         firstOrNull { it.groupKey == selectedGroup }?.let { return it.matchingVoiceKey }
         if (any { it.matchingVoiceKey == selectedGroup }) return selectedGroup
+        val savedVoice = selectedGroup.substringAfter('|').normalizedVoiceKey()
+        if (any { it.matchingVoiceKey == savedVoice }) return savedVoice
     }
     return siteDefaultVideo()?.matchingVoiceKey
 }
@@ -95,6 +98,14 @@ internal class EpisodeCatalog(val videos: List<VideoVariant>) {
     val episodeCount: Int get() = episodes.size
     // A provider can repeat the same dub for every episode. An unnamed track is still one choice.
     val voices by lazy { videos.groupBy(VideoVariant::matchingVoiceKey) }
+
+    fun sourceChoicesForVoice(voice: String, currentGroup: String?): List<VideoVariant> {
+        if (currentGroup == null) return emptyList()
+        val variants = voices.getValue(voice)
+        val current = videos.firstOrNull { it.groupKey == currentGroup }
+            ?: return variants.distinctBy { it.groupKey }
+        return variants.sourceChoicesForVoice(current).distinctBy { it.groupKey }
+    }
 
     fun groupForVoice(voice: String, currentGroup: String?): String {
         val current = videos.firstOrNull { it.groupKey == currentGroup }
@@ -119,6 +130,19 @@ internal class EpisodeCatalog(val videos: List<VideoVariant>) {
     fun initialGroup(
         history: PlaybackProgress?, selection: PlaybackSelection? = null, offline: Boolean = false,
     ): String? = selectInitialVideoSelection(videos, offline, selection).withHistory(videos, history, offline)
+
+    /** A display row can stand in for a missing group, but it cannot silently start playback. */
+    fun sourceChoicesFor(video: VideoVariant, selectedGroup: String?, offline: Boolean): List<VideoVariant> {
+        if (selectedGroup == null || selectedGroup == video.groupKey || selectedGroup == video.matchingVoiceKey) {
+            return emptyList()
+        }
+        val candidates = episodes[video.matchingEpisodeKey].orEmpty().filter {
+            it.animeId == video.animeId && (!offline || it.isOfflineAvailable)
+        }
+        val voice = videos.pickerVoiceKey(selectedGroup)
+        return candidates.filter { it.matchingVoiceKey == voice }.ifEmpty { candidates }
+            .distinctBy { it.groupKey to it.sourceSelectionKey }
+    }
 
     fun presentation(selectedGroup: String?): VideoPickerPresentation {
         val source = selectedGroup?.takeIf { key -> videos.any { it.groupKey == key } }
@@ -191,11 +215,9 @@ internal data class HeroResumeTarget(
 
 internal fun List<VideoVariant>.heroStartVideo(selectedGroup: String?): VideoVariant? {
     if (isEmpty()) return null
-    val preferredGroup = selectedGroup?.takeIf { groupKey -> any { it.groupKey == groupKey } }
-        ?: siteDefaultVideo()?.groupKey
-    val preferredVoice = matchingVoiceKeyForGroup(preferredGroup)
+    val preferredGroup = selectedGroup ?: siteDefaultVideo()?.groupKey
     return asSequence()
-        .filter { preferredVoice == null || it.matchingVoiceKey == preferredVoice }
+        .filter { it.groupKey == preferredGroup }
         .groupBy(VideoVariant::matchingEpisodeKey)
         .values.asSequence()
         .map { EpisodeChoice(it, preferredGroup, null) }
@@ -267,15 +289,10 @@ internal fun Iterable<PlaybackProgress>.resolveLatestResumeTarget(
         }
         .firstOrNull()
         ?: return null
-    val preferredVideo = preferredGroupKey
-        ?.takeIf { groupKey -> videos.any { it.groupKey == groupKey } }
-        ?.let { groupKey ->
-            val preferredVoiceKey = videos.matchingVoiceKeyForGroup(groupKey)
-            videos.filter { it.isSameEpisodeAs(target.video) &&
-                (preferredVoiceKey == null || it.matchingVoiceKey == preferredVoiceKey)
-            }.preferredEpisodeVariant(groupKey, null)
-        }
-    return target.copy(video = preferredVideo ?: target.video)
+    val group = preferredGroupKey ?: return target
+    val preferred = videos.filter { it.isSameEpisodeAs(target.video) && it.groupKey == group }
+        .preferredEpisodeVariant(group, null) ?: return null
+    return target.copy(video = preferred)
 }
 
 /** Narrow the search in either direction without changing history order or source priority.

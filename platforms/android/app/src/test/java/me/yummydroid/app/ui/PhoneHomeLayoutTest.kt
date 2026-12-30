@@ -41,6 +41,12 @@ import org.robolectric.annotation.Config
 class PhoneHomeLayoutTest {
     @get:Rule val compose = createComposeRule()
 
+    private var handler: ((InputActionEvent) -> Boolean)? = null
+
+    private fun pressPageBack() = compose.runOnIdle {
+        assertTrue(checkNotNull(handler)(InputActionEvent(InputAction.Back, followsPointerInput = true)))
+    }
+
     private val catalog = YummyDroidUiState(
         settings = AppSettings(contentLanguage = ContentLanguage.English),
         featured = LoadState.Ready(emptyList()), searchResults = LoadState.Ready(emptyList()),
@@ -116,7 +122,7 @@ class PhoneHomeLayoutTest {
     }
 
     @Test fun emptyHistoryOpensUpcomingEvenWhenCatalogHasASavedSearchAndResumeBanner() {
-        val actions = noOpActions(repository = YummyAnimeRepository(api = profileNavigationApi {
+        val actions = noOpActions(register = { handler = it }, repository = YummyAnimeRepository(api = profileNavigationApi {
             check(it.url.encodedPath == "/anime")
             check(it.url.queryParameter("status") == "announcement")
             """[{"anime_id":7,"title":"Upcoming fixture"}]"""
@@ -143,7 +149,7 @@ class PhoneHomeLayoutTest {
         compose.onNodeWithText("Upcoming fixture").assertIsDisplayed()
         val page = compose.assertCatalogPage("Announcements")
         assertPageNavigation()
-        action("Back").performClick()
+        pressPageBack()
         page.assertDoesNotExist()
         compose.onNodeWithText("Upcoming fixture").assertDoesNotExist()
         // The narrow menu restores the last selected row, even when the first row is off screen.
@@ -158,7 +164,6 @@ class PhoneHomeLayoutTest {
         PersonalFeedStorage(RuntimeEnvironment.getApplication()).save(
             null, PersonalFeedPreferences(hidden = FeedSection.entries.toSet() - FeedSection.History),
         )
-        var handler: ((InputActionEvent) -> Boolean)? = null
         val actions = noOpActions(register = { handler = it }, repository = YummyAnimeRepository(api = profileNavigationApi {
             check(it.url.encodedPath == "/feed")
             """{"recommends":[]}"""
@@ -174,7 +179,7 @@ class PhoneHomeLayoutTest {
             menu.assertDoesNotExist()
             val page = compose.assertCatalogPage(panel)
             assertPageNavigation()
-            compose.runOnIdle { assertTrue(checkNotNull(handler)(InputActionEvent(InputAction.Back))) }
+            pressPageBack()
             page.assertDoesNotExist()
             menu.assertIsDisplayed()
             compose.onNodeWithText(entry).assertIsDisplayed()
@@ -185,7 +190,7 @@ class PhoneHomeLayoutTest {
     }
 
     @Test fun guestCanEnterACollectionReturnToTheListAndChooseTheCatalogTab() {
-        val actions = noOpActions(repository = YummyAnimeRepository(api = profileNavigationApi { request ->
+        val actions = noOpActions(register = { handler = it }, repository = YummyAnimeRepository(api = profileNavigationApi { request ->
             check(request.header("Authorization") == null)
             when (request.url.encodedPath) {
                 "/collection" -> """[{"id":7,"title":"Films"}]"""
@@ -205,7 +210,7 @@ class PhoneHomeLayoutTest {
         val collection = compose.assertCatalogPage("Films")
         browser.assertDoesNotExist()
         assertPageNavigation()
-        action("Back").performClick()
+        pressPageBack()
         collection.assertDoesNotExist()
         browser.assertIsDisplayed()
         compose.onNodeWithText("Films").assertIsDisplayed()
@@ -217,7 +222,8 @@ class PhoneHomeLayoutTest {
     }
 
     private fun assertPageNavigation() {
-        for (label in listOf("Back", "Menu", "Settings", "Account", "Catalog", "History", "Schedule", "Downloads")) {
+        action("Back").assertDoesNotExist()
+        for (label in listOf("Menu", "Settings", "Account", "Catalog", "History", "Schedule", "Downloads")) {
             action(label).assertIsDisplayed().assertHasClickAction()
         }
         action("Search").assertDoesNotExist()

@@ -211,7 +211,8 @@ class GuiAuditRenderTest {
         compose.mainClock.advanceTimeBy(600)
         val grid = compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText(titles[1].title)))
         val tabs = compose.onNodeWithText("Выбор сайта").getUnclippedBoundsInRoot()
-        val bar = compose.onNodeWithContentDescription("Назад").getUnclippedBoundsInRoot()
+        compose.onNodeWithContentDescription("Назад").assertDoesNotExist()
+        val bar = compose.onNodeWithContentDescription("Меню").getUnclippedBoundsInRoot()
         val footer = compose.onNodeWithContentDescription("Каталог").getUnclippedBoundsInRoot()
         capture("phone-recommendations-before-scroll", 360, 800)
         grid.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 170f) }
@@ -949,7 +950,8 @@ class GuiAuditRenderTest {
             check(req.method == "GET" && req.url.encodedPath == "/posts" && req.url.queryParameter("anime_id") == "1")
             """[{"id":7,"title":"Расписание фестиваля"}]"""
         })
-        val actions = noOpActions(repository = repository)
+        var handler: ((InputActionEvent) -> Boolean)? = null
+        val actions = noOpActions(repository = repository, register = { handler = it })
         val state = catalog().copy(
             route = AppRoute.Details(1), details = LoadState.Ready(details()),
             videos = LoadState.Ready(emptyList()),
@@ -971,7 +973,8 @@ class GuiAuditRenderTest {
         }
         assertEquals(listOf("/posts"), paths.toList())
         compose.assertCatalogPage("Новости об аниме")
-        compose.onNodeWithContentDescription("Назад").performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithContentDescription("Назад").assertDoesNotExist()
+        compose.runOnIdle { assertTrue(checkNotNull(handler)(InputActionEvent(InputAction.Back, followsPointerInput = true))) }
         compose.onNodeWithText("Расписание фестиваля").assertDoesNotExist()
         compose.onNodeWithText("Новости").assertIsDisplayed().assertHasClickAction()
         pressDialogBack()
@@ -1098,7 +1101,7 @@ class GuiAuditRenderTest {
     private fun assertReadingPage(title: String) {
         compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithText(title).assertIsDisplayed()
-        compose.onNodeWithContentDescription("Назад").assertIsDisplayed().assertHasClickAction()
+        compose.onNodeWithContentDescription("Назад").assertDoesNotExist()
     }
 
     private fun readingPage(prefix: String, reviews: Boolean, mode: InterfaceMode = InterfaceMode.Phone) {
@@ -1159,7 +1162,7 @@ class GuiAuditRenderTest {
         assertReadingPage(heading)
         row.assertIsDisplayed()
         if (remote) row.assertIsFocused()
-        compose.onNodeWithContentDescription("Назад").performClick()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.onNodeWithText(heading).assertDoesNotExist()
         row.assertDoesNotExist()
         compose.onNode(isDialog()).assertDoesNotExist()
@@ -1841,25 +1844,27 @@ class GuiAuditRenderTest {
 
     @Test @Config(qualifiers = "w411dp-h860dp-port-mdpi")
     fun phoneSectionToolbarKeepsPageActionsOnOppositeSidesOfTheCamera() {
-        checkSectionCamera(150, 190)
+        checkSectionCamera(150, 190, phone = true)
     }
 
-    private fun checkSectionCamera(left: Int, right: Int) {
+    private fun checkSectionCamera(left: Int, right: Int, phone: Boolean = false) {
         lateinit var window: View
         lateinit var labels: List<String>
+        lateinit var backLabel: String
         val clicks = mutableListOf<String>()
         val state = catalog()
         compose.setContent {
             YummyDroidTheme {
                 window = LocalView.current
+                backLabel = uiText(R.string.ui_back)
                 labels = listOf(
-                    uiText(R.string.ui_back), uiText(R.string.ui_search), uiText(R.string.ui_refresh),
+                    uiText(R.string.ui_search), uiText(R.string.ui_refresh),
                     uiText(R.string.home_shortcuts), uiText(R.string.ui_settings), uiText(R.string.ui_account),
                 )
                 CompositionLocalProvider(LocalAppNavigationController provides remember { AppNavigationController() }) {
                     CatalogPageChrome(
                         "Collections", AppScreenKey.Home, 0L, state, { clicks += it.name },
-                        { clicks += "menu" }, { clicks += "settings" }, { clicks += "account" }, { clicks += "back" },
+                        { clicks += "menu" }, { clicks += "settings" }, { clicks += "account" },
                         ShelfPageTools(
                             ShelfPageAction({ clicks += "refresh" }),
                             leading = ShelfPageAction({ clicks += "search" }, Icons.Default.Search, R.string.ui_search),
@@ -1869,8 +1874,15 @@ class GuiAuditRenderTest {
             }
         }
         compose.waitForIdle()
+        compose.onNodeWithContentDescription(backLabel).assertDoesNotExist()
         fun button(index: Int) = compose.onNodeWithContentDescription(labels[index]).assertIsDisplayed()
         val original = button(0).getUnclippedBoundsInRoot()
+        if (phone) {
+            val width = with(compose.density) { window.width.toDp() }
+            val inset = width - button(labels.lastIndex).getUnclippedBoundsInRoot().right
+            val title = compose.onNodeWithText("Collections").assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertEquals((inset + original.left).value / 2, (title.left + title.right).value / 2, 1f)
+        }
         setTopCamera(window, Rect(left, 0, right, 44))
         val buttons = labels.indices.map { button(it).getUnclippedBoundsInRoot() }
         for (bounds in buttons) {
@@ -1878,18 +1890,17 @@ class GuiAuditRenderTest {
             assertTrue("Camera [$left,$right] overlaps $bounds", bounds.right <= left.dp || bounds.left >= right.dp)
             assertEquals(48.dp, bounds.right - bounds.left)
         }
-        assertTrue("Expected a split between actions: $buttons", buttons[1].right <= left.dp && buttons[2].left >= right.dp)
+        assertTrue("Expected a split between actions: $buttons", buttons[0].right <= left.dp && buttons[1].left >= right.dp)
         compose.captureCatalogPage("android-section-camera-$left")
+        button(0).performClick()
         button(1).performClick()
-        button(2).performClick()
         setTopCamera(window, null)
         assertEquals(original, button(0).getUnclippedBoundsInRoot())
-        button(0).performClick()
-        assertEquals(listOf("search", "refresh", "back"), clicks)
+        assertEquals(listOf("search", "refresh"), clicks)
     }
 
     @Test @Config(qualifiers = "w840dp-h720dp-land-mdpi")
-    fun standalonePageKeepsTitleAndBackClearOfMovingCameraInRtl() {
+    fun standalonePageCentersTitleAndAvoidsMovingCameraInRtl() {
         lateinit var window: View
         lateinit var label: String
         var exits = 0
@@ -1906,20 +1917,21 @@ class GuiAuditRenderTest {
             }
         }
         compose.waitForIdle()
-        val back = compose.onNodeWithContentDescription(label)
-        val original = back.getUnclippedBoundsInRoot()
+        compose.onNodeWithContentDescription(label).assertDoesNotExist()
+        val title = compose.onNodeWithText("Settings").assertIsDisplayed()
+        val original = title.getUnclippedBoundsInRoot()
+        assertEquals(420f, (original.left + original.right).value / 2, 1f)
         val body = compose.onNodeWithText("Interface").getUnclippedBoundsInRoot()
         for (left in listOf(780, 400, 40)) {
             setTopCamera(window, Rect(left, 0, left + 40, 44))
-            for (bounds in listOf(back.getUnclippedBoundsInRoot(), compose.onNodeWithText("Settings").getUnclippedBoundsInRoot())) {
-                assertTrue("Obstacle at $left overlaps $bounds", bounds.right <= left.dp || bounds.left >= (left + 40).dp)
-            }
-            assertEquals(original.top, back.getUnclippedBoundsInRoot().top)
+            val bounds = title.assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue("Obstacle at $left overlaps $bounds", bounds.right <= left.dp || bounds.left >= (left + 40).dp)
+            assertEquals(original.top, bounds.top)
             assertEquals(body, compose.onNodeWithText("Interface").getUnclippedBoundsInRoot())
         }
         setTopCamera(window, null)
-        assertEquals(original, back.getUnclippedBoundsInRoot())
-        back.performClick()
+        assertEquals(original, title.getUnclippedBoundsInRoot())
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
         assertEquals(1, exits)
     }
 
@@ -2558,7 +2570,7 @@ class GuiAuditRenderTest {
         if (scene == DialogScene.Settings) {
             compose.onNode(isDialog()).assertDoesNotExist()
             compose.onNodeWithText("Настройки").assertIsDisplayed()
-            compose.onNodeWithContentDescription("Назад").assertIsDisplayed().assertHasClickAction()
+            compose.onNodeWithContentDescription("Назад").assertDoesNotExist()
             if (width == 360) {
                 compose.onNodeWithContentDescription("Разделы").assertIsDisplayed().assertHasClickAction()
             } else {

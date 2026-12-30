@@ -108,7 +108,6 @@ class ResolvedStreamPostProcessorTest {
                 withContext(policy) {
                     processor(client).process(ResolvedVideoStream(
                         url = "https://cdn.example.test/master.m3u8", mimeType = "application/x-mpegURL", headers = emptyMap(),
-                        fallbackUrls = listOf("https://cdn.example.test/fallback.m3u8"),
                     ))
                 }
             }
@@ -127,40 +126,24 @@ class ResolvedStreamPostProcessorTest {
         assertFailsWith<CancellationException> {
             processor(client).process(ResolvedVideoStream(
                 url = "https://cdn.example.test/master.m3u8", mimeType = "application/x-mpegURL", headers = emptyMap(),
-                fallbackUrls = listOf("https://cdn.example.test/fallback.m3u8"),
             ))
         }
         assertEquals(1, requests)
     }
 
     @Test
-    fun firstPlayableFallbackWinsWithoutLosingRemainingCandidates() = runBlocking {
+    fun failedProbeStopsAtTheSelectedAddress() = runBlocking {
         val failedUrl = "https://cdn.example.test/failed/master.m3u8"
-        val playableUrl = "https://cdn.example.test/playable/master.m3u8"
-        val standbyUrl = "https://cdn.example.test/standby/master.m3u8"
         val requestedUrls = mutableListOf<String>()
         val client = client { request ->
             requestedUrls += request.url.toString()
-            if (request.url.toString() == failedUrl) {
-                response(request, code = 404, body = "missing", contentType = "text/plain")
-            } else {
-                response(request, body = HLS_720, contentType = "application/x-mpegURL")
-            }
+            response(request, code = 404, body = "missing", contentType = "text/plain")
         }
-
-        val result = processor(client).process(
-            ResolvedVideoStream(
-                url = failedUrl,
-                mimeType = "application/x-mpegURL",
-                headers = mapOf("Referer" to "https://player.example.test/"),
-                fallbackUrls = listOf(playableUrl, standbyUrl),
-            ),
-        )
-
-        assertEquals(playableUrl, result.url)
-        assertEquals(listOf(failedUrl, standbyUrl), result.fallbackUrls)
-        assertEquals(listOf(720), result.availableQualities.mapNotNull { it.height })
-        assertEquals(listOf(failedUrl, playableUrl, playableUrl), requestedUrls)
+        val error = assertFailsWith<java.io.IOException> {
+            processor(client).process(ResolvedVideoStream(failedUrl, "application/x-mpegURL", emptyMap()))
+        }
+        assertEquals("Source returned HTTP 404", error.message)
+        assertEquals(listOf(failedUrl), requestedUrls)
     }
 
     @Test
@@ -181,25 +164,19 @@ class ResolvedStreamPostProcessorTest {
     }
 
     @Test
-    fun skippedProbeKeepsFallbackCandidatesWithoutTestingThem() = runBlocking {
+    fun skippedProbeRetainsSelectedUrlWithoutNetworkRequests() = runBlocking {
         val client = client { error("Network must not be used for skipped fallback candidates") }
-        val fallbackUrls = listOf(
-            "https://cdn.example.test/video/720p/master.m3u8",
-            "https://cdn.example.test/video/480p/master.m3u8",
-        )
 
         val result = processor(client).process(
             ResolvedVideoStream(
                 url = "https://cdn.example.test/video/1080p/master.m3u8",
                 mimeType = "application/x-mpegURL",
                 headers = emptyMap(),
-                fallbackUrls = fallbackUrls,
                 skipPlaybackProbe = true,
             ),
         )
 
         assertEquals("https://cdn.example.test/video/1080p/master.m3u8", result.url)
-        assertEquals(fallbackUrls, result.fallbackUrls)
         assertEquals(listOf(1080), result.availableQualities.mapNotNull { it.height })
     }
 
@@ -225,6 +202,26 @@ class ResolvedStreamPostProcessorTest {
         )
 
         assertEquals(listOf(candidate), result.subtitles)
+    }
+
+    @Test
+    fun downloadDiscoversMissingManifestHeightsEvenWhenPlaybackProbeIsDeferred() = runBlocking {
+        val url = "https://cdn.example.test/video/master.m3u8"
+        val requests = mutableListOf<String>()
+        val processor = processor(client { request ->
+            requests += request.url.toString()
+            response(request, body = HLS_720, contentType = "application/x-mpegURL")
+        })
+        val stream = ResolvedVideoStream(url, "application/x-mpegURL", emptyMap(), skipPlaybackProbe = true)
+        processor.process(stream)
+        assertTrue(requests.isEmpty())
+        withContext(DownloadSourceRequestPolicy()) {
+            val discovered = processor.process(stream)
+            assertEquals(listOf(720), discovered.availableQualities.map { it.height })
+            assertEquals(720, discovered.maxVideoHeight)
+            processor.process(discovered)
+        }
+        assertEquals(listOf(url), requests)
     }
 
     @Test

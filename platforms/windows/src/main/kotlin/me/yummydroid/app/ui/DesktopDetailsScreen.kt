@@ -42,7 +42,7 @@ internal fun DesktopDetailsScreen(
     episodeHistory: List<PlaybackProgress>,
     onPlay: (VideoVariant, Long) -> Unit,
     onReset: () -> Unit,
-    backFocus: FocusRequester,
+    headingFocus: FocusRequester,
     onRelated: (Long) -> Unit,
     onSite: (String) -> Unit,
     onComments: () -> Unit,
@@ -81,6 +81,7 @@ internal fun DesktopDetailsScreen(
     val playback = rememberClientTitlePlayback(info, catalog, selected, history, episodeHistory, offline = details.offlineMode)
     val policy = resolveDetailsHeroActionPolicy(
         playback.watchVideo, playback.resume, !details.offlineMode && sources.downloads.isNotEmpty(), playback.hasProgress,
+        downloadVideo = sources.downloads.firstOrNull(),
     )
     val toolbar = LocalShelfOverlayInsets.current.calculateTopPadding()
     val toolbarPx = with(LocalDensity.current) { toolbar.roundToPx() }
@@ -161,7 +162,7 @@ internal fun DesktopDetailsScreen(
                             filters = heroFilters,
                             episodeSummary = playback.episodeSummary,
                             episodeAvailabilitySummary = playback.availability,
-                            headingModifier = { frame.titleDrag.pointerHoverIcon(PointerIcon.Hand) },
+                            headingModifier = { frame.titleDrag.focusRequester(headingFocus).pointerHoverIcon(PointerIcon.Hand) },
                             onCollapse = { scope.launch { if (active) scroll.scrollTo(0) } },
                             readingModifier = reading.modifier(),
                             rating = {
@@ -233,7 +234,7 @@ internal fun DesktopDetailsScreen(
                                     target = { index, initial ->
                                         val target = targets[index]
                                         val focus = if (target == null) Modifier else Modifier.focusRequester(target)
-                                        if (initial) focus.navigationEntryFocus(enterAtTop, info.id, backFocus) else focus
+                                        if (initial) focus.navigationEntryFocus(enterAtTop, info.id, headingFocus) else focus
                                     },
                                     busy = site?.busy == true,
                                 ) {
@@ -302,14 +303,11 @@ private fun DesktopTitleWindow(
         val margin = ((width - maxWidth) / 2).coerceAtLeast(0.dp)
         val pitch = with(density) { windowControlPitch(width).roundToPx().toDp() }
         val pad = shelfHorizontalPadding(width)
-        val buttonInset = pad + ToolbarTarget + 12.dp - margin
-        val titleStart = maxOf(geometry.horizontalPadding, buttonInset)
-        val titleEnd = maxOf(geometry.horizontalPadding, buttonInset + pitch * 2)
-        val inline = maxWidth - titleStart - titleEnd >= 200.dp * density.fontScale
+        val titleEnd = maxOf(geometry.horizontalPadding, pad + ToolbarTarget + 12.dp - margin + pitch * 2)
+        val inline = maxWidth - geometry.horizontalPadding - titleEnd >= 144.dp * density.fontScale
         if (LocalUiControlEffectsEnabled.current) frame.dragArea(Modifier.fillMaxWidth().height(toolbar))
         val caption = ClientTitleCaption(
             top = if (inline) 8.dp else toolbar,
-            start = if (inline) titleStart - geometry.horizontalPadding else 0.dp,
             end = if (inline) titleEnd - geometry.horizontalPadding else 0.dp,
             rowHeight = if (inline) ToolbarTarget else 0.dp,
         )

@@ -5,29 +5,27 @@ import me.yummydroid.app.data.*
 /** Match the original provider even when the playback source is currently labelled "local". */
 private fun VideoVariant.sameRecordingSource(other: VideoVariant): Boolean {
     if (!hasSamePlaybackContextAs(other)) return false
-    // Saved download tickets deliberately omit the provider URL.
-    if (url.isBlank() || other.url.isBlank()) return when {
-        id > 0 && id == other.id -> true
-        playerId > 0 && other.playerId > 0 -> playerId == other.playerId
-        else -> matchingPlayerKey.isNotBlank() && matchingPlayerKey == other.matchingPlayerKey
+    if (id > 0 && other.id > 0 && id != other.id) return false
+    // Saved tickets deliberately omit the URL. Old tickets may also lack a provider label or ID.
+    if (url.isBlank() || other.url.isBlank()) {
+        if (playerId > 0 && other.playerId > 0 && playerId != other.playerId) return false
+        if (matchingPlayerKey.isNotBlank() && other.matchingPlayerKey.isNotBlank()) {
+            return matchingPlayerKey == other.matchingPlayerKey
+        }
+        return id > 0 && id == other.id || playerId > 0 && playerId == other.playerId
     }
+    if (!hasSamePlaybackProviderAs(other)) return false
     return withoutLocalPlayback().hasSamePlaybackSourceAs(other.withoutLocalPlayback())
 }
 
 fun VideoVariant.offlinePlaybackCandidates(
     videos: List<VideoVariant>,
     quality: PreferredQuality,
-    lockSource: Boolean = false,
-    excludedSourceKeys: Set<String> = emptySet(),
     screenHeightPx: Int? = null,
 ): List<VideoVariant> = videos.asSequence()
-    .filter { it.animeId == animeId && it.isSameEpisodeAs(this) && it.isOfflineAvailable }
-    .filter { !lockSource || it.sameRecordingSource(this) }
-    .filterNot { it.playbackSourceKey in excludedSourceKeys }
+    .filter { it.isOfflineAvailable && it.sameRecordingSource(this) }
     .map { it.forOfflineQuality(quality, screenHeightPx) }
     .sortedWith(compareByDescending<VideoVariant> { it.id == id }
-        .thenByDescending { it.hasSameVoiceAs(this) }
-        .thenByDescending { it.sameRecordingSource(this) }
         .thenByDescending { it.primaryOfflineFile()?.qualityHeight()?.qualityPreferenceScore(quality, screenHeightPx) ?: 0 })
     .toList()
 
@@ -39,7 +37,7 @@ fun VideoVariant.episodePlaybackSource(
     offlineOnly: Boolean,
     screenHeightPx: Int? = null,
 ): VideoVariant {
-    val local = offlinePlaybackCandidates(videos, quality, lockSource = true, screenHeightPx = screenHeightPx)
+    val local = offlinePlaybackCandidates(videos, quality, screenHeightPx = screenHeightPx)
     if (offlineOnly || manualSource == "local") return local.firstOrNull() ?: this
     if (manualSource == null && isOfflineAvailable) {
         local.firstOrNull { it.primaryOfflineFile()?.matchesPreferredQuality(quality) == true }?.let { return it }
@@ -86,7 +84,7 @@ fun VideoVariant.playbackQualityChoices(
     val network = if (offlineOnly) emptyList() else online.ifEmpty { networkVideo.sourceQualities }
         .mapNotNull { PreferredQuality.fromHeight(it.height)?.takeIf { quality -> quality.height != null } }
         .map { PlaybackQualityChoice(it, networkVideo) }
-    val local = offlinePlaybackCandidates(videos + this, PreferredQuality.Auto, lockSource = true)
+    val local = offlinePlaybackCandidates(videos + this, PreferredQuality.Auto)
         .flatMap { candidate ->
             candidate.offlineFiles.mapNotNull { file ->
                 val quality = PreferredQuality.fromHeight(file.qualityHeight()) ?: return@mapNotNull null

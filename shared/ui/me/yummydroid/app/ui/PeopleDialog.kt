@@ -1,14 +1,13 @@
 package me.yummydroid.app.ui
 
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -59,12 +58,11 @@ internal fun PeopleDialog(
     // A nested statistics modal leaves the originating profile, its scroll and focus in place.
     val page = navigation.profileBelowStats ?: current
     val back = { navigation.back(onDismiss) }
-    val parent = back.takeIf { page === current && navigation.hasParent }
     key(source, page) {
         if (page is PeopleRoute.Friends) page.bind(source.sessionKey, source.viewer)
         when (page) {
             is PeopleRoute.Directory -> PeopleDirectory(
-                page, source.viewer, source.search, source.friends, parent, back,
+                page, source.viewer, source.search, source.friends, back,
             ) { navigation.open(PeopleRoute.Profile(it.id)) }
             is PeopleRoute.Profile -> ShelfDialog(
                 maxPanelWidth = 520.dp,
@@ -73,8 +71,8 @@ internal fun PeopleDialog(
                 confirmButton = null,
                 paneTitle = uiText(R.string.ui_profile_eb0b9b),
                 text = {
-                    PeopleResult({ source.profile(page.id) }, parent) { user ->
-                        PublicProfile(source, user, parent, navigation, onMessage, work, library != null)
+                    PeopleResult({ source.profile(page.id) }, focusStatus = true) { user ->
+                        PublicProfile(source, user, navigation, onMessage, work, library != null)
                     }
                 },
             )
@@ -93,7 +91,6 @@ internal fun PeopleDialog(
 private fun PublicProfile(
     source: PeopleSource,
     user: CommunityUser,
-    parent: (() -> Unit)?,
     navigation: PeopleNavigation,
     onMessage: (CommunityUser) -> Unit,
     work: @Composable (Long, Boolean) -> UserWorkActions,
@@ -102,7 +99,7 @@ private fun PublicProfile(
     val viewer = source.viewer
     val ownPage = viewer == user.id
     val preferLists = hasLists && (navigation.page as? PeopleRoute.Profile)?.preferLists == true
-    PeopleProfileContent(user, parent) {
+    PeopleProfileContent(user) {
         UserProfileActivity(
             user, ownPage,
             onMessage = viewer?.let { { onMessage(user) } },
@@ -132,13 +129,11 @@ private fun PublicProfile(
 // Linked previews can display the profile without a nested account navigation stack.
 @Composable
 internal fun PeopleProfileContent(
-    user: CommunityUser, parent: (() -> Unit)? = null, activity: (@Composable () -> Unit)? = null,
+    user: CommunityUser, activity: (@Composable () -> Unit)? = null,
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(YummySpacing.md)) {
         if (activity != null) {
-            PeopleRow(parent, focusBack = false) {
-                ProfileIdentity(user.id, user.nickname, user.avatarUrl, lastOnline = user.lastOnlineLabel())
-            }
+            ProfileIdentity(user.id, user.nickname, user.avatarUrl, lastOnline = user.lastOnlineLabel())
             if (user.banned) Text(uiText(R.string.ui_the_account_is_blocked_on_the_site), color = MaterialTheme.colorScheme.error)
         } else {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YummySpacing.md)) {
@@ -158,32 +153,14 @@ internal fun PeopleProfileContent(
 }
 
 @Composable
-internal fun PeopleRow(
-    back: (() -> Unit)?,
-    focusBack: Boolean = true,
-    content: @Composable RowScope.() -> Unit,
-) {
-    Row(
-        Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm),
-    ) {
-        if (back != null) DialogHeaderAction(
-            Icons.AutoMirrored.Filled.ArrowBack, uiText(R.string.ui_back), back, Modifier.navigationEntryFocus(focusBack),
-        )
-        content()
-    }
-}
-
-@Composable
 internal fun <T> PeopleResult(
-    load: suspend () -> T, back: (() -> Unit)? = null, content: @Composable (T) -> Unit,
+    load: suspend () -> T, focusStatus: Boolean = false, content: @Composable (T) -> Unit,
 ) {
     var attempt by remember { mutableIntStateOf(0) }
     val current = rememberPeopleResult(attempt, load)
     when {
-        current == null -> PeopleRow(back) { PeopleLoading() }
-        current.isFailure -> PeopleRow(back) { PeopleRetry(current.exceptionOrNull()) { attempt++ } }
+        current == null -> PeopleLoading(Modifier.peopleStatusFocus(focusStatus))
+        current.isFailure -> PeopleRetry(current.exceptionOrNull(), focus = focusStatus) { attempt++ }
         else -> content(current.getOrThrow())
     }
 }
@@ -210,9 +187,18 @@ internal fun PeopleLoading(modifier: Modifier = Modifier) {
     }
 }
 
+// A standalone dialog needs a key target. Inline requests must leave focus with their host.
+internal fun Modifier.peopleStatusFocus(enabled: Boolean = true): Modifier =
+    if (enabled) navigationEntryFocus(true).focusable() else this
+
 @Composable
-internal fun PeopleRetry(error: Throwable? = null, retry: () -> Unit) {
+internal fun PeopleRetry(error: Throwable? = null, focus: Boolean = false, retry: () -> Unit) {
     val code = (error as? ApiHttpException)?.statusCode
-    if (code == 401 || code == 403) Text(uiText(R.string.people_section_unavailable))
-    else ProfileListRetry(uiText(R.string.people_load_failed), retry)
+    if (code == 401 || code == 403) {
+        Text(uiText(R.string.people_section_unavailable), Modifier.peopleStatusFocus(focus))
+    } else {
+        Box(Modifier.navigationEntryFocus(focus)) {
+            ProfileListRetry(uiText(R.string.people_load_failed), retry)
+        }
+    }
 }

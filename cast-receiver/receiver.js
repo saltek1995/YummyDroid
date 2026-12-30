@@ -239,7 +239,7 @@ const receiver = document.getElementById('receiver');
 const media = document.getElementById('media');
 const title = document.getElementById('media-title');
 const subtitle = document.getElementById('media-subtitle');
-const backButton = document.getElementById('back');
+const stopCastingButton = document.getElementById('stop-casting');
 const currentTime = document.getElementById('current-time');
 const duration = document.getElementById('duration');
 const timeline = document.getElementById('timeline');
@@ -649,11 +649,11 @@ function receiverNavigationRows() {
     const playbackControl = playbackPhase === 'ended' ? primaryPlaybackControl()
         : playPauseButton.disabled ? preferredSelectionControl() || controls[0] : playPauseButton;
     return [
-        { controls: [backButton], ArrowDown: skipButtons[0] || seekControl || playbackControl },
-        { controls: skipButtons, ArrowUp: backButton, ArrowDown: seekControl || playbackControl },
-        { controls: seekControl ? [seekControl] : [], ArrowUp: skipButtons[0] || backButton, ArrowDown: playbackControl },
+        { controls: [stopCastingButton], ArrowDown: skipButtons[0] || seekControl || playbackControl },
+        { controls: skipButtons, ArrowUp: stopCastingButton, ArrowDown: seekControl || playbackControl },
+        { controls: seekControl ? [seekControl] : [], ArrowUp: skipButtons[0] || stopCastingButton, ArrowDown: playbackControl },
         { controls, ArrowUp: seekControl || skipButtons[0] ||
-            (document.activeElement !== playbackControl && playbackControl) || backButton },
+            (document.activeElement !== playbackControl && playbackControl) || stopCastingButton },
     ];
 }
 
@@ -1042,7 +1042,7 @@ for (const [button, direction] of [[seekBackButton, -1], [seekForwardButton, 1]]
         requestControls();
     });
 }
-backButton.addEventListener('click', stopReceiverApplication);
+stopCastingButton.addEventListener('click', stopReceiverApplication);
 previousButton.addEventListener('click', () => {
     requestEpisodeChange('previous');
     requestControls();

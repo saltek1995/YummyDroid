@@ -20,7 +20,12 @@ import me.yummydroid.app.DownloadPlanSlot
 import me.yummydroid.app.DownloadTaskState
 import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.VideoVariant
-import me.yummydroid.app.data.downloadVoiceSlotKey
+import me.yummydroid.app.data.cleanVideoSourceLabel
+import me.yummydroid.app.data.downloadEpisodeKey
+import me.yummydroid.app.data.downloadPlanVoiceKey
+import me.yummydroid.app.data.downloadSourceKey
+import me.yummydroid.app.data.matchesDownloadSource
+import me.yummydroid.app.hasTicketQualityChoice
 
 internal fun PreferredQuality.desktopStorageQuality(legacyName: Boolean): PreferredQuality =
     if (legacyName) PreferredQuality.Auto else this
@@ -34,9 +39,23 @@ internal data class DesktopDownloadTicket(
     val pendingState: DownloadTaskState? = null,
     val legacyName: Boolean = false,
     val member: DownloadPlanMember? = null,
+    val sourceKey: String = video.downloadSourceKey,
+    val fixedFile: Boolean = quality.height == null && !video.hasTicketQualityChoice(),
 ) {
     val storageQuality get() = quality.desktopStorageQuality(legacyName)
     val mediaName get() = desktopMp4FileName(video, storageQuality)
+    val canResume: Boolean
+        get() {
+            if (sourceKey == "unknown" && video.player.cleanVideoSourceLabel().isBlank()) return false
+            val slot = member?.slot ?: return true
+            return slot.episodeKey.removePrefix("index:") == video.downloadEpisodeKey &&
+                slot.voiceKey == video.downloadPlanVoiceKey
+        }
+
+    fun sameMediaAs(other: DesktopDownloadTicket): Boolean =
+        video.animeId == other.video.animeId && video.id == other.video.id && quality == other.quality &&
+            video.playerId == other.video.playerId && sourceKey == other.sourceKey &&
+            video.groupKey == other.video.groupKey && video.downloadEpisodeKey == other.video.downloadEpisodeKey
 }
 
 /** Blocking operations, serialized by the caller within each viewer's directory. */
@@ -76,6 +95,9 @@ internal object DesktopDownloadTickets {
         val pendingState: DownloadTaskState? = null,
         val qualityFile: Boolean = false,
         val member: DownloadPlanMember? = null,
+        // An unnamed player is identified by its host. Never persist its signed URL.
+        val sourceHost: String? = null,
+        val fixedFile: Boolean = false,
     ) {
         init {
             require(version in 1..PLAN_VERSION && animeId > 0 && id > 0 && playerId >= 0 && index >= 0 && createdAt >= 0)
@@ -84,19 +106,24 @@ internal object DesktopDownloadTickets {
             // Legacy tickets give no permission to restart the transfer on their own.
             require(pendingState == null || version >= 2 && !complete && pendingState.queueState.isUnfinished)
             require(!qualityFile || quality.height != null)
+            require(!fixedFile || quality.height == null)
+            if (sourceHost != null) require(player.cleanVideoSourceLabel().isBlank() && safeHost.matches(sourceHost))
             require(listOf(player, dubbing, episode, title).all { it == it.displayText() })
         }
 
-        fun restore() = DesktopDownloadTicket(
-            VideoVariant(
+        fun restore(): DesktopDownloadTicket {
+            val video = VideoVariant(
                 id = id, animeId = animeId, player = player, playerId = playerId, dubbing = dubbing,
                 episode = episode, index = index, url = "", durationSeconds = null, views = 0,
-            ),
-            title, createdAt, complete, quality, pendingState, legacyName = quality.height != null && !qualityFile,
-            member = member,
-        )
+            )
+            return DesktopDownloadTicket(
+                video, title, createdAt, complete, quality, pendingState, legacyName = quality.height != null && !qualityFile,
+                member = member, sourceKey = sourceHost ?: video.downloadSourceKey, fixedFile = fixedFile,
+            )
+        }
     }
 
+    private val safeHost = Regex("[a-z0-9.-]{1,253}")
     private val unsafeText = Regex(""":/|\s//|\\|^/|(?:token|signature|auth|key)=|\bbearer\s""", RegexOption.IGNORE_CASE)
 
     private fun String.displayText() = takeIf {
@@ -119,7 +146,7 @@ internal object DesktopDownloadTickets {
         ) return quality
         val legacy = ticketFor(directory, desktopMp4FileName(video))
         return if (legacy != null && !legacy.complete && legacy.quality == quality &&
-            legacy.video.downloadVoiceSlotKey == video.downloadVoiceSlotKey
+            legacy.canResume && video.matchesDownloadSource(legacy.video, legacy.sourceKey)
         ) legacy.storageQuality else quality
     }
 
@@ -127,6 +154,13 @@ internal object DesktopDownloadTickets {
         require(desktopRecordingName.matches(mediaName))
         val path = directory.toPath().resolve("$mediaName.info")
         return if (Files.isRegularFile(path, NOFOLLOW_LINKS)) readTicket(path) else null
+    }
+
+    fun canUseCheckpoint(directory: File, ticket: DesktopDownloadTicket): Boolean {
+        val path = directory.toPath().resolve(ticket.mediaName + ".info")
+        if (Files.notExists(path, NOFOLLOW_LINKS)) return true
+        val saved = ticketFor(directory, ticket.mediaName) ?: return false
+        return saved.sameMediaAs(ticket) && (saved.complete || saved.member == ticket.member)
     }
 
     fun save(directory: File, ticket: DesktopDownloadTicket) {
@@ -140,6 +174,8 @@ internal object DesktopDownloadTickets {
             ticket.pendingState.takeUnless { ticket.complete },
             qualityFile = ticket.storageQuality.height != null,
             member = ticket.member,
+            sourceHost = ticket.sourceKey.takeIf { video.player.cleanVideoSourceLabel().isBlank() && it != "unknown" },
+            fixedFile = ticket.fixedFile,
         )
         writeMetadata(target, Json.encodeToString(stored), MAX_BYTES)
     }

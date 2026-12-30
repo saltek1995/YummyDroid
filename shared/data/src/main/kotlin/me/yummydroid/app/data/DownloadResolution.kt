@@ -10,6 +10,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 
+class UnsupportedDownloadFormat : IOException("Source only supports interactive playback")
+
 const val SOURCE_RESOLVE_TIMEOUT_MS = 12_000L
 const val CVH_SOURCE_RESOLVE_TIMEOUT_MS = 25_000L
 const val RUNTIME_SOURCE_RESOLVE_TIMEOUT_MS = 45_000L
@@ -18,13 +20,14 @@ fun VideoVariant.sourceResolveTimeoutMs(): Long {
     val source = listOf(url, player.cleanVideoSourceLabel()).joinToString(" ").lowercase(Locale.ROOT)
     return when {
         "alloha" in source || "alloh" in source -> RUNTIME_SOURCE_RESOLVE_TIMEOUT_MS
-        playbackProvider() == PlaybackProvider.Vk || "iframevk.html" in source -> RUNTIME_SOURCE_RESOLVE_TIMEOUT_MS
+        playbackProvider() == PlaybackProvider.Vk || "iframevk.html" in source || url.isYummyEpisodeFrame() ->
+            RUNTIME_SOURCE_RESOLVE_TIMEOUT_MS
         "cvh" in source || "cdnvideohub" in source -> CVH_SOURCE_RESOLVE_TIMEOUT_MS
         else -> SOURCE_RESOLVE_TIMEOUT_MS
     }
 }
 
-/** Sample one representative per selected voice and source. A cached height needs no network probe. */
+/** Sample one representative per selected voice and source. Only reusable download metadata may skip the probe. */
 suspend fun resolveSampledDownloadQualities(
     voiceKeys: Set<String>,
     videos: List<VideoVariant>,
@@ -50,9 +53,8 @@ suspend fun resolveAvailableDownloadQualities(
     val results = videos.downloadQualityCandidatesFor(requested, allEpisodes)
         .onlineDownloadSources()
         .resolveQualityHeights(waitingFor, resolve)
-    // Sources within an episode are alternatives. A batch needs a height common to its known episodes.
-    return results.groupBy { it.first.downloadEpisodeKey }.values
-        .map { sources -> sources.flatMap { it.second }.toSet() }
+    // One video per episode, all from the selected provider.
+    return results.map { it.second.toSet() }
         .filter { it.isNotEmpty() }
         .reduceOrNull { common, episode -> common.intersect(episode) }
         .orEmpty().preferredQualities()
@@ -65,7 +67,7 @@ private suspend fun List<VideoVariant>.resolveQualityHeights(
     waitingFor: (List<VideoVariant>) -> DownloadSourceCoolingDown?,
     resolve: suspend (VideoVariant, PreferredQuality) -> ResolvedVideoStream,
 ): List<Pair<VideoVariant, List<Int>>> {
-    val (known, missing) = partition { it.sourceQualities.any { quality -> quality.height.validVideoQualityHeight() != null } }
+    val (known, missing) = partition { it.cachedDownloadQualities.any { quality -> quality.height.validVideoQualityHeight() != null } }
     val cached = known.map { it to listOf(it).knownSourceQualityHeights() }
     val attempts = missing.resolveCandidates(PreferredQuality.Auto, waitingFor, resolve)
     val discovered = attempts.mapNotNull { it.getOrNull() }
@@ -76,12 +78,14 @@ private suspend fun List<VideoVariant>.resolveQualityHeights(
         }
     val results = cached + discovered
     if (isNotEmpty() && results.all { it.second.isEmpty() }) {
-        attempts.mapNotNull { it.exceptionOrNull() }.earliestCooldown(waitingFor(this))?.let { throw it }
+        val errors = attempts.mapNotNull { it.exceptionOrNull() }
+        errors.earliestCooldown(waitingFor(this))?.let { throw it }
+        errors.filterIsInstance<UnsupportedDownloadFormat>().firstOrNull()?.let { throw it }
     }
     return results
 }
 
-/** Resolve each source once. Stable sorting preserves the requested source and candidate order on ties. */
+/** Resolve only the requested video. The cache may supply heights, never a different address. */
 suspend fun resolveDownloadPlaybacks(
     requested: VideoVariant,
     videos: List<VideoVariant>,
@@ -90,21 +94,24 @@ suspend fun resolveDownloadPlaybacks(
     waitingFor: (List<VideoVariant>) -> DownloadSourceCoolingDown? = { null },
     resolve: suspend (VideoVariant, PreferredQuality) -> ResolvedVideoStream,
 ): List<ResolvedPlayback> {
-    // A batch can have hundreds of episodes. Read the cache only for this episode's sources.
-    val candidates = applyCachedQualities(videos.downloadCandidatesFor(requested).onlineDownloadSources())
-    if (candidates.isEmpty()) throw IOException("No online sources are available for downloading this episode")
-    val attempts = candidates.resolveCandidates(preferredQuality, waitingFor, resolve)
-    val playbacks = attempts.mapNotNull { it.getOrNull() }
-        .filter { it.stream.supportsDownloadQuality(preferredQuality) }
-        .sortedByDescending { (_, stream) ->
-            (stream.selectedVideoHeight ?: stream.url.detectDownloadQualityHeight() ?: stream.sourceResolutionHeight())
-                .qualityPreferenceScore(preferredQuality)
-        }
-    if (playbacks.isNotEmpty()) return playbacks
-    val message = if (preferredQuality.height != null && attempts.any { it.isSuccess }) {
-        "No working source with ${preferredQuality.title} quality is available for download"
-    } else "Could not find a working source for download"
-    throw attempts.mapNotNull { it.exceptionOrNull() }.downloadFailure(message, waitingFor(candidates))
+    val online = videos.downloadCandidatesFor(requested).singleOrNull()?.withoutLocalPlayback()
+        ?: throw IOException("The selected video is unavailable for download")
+    val cached = applyCachedQualities(listOf(online)).singleOrNull()
+        ?.takeIf { it.matchesDownloadSource(online) }
+    val selected = if (cached == null) online else online.copy(sourceQualities = cached.sourceQualities)
+    val sources = listOf(selected)
+    waitingFor(sources)?.let { throw it }
+    val stream = try {
+        selected.resolveDownloadStream(preferredQuality, resolve = resolve)
+    } catch (failure: Exception) {
+        currentCoroutineContext().ensureActive()
+        failure.throwIfCancellation()
+        throw failure.downloadFailure { waitingFor(sources) }
+    }
+    if (!stream.supportsDownloadQuality(preferredQuality)) {
+        throw IOException("The selected video is unavailable in ${preferredQuality.title} quality")
+    }
+    return listOf(ResolvedPlayback(selected, stream))
 }
 
 private fun List<VideoVariant>.onlineDownloadSources(): List<VideoVariant> =
@@ -115,9 +122,15 @@ private fun List<VideoVariant>.onlineDownloadSources(): List<VideoVariant> =
 
 private fun ResolvedVideoStream.supportsDownloadQuality(preferredQuality: PreferredQuality): Boolean {
     val height = preferredQuality.height ?: return true
+    val manifest = isDashStream() || isHlsStream()
+    // A provider's list of heights cannot identify an otherwise unlabelled direct file.
+    if (!manifest && selectedVideoHeight == null && url.detectDownloadQualityHeight() == null) {
+        val heights = availableQualities.mapNotNull { it.height } + listOfNotNull(maxVideoHeight)
+        return heights.distinct().singleOrNull() == height
+    }
     if (downloadQualityInfo().contains(height)) return true
     // A manifest without metadata is validated by the exact representation/variant selector at transfer.
-    return (isDashStream() || isHlsStream()) && selectedVideoHeight == null && maxVideoHeight == null &&
+    return manifest && selectedVideoHeight == null && maxVideoHeight == null &&
         availableQualities.isEmpty() && url.detectDownloadQualityHeight() == null
 }
 
@@ -130,10 +143,6 @@ private suspend fun List<VideoVariant>.resolveCandidates(
         async {
             try {
                 val stream = candidate.resolveDownloadStream(quality, resolve = resolve)
-                if (publicWebUri(stream.url) == null ||
-                    stream.mimeType?.substringBefore(';')?.trim().equals("text/html", ignoreCase = true) ||
-                    PlaybackUrlPolicy.isAdvertising(stream.url, declaredMedia = true)
-                ) throw IOException("Source did not return downloadable media")
                 Result.success(ResolvedPlayback(candidate, stream))
             } catch (failure: Exception) {
                 currentCoroutineContext().ensureActive()
@@ -149,45 +158,51 @@ internal suspend fun VideoVariant.resolveDownloadStream(
     timeoutMs: Long = sourceResolveTimeoutMs(),
     resolve: suspend (VideoVariant, PreferredQuality) -> ResolvedVideoStream,
 ): ResolvedVideoStream {
-    val stream = withTimeoutOrNull(timeoutMs) { resolve(this@resolveDownloadStream, quality) }
+    val resolved = withTimeoutOrNull(timeoutMs) { resolve(this@resolveDownloadStream, quality) }
         ?: throw SocketTimeoutException("Download source resolution timed out")
-    if (stream.availableQualities.isNotEmpty() || stream.maxVideoHeight != null || sourceQualities.isEmpty()) return stream
+    if (publicWebUri(resolved.url) == null ||
+        resolved.mimeType?.substringBefore(';')?.trim().equals("text/html", ignoreCase = true) ||
+        PlaybackUrlPolicy.isAdvertising(resolved.url, declaredMedia = true)
+    ) throw IOException("Source did not return downloadable media")
+    val stream = resolved.withoutDownloadMirrors()
+    if (stream.availableQualities.isNotEmpty() || stream.maxVideoHeight != null || cachedDownloadQualities.isEmpty()) return stream
     // A page listing several heights does not establish which fixed file its resolver returned.
-    val known = sourceQualities.bestSourceQualityPerHeight()
+    val known = cachedDownloadQualities.bestSourceQualityPerHeight()
     if (known.size != 1 && !stream.isDashStream() && !stream.isHlsStream()) return stream
     return stream.copy(availableQualities = known)
 }
 
-/** Only transfer failures may advance to the next source. Commit the winning file outside this loop. */
+private fun ResolvedVideoStream.withoutDownloadMirrors(): ResolvedVideoStream =
+    if (alternatives.isEmpty()) this else copy(alternatives = emptyList())
+
+/** The queue owns retries. A single attempt hands one address to the writer exactly once. */
 suspend fun <T> transferDownloadPlaybacks(
     playbacks: List<ResolvedPlayback>,
     isCancelled: () -> Boolean = { false },
     waitingFor: () -> DownloadSourceCoolingDown? = { null },
     transfer: suspend (ResolvedPlayback) -> T,
 ): T {
-    val failures = mutableListOf<Exception>()
-    for (playback in playbacks) {
+    currentCoroutineContext().ensureActive()
+    check(!isCancelled()) { "Download cancelled" }
+    val playback = playbacks.singleOrNull() ?: throw IOException("Expected one selected video for download")
+    waitingFor()?.let { throw it }
+    try {
+        return transfer(playback.copy(stream = playback.stream.withoutDownloadMirrors()))
+    } catch (failure: Exception) {
         currentCoroutineContext().ensureActive()
-        check(!isCancelled()) { "Download cancelled" }
-        try {
-            return transfer(playback)
-        } catch (failure: Exception) {
-            currentCoroutineContext().ensureActive()
-            failure.throwIfCancellation()
-            if (isCancelled() || failure.message.equals("Download cancelled", ignoreCase = true)) {
-                throw IllegalStateException("Download cancelled", failure)
-            }
-            failures += failure
+        failure.throwIfCancellation()
+        if (isCancelled() || failure.message.equals("Download cancelled", ignoreCase = true)) {
+            throw IllegalStateException("Download cancelled", failure)
         }
+        throw failure.downloadFailure(waitingFor)
     }
-    throw failures.downloadFailure("Could not download episode", waitingFor())
 }
 
 private fun List<Throwable>.earliestCooldown(stored: DownloadSourceCoolingDown?): DownloadSourceCoolingDown? =
     (filterIsInstance<DownloadSourceCoolingDown>() + listOfNotNull(stored)).minByOrNull { it.retryAtMs }
 
-private fun List<Throwable>.downloadFailure(message: String, stored: DownloadSourceCoolingDown?): IOException =
-    earliestCooldown(stored)
-        ?: filterIsInstance<IOException>().firstOrNull { it is DownloadTransferFailure || it is PlaybackHttpException }
-        ?: firstNotNullOfOrNull { it as? IOException }
-        ?: IOException(message, firstOrNull())
+private fun Exception.downloadFailure(waitingFor: () -> DownloadSourceCoolingDown?): IOException = when (this) {
+    is DownloadTransferFailure -> this
+    is PlaybackHttpException -> this
+    else -> waitingFor() ?: this as? IOException ?: IOException("Could not download episode", this)
+}

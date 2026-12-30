@@ -9,7 +9,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import me.yummydroid.app.data.AnimeDetails
 import me.yummydroid.app.data.MAX_DOWNLOAD_PARALLELISM
-import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.data.YummyAnimeRepository
 import me.yummydroid.app.data.cleanVideoSourceLabel
 import me.yummydroid.app.data.readJsonOrNull
@@ -59,6 +58,7 @@ internal class DownloadPlanIntentProcessor(
             repository.refreshDownloadTitle(plan.animeId, queue.profileId)
         } else repository.getAnimeWithVideos(plan.animeId).value
         if (taskRuntime.handleTaskInterruption(summaryTaskId, null, true, true)) return
+        require(details.id == plan.animeId) { taskRuntime.text(R.string.ui_download_plan_failed) }
         val occupied = queue.state.value.tasks.reservedDownloadIds(plan.animeId, videos, resumingPlanId = plan.id)
         val execution = plan.resolveExecution(videos, occupied)
         val progress = execution.start()
@@ -67,7 +67,7 @@ internal class DownloadPlanIntentProcessor(
             return
         }
         initializePlanProgress(summaryTaskId, details.title, progress.status.value)
-        processPlanTargets(summaryTaskId, details, videos, execution.targets, progress)
+        processPlanTargets(summaryTaskId, details, execution.targets, progress)
         finishPlan(summaryTaskId, plan.id, progress)
     }
 
@@ -142,7 +142,6 @@ internal class DownloadPlanIntentProcessor(
     private suspend fun processPlanTargets(
         summaryTaskId: Long,
         details: AnimeDetails,
-        videos: List<VideoVariant>,
         targets: List<ResolvedDownloadPlanItem>,
         progress: DownloadPlanProgress,
     ) {
@@ -150,7 +149,7 @@ internal class DownloadPlanIntentProcessor(
         coroutineScope {
             repeat(MAX_DOWNLOAD_PARALLELISM) {
                 launch {
-                    processPlanWorker(summaryTaskId, details, videos, targets, progress, nextIndex)
+                    processPlanWorker(summaryTaskId, details, targets, progress, nextIndex)
                 }
             }
         }
@@ -159,7 +158,6 @@ internal class DownloadPlanIntentProcessor(
     private suspend fun processPlanWorker(
         summaryTaskId: Long,
         details: AnimeDetails,
-        videos: List<VideoVariant>,
         targets: List<ResolvedDownloadPlanItem>,
         progress: DownloadPlanProgress,
         nextIndex: AtomicInteger,
@@ -170,7 +168,6 @@ internal class DownloadPlanIntentProcessor(
             if (index >= targets.size) return
             val target = targets[index]
             val entry = progress.entry(index)
-            val candidates = target.item.sourceCandidates(videos)
             val taskId = queue.addTask(checkNotNull(entry.member).request(
                 video = target.video,
                 quality = target.quality,
@@ -178,13 +175,11 @@ internal class DownloadPlanIntentProcessor(
                 completed = entry.status.value.completed,
                 episodeTitle = taskRuntime.episodeTitle(target.video),
                 qualityTitle = target.video.downloadTaskSubtitle(target.quality.title, target.item.voiceTitle),
-                compatibleVideoIds = candidates.mapTo(mutableSetOf(target.item.videoId)) { it.id },
             ))
             videoProcessor.process(
                 taskId = taskId,
                 detailsTitle = details.title,
                 details = details,
-                videos = candidates,
                 video = target.video,
                 preferredQuality = target.quality,
                 parentTaskId = summaryTaskId,

@@ -84,7 +84,7 @@ internal class DesktopPlaybackSession(
 
     fun localVariant(video: VideoVariant, quality: PreferredQuality, screenHeightPx: Int?): VideoVariant? =
         if (video.isOfflineAvailable) video else video.offlinePlaybackCandidates(
-            videos, quality, lockSource = true, screenHeightPx = screenHeightPx,
+            videos, quality, screenHeightPx = screenHeightPx,
         ).firstOrNull()
 
     fun localPath(video: VideoVariant): String? {

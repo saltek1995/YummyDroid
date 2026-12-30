@@ -40,6 +40,20 @@ class RegistrationDialogTest {
     private val paths = CopyOnWriteArrayList<String>()
 
     @Test
+    fun systemBackReturnsFromBothEmailFormsToSignInWithoutSubmitting() {
+        showLogin()
+        for ((request, fields) in listOf("Sign up" to 3, "Forgot password?" to 1)) {
+            compose.onNodeWithText(request).performClick()
+            compose.onAllNodes(hasSetTextAction()).assertCountEquals(fields)
+            compose.onNodeWithText("Back").assertDoesNotExist()
+            compose.runOnIdle { pressDialogBack() }
+            compose.onAllNodes(hasSetTextAction()).assertCountEquals(2)
+            compose.onNodeWithText("Cancel").assertExists()
+        }
+        assertTrue(paths.isEmpty())
+    }
+
+    @Test
     fun registrationValidatesBeforeSendingAndReturnsOnlyTheEmailToSignIn() {
         showLogin()
         compose.captureDialog("android-auth-phone-form")

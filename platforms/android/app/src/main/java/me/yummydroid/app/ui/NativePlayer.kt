@@ -1,6 +1,5 @@
 package me.yummydroid.app.ui
 
-import me.yummydroid.app.player.PlaybackMirrors
 import me.yummydroid.app.player.PLAYBACK_SEEK_BUFFER_GRACE_MS
 import me.yummydroid.app.player.PlaybackWait
 import me.yummydroid.app.player.PlaybackWatchdog
@@ -66,6 +65,8 @@ import me.yummydroid.app.PlaybackPosition
 import me.yummydroid.app.PlayerPipController
 import me.yummydroid.app.R
 import me.yummydroid.app.createYummyCastPlaybackPayload
+import me.yummydroid.app.data.PlaybackProvider
+import me.yummydroid.app.data.isPlaybackOnlySource
 import me.yummydroid.app.data.AppSettings
 import me.yummydroid.app.data.OfflineVideoFile
 import me.yummydroid.app.data.PreferredQuality
@@ -425,7 +426,6 @@ internal class NativePlayerLifecycleBinding(
     val metadataDurationSeconds: Int?,
     val state: NativePlayerEventState,
     val callbacks: NativePlayerEventCallbacks,
-    val loadFallback: ((ResolvedVideoStream, Long, Boolean) -> Unit)? = null,
     val receivedNetworkBytes: () -> Long = { 0L },
     val startPositionMs: Long = 0L,
     val canDelayNextEpisode: () -> Boolean = { true },
@@ -477,7 +477,6 @@ private class NativePlayerEventListener(
     private var playbackStartedReported = false
     private var playbackEndedReported = false
     private var watchdogJob: Job? = null
-    private val mirrors = PlaybackMirrors(binding.stream)
 
     override fun onEvents(player: Player, events: Player.Events) {
         if (events.containsAny(Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_DEVICE_INFO_CHANGED)) {
@@ -571,34 +570,11 @@ private class NativePlayerEventListener(
         logPlaybackError(error)
         watchdogJob?.cancel()
         watchdogJob = null
-        if (tryPlayNextStreamFallback(error)) {
-            return
-        }
         fallbackReported = true
         binding.callbacks.onPlaybackError(
             binding.player.currentPosition.takeIf { it >= 0L } ?: binding.startPositionMs,
             error,
         )
-    }
-
-    private fun tryPlayNextStreamFallback(error: PlaybackException): Boolean {
-        mirrors.next(binding.player.currentMediaItemUrl(), error.asPlaybackFailure())?.let { fallbackStream ->
-            val shouldPlay = binding.player.playWhenReady
-            val positionMs = binding.player.currentPosition.takeIf { it >= 0L } ?: binding.startPositionMs
-            AppLog.w("YummyDroidPlayer", "Retrying playback on a mirror")
-            val load = binding.loadFallback
-            if (load != null) {
-                // The replacement owns a new listener. Drop queued errors from the old player.
-                fallbackReported = true
-                load(fallbackStream, positionMs, shouldPlay)
-            } else binding.player.prepareMediaItemForPlayback(fallbackStream.toMediaItem(
-                binding.player.currentMediaItem?.mediaMetadata ?: MediaMetadata.EMPTY,
-                binding.player.currentMediaItem?.mediaId.orEmpty(),
-            ), positionMs, shouldPlay)
-            updatePlaybackWatchdog()
-            return true
-        }
-        return false
     }
 
     fun dispose() {
@@ -699,10 +675,6 @@ private val recoverableSourceErrorCodes = setOf(
     PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
     PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
 )
-
-private fun Player.currentMediaItemUrl(): String? {
-    return currentMediaItem?.localConfiguration?.uri?.toString()
-}
 
 internal fun PlaybackException.asPlaybackFailure(): PlaybackFailure {
     val source = media3SourceFailure()
@@ -839,34 +811,13 @@ private fun NativePlayerQualitySelectionEffects(
     }
 }
 
-internal data class NativeStreamSelection(val stream: ResolvedVideoStream, val positionMs: Long, val playWhenReady: Boolean)
-
-internal fun ResolvedVideoStream.withLatestPlaybackMetadata(metadata: ResolvedVideoStream): ResolvedVideoStream = copy(
-    subtitles = metadata.subtitles,
-    embeddedSubtitles = metadata.embeddedSubtitles,
-    hasEmbeddedSubtitles = metadata.hasEmbeddedSubtitles,
-    sourceSubtitleSourceKeys = metadata.sourceSubtitleSourceKeys,
-    runtimeMetadataResolved = metadata.runtimeMetadataResolved,
-)
-
 // NativeVideoPlayerRuntime
 @OptIn(UnstableApi::class)
 @Composable
 internal fun NativeVideoPlayerRuntime(
-    incomingBinding: NativeVideoPlayerRuntimeBinding,
+    binding: NativeVideoPlayerRuntimeBinding,
     clientSurface: @Composable (NativeVideoPlayerRuntimeSession, PlayerControllerBinding) -> Unit,
 ) {
-    var alternative by remember(incomingBinding.currentVideo.id, incomingBinding.stream.playbackLoadIdentity()) {
-        mutableStateOf<NativeStreamSelection?>(null)
-    }
-    val binding = incomingBinding.copy(
-        stream = alternative?.stream?.withLatestPlaybackMetadata(incomingBinding.stream) ?: incomingBinding.stream,
-        startPositionMs = alternative?.positionMs ?: incomingBinding.startPositionMs,
-        playWhenReady = alternative?.playWhenReady ?: incomingBinding.playWhenReady,
-        onRuntimeAlternative = { stream, positionMs, playWhenReady ->
-            alternative = NativeStreamSelection(stream, positionMs, playWhenReady)
-        },
-    )
     val session = rememberNativeVideoPlayerRuntimeSession(binding)
     val controllerInput = (session.playbackPlayer as? YummyPlayer)?.let { player ->
         binding.copy(currentVideo = player.controllerVideo(binding.currentVideo))
@@ -970,7 +921,6 @@ internal data class NativeVideoPlayerRuntimeBinding(
     val onBack: () -> Unit,
     val offlineMode: Boolean,
     val modifier: Modifier,
-    val onRuntimeAlternative: ((ResolvedVideoStream, Long, Boolean) -> Unit)? = null,
     val selectedVideo: VideoVariant = currentVideo,
     val selectionPositionMs: Long? = null,
     val episodeResumeChoicePending: Boolean = false,
@@ -1098,16 +1048,12 @@ internal fun ResolvedVideoStream.playbackLoadIdentity(): NativePlaybackLoadIdent
 
 internal data class NativePlaybackEventIdentity(
     val url: String,
-    val fallbackUrls: List<String>,
-    val alternatives: List<me.yummydroid.app.data.PlaybackStreamAlternative>,
     val playbackGeneration: Long,
 )
 
 internal fun ResolvedVideoStream.playbackEventIdentity(): NativePlaybackEventIdentity {
     return NativePlaybackEventIdentity(
         url = url,
-        fallbackUrls = fallbackUrls,
-        alternatives = alternatives,
         playbackGeneration = playbackGeneration,
     )
 }
@@ -1135,13 +1081,6 @@ private fun createNativePlayerLifecycleBinding(
             binding.selectionPositionMs == null,
         callbacks = createNativePlayerEventCallbacks(binding, session),
         receivedNetworkBytes = { session.reusablePlayer?.networkProgress?.receivedBytes ?: 0L },
-        loadFallback = { stream, positionMs, playWhenReady ->
-            val select = binding.onRuntimeAlternative
-            if (select != null) select(stream, positionMs, playWhenReady)
-            else session.reusablePlayer?.load(session.playbackPlayer, stream,
-                session.playbackPlayer.currentMediaItem?.mediaMetadata ?: MediaMetadata.EMPTY,
-                session.playbackPlayer.currentMediaItem?.mediaId.orEmpty(), positionMs, playWhenReady)
-        },
     )
 }
 
@@ -1384,7 +1323,9 @@ private fun rememberNativeCastSession(
     reusablePlayer: ReusableVideoPlayer,
     fallbackSuppressedUntilMs: MutableLongState,
 ): PlayerCastSession {
-    if (!LocalPlayerCastEnabled.current) {
+    if (!LocalPlayerCastEnabled.current || binding.stream.provider == PlaybackProvider.Yummy ||
+        binding.currentVideo.isPlaybackOnlySource || binding.selectedVideo.isPlaybackOnlySource
+    ) {
         return remember(displayModePlayer) { PlayerCastSession.localOnly(displayModePlayer) }
     }
     val castPayload = remember(

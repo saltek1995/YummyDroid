@@ -6,6 +6,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -14,6 +15,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.isActive
 import me.yummydroid.app.R
+import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.player.*
 
 /** The existing runtime owns the provider lease, Cast and its Player.Listener. This adapter
@@ -102,6 +104,16 @@ internal fun androidPlayerActions(
     }
     if (controller != null && controller.castSession.available) {
         var routeButton by remember { mutableStateOf<YummyCastRouteButton?>(null) }
+        val context = LocalContext.current
+        var voiceSources by remember(controller.selectedVideo, controller.isRemotePlayback, state.forcedOfflineMode) {
+            mutableStateOf<List<VideoVariant>>(emptyList())
+        }
+        if (voiceSources.isNotEmpty() && state.interactive && !state.isInPictureInPicture) {
+            PlaybackSourceChoiceDialog(voiceSources, onDismiss = { voiceSources = emptyList() }) { chosen ->
+                voiceSources = emptyList()
+                controller.selectCastVoice(context, chosen)
+            }
+        }
         add(PlayerTool(uiText(R.string.player_cast), Icons.Default.Cast, custom = { modifier ->
             AndroidView(
                 modifier = modifier,
@@ -114,7 +126,9 @@ internal fun androidPlayerActions(
                     button.servesLocalMedia = controller.isLocalPlayback
                     controller.castSession.bind(
                         button,
-                        if (controller.isRemotePlayback) controller.toCastControllerBinding(button.context) else null,
+                        if (controller.isRemotePlayback) controller.toCastControllerBinding(button.context) {
+                            voiceSources = it
+                        } else null,
                     )
                 },
             )

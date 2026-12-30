@@ -8,6 +8,7 @@ data class HlsVariant(
     val bandwidth: Int,
     val url: String,
     val width: Int? = null,
+    val audioPlaylistUrl: String? = null,
 )
 
 internal fun String.selectBestHlsVariant(
@@ -17,14 +18,28 @@ internal fun String.selectBestHlsVariant(
     return hlsVariants(baseUrl).selectForQuality(preferredQuality)
 }
 
-fun String.hlsVariants(baseUrl: String): List<HlsVariant> {
+fun String.hlsVariants(baseUrl: String): List<HlsVariant> = parseHlsVariants(baseUrl, null)
+
+/** A single-file writer cannot join a separate audio/video playlist. In-band audio needs no extra file. */
+fun String.singleFileHlsVariants(baseUrl: String): List<HlsVariant> =
+    parseHlsVariants(baseUrl, HlsRenditions(this, baseUrl, null, allowSeparate = false))
+
+fun String.downloadHlsVariants(baseUrl: String, audioId: String?): List<HlsVariant> =
+    parseHlsVariants(baseUrl, HlsRenditions(this, baseUrl, audioId, allowSeparate = true))
+
+private fun String.parseHlsVariants(baseUrl: String, renditions: HlsRenditions?): List<HlsVariant> {
     val variants = mutableListOf<HlsVariant>()
     var pendingVariant: HlsVariantMetadata? = null
+    var pendingAudio: String? = null
+    var master = false
     lineSequence().forEach { rawLine ->
         val line = rawLine.trim()
         when {
             line.startsWith("#EXT-X-STREAM-INF", ignoreCase = true) -> {
-                pendingVariant = line.toHlsVariantMetadata()
+                master = true
+                val audio = renditions?.choose(line.hlsAttributes())
+                pendingVariant = if (renditions == null || audio != null) line.toHlsVariantMetadata() else null
+                pendingAudio = audio?.url
             }
             line.isNotBlank() && !line.startsWith("#") -> {
                 pendingVariant?.let { metadata ->
@@ -33,12 +48,14 @@ fun String.hlsVariants(baseUrl: String): List<HlsVariant> {
                         width = metadata.width,
                         bandwidth = metadata.bandwidth,
                         url = line.resolveUrlAgainst(baseUrl),
+                        audioPlaylistUrl = pendingAudio,
                     )
                 }
                 pendingVariant = null
             }
         }
     }
+    if (renditions != null && master && variants.isEmpty()) throw IOException("No HLS variant with matching audio")
     return variants
 }
 
@@ -137,7 +154,7 @@ private fun String.toHlsVariantMetadata(): HlsVariantMetadata {
 }
 
 private val hlsResolutionRegex = Regex("""(?i)RESOLUTION\s*=\s*(\d+)\s*x\s*(\d+)""")
-private val hlsBandwidthRegex = Regex("""(?i)BANDWIDTH\s*=\s*(\d+)""")
+private val hlsBandwidthRegex = Regex("""(?i)(?:^|[:,])\s*BANDWIDTH\s*=\s*(\d+)""")
 
 fun String.isHlsPlaylistUrl(): Boolean {
     val lower = substringBefore('?').substringBefore('#').lowercase()

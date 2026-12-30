@@ -97,7 +97,7 @@ internal fun DesktopPlayerLayer(
         if (!session.finished.isActive) return
         controls?.saveBeforeExit()
         recovery.resetAttempts()
-        sources.resetRuntime(change.rememberPlaybackChange(qualityPreferences, sources::rememberManualSource))
+        change.rememberPlaybackChange(qualityPreferences, sources::rememberManualSource)
         position = change.positionMs
         playWhenReady = change.playWhenReady
         quality = change.quality
@@ -141,7 +141,6 @@ internal fun DesktopPlayerLayer(
         var captions by remember(attempt) { mutableStateOf(emptyList<ResolvedSubtitleTrack>()) }
         var networkQualities by remember(viewer) { mutableStateOf<PlaybackSourceQualities?>(null) }
         val qualities = networkQualities?.forVideo(video).orEmpty()
-        var mirrors by remember(attempt) { mutableStateOf<PlaybackMirrors?>(null) }
         var error by remember(attempt) { mutableStateOf<String?>(null) }
         fun active() = attempt == revision && session.finished.isActive
         fun load(media: ResolvedVideoStream) {
@@ -150,7 +149,7 @@ internal fun DesktopPlayerLayer(
                 subtitleAppearance = settings.subtitleAppearance,
                 targetHeight = media.selectedVideoHeight ?: preference.playbackTargetHeight(screenHeight),
                 sessionDescriptor = media.sessionDescriptor, providerAudioId = media.providerAudioId,
-                mimeType = media.mimeType, cvhRequestRecovery = media.cvhRequestRecovery,
+                mimeType = media.mimeType, provider = media.provider,
                 bufferPreset = settings.playerBufferPreset, durationSeconds = current.durationSeconds,
             )
             resolving = false
@@ -189,10 +188,8 @@ internal fun DesktopPlayerLayer(
                 return@LaunchedEffect
             }
             try {
-                val pool = sources.candidates(requested, session.videos, emptySet())
                 val resolved = sources.resolve(
-                    requested, sources.sessionCandidates(requested, pool, locked = attempt != 0),
-                    preference, fastStart = true, screenHeightPx = screenHeight,
+                    requested, preference, fastStart = true, screenHeightPx = screenHeight,
                 )
                 val media = resolved.stream
                 currentCoroutineContext().ensureActive()
@@ -207,12 +204,13 @@ internal fun DesktopPlayerLayer(
                 }
                 applyMetadata(media)
                 browserProvider = media.provider.takeIf { media.isYummyFrame }
-                mirrors = PlaybackMirrors(media)
                 load(media)
                 if (offlineOnly || resolved.video.isOfflineAvailable) return@LaunchedEffect
                 val playing = input
                 val enriched = try {
-                    sourceResolver.resolvePlaybackMetadata(resolved, pool, preference)
+                    sourceResolver.resolvePlaybackMetadata(
+                        resolved, resolved.video.playbackMetadataCandidates(session.videos), preference,
+                    )
                 } catch (failure: Exception) {
                     currentCoroutineContext().ensureActive()
                     if (failure is CancellationException && failure !is TimeoutCancellationException) throw failure
@@ -306,21 +304,15 @@ internal fun DesktopPlayerLayer(
                         recovery.observeProgress(video, time)
                     }
                 },
-                started = { if (active() && boundInput != null && boundInput === input) sources.confirm(current, video) },
                 failed = { time ->
                     if (active() && boundInput != null && boundInput === input && pending == null) {
                         position = time.takeIf { it >= 0L } ?: boundInput.startMs
                         playWhenReady = controls?.intentPlaying ?: playWhenReady
                         val failure = (controls?.engine as? DesktopPlaybackFailure)?.failure
                             ?: PlaybackFailure(PlaybackFailureKind.PlayerError)
-                        val mirror = if (offlineOnly) null else mirrors?.next(boundInput.location, failure)
-                        if (mirror != null) {
-                            load(mirror)
-                        } else {
-                            retainGeneration++
-                            val reason = failure.userMessage({ playerError }, { bufferingTimeout })
-                            recover(recovery.afterFailure(video, failure.copy(message = reason), offlineOnly))
-                        }
+                        retainGeneration++
+                        val reason = failure.userMessage({ playerError }, { bufferingTimeout })
+                        recover(recovery.afterFailure(video, failure.copy(message = reason), offlineOnly))
                     }
                 },
                 episodeAdvance = countdown,

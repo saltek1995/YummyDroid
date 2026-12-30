@@ -30,6 +30,7 @@ import me.yummydroid.app.data.selectForPreferredQuality
 import me.yummydroid.app.data.withoutLocalPlayback
 import me.yummydroid.app.hasSamePlaybackSourceAs
 import me.yummydroid.app.mergePlaybackQualities
+import me.yummydroid.app.playbackMetadataCandidates
 
 // PlayerQualityOptions
 internal fun VideoVariant.localQualityOptions(): List<QualityOption> {
@@ -51,9 +52,7 @@ internal fun VideoVariant.localQualityOptions(): List<QualityOption> {
 
 internal fun List<VideoVariant>.sourceQualityOptionsFor(currentVideo: VideoVariant): List<QualityOption> {
     val provider = currentVideo.withoutLocalPlayback()
-    return map(VideoVariant::withoutLocalPlayback)
-        .filter { it.hasSamePlaybackSourceAs(provider) }
-        .ifEmpty { listOf(provider) }
+    return provider.playbackMetadataCandidates(this)
         .flatMap { it.sourceQualities }
         .sourceQualityOptions()
 }

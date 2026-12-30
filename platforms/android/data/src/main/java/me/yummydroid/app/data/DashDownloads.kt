@@ -10,15 +10,18 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
-private fun File.dashTrack(index: Int) = File(parentFile, "$name.dash-$index")
+private fun File.segmentedTrack(index: Int, hls: Boolean) =
+    File(parentFile, if (hls) "$name.hls-$index" else "$name.dash-$index")
 
-private fun File.deleteDashParts() {
+private fun File.muxOutput(hls: Boolean) = File(parentFile, if (hls) "$name.hls.mux.part" else "$name.mux.part")
+
+internal fun File.deleteSegmentedParts(hls: Boolean) {
     for (index in 0..1) {
-        val temp = dashTrack(index).partFile()
+        val temp = segmentedTrack(index, hls).partFile()
         temp.delete()
         temp.hlsStateFile().delete()
     }
-    File(parentFile, "$name.mux.part").delete()
+    muxOutput(hls).delete()
 }
 
 internal suspend fun OkHttpClient.downloadDashVideo(
@@ -40,7 +43,7 @@ internal suspend fun OkHttpClient.downloadDashVideo(
     fun cachedFile(quality: String): File? {
         val target = storage.targetFile(video, "mp4", quality)
         if (!target.isFile || !target.isCompletedDownloadFile()) return null
-        target.deleteDashParts()
+        target.deleteDownloadParts()
         onProgress(target.completedDownloadProgress(quality, voice))
         return target
     }
@@ -53,12 +56,32 @@ internal suspend fun OkHttpClient.downloadDashVideo(
     val quality = (preferredQuality.height ?: plan.height).toString() + "p"
     if (preferredQuality.height == null) cachedFile(quality)?.let { return it }
     val target = storage.targetFile(video, "mp4", quality)
+    return client.downloadSegmentedMp4(
+        target, plan, stream, quality, voice, onProgress, isCancelled,
+        deletePartialOnCancel, bandwidthLimiter, remux, hls = false,
+    )
+}
 
+internal suspend fun OkHttpClient.downloadSegmentedMp4(
+    target: File,
+    plan: SegmentedMp4Plan,
+    stream: ResolvedVideoStream,
+    quality: String,
+    voice: String,
+    onProgress: (DownloadProgressInfo) -> Unit,
+    isCancelled: () -> Boolean,
+    deletePartialOnCancel: () -> Boolean,
+    bandwidthLimiter: DownloadBandwidthLimiter,
+    remux: suspend (File, File?, File, Int, Long?, () -> Boolean) -> Unit,
+    hls: Boolean,
+): File {
+    currentCoroutineContext().ensureActive()
+    check(!isCancelled()) { "Download cancelled" }
     // Reuse the segmented download checkpoint format. Only the remuxed MP4 enters the offline index.
     val tracks = listOfNotNull(plan.video, plan.audio).mapIndexed { index, track ->
-        HlsDownloadSession(target.dashTrack(index), track, quality, voice)
+        HlsDownloadSession(target.segmentedTrack(index, hls), track, quality, voice)
     }
-    val output = File(target.parentFile, target.name + ".mux.part")
+    val output = target.muxOutput(hls)
     val resources = tracks.sumOf { it.plan.segments.size }
     val started = System.currentTimeMillis()
     var received = 0L
@@ -66,8 +89,11 @@ internal suspend fun OkHttpClient.downloadDashVideo(
     var merging = false
     try {
         // Never publish the output of an interrupted remux if the next attempt produces no file.
-        if (output.exists() && !output.delete()) throw IOException("Unable to clear stale DASH output")
-        tracks.forEach { it.prepareResume() }
+        if (output.exists() && !output.delete()) throw IOException("Unable to clear stale MP4 output")
+        tracks.forEachIndexed { index, track ->
+            if (hls) track.prepareResume(plan.hlsRenewals?.get(index), this, stream, bandwidthLimiter)
+            else track.prepareResume()
+        }
         for (track in tracks) {
             RandomAccessFile(track.temp, "rw").use { file ->
                 file.seek(file.length())
@@ -75,7 +101,7 @@ internal suspend fun OkHttpClient.downloadDashVideo(
                     val request = stream.downloadRequest(url, range)
                     val checkpoint = file.filePointer
                     return try {
-                        client.appendDashResource(request, range, file, limit, bandwidthLimiter, isCancelled) { bytes, fraction ->
+                        appendMp4Resource(request, range, file, limit, bandwidthLimiter, isCancelled) { bytes, fraction ->
                             received += bytes
                             val finished = tracks.sumOf { it.nextSegmentIndex }
                             val progress = hlsSegmentDownloadProgress(
@@ -109,20 +135,23 @@ internal suspend fun OkHttpClient.downloadDashVideo(
         remux(tracks.first().temp, tracks.getOrNull(1)?.temp, output, plan.height, plan.durationUs, isCancelled)
         currentCoroutineContext().ensureActive()
         check(!isCancelled()) { "Download cancelled" }
-        if (!output.isFile || !output.isCompletedDownloadFile()) throw IOException("Incomplete DASH output")
+        if (!output.isFile || !output.isCompletedDownloadFile()) throw IOException("Incomplete MP4 output")
+        merging = false
         output.moveCompleteTo(target)
         completed = true
         onProgress(target.completedDownloadProgress(quality, voice))
         return target
     } finally {
         val cancelled = isCancelled() || !currentCoroutineContext().isActive
-        if (completed || (cancelled && deletePartialOnCancel()) || (merging && !cancelled)) {
-            target.deleteDashParts()
+        if (completed || (cancelled && deletePartialOnCancel())) {
+            target.deleteDownloadParts()
+        } else if (merging && !cancelled) {
+            target.deleteSegmentedParts(hls)
         } else output.delete()
     }
 }
 
-private suspend fun OkHttpClient.appendDashResource(
+private suspend fun OkHttpClient.appendMp4Resource(
     request: Request,
     range: LongRange?,
     file: RandomAccessFile,
@@ -133,21 +162,25 @@ private suspend fun OkHttpClient.appendDashResource(
 ): Int {
     check(!isCancelled()) { "Download cancelled" }
     return withCancellableResponse(request) { response ->
-        if (response.header("Content-Encoding")?.equals("identity", ignoreCase = true) == false) {
-            throw IOException("Unexpected DASH media encoding")
+        if (!response.isSuccessful) throw downloadHttpFailure(response.code)
+        val type = response.body.contentType()
+        if (type?.type == "text" || type?.subtype in listOf("json", "xml", "vnd.apple.mpegurl", "x-mpegurl") ||
+            response.headers("Content-Encoding").any { !it.equals("identity", ignoreCase = true) }
+        ) {
+            throw IOException("Unexpected MP4 resource type or encoding")
         }
         val length = if (range != null) {
-            if (response.code != 206 || parseDownloadContentRange(response.header("Content-Range")) != range) {
-                throw IOException("Unexpected DASH byte range")
+            if (response.code != 206 || parseDownloadContentRange(response.headers("Content-Range").singleOrNull()) != range) {
+                throw IOException("Unexpected MP4 byte range")
             }
             range.last - range.first + 1
         } else {
             if (response.code != 200 || response.header("Content-Range") != null) {
-                throw IOException("Unexpected DASH media response " + response.code)
+                throw IOException("Unexpected MP4 media response " + response.code)
             }
             response.body.contentLength()
         }
-        if (length > maximum || length == 0L) throw IOException("Invalid DASH resource size")
+        if (length > maximum || length == 0L) throw IOException("Invalid MP4 resource size")
         val input = response.body.byteStream()
         val buffer = ByteArray(64 * 1024)
         var size = 0L
@@ -158,7 +191,7 @@ private suspend fun OkHttpClient.appendDashResource(
             val count = input.read(buffer)
             if (count < 0) break
             size += count
-            if (size > maximum || (length >= 0 && size > length)) throw IOException("DASH payload exceeds expected size")
+            if (size > maximum || (length >= 0 && size > length)) throw IOException("MP4 payload exceeds expected size")
             limiter.throttle(count.toLong())
             file.write(buffer, 0, count)
             if (size - lastReported >= 512 * 1024) {
@@ -166,7 +199,7 @@ private suspend fun OkHttpClient.appendDashResource(
                 lastReported = size
             }
         }
-        if (size == 0L || (length >= 0 && size != length)) throw IOException("Incomplete DASH payload")
+        if (size == 0L || (length >= 0 && size != length)) throw IOException("Incomplete MP4 payload")
         file.fd.sync()
         report(size - lastReported, 1f)
         size.toInt()

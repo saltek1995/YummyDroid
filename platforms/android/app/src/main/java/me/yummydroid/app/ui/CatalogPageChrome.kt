@@ -32,7 +32,6 @@ internal fun CatalogPageChrome(
     onMenu: (() -> Unit)?,
     onSettings: () -> Unit,
     onProfile: () -> Unit,
-    onBack: () -> Unit,
     pageTools: ShelfPageTools?,
     content: @Composable (Dp) -> Unit,
 ) {
@@ -44,13 +43,13 @@ internal fun CatalogPageChrome(
     }
     val downloads = rememberActiveDownloadCount(state)
     val body = remember { FocusRequester() }
-    val back = remember { FocusRequester() }
+    val settings = remember { FocusRequester() }
     val controls = LocalAppNavigationController.current
     val enabled = LocalUiControlEffectsEnabled.current
     val input = LocalInputModeManager.current
     val window = LocalView.current
     if (enabled) {
-        fun recover() = body.requestFocusSafely() || back.requestFocusSafely()
+        fun recover() = body.requestFocusSafely() || settings.requestFocusSafely()
         DisposableEffect(controls, owner) {
             controls.registerDpadFocusRecoveryHandler(owner, ::recover)
             onDispose { controls.registerDpadFocusRecoveryHandler(owner, null) }
@@ -75,7 +74,7 @@ internal fun CatalogPageChrome(
             page = ClientShelfPage(null, offline = offline), sections = sections, targets = targets,
             downloadCount = downloads, select = onSection, enter = { body.requestFocusSafely() },
             profile = profile, menu = onMenu, settings = onSettings, account = onProfile,
-            back = onBack, backFocus = back, pageTools = pageTools,
+            settingsFocus = settings, pageTools = pageTools,
         )
         val toolbar = ClientToolbarLayout(
             width = pageWidth, height = maxHeight, density = LocalDensity.current, sectionCount = sections.size,

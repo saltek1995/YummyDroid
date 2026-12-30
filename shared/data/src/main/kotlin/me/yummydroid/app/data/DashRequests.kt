@@ -11,7 +11,7 @@ class InvalidDashManifest(cause: IOException) : IOException("Invalid DASH manife
 suspend fun OkHttpClient.fetchDashDownloadPlan(
     stream: ResolvedVideoStream,
     quality: PreferredQuality,
-): DashDownloadPlan {
+): SegmentedMp4Plan {
     val request = stream.downloadRequest(stream.url)
     val url = request.url
     if (followRedirects || url.username.isNotEmpty() || url.password.isNotEmpty() || url.fragment != null) {

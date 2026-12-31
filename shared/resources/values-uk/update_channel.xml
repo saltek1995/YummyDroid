@@ -1,4 +1,5 @@
 <resources>
+    <string name="update_download_and_install">Завантажити й оновити</string>
     <string name="update_check_offline">Для перевірки підключіться до інтернету</string>
     <string name="update_incompatible">Версія або пакет оновлення не підходить для встановлення.</string>
     <string name="update_check_failed">Не вдалося перевірити оновлення. Перевірте підключення до інтернету й повторіть спробу.</string>

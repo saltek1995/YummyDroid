@@ -97,7 +97,11 @@ internal fun DesktopContent(state: DesktopState, frame: DesktopFrame = DesktopFr
             val navigateBack = rememberDesktopBack(state, navigation, detailsScroll, runtime)
             val back = {
                 val inner = sectionHeader.back
-                if (inner != null && !state.hasBlockingDialog) inner() else navigateBack()
+                when {
+                    state.showUpdateOffer -> state.updates.dismissPrompt()
+                    inner != null && !state.hasBlockingDialog -> inner()
+                    else -> navigateBack()
+                }
             }
             val session = state.player.session
             val snapshot = DesktopScreenSnapshot(
@@ -115,12 +119,17 @@ internal fun DesktopContent(state: DesktopState, frame: DesktopFrame = DesktopFr
             val layers = rememberClientLayers(state.context, state.screenPath, snapshot) {
                 snapshot.copy(page = null, session = null, details = null, history = emptyList(), panel = null)
             }
-            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            // Moving focus between the catalog and the update panel stays within this window.
+            val window = Modifier.fillMaxSize()
+            Surface(
+                modifier = if (session == null) window.recoverDesktopFocus(state, navigation) else window,
+                color = MaterialTheme.colorScheme.background,
+            ) {
                 ClientRoot(
                     layers = layers, navigation = state.catalogPages, dialogs = state.dialogs,
                     answerHistory = state::answerGuestHistory,
                     modifier = if (session == null) Modifier.secondaryClickBack(back).desktopShortcuts(state, back)
-                        .cancelGridTabEntryOnInput(gridTabs).recoverDesktopFocus(state, navigation) else Modifier,
+                        .cancelGridTabEntryOnInput(gridTabs) else Modifier,
                     chrome = { layer, foreground, content ->
                         // Keep each viewport's measured inset while its toolbar belongs to the new screen.
                         var toolbarHeight by remember { mutableStateOf(primaryBarHeight) }
@@ -285,11 +294,6 @@ internal fun DesktopContent(state: DesktopState, frame: DesktopFrame = DesktopFr
                             DesktopPanels(state, frame)
                         }
                     },
-                    update = {
-                        state.updates.prompt?.let { offer ->
-                            DesktopUpdateDialog(state.updates, frame.close, state.updates::dismissPrompt, offer)
-                        }
-                    },
                     playbackPrompts = {
                         if (state.panel != null) return@ClientRoot
                         if (state.localChoice == null) state.nextTitleSuggestion?.let { suggestion ->
@@ -311,6 +315,12 @@ internal fun DesktopContent(state: DesktopState, frame: DesktopFrame = DesktopFr
                         }
                     },
                 )
+                if (state.updates.prompt != null) {
+                    DesktopUpdateDialog(
+                        state.updates, frame.close, state.updates::dismissPrompt,
+                        modeless = true, visible = state.showUpdateOffer,
+                    )
+                }
             }
         }
     }

@@ -119,6 +119,7 @@ internal class DesktopState(
     val downloads: DesktopDownloads,
     val preferences: DesktopPreferences = DesktopPreferences(),
     monotonicClockMs: () -> Long = { System.nanoTime() / 1_000_000L },
+    updates: DesktopUpdates? = null,
 ) {
     var accountNavigation by mutableStateOf<DesktopAccountNavigation?>(null)
         private set
@@ -218,7 +219,8 @@ internal class DesktopState(
     private var historyGeneration = 0L
     var guestOffer by mutableStateOf<LocalWatchHistoryMergePrompt?>(null)
         private set
-    val updates = DesktopUpdates(scope, online = { online })
+    val updates = updates ?: DesktopUpdates(scope, online = { online })
+    val showUpdateOffer get() = updates.prompt != null && !initializing && player.session == null && !hasBlockingDialog
     val dialogs: ClientDialogs get() {
         val playing = player.session != null
         val visible = panel.takeUnless { playing }
@@ -226,8 +228,6 @@ internal class DesktopState(
             profile, guestOffer, playing,
             settings = visible == DesktopPanel.Settings,
             profile = visible == DesktopPanel.Profile,
-            update = updates.prompt != null && !initializing && visible == null &&
-                localChoice == null && nextTitleSuggestion == null && guestOffer == null,
             content = !playing && (visible != null || localChoice != null || nextTitleSuggestion != null),
         )
     }
@@ -551,6 +551,7 @@ internal class DesktopState(
             progressDelivery.cancelAll()
             updates.offline()
         } else {
+            updates.onReconnect()
             recheckSiteSession(sessionRevision)
             val localId = title?.takeIf { current?.offlineMode == true && interruptedTitle == null }
             val recovery = screenPath.current.route.siteRecovery(sectionBeforeOutage.takeUnless { onListPage }, localId)
@@ -1974,7 +1975,6 @@ internal class DesktopState(
             closeModal = {
                 overlay.dismiss(::answerGuestHistory) {
                     when {
-                        it == AppModalBackTarget.Update -> updates.dismissPrompt()
                         panel != null -> closePanel()
                         localChoice != null -> dismissLocalResume()
                         else -> nextTitleSuggestion?.let { dismissNextTitle(it.requestId) }

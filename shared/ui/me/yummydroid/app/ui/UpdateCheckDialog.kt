@@ -37,6 +37,7 @@ internal fun UpdateCheckDialog(
     formatNotes: ((String) -> String)? = null,
     installation: UpdateInstallation? = null,
     showCloseButton: Boolean = false,
+    modeless: Boolean = false,
     onDismiss: () -> Unit,
 ) {
     // Back can remove the settings child without invoking the dialog's dismiss button.
@@ -48,12 +49,13 @@ internal fun UpdateCheckDialog(
             R.string.ui_retry to onRetry
         installation is UpdateInstallation.Prepared -> R.string.update_restart to installation.restart
         installation is UpdateInstallation.Failed && update != null -> R.string.ui_retry to { onInstallUpdate(update) }
-        installation == null && update != null -> R.string.ui_download to { onInstallUpdate(update) }
+        installation == null && update != null -> R.string.update_download_and_install to { onInstallUpdate(update) }
         else -> null
     }
     val restarting = installation == UpdateInstallation.Restarting
     ShelfDialog(
         maxPanelWidth = 480.dp,
+        modeless = modeless,
         scrollBody = true,
         onDismissRequest = { if (!restarting) onDismiss() },
         paneTitle = uiText(R.string.ui_updates),

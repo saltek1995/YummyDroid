@@ -11,6 +11,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.yummydroid.app.ClientUpdateChecks
@@ -26,13 +27,15 @@ internal class DesktopUpdates(
         it.isNotBlank() && !System.getProperty("jpackage.app-path").isNullOrBlank()
     },
     online: () -> Boolean = desktopPlatform::isNetworkAvailable,
+    waitForRetry: suspend (Long) -> Unit = { delay(it) },
     latest: suspend () -> AppUpdateInfo = { GitHubUpdateChecker().latestRelease(UpdatePackage.WindowsX64) },
 ) {
     var state by mutableStateOf<UpdateCheck>(UpdateCheck.Idle)
         private set
     val prompt get() = state.prompt
-    private val checks = ClientUpdateChecks(scope, version, latest, online) { state = it }
+    private val checks = ClientUpdateChecks(scope, version, latest, online, waitForRetry) { state = it }
     fun offline() = checks.offline()
+    fun onReconnect() = checks.onReconnect()
     fun checkOnStartup(enabled: Boolean) = checks.checkOnStartup(enabled)
     fun checkManually() = checks.checkManually()
     fun dismissPrompt() = checks.dismissPrompt()
@@ -44,7 +47,8 @@ internal fun DesktopUpdateDialog(
     updates: DesktopUpdates,
     close: () -> Unit,
     onDismiss: () -> Unit,
-    offer: AppUpdateInfo? = null,
+    modeless: Boolean = false,
+    visible: Boolean = true,
     onRetry: (() -> Unit)? = null,
 ) {
     val language = LocalUiLanguage.current
@@ -84,13 +88,16 @@ internal fun DesktopUpdateDialog(
             }
         }
     }
+    // Keep an in-progress download and the prepared package alive behind other screens.
+    if (!visible) return
     UpdateCheckDialog(
         updateState = updates.state,
         unpackagedMessage = R.string.update_windows_unpacked,
         packageUnavailableMessage = R.string.update_windows_unavailable,
         onInstallUpdate = ::download,
         onRetry = onRetry,
-        onCloseManual = if (offer == null) updates::closeManual else null,
+        onCloseManual = if (modeless) null else updates::closeManual,
+        modeless = modeless,
         installation = installation,
         showCloseButton = true,
         onDismiss = onDismiss,

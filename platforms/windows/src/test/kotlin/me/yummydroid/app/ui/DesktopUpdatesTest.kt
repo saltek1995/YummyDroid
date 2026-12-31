@@ -53,7 +53,7 @@ class DesktopUpdatesTest {
     @Test
     fun failedChecksAndApkOnlyReleasesStaySilentAtStartup() = runBlocking {
         for (failure in listOf(IOException(), UpdatePackageUnavailableException())) {
-            val updates = DesktopUpdates(this, "1.0") { throw failure }
+            val updates = DesktopUpdates(this, "1.0", waitForRetry = {}) { throw failure }
             updates.checkOnStartup(true)?.join()
             assertNull(updates.prompt)
             updates.checkManually()

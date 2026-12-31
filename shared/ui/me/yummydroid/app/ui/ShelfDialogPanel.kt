@@ -1,6 +1,7 @@
 package me.yummydroid.app.ui
 
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -121,6 +123,7 @@ internal fun ShelfDialog(
     edgeToEdge: Boolean = false,
     preferredPanelHeight: Dp? = null,
     messageReturnFocus: FocusRequester? = null,
+    modeless: Boolean = false,
 ) {
     // Each modal has its own window. Carry the mode used to open it across that boundary once.
     val owner = LocalInputModeManager.current
@@ -131,8 +134,11 @@ internal fun ShelfDialog(
         LaunchedEffect(input) {
             if (openedWithKeys && input.inputMode == InputMode.Touch) input.requestInputMode(InputMode.Keyboard)
         }
-        BoxWithConstraints(Modifier.observeNavigationInput(), contentAlignment = Alignment.Center) {
-            if (anchor == null) DialogBackdrop(onDismissRequest)
+        // A modeless panel only owns input within the visible surface. In particular,
+        // don't install even a passive pointer observer over the underlying window.
+        val container = if (modeless) Modifier.fillMaxSize() else Modifier.observeNavigationInput()
+        BoxWithConstraints(container, contentAlignment = Alignment.Center) {
+            if (!modeless && anchor == null) DialogBackdrop(onDismissRequest)
             val short = maxHeight < 400.dp
             val margin = when {
                 short || maxWidth < 320.dp -> 8.dp
@@ -164,9 +170,13 @@ internal fun ShelfDialog(
                                 true
                             }
                         }
-                        .dialogNavigation(onDismissRequest)
-                        .yummyDialogMotion(),
+                        .then(
+                            if (modeless) Modifier.observeNavigationInput().bindDialogInput(onDismissRequest)
+                                .focusGroup().yummyAppearMotion(scaleFrom = 1f)
+                            else Modifier.dialogNavigation(onDismissRequest).yummyDialogMotion(),
+                        ),
                     shape = ShelfPanelShape,
+                    shadowElevation = if (modeless) 16.dp else 0.dp,
                     border = ShelfPanelBorder,
                     color = ShelfPanelColor,
                     contentColor = colors.onSurface,
@@ -205,7 +215,9 @@ internal fun ShelfDialog(
             }
         }
     }
-    if (anchor != null) {
+    if (modeless) {
+        panel()
+    } else if (anchor != null) {
         ShelfPopup(anchor, onDismissRequest, panel)
     } else {
         Dialog(

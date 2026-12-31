@@ -549,7 +549,7 @@ internal class YummyDroidRuntime(
         updates.checkOnStartup(initialSettings.autoCheckUpdates)
         scope.launch {
             uiState.map { it.forcedOfflineMode }.distinctUntilChanged().collect { offline ->
-                if (offline) updates.offline()
+                if (offline) updates.offline() else updates.onReconnect()
             }
         }
     }

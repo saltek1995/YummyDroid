@@ -5,12 +5,15 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
@@ -79,7 +82,8 @@ internal fun ClientSearchHistory(state: ClientSearchState) {
         SearchHistoryDropdown(
             history = visibleHistory,
             focusRequesters = historyFocusRequesters,
-            inputFocusRequester = focusState.inputFocusRequester,
+            inputFocusRequester = if (actions.layout == SearchLayout.Keyboard) FocusRequester.Default
+                else focusState.inputFocusRequester,
             onSelect = state.selectHistory,
             phoneLayout = actions.layout == SearchLayout.Phone,
             onRemove = {
@@ -150,7 +154,11 @@ private fun SearchHistoryRow(
     onAuxiliaryFocus: (Boolean) -> Unit,
 ) {
     val removeRequester = remember(query) { FocusRequester() }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    // Both focus targets reveal the entire row, including a two-line query.
+    Row(
+        Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Row(
             modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                 .focusProperties { right = removeRequester }
@@ -175,7 +183,7 @@ private fun SearchHistoryRow(
             IconButton(
                 onClick = { onRemove(query) },
                 shape = YummyRadii.actionShape,
-                modifier = Modifier.focusRequester(removeRequester)
+                modifier = Modifier.width(48.dp).fillMaxHeight().focusRequester(removeRequester)
                     .focusProperties { left = focusRequesters[index] }
                     .navigationKeyPolicy { event ->
                         event.type == KeyEventType.KeyDown && event.key == Key.DirectionLeft &&

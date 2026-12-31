@@ -192,9 +192,11 @@ class WatchHistoryStartupCacheTest {
         val state = state()
         val started = CompletableDeferred<Unit>()
         val response = CompletableDeferred<List<PlaybackProgress>>()
-        val runtime = runtime(this, state, restarted, fetch = { _, _ ->
-            started.complete(Unit)
-            response.await()
+        val runtime = runtime(this, state, restarted, fetch = { _, offset ->
+            if (offset > 0) emptyList() else {
+                started.complete(Unit)
+                response.await()
+            }
         })
         runtime.syncPlaybackHistoryFromSite()
         withTimeout(5_000) { started.await() }
@@ -376,7 +378,9 @@ class WatchHistoryStartupCacheTest {
         val state = state(offline = true)
         val calls = mutableListOf<Long>()
         var remote = listOf(old, later)
-        val runtime = runtime(this, state, restarted, fetch = { _, _ -> remote }, upload = { profile, progress ->
+        val runtime = runtime(this, state, restarted, fetch = { _, offset ->
+            if (offset == 0) remote else emptyList()
+        }, upload = { profile, progress ->
             check(profile == 1L)
             calls += progress.videoId
             if (calls.size == 2) throw java.io.IOException("No connection")

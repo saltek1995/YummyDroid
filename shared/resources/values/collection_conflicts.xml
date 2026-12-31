@@ -1,7 +1,7 @@
 <resources>
     <string name="collection_changed_elsewhere">Коллекция изменилась. Проверьте обновлённый список перед повторной попыткой.</string>
     <string name="collection_incomplete">Не удалось загрузить все данные для редактирования. Обновите коллекцию.</string>
-    <string name="collection_conflict">Коллекция изменилась. Сравните изменения перед сохранением.</string>
+    <string name="collection_conflict">На сайте есть изменения</string>
     <string name="collection_review">Сравнить изменения</string>
     <string name="collection_review_prompt">Выбранная версия откроется в редакторе.</string>
     <string name="collection_my_version">С моими изменениями</string>

@@ -23,7 +23,7 @@ internal fun ConfirmActionDialog(
         text = { Text(if (title.endsWith("?")) "$title $message" else message) },
         onDismissRequest = dismiss,
         confirmButton = {
-            DialogActionRow {
+            DialogActionGroup {
                 DialogActionButton(uiText(R.string.ui_cancel), dismiss, Modifier.focusRequester(cancel), primary = true)
                 DialogActionButton(confirmText, { dismiss(); confirm() })
             }

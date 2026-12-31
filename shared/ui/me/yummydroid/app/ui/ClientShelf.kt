@@ -96,6 +96,7 @@ internal class ClientShelf(
     refreshing: Boolean = false,
     settingsFocus: FocusRequester? = null,
     pageTools: ShelfPageTools? = null,
+    private val nestedPrimaryPage: Boolean = false,
     private val position: () -> Float = { sections.indexOf(page.section).coerceAtLeast(0).toFloat() },
 ) {
     val actions = ClientToolbarActions(
@@ -110,7 +111,12 @@ internal class ClientShelf(
     @Composable
     private fun Tabs(modifier: Modifier, gap: SectionGap? = null, captionHeight: Dp = 0.dp) {
         ShelfSectionActions(
-            sections, page.section, targets, downloadCount, modifier, { enter() }, select,
+            sections, page.section, targets, downloadCount, modifier,
+            onEnterContent = {
+                val current = page.section
+                if (nestedPrimaryPage && current != null) select(current) else enter()
+            },
+            onSelect = select,
             gap = gap, captionHeight = captionHeight, position = position,
         )
     }

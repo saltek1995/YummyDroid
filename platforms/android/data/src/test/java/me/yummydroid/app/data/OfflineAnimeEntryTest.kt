@@ -1,10 +1,72 @@
 package me.yummydroid.app.data
 
+import java.io.IOException
+import java.nio.file.Files
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 class OfflineAnimeEntryTest {
+    @Test
+    fun pausedHlsSurvivesReopeningRefreshingAndRemovingTheLastCompletedSibling() = runBlocking {
+        val directory = Files.createTempDirectory("offline-resume").toFile()
+        try {
+            val storage = OfflineAnimeStorage(directory)
+            val details = animeDetails()
+            val first = video(41, "1", "CVH", emptyList())
+            val second = video(42, "2", "CVH", emptyList())
+            val videos = listOf(first, second)
+            val complete = storage.targetFile(first).apply { writeText("episode one") }
+            OfflineDownloadRegistry(directory).upsert(first, offlineFile(complete.toURI().toString(), complete.length()))
+            storage.saveAnime(details, videos)
+
+            val plan = HlsSingleFilePlan(
+                mediaSequence = 0, initUrl = null, outputExtension = "ts", variantBandwidth = 0,
+                segments = (1..2).map { HlsMediaSegment("https://example.test/$it.ts", null, 6.0) },
+            )
+            val target = storage.targetFile(second, "ts", "720p")
+            fun session() = HlsDownloadSession(target, plan, "720p", "Voice", temp = target.singleTrackPart(hls = true))
+            val writer = session()
+            val pause = IOException("Pause after the first committed segment")
+            storage.withDownload(details.id) {
+                writer.prepareResume()
+                assertSame(pause, assertFailsWith<IOException> {
+                    writer.writeRemaining(onProgress = { throw pause }) { index ->
+                        assertEquals(0, index)
+                        writer.temp.appendText("segment")
+                        7
+                    }
+                })
+            }
+            val state = writer.temp.hlsStateFile()
+            val checkpoint = state.readText()
+            val pausedAt = System.currentTimeMillis() - TimeUnit.HOURS.toMillis(7)
+            for (file in listOf(writer.temp, state)) assertTrue(file.setLastModified(pausedAt))
+
+            // Before the queue is readable, a paired checkpoint still represents resumable work.
+            val reopened = OfflineAnimeStorage(directory)
+            assertEquals(listOf(first.id), reopened.read(details.id)!!.downloadedVideos.map { it.id })
+            reopened.saveAnime(details, videos)
+            assertTrue(complete.isFile)
+            val withQueue = OfflineAnimeStorage(directory) { setOf(second.id) }
+            withQueue.deleteVideo(details.id, first.id)
+            assertFalse(complete.exists())
+            assertEquals(null, withQueue.read(details.id))
+            assertFalse(target.exists())
+            val resumed = session().apply { prepareResume() }
+            assertEquals(1, resumed.nextSegmentIndex)
+            assertEquals("segment", resumed.temp.readText())
+            assertEquals(checkpoint, state.readText())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     @Test
     fun refreshingOneEpisodeKeepsOtherRegisteredSlotsOnly() {
         val directory = java.nio.file.Files.createTempDirectory("offline-retry").toFile()

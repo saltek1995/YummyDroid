@@ -73,7 +73,7 @@ internal fun ClientApp(
 
 private val AppScreenKey.slot get() = ownerId()?.let { "title:$it" } ?: "home"
 
-private val CatalogEntry.slot get() = "${owner}:${target.name}:$id:$userList:$primarySection"
+private val CatalogEntry.slot get() = "$owner:$ownerVisit:${target.name}:$id:$userList:$primarySection"
 
 // Routes compare by destination for saved state. Input handlers belong to a
 // particular mounted instance, even when two visits have equal route metadata.

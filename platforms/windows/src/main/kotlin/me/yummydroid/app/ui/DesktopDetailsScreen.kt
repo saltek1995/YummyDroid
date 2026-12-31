@@ -311,7 +311,13 @@ private fun DesktopTitleWindow(
             end = if (inline) titleEnd - geometry.horizontalPadding else 0.dp,
             rowHeight = if (inline) ToolbarTarget else 0.dp,
         )
-        content(geometry.copy(topPadding = 4.dp), caption)
+        // The narrow layout puts playback below the 2:3 poster. Budget for
+        // the caption, gaps and the first row of actions before sizing it.
+        val poster = if (maxWidth < 460.dp) {
+            val available = windowSize.height - toolbar - 72.dp
+            minOf(geometry.posterWidth, (available * (2f / 3f)).coerceAtLeast(64.dp))
+        } else geometry.posterWidth
+        content(geometry.copy(topPadding = 4.dp, posterWidth = poster), caption)
     }
 }
 

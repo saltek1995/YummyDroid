@@ -185,6 +185,7 @@ internal fun CommentComposer(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         OutlinedTextField(
+            colors = shelfFieldColors(),
             value = draft,
             onValueChange = onDraftChange,
             label = { Text(uiText(if (spoiler) R.string.client_comment_spoiler else R.string.ui_comment)) },

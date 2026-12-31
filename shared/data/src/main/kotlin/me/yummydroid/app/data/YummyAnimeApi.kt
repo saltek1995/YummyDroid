@@ -269,7 +269,10 @@ internal class YummyAnimeAccountApi(
                 "offset" to offset.coerceIn(0, 100_000).toString(),
             ),
             authToken = token,
-        ).mapNotNull { it.toPlaybackProgress() }
+        ).map {
+            // Silently dropping a malformed row would authorize replacing the cache with a partial snapshot.
+            it.toPlaybackProgress() ?: throw IOException("Invalid watch history page")
+        }
     }
 
     suspend fun saveWatchProgress(progress: PlaybackProgress, token: String): Boolean {

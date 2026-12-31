@@ -54,7 +54,7 @@ internal fun SubtitleAppearanceDialog(
                 Column {
                     if (!compact) SubtitlePreview(draft, previewHeight)
                     Column(
-                        modifier = Modifier.navigationVerticalScroll(rememberScrollState()),
+                        modifier = Modifier.dialogVerticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(YummySpacing.sm),
                     ) {
                         if (compact) SubtitlePreview(draft, 88.dp)
@@ -99,7 +99,7 @@ internal fun SubtitleAppearanceDialog(
             }
         },
         confirmButton = {
-            SettingsButtonRow {
+            DialogActionGroup {
                 DialogActionButton(text = uiText(UiStringKey.Reset), onClick = { draft = SubtitleAppearance() })
                 DialogActionButton(text = uiText(UiStringKey.Cancel), onClick = onDismiss)
                 DialogActionButton(text = uiText(UiStringKey.Apply), primary = true, onClick = { onApply(draft) })

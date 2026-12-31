@@ -14,14 +14,87 @@ import me.yummydroid.app.YummyDroidUiState
 import me.yummydroid.app.backNavigationTransition
 import me.yummydroid.app.contentContext
 import me.yummydroid.app.data.BrowseFilters
+import me.yummydroid.app.dispatchClientBack
 import me.yummydroid.app.enterTitleCatalog
 import me.yummydroid.app.navigationEntry
+import me.yummydroid.app.screenPath
 import me.yummydroid.app.withCatalogFilters
 import me.yummydroid.app.data.UserAnimeListMark
 
 class CatalogNavigationTest {
     private val modal = YummyDroidAppModalState()
     private val nav = CatalogNavigation(modal).apply { owner = AppScreenKey.Home }
+
+    @Test
+    fun similarTitleRevisitDoesNotExposeOrReplaceAnEarlierVisitsCollection() {
+        val first = YummyDroidUiState().screenPath().openTitle(7)
+        val second = first.openTitle(8)
+        var path = first
+        val pages = CatalogNavigation(modal) { path.titleVisits }
+        fun activate() {
+            pages.owner = path.keys.last()
+            pages.keepLayers(path.keys)
+        }
+        activate()
+        pages.open(CatalogTarget.TitleCollections, id = 7)
+        pages.open(CatalogTarget.Collection, id = 31)
+        val collection = pages.stack.last()
+        val session = pages.communitySession(collection)
+        path = second
+        activate()
+        assertNull(pages.activePageFor(pages.owner))
+        path = second.openTitle(7)
+        activate()
+        assertNull(pages.pageFor(pages.owner))
+        assertEquals(ClientRoute.Title(7), path.keys.last().contentRoute(pages, active = true))
+        assertFalse(pages.showOwner(collection, 7))
+        assertTrue(pages.open(CatalogTarget.Collection, id = 31))
+        val revisit = pages.stack.last()
+        assertNotSame(session, pages.communitySession(revisit))
+        pages.close(revisit) { error("Unexpected menu") }
+        assertNull(pages.activePageFor(pages.owner))
+        var state = YummyDroidUiState(
+            route = path.current.route, navigationBackStack = path.parents, titleVisit = path.current.titleVisit,
+        )
+        fun back() {
+            val title = path.keys.last() as AppScreenKey.Details
+            val page = pages.activePageFor(title)
+            assertTrue(dispatchClientBack(
+                hasModal = false, hasPage = page != null, hasParent = path.hasParent,
+                home = state.homeBackSnapshot(), closeModal = { error("Unexpected modal") },
+                leavePage = { pages.close(checkNotNull(page)) { error("Unexpected menu") } },
+                restoreTitleSource = { pages.restoreSource(title) },
+                navigateBack = { state = backNavigationTransition(state, { null }, { null }).state },
+            ))
+            path = state.screenPath()
+            activate()
+        }
+        back()
+        assertEquals(ClientRoute.Title(8), path.keys.last().contentRoute(pages, active = true))
+        back()
+        assertSame(collection, pages.activePageFor(pages.owner))
+        assertSame(session, pages.communitySession(collection))
+        back()
+        assertEquals(CatalogTarget.TitleCollections, pages.activePageFor(pages.owner)?.target)
+        back()
+        assertEquals(ClientRoute.Title(7), path.keys.last().contentRoute(pages, active = true))
+    }
+
+    @Test
+    fun suspendedCollectionCannotBeRestoredFromAnotherVisitToItsOwner() {
+        val first = YummyDroidUiState().screenPath().openTitle(7)
+        var path = first
+        val title = AppScreenKey.Details(7)
+        val pages = CatalogNavigation(modal) { path.titleVisits }.apply { owner = title }
+        pages.open(CatalogTarget.Collection, id = 31)
+        val page = pages.stack.single()
+        assertTrue(pages.showOwner(page, 7))
+        path = first.openTitle(8).openTitle(7)
+        assertFalse(pages.restoreSource(title))
+        path = first
+        assertTrue(pages.restoreSource(title))
+        assertSame(page, pages.activePageFor(title))
+    }
 
     @Test
     fun filteredCatalogCoversLibraryAndBackReturnsToTitleBeforeLibrary() {

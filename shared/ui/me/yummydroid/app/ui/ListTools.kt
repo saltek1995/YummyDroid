@@ -66,6 +66,7 @@ internal fun ListTools(
     if (search?.visible == true) {
         OutlinedTextField(
             search.query, search::search, modifier.fillMaxWidth().navigationEntryFocus(focusSearch).then(fieldModifier),
+            colors = shelfFieldColors(),
             singleLine = true, shape = YummyRadii.actionShape,
             label = { Text(fieldLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             leadingIcon = { Icon(Icons.Default.Search, null) },

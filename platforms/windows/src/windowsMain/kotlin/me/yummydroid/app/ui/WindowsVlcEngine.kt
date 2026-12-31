@@ -153,7 +153,24 @@ internal class WindowsVlcEngine(
     }
 
     override fun seekTo(positionMs: Long) = submit {
-        val target = positionMs.coerceIn(0, snapshots.value.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE)
+        val current = snapshots.value
+        val target = positionMs.coerceIn(0, current.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE)
+        if (current.phase == VideoPhase.Ended) {
+            if (current.durationMs > 0 && target == current.durationMs) return@submit
+            // The input is dead. Keep the chosen start time for open() without starting playback.
+            release()
+            playWhenReady = false
+            suppressedUntilMs = null
+            snapshots.value = VideoSnapshot(
+                phase = VideoPhase.Paused,
+                positionMs = target,
+                durationMs = current.durationMs,
+                seekable = current.seekable,
+                speed = current.speed,
+                volume = current.volume,
+            )
+            return@submit
+        }
         session?.seek(target)
         seeking = true
         suppressedUntilMs = nowMs() + PLAYBACK_SEEK_BUFFER_GRACE_MS
@@ -398,7 +415,7 @@ internal class WindowsVlcEngine(
             receivedThroughMs = source?.segments?.throughMs(position),
             durationMs = length.takeIf { it > 0 } ?: previous.durationMs,
             volume = if (volume >= 0) volume.coerceAtMost(100) else previous.volume,
-            seekable = api.libvlc_media_player_is_seekable(handle) != 0,
+            seekable = phase == VideoPhase.Ended && previous.seekable || api.libvlc_media_player_is_seekable(handle) != 0,
             subtitleTracks = tracks,
             subtitleId = runCatching { api.libvlc_video_get_spu(handle) }.getOrDefault(-1),
             receivedBytes = source?.receivedBytes ?: 0L,

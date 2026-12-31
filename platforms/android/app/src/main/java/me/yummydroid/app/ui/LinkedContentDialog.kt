@@ -232,7 +232,7 @@ private fun LinkedEpisodeDialog(
             }
         },
         confirmButton = {
-            DialogActionRow {
+            DialogActionGroup {
                 DialogActionButton(uiText(R.string.deep_link_open_title), { openAnime(target.animeId) })
                 if (video != null) {
                     if (positionMs != null) DialogActionButton(uiText(UiStringKey.FromStart), { confirm(0L) })

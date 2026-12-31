@@ -162,6 +162,16 @@ test('failed load exits the buffering spinner while source selection stays avail
     assert.equal(receiver.elements.get('receiver').classList.contains('receiver--failed'), false);
 });
 
+test('with no seek row, failed playback navigates between the source and stop controls', () => {
+    const receiver = readyReceiver();
+    receiver.emit('player', 'ERROR');
+    assert.equal(receiver.document.activeElement.id, 'select-source');
+    receiver.emit('window', 'keydown', remoteKey('Up'));
+    assert.equal(receiver.document.activeElement.id, 'stop-casting');
+    receiver.emit('window', 'keydown', remoteKey('Down'));
+    assert.equal(receiver.document.activeElement.id, 'select-source');
+});
+
 test('disconnect clears stale selection controls and pending commands', () => {
     const receiver = readyReceiver();
     receiver.run("requestPlaybackSelection('source', 'b')");
@@ -189,6 +199,30 @@ test('state refresh preserves the focused selection row', () => {
     receiver.elements.get('selection-options').children[1].focus();
     receiver.emit('message', 'urn:x-cast:me.yummydroid.control', { senderId: 'sender', data: selectionMessage });
     assert.equal(receiver.document.activeElement.dataset.selectionKey, 'b');
+});
+
+test('selection refresh filters invalid options and closes a depleted menu', () => {
+    const receiver = readyReceiver();
+    const update = (options) => receiver.emit('message', 'urn:x-cast:me.yummydroid.control', {
+        senderId: 'sender',
+        data: {
+            type: 'selection-state', hasNextEpisode: 'false', seekSeconds: '30',
+            source: { title: '  ', options, selectedKey: 2 },
+        },
+    });
+    const valid = [{ key: ' a ', label: ' A ' }, { key: 2, label: ' B ' }];
+    update([null, { key: 'a', label: '  ' }, ...valid, { label: 'C' }]);
+    const button = receiver.elements.get('select-source');
+    assert.equal(button.attributes['aria-label'], 'Источник: B');
+    assert.equal(receiver.elements.get('next').hidden, false);
+    assert.equal(receiver.elements.get('seek-step').textContent, '10');
+    button.click();
+    assert.equal(receiver.elements.get('selection-options').children.length, 2);
+    assert.equal(receiver.document.activeElement.dataset.selectionKey, '2');
+    update([valid[0]]);
+    assert.equal(receiver.elements.get('selection-menu').hidden, true);
+    assert.equal(button.hidden, true);
+    assert.equal(receiver.document.activeElement.id, 'play-pause');
 });
 
 test('stale sender updates cannot take ownership from the sender that loaded playback', () => {
@@ -333,6 +367,44 @@ test('skip row joins navigation and cancellation stops automatic skipping', () =
     assert.deepEqual(receiver.seeks, [60]);
 });
 
+test('skip bounds are finite, unique, clamped and clustered only with nearby marks of the same kind', () => {
+    const receiver = readyReceiver();
+    const segment = (startMs, endMs, kind = 'opening') => ({ kind, startMs, endMs });
+    receiver.playerData.media.customData.yummydroid.video = {
+        skipSegments: [
+            segment(39_001, 110_000), segment(19_000, 30_000), segment(-5, 5_000),
+            segment(10_000, 17_000), segment(32_000, 37_000), segment(10_000, 17_000, 'OPENING'),
+            segment(5, Infinity), segment(12, 4), null, segment(15_000, 85_000, 'ending'),
+        ],
+    };
+    // The first eligible mark wins. Start before the overlapping ending.
+    receiver.playerData.currentTime = 11;
+    receiver.emit('data', 'ANY_CHANGE');
+    assert.equal(receiver.run('skipController.segments.length'), 6);
+    assert.equal(receiver.run('skipController.segments[0].startMs'), 0);
+    assert.equal(receiver.run('skipController.segments.at(-1).endMs'), 100_000);
+    receiver.elements.get('skip-segment').click();
+    assert.deepEqual(receiver.seeks, [37]);
+    receiver.playerData.currentTime = 41;
+    receiver.emit('data', 'ANY_CHANGE');
+    receiver.elements.get('skip-segment').click();
+    assert.deepEqual(receiver.seeks, [37, 85]);
+});
+
+test('expiring a skip prompt moves focus from its watch button back to playback', () => {
+    const receiver = readyReceiver();
+    receiver.playerData.media.customData.yummydroid.video = {
+        skipSegments: [{ kind: 'opening', startMs: 0, endMs: 30_000 }],
+    };
+    receiver.emit('data', 'ANY_CHANGE');
+    receiver.emit('window', 'keydown', remoteKey('ArrowRight'));
+    assert.equal(receiver.document.activeElement.id, 'watch-segment');
+    receiver.playerData.currentTime = 29;
+    receiver.emit('data', 'ANY_CHANGE');
+    assert.equal(receiver.document.activeElement.id, 'play-pause');
+    assert.deepEqual(receiver.seeks, []);
+});
+
 test('new media load releases interrupted timeline dragging', () => {
     const receiver = readyReceiver();
     receiver.run('timelineSeeking = true');
@@ -361,6 +433,37 @@ test('finished playback keeps next episode as the primary navigation target', ()
 function remoteKey(key, repeat = false) {
     return { key, repeat, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} };
 }
+
+test('remote aliases and key codes consume both edges while direct media keys pass through', () => {
+    const receiver = readyReceiver();
+    const commands = [];
+    const player = receiver.run('playerManager');
+    player.play = () => commands.push('play');
+    player.pause = () => commands.push('pause');
+    function press(key, keyCode) {
+        const consumed = [];
+        for (const edge of ['keydown', 'keyup']) {
+            receiver.emit('window', edge, {
+                ...remoteKey(key), keyCode, preventDefault: () => consumed.push(edge),
+            });
+        }
+        return consumed;
+    }
+    assert.deepEqual(press('Unidentified', 39), ['keydown', 'keyup']);
+    assert.equal(receiver.document.activeElement.id, 'seek-forward');
+    assert.deepEqual(press('OK'), ['keydown', 'keyup']);
+    assert.deepEqual(receiver.seeks, [20]);
+    assert.deepEqual(press('MediaPlayPause'), ['keydown', 'keyup']);
+    assert.deepEqual(press('MediaPlay'), []);
+    assert.deepEqual(press('MediaPause'), []);
+    assert.deepEqual(press('Unknown'), []);
+    assert.deepEqual(commands, ['pause', 'play', 'pause']);
+    assert.deepEqual(press('Unidentified', 10009), ['keydown', 'keyup']);
+    assert.equal(receiver.run('controlsAreVisible()'), false);
+    assert.equal(receiver.run('receiverStopping'), false);
+    assert.deepEqual(press('BrowserBack'), ['keydown', 'keyup']);
+    assert.equal(receiver.run('receiverStopping'), true);
+});
 
 test('holding Back dismisses only one layer until the next physical press', () => {
     const receiver = readyReceiver();

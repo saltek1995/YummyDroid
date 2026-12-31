@@ -26,6 +26,9 @@ import org.jetbrains.skiko.SkiaLayer
 
 private const val WM_EXITSIZEMOVE = 0x0232
 private const val SIZE_MINIMIZED = 1
+private const val SIZE_MAXIMIZED = 2
+private const val WM_ACTIVATE = 0x0006
+internal const val WS_EX_TOPMOST = 0x00000008
 private const val WM_GETMINMAXINFO = 0x0024
 private const val WM_NCCALCSIZE = 0x0083
 private const val WM_NCHITTEST = 0x0084
@@ -53,6 +56,15 @@ private interface WindowApi : User32 {
 }
 
 private val api by lazy { Native.load("user32", WindowApi::class.java, W32APIOptions.DEFAULT_OPTIONS) }
+private val notTopmost = HWND(Pointer.createConstant(-2L))
+
+// A peer can be pinned independently of AWT's isAlwaysOnTop property. Leave the
+// normal z-order alone and never reactivate a window the user just switched away from.
+private fun clearTopmost(hwnd: HWND) {
+    if (api.GetWindowLong(hwnd, GWL_EXSTYLE) and WS_EX_TOPMOST != 0) {
+        api.SetWindowPos(hwnd, notTopmost, 0, 0, 0, 0, SWP_NOMOVE or SWP_NOSIZE or SWP_NOACTIVATE)
+    }
+}
 
 // An undecorated AWT frame has the system menu and minimize/maximize styles, but
 // lacks the sizing frame required by Snap. Keep its non-client area empty so
@@ -92,6 +104,9 @@ internal class WindowsWindowSnap private constructor(
             }
         }
         val result = api.CallWindowProc(originalProc, hwnd, message, wParam, lParam)
+        if ((message == WM_SIZE && wParam.toInt() == SIZE_MAXIMIZED) ||
+            (message == WM_ACTIVATE && wParam.toInt() and 0xffff == 0)
+        ) clearTopmost(hwnd)
         if (message == WM_EXITSIZEMOVE ||
             (message == WM_SIZE && sizingEdge == null && wParam.toInt() != SIZE_MINIMIZED)
         ) requestViewportLayout()
@@ -187,9 +202,11 @@ internal class WindowsWindowSnap private constructor(
             fullscreen = false
             return null
         }
+        clearTopmost(handle)
         return {
             fullscreen = false
             if (previous != bounds()) move(previous)
+            clearTopmost(handle)
         }
     }
 
@@ -254,6 +271,7 @@ internal class WindowsWindowSnap private constructor(
                 return null
             }
             snap.attachCanvas()
+            clearTopmost(handle)
             return snap
         }
     }

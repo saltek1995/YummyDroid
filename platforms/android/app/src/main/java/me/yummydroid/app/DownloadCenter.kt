@@ -301,6 +301,11 @@ object DownloadCenter {
 
     internal fun cancelTargets(target: DownloadRemoval, removedPlanIds: Set<String> = emptySet()) = controller.cancelTargets(target, removedPlanIds)
 
+    // Include a former viewer's pending checkpoint until it reaches SharedPreferences.
+    @Synchronized
+    internal fun tasksAwaitingPersistence(): List<DownloadTaskUi> =
+        persistenceByProfile.values.flatMap { it.pendingSnapshot().orEmpty() }
+
     @Synchronized
     fun initialize(context: Context) {
         if (!initialized) switchAccount(context, AuthStorage(context).readProfile()?.id)

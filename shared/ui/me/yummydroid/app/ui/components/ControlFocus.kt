@@ -11,6 +11,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -30,18 +32,25 @@ import me.yummydroid.app.ui.theme.YummyColors
 
 internal class ControlFocus(val modifier: Modifier, val visible: Boolean)
 
+// A row can opt in to reveal its label along with the focused action.
+// Only the active control requests relocation, even after reordering.
+internal val LocalFocusRow = compositionLocalOf<BringIntoViewRequester?> { null }
+
 @Composable
 internal fun rememberControlFocus(enabled: Boolean, includeChildren: Boolean = false): ControlFocus {
     val device = LocalClientInput.current
-    val relocation = remember { BringIntoViewRequester() }
+    val row = LocalFocusRow.current
+    val relocation = row ?: remember { BringIntoViewRequester() }
     var focused by remember(enabled) { mutableStateOf(false) }
     val visible = enabled && focused && showsKeyboardFocus()
-    if (visible) device.relocateFocus {
-        withFrameNanos { }
-        relocation.bringIntoView()
+    if (visible) key(relocation) {
+        device.relocateFocus {
+            withFrameNanos { }
+            relocation.bringIntoView()
+        }
     }
     val modifier = device.bindTouchFocus(Modifier, enabled)
-        .bringIntoViewRequester(relocation)
+        .then(if (row == null) Modifier.bringIntoViewRequester(relocation) else Modifier)
         .onFocusChanged { focused = if (includeChildren) it.hasFocus else it.isFocused }
     return ControlFocus(modifier, visible)
 }

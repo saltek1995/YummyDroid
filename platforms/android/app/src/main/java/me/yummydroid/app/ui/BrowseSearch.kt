@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -173,8 +172,9 @@ private fun SearchDialogPanel(state: ClientSearchState, onLaunchVoiceSearch: () 
                 shadowElevation = 10.dp,
             ) {
                 Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState())
-                        .padding(if (window.height < 360.dp) 2.dp else YummySpacing.sm),
+                    modifier = Modifier.padding(horizontal = YummySpacing.sm)
+                        .dialogVerticalScroll(rememberScrollState())
+                        .padding(vertical = if (short) YummySpacing.xxs else YummySpacing.sm),
                     verticalArrangement = Arrangement.spacedBy(YummySpacing.xs),
                 ) {
                     ClientSearchForm(

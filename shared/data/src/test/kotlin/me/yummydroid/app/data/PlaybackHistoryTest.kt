@@ -1,13 +1,39 @@
 package me.yummydroid.app.data
 
+import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 
 class PlaybackHistoryTest {
     private val first = PlaybackProgress(
         1, 11, groupKey = "Player|Voice", episode = "1", positionMs = 50, durationMs = 100, updatedAtMs = 1,
     )
+
+    @Test
+    fun incompletePagesCannotMasqueradeAsValidOrEmptyHistory() = runBlocking {
+        val api = YummyAnimeApi(OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val rows = when (request.url.queryParameter("offset")) {
+                "0" -> """[{"anime_id":1},{"date":100}]"""
+                "100" -> """[{"anime_id":1,"date":100},{"anime_id":2}]"""
+                "200" -> """[{"anime_id":1,"date":100}]"""
+                else -> "[]"
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("Fixture")
+                .body("""{"response":$rows}""".toResponseBody()).build()
+        }.build())
+        assertFailsWith<IOException> { api.getWatchHistory("session", 100, 0) }
+        assertFailsWith<IOException> { api.getWatchHistory("session", 100, 100) }
+        assertEquals(1L, api.getWatchHistory("session", 100, 200).single().animeId)
+        assertTrue(api.getWatchHistory("session", 100, 300).isEmpty())
+    }
 
     @Test
     fun normalizedSnapshotAndJournalKeepOnlyTheCurrentViewersEpisodes() {

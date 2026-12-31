@@ -3,7 +3,10 @@ package me.yummydroid.app.data
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 class PendingPlaybackChangeTest {
     private val progress = PlaybackProgress(
@@ -16,6 +19,39 @@ class PendingPlaybackChangeTest {
         val write = historyWrite(4, progress, listOf(22, 0, -1, 23, 22))
         assertEquals(PendingPlaybackChange(4, 8, progress, listOf(22, 23, 21), 23_000), write)
         assertEquals(emptyList(), historyWrite(4, progress.copy(videoId = 0), emptyList()).videoIds)
+    }
+
+    @Test
+    fun resetAcknowledgementsSurviveRestartAndDoNotAuthorizeANewReset() {
+        val first = historyReset(4, 8, listOf(21, 22), emptyList(), nowMs = 100)
+        val partial = first.copy(acknowledgedVideoIds = listOf(21), supersededVideoIds = listOf(23))
+        val restored = Json.decodeFromString<PendingPlaybackChange>(Json.encodeToString(partial))
+        assertEquals(partial, restored)
+        assertEquals(setOf(21L), restored.acknowledgedResetIds)
+        val oldJson = Json.encodeToString(first.copy(sent = true))
+        assertFalse("acknowledgedVideoIds" in oldJson)
+        assertEquals(setOf(21L, 22L), Json.decodeFromString<PendingPlaybackChange>(oldJson).acknowledgedResetIds)
+        val next = historyReset(4, 8, emptyList(), listOf(restored.markHistorySent()), nowMs = 200)
+        assertEquals(listOf(21L, 22L, 23L), next.videoIds)
+        assertTrue(next.supersededVideoIds.isEmpty())
+        assertFalse(next.sent)
+        assertTrue(next.acknowledgedResetIds.isEmpty())
+    }
+
+    @Test
+    fun editingEpisodesKeepsTitleResetAndOnlyItsOwnAcknowledgements() {
+        val title = historyReset(4, 8, listOf(20), emptyList(), nowMs = 100).markHistorySent()
+        val pending = historyReset(4, 8, listOf(21, 22, 23), emptyList(), nowMs = 200).let {
+            it.copy(targetedVideoIds = it.videoIds, acknowledgedVideoIds = listOf(21, 22))
+        }
+        val edit = assertNotNull(editEpisodeHistory(
+            4, emptyList(), listOf(title, pending), mapOf(progress to listOf(21)), watched = true, nowMs = 300,
+        ))
+        assertEquals(title, edit.pending.single { it.slotKey == HISTORY_RESET_SLOT })
+        val episodes = edit.pending.single { it.slotKey == HISTORY_EPISODES_SLOT }
+        assertEquals(listOf(22L, 23L), episodes.targetedVideoIds)
+        assertEquals(setOf(22L), episodes.acknowledgedResetIds)
+        assertFalse(episodes.sent)
     }
 
     @Test

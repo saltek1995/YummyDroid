@@ -41,6 +41,7 @@ import me.yummydroid.app.data.OpenSubtitleMatch
 import me.yummydroid.app.data.OpenSubtitlePage
 import me.yummydroid.app.data.OpenSubtitleQuery
 import me.yummydroid.app.data.OpenSubtitles
+import me.yummydroid.app.ui.theme.YummyRadii
 import me.yummydroid.app.ui.theme.YummySpacing
 
 @Composable
@@ -140,7 +141,7 @@ internal fun <T : Any> OpenSubtitlesDialog(
         text = {
             val found = results
             Column(
-                modifier = Modifier.fillMaxWidth().navigationVerticalScroll(
+                modifier = Modifier.fillMaxWidth().dialogVerticalScroll(
                     key(editingKey, found != null, page, error) { rememberScrollState() },
                 ),
                 verticalArrangement = Arrangement.spacedBy(YummySpacing.sm),
@@ -185,7 +186,7 @@ internal fun <T : Any> OpenSubtitlesDialog(
                                 onClick = { download(match) },
                             )
                         }
-                        DialogActionRow {
+                        DialogActionGroup {
                             if (page > 1) DialogActionButton(
                                 text = uiText(R.string.open_subtitles_previous),
                                 enabled = !busy,
@@ -202,7 +203,7 @@ internal fun <T : Any> OpenSubtitlesDialog(
                     else -> {
                         Text(uiText(R.string.open_subtitles_privacy), style = MaterialTheme.typography.bodySmall)
                         OpenSubtitleField(title, uiText(R.string.open_subtitles_title), busy) { title = it.take(200) }
-                        DialogActionRow {
+                        DialogActionGroup {
                             DialogActionButton(
                                 text = uiText(R.string.open_subtitles_movie), primary = !series, enabled = !busy,
                                 onClick = { series = false },
@@ -225,7 +226,7 @@ internal fun <T : Any> OpenSubtitlesDialog(
                         OpenSubtitleField(language, uiText(R.string.open_subtitles_language), busy) {
                             language = it.take(8)
                         }
-                        DialogActionRow {
+                        DialogActionGroup {
                             ContentLanguage.entries.forEach { option ->
                                 DialogActionButton(
                                     text = option.apiCode.uppercase(), primary = option.apiCode == query.language,
@@ -265,6 +266,7 @@ private fun OpenSubtitleField(
     onChange: (String) -> Unit,
 ) {
     OutlinedTextField(
+        shape = YummyRadii.actionShape,
         value = value,
         colors = shelfFieldColors(),
         onValueChange = { if (!numeric || (it.length <= 6 && it.all(Char::isDigit))) onChange(it) },
@@ -290,7 +292,7 @@ private fun OpenSubtitleKeyForm(hasKey: Boolean, busy: Boolean, onSave: (String)
         label = { Text(uiText(R.string.open_subtitles_key)) },
         modifier = Modifier.fillMaxWidth().navigationFocusTarget(enabled = !busy, textInput = true),
     )
-    DialogActionRow {
+    DialogActionGroup {
         if (hasKey) DialogActionButton(
             text = uiText(R.string.open_subtitles_forget),
             enabled = !busy,

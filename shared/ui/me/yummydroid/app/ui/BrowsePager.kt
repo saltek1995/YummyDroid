@@ -218,6 +218,8 @@ private fun BrowsePagerRuntime.selectSection(
     )
     if (section == effectiveSection) {
         if (focusPlan.keepTabsFocused) onRequestSectionTabsFocus(section, false)
+        // A direct tab press can leave a nested catalog without moving the pager.
+        if (keepTabsFocused) onBrowseSectionChange(section)
         return true
     }
     applySectionFocusPlan(section, focusPlan, onRequestSectionTabsFocus)

@@ -4,6 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertFalse
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.coroutineScope
@@ -13,8 +14,11 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
+import me.yummydroid.app.data.AppSettings
 import me.yummydroid.app.data.DownloadProgressInfo
+import me.yummydroid.app.data.DownloadSourceCoolingDown
 import me.yummydroid.app.data.OfflineVideoFile
 import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.VideoVariant
@@ -68,6 +72,114 @@ class DownloadServiceTest {
         assertTrue(updates.shouldPublish(2L, initial.copy(voiceTitle = "Voice B")))
         assertTrue(updates.shouldPublish(2L, initial.copy(voiceTitle = "Voice B", qualityTitle = "1080p")))
         assertTrue(DownloadProgressUpdates { 0L }.shouldPublish(2L, initial))
+    }
+
+    @Test
+    fun sourceWaitLetsAnIndependentPlanUseTheOnlyTransferSlot() = runBlocking {
+        val commands = DownloadCommandCoordinator()
+        val limits = DownloadExecutionLimits(AppSettings(downloadParallelism = 1))
+        val waiting = CompletableDeferred<Unit>()
+        val retry = CompletableDeferred<Unit>()
+        var now = 0L
+        val events = mutableListOf<String>()
+        val first = commands.launch(this, animeId = 1L, planId = "first") {
+            commands.runVideo(10L) {
+                limits.execute(
+                    shouldStop = { false },
+                    nowMs = { now },
+                    wait = { waiting.complete(Unit); retry.await() },
+                ) { attempt ->
+                    events += "first $attempt"
+                    if (attempt == 1) Result.failure(DownloadSourceCoolingDown(300_000L, 429)) else Result.success(Unit)
+                }
+            }
+        }
+        withTimeout(5_000) { waiting.await() }
+        val second = commands.launch(this, animeId = 1L, planId = "second") {
+            commands.runVideo(11L) {
+                limits.execute(shouldStop = { false }) {
+                    events += "second"
+                    Result.success(Unit)
+                }
+            }
+        }
+        withTimeout(5_000) { second.join() }
+        assertEquals(listOf("first 1", "second"), events)
+        assertFalse(commands.isIdle())
+        now = 300_000L
+        retry.complete(Unit)
+        withTimeout(5_000) { first.join() }
+        assertEquals(listOf("first 1", "second", "first 2"), events)
+        assertTrue(commands.isIdle())
+    }
+
+    @Test
+    fun replayedCommandSamePlanAndOverlappingFilesCannotStartDuplicateWriters() = runBlocking {
+        val commands = DownloadCommandCoordinator()
+        val id = commands.reserve(1L, null)
+        val writing = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val events = mutableListOf<String>()
+        val first = commands.launch(this, id = id, planId = "first") {
+            commands.runVideo(10L) {
+                writing.complete(Unit)
+                release.await()
+                events += "finished"
+            }
+        }
+        withTimeout(5_000) { writing.await() }
+        val replay = commands.launch(this, id = id, planId = "first") { events += "replayed" }
+        assertSame(first, replay)
+        val resume = commands.launch(this, animeId = 1L, videoId = 11L, planId = "first") { events += "resume" }
+        val overlap = commands.launch(this, animeId = 1L, planId = "other") {
+            commands.runVideo(10L) { events += "same file" }
+        }
+        val independent = commands.launch(this, animeId = 2L) {
+            commands.runVideo(10L) { events += "other title" }
+        }
+        withTimeout(5_000) { independent.join() }
+        assertEquals(listOf("other title"), events)
+        release.complete(Unit)
+        resume.join()
+        overlap.join()
+        assertEquals(listOf("other title", "finished"), events.take(2))
+        assertEquals(setOf("resume", "same file"), events.drop(2).toSet())
+        assertTrue(commands.isIdle())
+    }
+
+    @Test
+    fun viewerChangeDrainsAllRunningCommandsBeforeNewDownloadsStart() = runBlocking {
+        val commands = DownloadCommandCoordinator()
+        val started = List(2) { CompletableDeferred<Unit>() }
+        val release = List(2) { CompletableDeferred<Unit>() }
+        val outgoing = started.indices.map { index ->
+            commands.launch(this, animeId = index + 1L) {
+                started[index].complete(Unit)
+                try {
+                    awaitCancellation()
+                } finally {
+                    withContext(NonCancellable) { release[index].await() }
+                }
+            }
+        }
+        try {
+            withTimeout(5_000) { started.forEach { it.await() } }
+            commands.cancelForAccountChange()
+            assertFalse(commands.isIdle())
+            var entered = false
+            val next = commands.launch(this, animeId = 3L) { entered = true }
+            release[0].complete(Unit)
+            outgoing[0].join()
+            yield()
+            assertFalse(entered)
+            release[1].complete(Unit)
+            next.join()
+            assertTrue(entered)
+            assertTrue(outgoing.all { it.isCancelled })
+            assertTrue(commands.isIdle())
+        } finally {
+            release.forEach { it.complete(Unit) }
+        }
     }
 
     @Test

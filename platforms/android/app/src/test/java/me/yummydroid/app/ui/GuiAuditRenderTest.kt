@@ -1194,11 +1194,61 @@ class GuiAuditRenderTest {
     @Test @Config(qualifiers = "ru-rRU-w960dp-h540dp-land-television-mdpi")
     fun collectionEditorTelevision() = collectionConflict(phone = false)
 
-    private fun collectionConflict(phone: Boolean) {
+    @Test @Config(qualifiers = "ru-rRU-w960dp-h460dp-land-television-mdpi")
+    fun collectionEditorTelevisionScrollsFocusedEntry() = collectionConflict(phone = false, height = 460)
+
+    private fun focusCollectionDialog() {
+        compose.runOnIdle {
+            val decor = checkNotNull(ShadowDialog.getLatestDialog().window).decorView
+            Shadow.extract<ShadowViewRootImpl>(decor.parent).callWindowFocusChanged(true)
+            decor.requestFocusFromTouch()
+        }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test @Config(qualifiers = "ru-rRU-w960dp-h540dp-land-television-mdpi")
+    fun collectionEditorReviewSupportsKeyboardPaging() {
+        val original = CollectionDraft(title = "На выходные", language = ContentLanguage.Russian)
+        fun version(ids: LongRange) = original.copy(entries = ids.map { CollectionEntry(it, "Фильм $it") })
+        val edit = CollectionEdit(original, version(1L..16L))
+        val latest = version(17L..32L)
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalAppNavigationController provides remember { AppNavigationController() },
+                LocalInterfaceMode provides InterfaceMode.Television,
+                LocalUiLanguage provides ContentLanguage.Russian,
+            ) {
+                CatalogTestSurface {
+                    CollectionConflictReview(edit, latest, onDismiss = {}, onResolve = {})
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(600)
+        focusCollectionDialog()
+        val cancel = compose.onNodeWithText("Отмена").performSemanticsAction(SemanticsActions.RequestFocus)
+        val list = compose.onNode(hasScrollToIndexAction() and hasAnyAncestor(isDialog()))
+        val range = list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        fun offset() = compose.runOnIdle { range.value() }
+        fun press(key: Key) {
+            compose.onNode(isFocused() and hasAnyAncestor(isDialog())).performKeyInput { pressKey(key) }
+            compose.mainClock.advanceTimeBy(400)
+        }
+        cancel.assertIsFocused()
+        press(Key.DirectionUp)
+        cancel.assertIsNotFocused()
+        val start = offset()
+        press(Key.PageDown)
+        val next = offset()
+        assertTrue(next > start)
+        press(Key.PageUp)
+        assertTrue(offset() < next)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    private fun collectionConflict(phone: Boolean, height: Int = if (phone) 568 else 540) {
         val width = if (phone) 320 else 960
-        val height = if (phone) 568 else 540
         val scale = if (phone) 1.4f else 1f
-        val device = if (phone) "phone-320-large" else "tv"
+        val device = if (phone) "phone-320-large" else if (height < 540) "tv-short" else "tv"
         val mine = "Японская анимация для долгих зимних вечеров в кругу семьи и друзей"
         val draft = CollectionDraft(
             title = "Зимние вечера", description = "Смотрим по выходным всей семьёй.",
@@ -1240,7 +1290,67 @@ class GuiAuditRenderTest {
         val review = compose.onNodeWithText("Сравнить изменения").performScrollTo().assertIsDisplayed()
         assertEquals(scale, textLayout("Сравнить изменения").layoutInput.density.fontScale, 0.01f)
         compose.mainClock.advanceTimeBy(600)
-        capture("$device-collection-editor-conflict", width, height, setOf(mine, "Сравнить изменения"))
+        val noticeText = "На сайте есть изменения"
+        capture("$device-collection-editor-conflict", width, height, setOf(mine, noticeText, "Сравнить изменения"), dialog = true)
+        val list = compose.onNode(hasScrollToIndexAction() and hasAnyAncestor(isDialog()))
+        val viewport = list.getUnclippedBoundsInRoot()
+        fun checkVisible(node: SemanticsNodeInteraction) {
+            val bounds = node.assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue("$bounds must fit inside $viewport", bounds.top >= viewport.top && bounds.bottom <= viewport.bottom)
+        }
+        val removeLabel = "Убрать «Зимняя сказка» из коллекции"
+        val remove = compose.onNodeWithContentDescription(removeLabel)
+        val entry = compose.onNodeWithText("Зимняя сказка")
+        val notice = compose.onNodeWithText(noticeText).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val cancel = compose.onNodeWithText("Отмена").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val compare = review.getUnclippedBoundsInRoot()
+        val visibility = "Только я"
+        val languages = listOf("Русский", "Английский", "Украинский").map {
+            compose.onNode(hasText(it) and hasAnyAncestor(isDialog()))
+        }
+        if (phone) {
+            assertTrue(notice.bottom < cancel.top)
+            assertTrue(cancel.bottom < compare.top)
+            assertEquals(268.dp, cancel.right - cancel.left)
+            assertEquals(cancel.left, compare.left)
+            assertEquals(cancel.right, compare.right)
+            list.performScrollToNode(hasText(visibility))
+            checkVisible(compose.onNodeWithText(visibility).performScrollTo())
+            languages.last().performScrollTo()
+            val choices = languages.map { it.assertIsDisplayed().getUnclippedBoundsInRoot() }
+            assertTrue(choices.zipWithNext().all { (a, b) -> a.bottom < b.top && a.left == b.left && a.right == b.right })
+            capture("$device-collection-editor-settings", width, height, setOf("Язык коллекции", "Украинский"), dialog = true)
+            list.performScrollToNode(hasContentDescription(removeLabel))
+            remove.performScrollTo()
+            entry.performScrollTo()
+        } else {
+            assertTrue(notice.bottom < cancel.top && cancel.right < compare.left)
+            assertEquals(cancel.top, compare.top)
+            assertEquals(cancel.right - cancel.left, compare.right - compare.left)
+            val choices = languages.map { it.assertIsDisplayed().getUnclippedBoundsInRoot() }
+            val toggle = compose.onNodeWithText(visibility).getUnclippedBoundsInRoot()
+            assertTrue(toggle.right < choices.first().left)
+            assertEquals(toggle.top, choices.first().top)
+            assertTrue(choices.zipWithNext().all { (a, b) -> a.right < b.left && a.top == b.top })
+            val range = list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+            val initial = range.value()
+            if (height < 540) assertTrue(range.maxValue() > initial) else checkVisible(remove)
+            focusCollectionDialog()
+            val add = compose.onNodeWithText("Добавить аниме").performSemanticsAction(SemanticsActions.RequestFocus)
+            add.assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+            compose.mainClock.advanceTimeBy(600)
+            remove.assertIsFocused()
+            if (height < 540) assertTrue(range.value() > initial)
+        }
+        checkVisible(remove)
+        checkVisible(entry)
+        compose.onNodeWithContentDescription("Переместить «Зимняя сказка» вверх").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Переместить «Зимняя сказка» вниз").assertDoesNotExist()
+        // The focused Remove button can open a separate tooltip window above the dialog.
+        capture(
+            "$device-collection-editor-last-entry", width, height,
+            setOf("Зимняя сказка", "Сравнить изменения"), dialog = true,
+        )
         review.performClick()
         val keep = compose.onNodeWithText("Оставить мои правки").performScrollTo().assertIsDisplayed()
         compose.mainClock.advanceTimeBy(600)
@@ -1252,6 +1362,11 @@ class GuiAuditRenderTest {
         if (phone) {
             compose.mainClock.advanceTimeBy(600)
             capture("$device-collection-review-latest", width, height, setOf(remote.summary.title))
+            val discard = compose.onNodeWithText("Сбросить мои правки").getUnclippedBoundsInRoot()
+            val retain = keep.getUnclippedBoundsInRoot()
+            assertTrue(discard.bottom < retain.top)
+            assertEquals(discard.left, retain.left)
+            assertEquals(discard.right, retain.right)
         }
         keep.performClick()
         compose.onNode(hasSetTextAction() and hasText(mine)).assertExists()

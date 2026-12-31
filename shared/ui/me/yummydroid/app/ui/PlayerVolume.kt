@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -47,6 +48,49 @@ internal class PlayerVolume {
         level = next
         if (feedback) interaction++
         if (next != previous) engine.setVolume(next)
+    }
+}
+
+@Composable
+internal fun PlayerVolumePopup(
+    title: String, volume: PlayerVolume, engine: VideoEngine?, current: Int, dismiss: () -> Unit,
+) {
+    val level = volume.level ?: current
+    val slider = remember { SliderState(level.toFloat(), 0, 0f..100f) }
+    SideEffect { slider.value = level.toFloat() }
+    ShelfDialog(title, dismiss, maxPanelWidth = 72.dp) {
+        Column(
+            Modifier.fillMaxWidth().volumeWheel(engine, volume, enabled = true),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("$level%", Modifier.padding(top = 4.dp, bottom = 8.dp), style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            VerticalSlider(
+                state = slider,
+                topToBottom = false,
+                thumb = {
+                    Box(Modifier.size(48.dp, 16.dp), contentAlignment = Alignment.Center) {
+                        Spacer(Modifier.size(16.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
+                    }
+                },
+                track = {
+                    SliderDefaults.Track(
+                        sliderState = it, modifier = Modifier.width(6.dp),
+                        thumbTrackGapSize = 0.dp, drawStopIndicator = null,
+                    )
+                },
+                onValueChange = { volume.set(engine, it.toInt(), feedback = false) },
+                modifier = Modifier.padding(bottom = 6.dp).height(176.dp).semantics { contentDescription = title }
+                    .onPreviewKeyEvent {
+                        val steps = when (it.key) {
+                            Key.DirectionUp -> 1
+                            Key.DirectionDown -> -1
+                            else -> return@onPreviewKeyEvent false
+                        }
+                        if (it.type == KeyEventType.KeyDown) volume.step(engine, steps)
+                        true
+                    },
+            )
+        }
     }
 }
 

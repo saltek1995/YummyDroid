@@ -4,6 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import me.yummydroid.app.data.AnimeDetails
 import me.yummydroid.app.data.BrowseFilters
@@ -14,6 +15,28 @@ import me.yummydroid.app.data.UserProfile
 import me.yummydroid.app.data.VideoVariant
 
 class AppNavigationReducerTest {
+    @Test
+    fun cachedRevisitAndRefreshKeepTheSameDataAndVisitThroughBack() {
+        val cached = detailsCache(null, null, listOf(video(animeId = 10)))
+        val branch = YummyDroidUiState().screenPath().openTitle(10).openTitle(20).openTitle(10)
+        val state = YummyDroidUiState().withDetailsRouteCache(
+            AppRoute.Details(10), branch.parents, cached, titleVisit = branch.current.titleVisit,
+        )
+        assertSame(cached.details, state.details)
+        assertEquals(1, state.titleVisit)
+        assertEquals(branch.current, state.screenPath().openTitle(10).current)
+        val next = state.screenPath().openTitle(30)
+        val restored = backNavigationTransition(
+            state.copy(route = next.current.route, navigationBackStack = next.parents, titleVisit = next.current.titleVisit),
+            { null }, { cached },
+        )
+        assertEquals(1, restored.state.titleVisit)
+        assertEquals(listOf(NavigationEffect.OpenAnime(10)), restored.effects)
+        assertSame(cached.details, restored.state.withDetailsRouteCache(
+            AppRoute.Details(10), restored.state.navigationBackStack, cached,
+        ).details)
+    }
+
     @Test
     fun newSingleAndBatchDownloadsOpenTheQueueAndRetainTheDetailsRoute() {
         val details = YummyDroidUiState(route = AppRoute.Details(10), homeSection = BrowseSection.History)

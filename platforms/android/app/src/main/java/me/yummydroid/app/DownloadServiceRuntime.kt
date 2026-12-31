@@ -51,7 +51,7 @@ import me.yummydroid.app.data.uiLanguage
 // DownloadCenterInfrastructure
 internal class DownloadQueueStorage(private val context: Context, profileId: Long?) {
     // The old unscoped "tasks" key has no reliable owner. Never adopt it into a new session.
-    private val key = "tasks_${profileId.downloadOwnerKey}"
+    private val key = TASKS_PREFIX + profileId.downloadOwnerKey
 
     fun read(): List<DownloadTaskUi> {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -67,8 +67,28 @@ internal class DownloadQueueStorage(private val context: Context, profileId: Lon
         }
     }
 
-    private companion object {
-        const val PREFS_NAME = "yummydroid_download_queue"
+    companion object {
+        private const val PREFS_NAME = "yummydroid_download_queue"
+        private const val TASKS_PREFIX = "tasks_"
+
+        fun unfinishedVideoIds(context: Context, animeId: Long): Set<Long>? {
+            // Read pending writes first so a checkpoint draining concurrently is in at least one snapshot.
+            val tasks = DownloadCenter.tasksAwaitingPersistence().toMutableList()
+            tasks += DownloadCenter.state.value.tasks
+            val queues = try {
+                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).all
+                    .filterKeys { it.startsWith(TASKS_PREFIX) }
+            } catch (_: RuntimeException) {
+                return null
+            }
+            if (queues.isEmpty()) return null
+            for (value in queues.values) {
+                tasks += (value as? String)?.decodeAppJsonOrNull<List<DownloadTaskUi>>() ?: return null
+            }
+            // An unfinished batch without a pinned video can still own tracks anywhere in this title.
+            return tasks.filter { it.animeId == animeId && it.isUnfinished }
+                .mapTo(mutableSetOf()) { it.videoId ?: return null }
+        }
     }
 }
 
@@ -381,14 +401,27 @@ internal class DownloadCommandCoordinator {
         val barrier: CompletableDeferred<Unit>?,
     ) : AbstractCoroutineContextElement(Key) {
         var job: Job? = null
+        var planId = ""
+        var draining = false
         val excludedVideos = mutableSetOf<Long>()
         val excludedEpisodes = mutableSetOf<String>()
         val writers = mutableMapOf<Job, VideoTarget>()
         fun excludes(video: VideoTarget): Boolean = video.id in excludedVideos || video.episodeKey in excludedEpisodes
+
+        fun precedes(next: Command): Boolean {
+            if (draining) return true
+            if (animeId != next.animeId) return false
+            // A plan and its resumed children share a checkpoint. Other plans can
+            // run together, with individual file conflicts resolved in runVideo.
+            if (planId.isNotBlank() || next.planId.isNotBlank()) return planId == next.planId
+            // Legacy title requests expand to every episode. This also keeps
+            // the update service's unscoped commands exclusive.
+            return videoId == null || next.videoId == null || videoId == next.videoId
+        }
+
         companion object Key : CoroutineContext.Key<Command>
     }
 
-    private val operations = SerialStateOperationCoordinator()
     private val maintenance = Mutex()
     private val lock = Any()
     private val processId = UUID.randomUUID().toString()
@@ -406,7 +439,10 @@ internal class DownloadCommandCoordinator {
         id
     }
 
-    fun discard(id: String) = synchronized(lock) { commands.remove(id); Unit }
+    fun discard(id: String) = synchronized(lock) {
+        if (commands[id]?.job == null) commands.remove(id)
+        Unit
+    }
 
     fun cancelForAccountChange() {
         val outgoing = synchronized(lock) { interruptCommands(null) }
@@ -418,19 +454,24 @@ internal class DownloadCommandCoordinator {
         animeId: Long = 0L,
         videoId: Long? = null,
         id: String = reserve(animeId, videoId),
-        action: suspend (StateOperationLease) -> Unit,
+        planId: String = "",
+        action: suspend () -> Unit,
     ): Job = synchronized(lock) {
         // An old-process intent can be restored; an erased current-process request was cancelled.
         val acceptedId = if (id.startsWith("$processId:")) id else reserve(animeId, videoId)
         val command = commands[acceptedId] ?: return Job().apply { complete() }
-        operations.launch(scope) { lease ->
+        command.job?.let { return it }
+        command.planId = planId
+        val predecessors = commands.values.mapNotNull { active -> active.job?.takeIf { active.precedes(command) } }
+        scope.launch(command, start = CoroutineStart.LAZY) {
+            predecessors.joinAll()
             command.barrier?.await()
-            withContext(command) { action(lease) }
+            action()
         }.also { job ->
             command.job = job
             job.invokeOnCompletion { synchronized(lock) { commands.remove(acceptedId) } }
         }
-    }
+    }.also { it.start() }
 
     fun isIdle(): Boolean = synchronized(lock) { commands.isEmpty() }
 
@@ -440,7 +481,21 @@ internal class DownloadCommandCoordinator {
         return supervisorScope {
             val writer = synchronized(lock) {
                 if (command.excludes(video)) return@supervisorScope false
-                async(start = CoroutineStart.LAZY) { action() }.also { command.writers[it] = video }
+                // Two plans can resolve the same file before either publishes a
+                // child row. Wait outside the shared transfer limit in that case.
+                val predecessors = buildList {
+                    for (active in commands.values) {
+                        if (active.animeId != command.animeId) continue
+                        for ((job, target) in active.writers) if (target.id == videoId) add(job)
+                    }
+                }
+                async(start = CoroutineStart.LAZY) {
+                    predecessors.joinAll()
+                    action()
+                }.also { job ->
+                    command.writers[job] = video
+                    job.invokeOnCompletion { synchronized(lock) { command.writers.remove(job) } }
+                }
             }
             try {
                 writer.start()
@@ -450,8 +505,6 @@ internal class DownloadCommandCoordinator {
                 currentCoroutineContext().ensureActive()
                 if (synchronized(lock) { !command.excludes(video) }) throw cancelled
                 false
-            } finally {
-                synchronized(lock) { command.writers.remove(writer) }
             }
         }
     }
@@ -491,8 +544,15 @@ internal class DownloadCommandCoordinator {
             val (_, command) = iterator.next()
             when {
                 target == null || target.matches(command.animeId, command.videoId) -> {
-                    command.job?.let(interrupted::add)
-                    iterator.remove()
+                    val job = command.job
+                    if (job == null) {
+                        iterator.remove()
+                    } else {
+                        // Keep running jobs visible until their finalizers finish.
+                        // A viewer switch or replacement must drain all old writers.
+                        if (target == null) command.draining = true
+                        interrupted += job
+                    }
                 }
                 target.animeId == command.animeId -> {
                     command.excludedVideos += target.videoIds.orEmpty()
@@ -574,7 +634,7 @@ class DownloadService : Service() {
         latestStartId = startId
         notificationController.start()
         if (intent == null) {
-            notificationController.finish(startId)
+            finishIfIdle(startId)
             return START_NOT_STICKY
         }
         val queue = DownloadCenter.controller
@@ -589,6 +649,7 @@ class DownloadService : Service() {
             animeId = intent.getLongExtra(DOWNLOAD_EXTRA_ANIME_ID, 0L),
             videoId = intent.getLongExtra(DOWNLOAD_EXTRA_VIDEO_ID, 0L).takeIf { it > 0L },
             id = commandId,
+            planId = intent.getStringExtra(DOWNLOAD_EXTRA_PLAN_ID).orEmpty(),
         ) {
             // Commands can sit behind another batch or a cache operation. Recheck storage on IO
             // at execution time, after that wait, without putting a credential in an intent.

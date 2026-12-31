@@ -159,13 +159,24 @@ class DialogViewportAuditTest {
         val row = scrollContaining(labels.first()).getUnclippedBoundsInRoot()
         assertEquals(268.dp, row.right - row.left)
         val (reset, cancel, apply) = buttons.map { it.getUnclippedBoundsInRoot() }
+        val lastSwitch = if (language == ContentLanguage.Russian) "Показывать вступления и титры на шкале времени"
+            else "Show intros and credits on the timeline"
+        val markers = compose.onNodeWithText(lastSwitch).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val viewport = scrollContaining(lastSwitch).getUnclippedBoundsInRoot()
+        assertTrue(markers.bottom <= viewport.bottom && markers.bottom < reset.top)
         compose.captureDialog("dialog-audit-commands-$language") {
             it.assertClassicSecondaryButton(buttons[0])
             it.assertClassicSecondaryButton(buttons[1])
         }
         assertEquals(reset.top, cancel.top)
         assertTrue(reset.right < cancel.left)
-        if (wrap) assertTrue(cancel.bottom < apply.top)
+        assertEquals(row.left, reset.left)
+        assertEquals(row.right, apply.right)
+        if (wrap) {
+            assertTrue(cancel.bottom < apply.top)
+            assertEquals(row.right, cancel.right)
+            assertEquals(row.left, apply.left)
+        }
         else {
             assertEquals(cancel.top, apply.top)
             assertTrue(cancel.right < apply.left)
@@ -178,8 +189,10 @@ class DialogViewportAuditTest {
             assertTrue(bounds.top >= row.top && bounds.bottom <= row.bottom)
             assertEquals(1, layout.lineCount)
             assertTrue(!layout.isLineEllipsized(0))
-            assertEquals(12.dp, text.left - bounds.left, "$label left padding")
-            assertEquals(12.dp, bounds.right - text.right, "$label right padding")
+            val left = text.left - bounds.left
+            val right = bounds.right - text.right
+            assertTrue(left >= 12.dp && right >= 12.dp, "$label lost padding")
+            assertTrue(left - right in (-1).dp..1.dp, "$label should be centred")
             assertTrue(text.top >= bounds.top && text.bottom <= bounds.bottom, "$label at $text in $bounds")
         }
         buttons[0].performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()

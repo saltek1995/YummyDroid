@@ -93,7 +93,7 @@ private fun ThreadRemovalDialog(state: ThreadPreferences, guest: Boolean) {
             }
         },
         confirmButton = {
-            DialogActionRow {
+            DialogActionGroup {
                 DialogActionButton(uiText(R.string.ui_cancel), cancel, Modifier.navigationEntryFocus(true), compact = true)
                 DialogActionButton(
                     uiText(if (disable) R.string.saved_threads_turn_off else R.string.ui_delete),
@@ -185,6 +185,7 @@ internal fun OfflineThreadActions(
                 Column(verticalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
                     Text(uiText(R.string.offline_comment_draft_hint))
                     OutlinedTextField(
+                        shape = YummyRadii.actionShape,
                         value = editor.text, onValueChange = editor.change,
                         colors = shelfFieldColors(),
                         enabled = editor.ready, minLines = 2, maxLines = 7,

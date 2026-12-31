@@ -63,27 +63,6 @@ internal class PlaybackGestures(private val touchGestures: Boolean) {
         }
     }
 
-    fun Modifier.volumeWheel(engine: VideoEngine?, volume: PlayerVolume, enabled: Boolean): Modifier {
-        if (!enabled || engine == null) return this
-        return pointerInput(engine, volume) {
-            awaitPointerEventScope {
-                var remainder = 0f
-                while (true) {
-                    val event = awaitPointerEvent()
-                    if (event.type != PointerEventType.Scroll) continue
-                    val wheel = event.changes.firstOrNull { it.type == PointerType.Mouse && !it.isConsumed } ?: continue
-                    val delta = wheel.scrollDelta
-                    if (delta.y == 0f || abs(delta.x) > abs(delta.y)) continue
-                    remainder -= delta.y
-                    val steps = remainder.toInt()
-                    remainder -= steps
-                    if (steps != 0) volume.step(engine, steps)
-                    wheel.consume()
-                }
-            }
-        }
-    }
-
     private enum class Mode { Tap, Seek, Speed, Transform, Reveal }
 
     fun Modifier.surface(
@@ -191,6 +170,27 @@ internal class PlaybackGestures(private val touchGestures: Boolean) {
                     if (temporary != null) engine.setSpeed(initial.speed)
                     feedback = null
                 }
+            }
+        }
+    }
+}
+
+internal fun Modifier.volumeWheel(engine: VideoEngine?, volume: PlayerVolume, enabled: Boolean): Modifier {
+    if (!enabled || engine == null) return this
+    return pointerInput(engine, volume) {
+        awaitPointerEventScope {
+            var remainder = 0f
+            while (true) {
+                val event = awaitPointerEvent()
+                if (event.type != PointerEventType.Scroll) continue
+                val wheel = event.changes.firstOrNull { it.type == PointerType.Mouse && !it.isConsumed } ?: continue
+                val delta = wheel.scrollDelta
+                if (delta.y == 0f || abs(delta.x) > abs(delta.y)) continue
+                remainder -= delta.y
+                val steps = remainder.toInt()
+                remainder -= steps
+                if (steps != 0) volume.step(engine, steps)
+                wheel.consume()
             }
         }
     }

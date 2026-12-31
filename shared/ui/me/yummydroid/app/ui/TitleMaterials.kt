@@ -52,7 +52,7 @@ internal fun TitleMaterialsDialog(
         confirmButton = null,
         onDismissRequest = onDismiss,
         text = {
-            Column(Modifier.fillMaxWidth().navigationVerticalScroll(scroll)) {
+            Column(Modifier.fillMaxWidth().dialogVerticalScroll(scroll)) {
                 for (area in TitleCommunityArea.entries) {
                     DialogMenuRow(area.icon, uiText(area.labelResource()), preferred = area == preferred) {
                         onSelect(area)

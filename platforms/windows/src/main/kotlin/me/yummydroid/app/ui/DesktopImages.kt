@@ -3,6 +3,7 @@ package me.yummydroid.app.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -55,6 +56,30 @@ internal fun PosterImage(
     artwork: ArtworkFrame? = null,
     cache: DesktopImageCache = desktopImages,
 ) {
+    val shape = if (cornerRadius > 0.dp) modifier.clip(RoundedCornerShape(cornerRadius)) else modifier
+    if (posterWidthPx == null && artwork == null && LocalDesktopPoster.current == null) {
+        // Row images specify their size in the modifier. Resolve physical pixels before the
+        // first cache lookup. Large backdrops and the full-screen viewer keep the original.
+        BoxWithConstraints(shape, propagateMinConstraints = true) {
+            if (constraints.maxWidth == 0 || constraints.maxHeight == 0) return@BoxWithConstraints
+            val widthPx = constraints.maxWidth.takeIf { it <= desktopPosterMaxWidth }
+            DesktopPoster(url, contentDescription, Modifier, widthPx, fallbackId, null, cache)
+        }
+    } else {
+        DesktopPoster(url, contentDescription, shape, posterWidthPx, fallbackId, artwork, cache)
+    }
+}
+
+@Composable
+private fun DesktopPoster(
+    url: String,
+    contentDescription: String?,
+    shape: Modifier,
+    posterWidthPx: Int?,
+    fallbackId: Long?,
+    artwork: ArtworkFrame?,
+    cache: DesktopImageCache,
+) {
     val local = LocalDesktopPoster.current
     val attempt = artwork?.attempt ?: 0
     // A missing result and a pending load are different. Never flash the fallback while decoding a real cover.
@@ -79,7 +104,6 @@ internal fun PosterImage(
             poster
         }
     }
-    val shape = if (cornerRadius > 0.dp) modifier.clip(RoundedCornerShape(cornerRadius)) else modifier
     val image = result?.image
     when {
         artwork != null -> {

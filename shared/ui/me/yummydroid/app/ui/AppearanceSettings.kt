@@ -49,7 +49,7 @@ internal fun InterfaceScaleDialog(
             )
         },
         confirmButton = {
-            DialogActionRow {
+            DialogActionGroup {
                 DialogActionButton(text = uiText(R.string.ui_cancel), onClick = onDismiss)
                 DialogActionButton(
                     text = uiText(R.string.ui_apply),

@@ -1,7 +1,7 @@
 package me.yummydroid.app.ui
 
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -11,10 +11,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import me.yummydroid.app.R
+import me.yummydroid.app.ui.theme.YummySpacing
 
 @Composable
 internal fun ClearDataDialog(
@@ -22,39 +25,43 @@ internal fun ClearDataDialog(
     onClearAppContentCache: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    ShelfDialog(
-        maxPanelWidth = 440.dp,
-        scrollBody = true,
-        onDismissRequest = onDismiss,
-        paneTitle = title,
-        text = {
-            Text(uiText(R.string.ui_downloaded_episodes_cached_anime_cards_and_local_playback_progress_wil))
-        },
-        confirmButton = {
-            DialogActionRow {
-                DialogActionButton(text = uiText(R.string.ui_cancel), onClick = onDismiss)
-                DialogActionButton(
-                    text = uiText(R.string.preview_delete_data),
-                    primary = false,
-                    onClick = {
-                        onDismiss()
-                        onClearAppContentCache()
-                    },
-                )
-            }
-        },
-    )
+    ConfirmSettingsClear(
+        title, uiText(R.string.ui_downloaded_episodes_cached_anime_cards_and_local_playback_progress_wil),
+        action = uiText(R.string.preview_delete_data), primary = false, onDismiss = onDismiss,
+    ) {
+        onDismiss()
+        onClearAppContentCache()
+    }
 }
 
 @Composable
 internal fun ClearHistoryDialog(title: String, onClear: () -> Unit, onDismiss: () -> Unit) {
-    ShelfDialog(title, onDismiss) {
-        Text(uiText(R.string.settings_confirm_clear_history))
-        DialogActionRow {
-            DialogActionButton(uiText(R.string.ui_cancel), onDismiss, modifier = Modifier.navigationEntryFocus(true))
-            DialogActionButton(uiText(R.string.ui_clear), { onClear(); onDismiss() }, primary = true)
-        }
+    ConfirmSettingsClear(
+        title, uiText(R.string.settings_confirm_clear_history),
+        action = uiText(R.string.ui_clear), primary = true, onDismiss = onDismiss,
+    ) {
+        onClear()
+        onDismiss()
     }
+}
+
+@Composable
+private fun ConfirmSettingsClear(
+    title: String, message: String, action: String, primary: Boolean, onDismiss: () -> Unit, onConfirm: () -> Unit,
+) {
+    val cancel = remember { FocusRequester() }
+    ShelfDialog(
+        maxPanelWidth = 440.dp,
+        scrollBody = true,
+        messageReturnFocus = cancel,
+        onDismissRequest = onDismiss,
+        paneTitle = title,
+        text = { Text(message) },
+        confirmButton = {
+            DialogActionButton(uiText(R.string.ui_cancel), onDismiss, Modifier.focusRequester(cancel).navigationEntryFocus(true))
+            DialogActionButton(action, onConfirm, primary = primary)
+        },
+    )
 }
 
 @Composable
@@ -78,20 +85,29 @@ internal fun HistorySettings(title: String, site: SettingsMenu.SiteHistory, onDi
             }
         }
     }
-    ShelfDialog(title, { if (!saving) onDismiss() }, modifier = Modifier.verticalScroll(rememberScrollState()),
-        maxPanelWidth = 520.dp) {
-        SettingsSwitchRow(uiText(R.string.settings_receive_history), site.receive, !saving,
-            uiText(R.string.settings_receive_history_hint)) { next ->
-            save { site.changeReceive(next) }
-        }
-        SettingsSwitchRow(uiText(R.string.settings_send_progress), site.send, site.receive && !saving,
-            if (site.receive) uiText(R.string.settings_send_progress_hint)
-            else uiText(R.string.settings_enable_history_first)) { next ->
-            save { site.changeSend(next) }
-        }
-        if (failed) ProfileError(uiText(R.string.settings_save_failed))
-        DialogActionRow { DialogActionButton(uiText(R.string.ui_done), onDismiss, primary = true, enabled = !saving) }
-    }
+    ShelfDialog(
+        maxPanelWidth = 520.dp,
+        onDismissRequest = { if (!saving) onDismiss() },
+        paneTitle = title,
+        scrollBody = true,
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
+                SettingsSwitchRow(uiText(R.string.settings_receive_history), site.receive, !saving,
+                    uiText(R.string.settings_receive_history_hint)) { next ->
+                    save { site.changeReceive(next) }
+                }
+                SettingsSwitchRow(uiText(R.string.settings_send_progress), site.send, site.receive && !saving,
+                    if (site.receive) uiText(R.string.settings_send_progress_hint)
+                    else uiText(R.string.settings_enable_history_first)) { next ->
+                    save { site.changeSend(next) }
+                }
+                if (failed) ProfileError(uiText(R.string.settings_save_failed))
+            }
+        },
+        confirmButton = {
+            DialogActionButton(uiText(R.string.ui_done), onDismiss, primary = true, enabled = !saving)
+        },
+    )
 }
 
 @Composable
@@ -127,26 +143,38 @@ internal fun ImageCacheSettings(title: String, cache: SettingsMenu.ImageCache, o
             }
         }
     }
-    ShelfDialog(title, { if (!clearing) onDismiss() }, modifier = Modifier.verticalScroll(rememberScrollState()),
-        maxPanelWidth = 480.dp) {
-        if (cleared) {
-            Text(uiText(R.string.settings_cache_cleared))
-            DialogActionRow { DialogActionButton(uiText(R.string.ui_done), onDismiss, primary = true) }
-        } else {
-            val current = size
-            Text(
-                when {
-                    current == null -> uiText(R.string.settings_cache_computing)
-                    current.isFailure -> uiText(R.string.settings_cache_size_failed)
-                    else -> uiText(R.string.settings_cache_size, current.getOrThrow())
-                },
-            )
-            SettingsHint(uiText(R.string.settings_cache_clear_hint))
-            if (failed) ProfileError(uiText(R.string.settings_cache_clear_failed))
-            DialogActionRow {
-                DialogActionButton(uiText(R.string.ui_cancel), onDismiss, enabled = !clearing, modifier = Modifier.navigationEntryFocus(true))
-                DialogActionButton(uiText(R.string.ui_clear_cache), ::clear, primary = true, loading = clearing, enabled = size != null)
+    val close = remember { FocusRequester() }
+    ShelfDialog(
+        maxPanelWidth = 480.dp,
+        onDismissRequest = { if (!clearing) onDismiss() },
+        paneTitle = title,
+        scrollBody = true,
+        messageReturnFocus = close,
+        text = {
+            if (cleared) {
+                Text(uiText(R.string.settings_cache_cleared))
+            } else Column(verticalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
+                val current = size
+                Text(
+                    when {
+                        current == null -> uiText(R.string.settings_cache_computing)
+                        current.isFailure -> uiText(R.string.settings_cache_size_failed)
+                        else -> uiText(R.string.settings_cache_size, current.getOrThrow())
+                    },
+                )
+                SettingsHint(uiText(R.string.settings_cache_clear_hint))
+                if (failed) ProfileError(uiText(R.string.settings_cache_clear_failed))
             }
-        }
-    }
+        },
+        confirmButton = {
+            DialogActionButton(
+                uiText(if (cleared) R.string.ui_done else R.string.ui_cancel), onDismiss,
+                Modifier.focusRequester(close).navigationEntryFocus(!clearing, key = cleared),
+                primary = cleared, enabled = !clearing,
+            )
+            if (!cleared) DialogActionButton(
+                uiText(R.string.ui_clear_cache), ::clear, primary = true, loading = clearing, enabled = size != null,
+            )
+        },
+    )
 }

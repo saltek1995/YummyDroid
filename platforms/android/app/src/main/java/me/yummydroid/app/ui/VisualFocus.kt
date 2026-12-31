@@ -63,9 +63,14 @@ internal fun InputActionEvent.shouldInitializeFocusBeforePlatformDispatch(
     contentHasFocus: Boolean,
     touchInputMode: Boolean,
     layerHadPointerInput: Boolean = false,
+    catalogPage: Boolean = false,
 ): Boolean {
     if (action !in DpadFocusActions) return false
-    return !contentHasFocus || touchInputMode || followsPointerInput || layerHadPointerInput
+    if (!contentHasFocus || touchInputMode) return true
+    // Android TV may already have focused a tab before the activity sees the first key.
+    // A stale pointer flag must not swallow a catalog arrow. Confirm still needs its own press.
+    if (catalogPage && action != InputAction.Confirm) return false
+    return followsPointerInput || layerHadPointerInput
 }
 
 private val DpadFocusActions = setOf(
@@ -141,7 +146,7 @@ internal class AppNavigationController(initialHomeSection: BrowseSection = Brows
 
     fun handleFocusPolicy(enabled: Boolean, event: KeyEvent, policy: (KeyEvent) -> Boolean): Boolean {
         if (!enabled) return event.key.toVisualGridDirectionOrNull() != null
-        if (event.type == KeyEventType.KeyDown && event.key.toVisualGridDirectionOrNull() != null) activeLayerHadPointerInput = false
+        if (event.directionOnKeyDown() != null) activeLayerHadPointerInput = false
         if (editorOwnsKey(event.key)) return false
         return policy(event)
     }
@@ -256,13 +261,13 @@ internal class AppNavigationController(initialHomeSection: BrowseSection = Brows
         catalogPage: Boolean = false,
     ): Boolean {
         if (activeLayerKey == null || activeLayerKey == AppScreenKey.Player || dialogWindows.isNotEmpty()) return false
-        // Android TV may switch to keyboard mode and focus a tab before the
-        // activity sees the first key. A stale pointer flag must not swallow
-        // the next arrow. Confirm still requires a separate deliberate press.
-        if (catalogPage && contentHasFocus && !wasTouchInputMode && event.action != InputAction.Confirm) return false
-        if (!event.shouldInitializeFocusBeforePlatformDispatch(contentHasFocus, wasTouchInputMode, activeLayerHadPointerInput)) {
-            return false
-        }
+        val initializeFocus = event.shouldInitializeFocusBeforePlatformDispatch(
+            contentHasFocus = contentHasFocus,
+            touchInputMode = wasTouchInputMode,
+            layerHadPointerInput = activeLayerHadPointerInput,
+            catalogPage = catalogPage,
+        )
+        if (!initializeFocus) return false
         // Switching input modes can already have focused a child. Do not activate it
         // with the same press, or restart a pending layout request on every repeat.
         if (contentHasFocus || isActive(UiControlOperation.NavigationLatest)) return true
@@ -608,22 +613,25 @@ internal fun Modifier.navigationKeyPolicy(
     onPreviewKeyEvent { event -> controller.handleFocusPolicy(enabled, event, policy) }
 }
 
+private fun KeyEvent.directionOnKeyDown(): VisualGridDirection? =
+    if (type == KeyEventType.KeyDown) key.toVisualGridDirectionOrNull() else null
+
 internal fun Modifier.navigationFocusBoundary(enabled: Boolean = true): Modifier = composed {
     val controller = LocalAppNavigationController.current
     val window = LocalView.current
     val scope = remember(window) { Any() }
     val inputMode = LocalInputModeManager.current
+    fun canNavigate(key: Key) = enabled && controller.ownsFocus(window) && !controller.editorOwnsKey(key)
+
     modifierLocalProvider(LocalNavigationFocusScope) { scope }
         .modifierLocalProvider(LocalNavigationScrollRegion) { null }
         .onPreviewKeyEvent { event ->
-            if (enabled && event.type == KeyEventType.KeyDown && event.key.toVisualGridDirectionOrNull() != null &&
-                controller.ownsFocus(window) && !controller.editorOwnsKey(event.key)
-            ) controller.beginDirectionalInput()
+            if (event.directionOnKeyDown() != null && canNavigate(event.key)) controller.beginDirectionalInput()
             false
-        }.onKeyEvent { event ->
-            val direction = event.key.toVisualGridDirectionOrNull()
-            if (direction == null || event.type != KeyEventType.KeyDown) return@onKeyEvent false
-            if (enabled && controller.ownsFocus(window) && !controller.editorOwnsKey(event.key)) {
+        }
+        .onKeyEvent { event ->
+            val direction = event.directionOnKeyDown() ?: return@onKeyEvent false
+            if (canNavigate(event.key)) {
                 inputMode.requestInputMode(InputMode.Keyboard)
                 controller.moveWindowFocus(scope, direction)
             }
@@ -1208,32 +1216,34 @@ internal fun visualFocusCandidates(
     source: VisualFocusBounds,
     direction: VisualGridDirection,
 ): List<VisualFocusBounds> {
+    val reachable = bounds.asSequence()
+        .filter { it.index != source.index }
+        .filter { it.isDirectionallyReachableFrom(source, direction) }
+    if (!direction.isVertical()) {
+        return reachable.filter { it.perpendicularOverlapWith(source, direction) > 0f }
+            .toList()
+            .nearestHorizontalLayer(source, direction)
+    }
+
     // A card can contain a separate action in its top corner. Visit that action
     // vertically before leaving the card, even though its rectangle is enclosed.
-    if (direction.isVertical()) {
-        val nested = bounds.filter { candidate ->
-            candidate.index != source.index && source.encloses(candidate) &&
-                if (direction == VisualGridDirection.Up) candidate.centerY < source.centerY else candidate.centerY > source.centerY
-        }
-        if (nested.isNotEmpty()) return nested.nearestVerticalLayer(source, direction)
+    val nested = bounds.filter { it.isNestedActionInDirection(source, direction) }
+    if (nested.isNotEmpty()) return nested.nearestVerticalLayer(source, direction)
+
+    // Padding below a nested button can make the neighbouring card look like the next row.
+    val card = bounds.asSequence().filter { it.encloses(source) }.minByOrNull { it.width * it.height }
+    val candidates = if (card == null) reachable else reachable.filter {
+        it.index == card.index || card.encloses(it) || !it.sharesRowWith(card)
     }
-    val directionalCandidates = bounds
-        .asSequence()
-        .filter { it.index != source.index }
-        .filter { candidate -> candidate.isDirectionallyReachableFrom(source, direction) }
-        .toList()
-    if (direction.isVertical()) {
-        // Padding below a nested button can make the neighbouring card look like the next row.
-        val card = bounds.asSequence().filter { it.encloses(source) }.minByOrNull { it.width * it.height }
-        val candidates = if (card == null) directionalCandidates else directionalCandidates.filter {
-            it.index == card.index || card.encloses(it) || !it.isSameVerticalLayerAs(card)
-        }
-        return candidates.nearestVerticalLayer(source, direction)
-    }
-    val overlappingCandidates = directionalCandidates
-        .filter { candidate -> candidate.perpendicularOverlapWith(source, direction) > 0f }
-    return overlappingCandidates
-        .nearestHorizontalLayer(source, direction)
+    return candidates.toList().nearestVerticalLayer(source, direction)
+}
+
+private fun VisualFocusBounds.isNestedActionInDirection(
+    source: VisualFocusBounds,
+    direction: VisualGridDirection,
+): Boolean {
+    if (index == source.index || !source.encloses(this)) return false
+    return if (direction == VisualGridDirection.Up) centerY < source.centerY else centerY > source.centerY
 }
 
 private fun VisualFocusBounds.encloses(other: VisualFocusBounds): Boolean =
@@ -1265,10 +1275,10 @@ private fun List<VisualFocusBounds>.nearestVerticalLayer(
         )
     }
         ?: return emptyList()
-    return filter { candidate -> candidate.isSameVerticalLayerAs(seed) }
+    return filter { candidate -> candidate.sharesRowWith(seed) }
 }
 
-private fun VisualFocusBounds.isSameVerticalLayerAs(other: VisualFocusBounds): Boolean {
+private fun VisualFocusBounds.sharesRowWith(other: VisualFocusBounds): Boolean {
     if (overlap(top, bottom, other.top, other.bottom) > 0f) return true
     val layerTolerance = max(height, other.height) * 0.35f
     return abs(centerY - other.centerY) <= layerTolerance
@@ -1286,13 +1296,7 @@ private fun List<VisualFocusBounds>.nearestHorizontalLayer(
             { it.index },
         ),
     ) ?: return emptyList()
-    return filter { candidate -> candidate.isSameHorizontalLayerAs(seed) }
-}
-
-private fun VisualFocusBounds.isSameHorizontalLayerAs(other: VisualFocusBounds): Boolean {
-    if (overlap(top, bottom, other.top, other.bottom) > 0f) return true
-    val layerTolerance = max(height, other.height) * 0.35f
-    return abs(centerY - other.centerY) <= layerTolerance
+    return filter { candidate -> candidate.sharesRowWith(seed) }
 }
 
 internal fun visualFocusComparator(

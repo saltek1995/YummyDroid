@@ -241,8 +241,11 @@ internal fun DesktopPlayerLayer(
             available = { pending == null && active() && next != null },
             onAdvance = { if (next != null) select(video.playerSelection(next, 0, preference, true)) },
         )
+        val subtitleSession = rememberEpisodeSubtitles<SubtitleDocument>(video)
+        val subtitlePopup = remember(subtitleSession) { ShelfPopupAnchor() }.takeIf { subtitleSession.open }
         val subtitles = rememberDesktopSubtitleTools(
             video, session.title, settings, controls.takeIf { controlsInput === input }, input, offlineOnly, captions,
+            subtitleSession, subtitlePopup,
         )
         ClientVideoPlayer(
             item = PlayerItem(
@@ -259,6 +262,7 @@ internal fun DesktopPlayerLayer(
             ),
             events = PlayerEvents(
                 fullscreen = fullscreen, subtitles = subtitles.takeIf { browserProvider == null },
+                subtitlePopup = subtitlePopup.takeIf { browserProvider == null && subtitles != null },
                 transparentSurface = browserProvider != null,
                 host = { engine, content ->
                     if (!initialSizeHandled && !target.retained && engine is DesktopVideoGeometry) {

@@ -2,6 +2,7 @@ package me.yummydroid.app
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import me.yummydroid.app.data.BrowseFilters
 import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.ui.APP_LAYER_STACK_LIMIT
@@ -17,12 +18,27 @@ class ClientScreenPathTest {
 
         assertEquals(listOf(AppScreenKey.Home, AppScreenKey.Details(20), AppScreenKey.Details(10)), returnedToA.keys)
         assertEquals(listOf(home, a.current, b.current), returnedToA.parents)
+        assertEquals(listOf(0, 1), returnedToA.titleVisits[10L])
 
         val revealedB = ClientScreenPath(returnedToA.parents.last(), returnedToA.parents.dropLast(1))
         val revealedA = ClientScreenPath(revealedB.parents.last(), revealedB.parents.dropLast(1))
 
         assertEquals(AppRoute.Details(20), revealedB.current.route)
         assertEquals(AppRoute.Details(10), revealedA.current.route)
+        assertEquals(listOf(0), revealedB.titleVisits[10L])
+        assertEquals(a.titleVisits, revealedA.titleVisits)
+    }
+
+    @Test
+    fun trimmingOldVisitsNeverRenumbersRetainedTitlePositions() {
+        val root = ClientScreenPath(entry(AppRoute.Home))
+        val path = (0..APP_LAYER_STACK_LIMIT + 10).fold(root) { previous, index ->
+            previous.openTitle(10L + (index % 2))
+        }
+        val retained = path.titleVisits.getValue(10L)
+        assertTrue(retained.first() > 0)
+        assertEquals(retained.distinct(), retained)
+        assertEquals(retained, path.openTitle(10).titleVisits.getValue(10L))
     }
 
     @Test

@@ -169,6 +169,7 @@ private fun LookupField(state: CollectionLookupState) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
         OutlinedTextField(
             state.query, state::edit,
+            colors = shelfFieldColors(),
             modifier = Modifier.weight(1f).focusRequester(focus).navigationEntryFocus(true).navigationFocusTarget(textInput = true)
                 .onPreviewKeyEvent {
                     if (it.key != Key.Enter && it.key != Key.NumPadEnter ||

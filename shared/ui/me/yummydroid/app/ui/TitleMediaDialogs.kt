@@ -122,7 +122,7 @@ private fun <T : Any> TitleMaterialDialog(
                 ) {
                     Text(
                         error,
-                        Modifier.weight(1f, fill = false).fillMaxWidth().navigationVerticalScroll(rememberScrollState()),
+                        Modifier.weight(1f, fill = false).fillMaxWidth().dialogVerticalScroll(rememberScrollState()),
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
                         textAlign = TextAlign.Center,
                     )

@@ -212,6 +212,7 @@ private fun ClientCollectionList(
                     onCreate = create,
                 )
                 if (search.visible) OutlinedTextField(
+                    colors = shelfFieldColors(),
                     value = search.query, onValueChange = search::search,
                     label = { Text(uiText(R.string.collections_filter)) },
                     singleLine = true, shape = YummyRadii.actionShape,

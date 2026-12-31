@@ -1,6 +1,7 @@
 package me.yummydroid.app.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.gestures.scrollBy
@@ -17,6 +18,10 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -25,6 +30,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import me.yummydroid.app.ui.components.focusRing
@@ -32,6 +38,46 @@ import me.yummydroid.app.ui.theme.YummyRadii
 import me.yummydroid.app.ui.theme.YummySpacing
 
 internal val LocalArticleScroll = staticCompositionLocalOf<ScrollableState?> { null }
+internal val LocalDialogPanel = staticCompositionLocalOf { false }
+
+// Draw in the panel's inset instead of narrowing the body when the keyboard
+// opens or the last row just exceeds the viewport.
+@Composable
+internal fun Modifier.dialogVerticalScroll(scroll: ScrollState): Modifier {
+    val track = MaterialTheme.colorScheme.onSurface
+    return dialogScrollEdges(scroll).drawWithContent {
+        drawContent()
+        val overflow = scroll.maxValue
+        if (overflow <= 0 || size.height <= 0) return@drawWithContent
+        val width = 3.dp.toPx()
+        val x = if (layoutDirection == LayoutDirection.Ltr) size.width + width else -2 * width
+        val thumb = (size.height * size.height / (size.height + overflow))
+            .coerceIn(minOf(24.dp.toPx(), size.height), size.height)
+        val y = (size.height - thumb) * scroll.value / overflow
+        val radius = CornerRadius(width / 2)
+        drawRoundRect(track.copy(alpha = .10f), Offset(x, 0f), Size(width, size.height), radius)
+        drawRoundRect(track.copy(alpha = .55f), Offset(x, y), Size(width, thumb), radius)
+    }.navigationVerticalScroll(scroll)
+}
+
+@Composable
+private fun Modifier.dialogScrollEdges(scroll: ScrollableState): Modifier {
+    val color = ShelfPanelColor
+    return drawWithCache {
+        val edge = minOf(12.dp.toPx(), size.height / 6)
+        val strip = Size(size.width, edge)
+        val bottom = Offset(0f, size.height - edge)
+        val transparent = color.copy(alpha = 0f)
+        val start = Brush.verticalGradient(0f to color, .4f to color, 1f to transparent, endY = edge)
+        val end = Brush.verticalGradient(0f to transparent, .6f to color, 1f to color, startY = bottom.y, endY = size.height)
+        onDrawWithContent {
+            drawContent()
+            if (edge <= 0f) return@onDrawWithContent
+            if (scroll.canScrollBackward) drawRect(start, size = strip)
+            if (scroll.canScrollForward) drawRect(end, topLeft = bottom, size = strip)
+        }
+    }
+}
 
 @Composable
 internal fun WithDialogScroll(scroll: LazyListState, content: @Composable () -> Unit) =
@@ -72,19 +118,20 @@ internal fun ClientList(
     scroll: LazyListState,
     modifier: Modifier = Modifier,
     showScrollbar: Boolean = true,
-    indicateOverflow: Boolean = false,
+    indicateOverflow: Boolean = LocalDialogPanel.current,
     spacing: Dp = YummySpacing.sm,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     rows: LazyListScope.() -> Unit,
 ) {
     val scrollbar = LocalClientInput.current.scrollbar.takeIf { showScrollbar }
+    val panelEdges = if (LocalDialogPanel.current) Modifier.dialogScrollEdges(scroll) else Modifier
     // A fixed viewport must keep its height when rows give way to a loading indicator.
     Box(Modifier.navigationScrollRegion(scroll).then(modifier).fillMaxWidth(), propagateMinConstraints = true) {
         val show = if (indicateOverflow) scroll.canScrollBackward || scroll.canScrollForward else scrollbar != null
         val end = if (show) 12.dp else 0.dp
         LazyColumn(
             state = scroll,
-            modifier = Modifier.fillMaxWidth().padding(end = end),
+            modifier = Modifier.fillMaxWidth().padding(end = end).then(panelEdges),
             contentPadding = contentPadding,
             verticalArrangement = Arrangement.spacedBy(spacing),
             content = rows,
@@ -97,7 +144,7 @@ internal fun ClientList(
 
 // Touch and remote input need a visible position cue without an extra focus target.
 @Composable
-private fun BoxScope.ChoiceScrollIndicator(scroll: LazyListState) {
+internal fun BoxScope.ChoiceScrollIndicator(scroll: ScrollableState) {
     val color = MaterialTheme.colorScheme.onSurface
     Canvas(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(4.dp)) {
         val indicator = scroll.scrollIndicatorState ?: return@Canvas

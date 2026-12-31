@@ -32,6 +32,7 @@ data class CatalogEntry(
     val userList: UserAnimeListMark? = null,
     val primarySection: BrowseSection? = null,
     val returnSection: BrowseSection? = null,
+    val ownerVisit: Int = 0,
 ) : Serializable {
     val menu: SiteMenuAction? get() = target.menu
 
@@ -58,7 +59,8 @@ fun AppScreenKey?.ownerId() = (this as? AppScreenKey.Details)?.animeId
 
 // Source and transient selections are not part of a page's identity.
 fun CatalogEntry.matches(other: CatalogEntry): Boolean =
-    owner == other.owner && target == other.target && id == other.id && userList == other.userList &&
+    owner == other.owner && ownerVisit == other.ownerVisit &&
+        target == other.target && id == other.id && userList == other.userList &&
         primarySection == other.primarySection
 
 inline fun <T> List<T>.openClientPage(
@@ -72,9 +74,9 @@ inline fun <T> List<T>.openClientPage(
     else (this + next).takeLast(APP_LAYER_STACK_LIMIT)
 }
 
-fun List<CatalogEntry>.currentPage(layer: AppScreenKey): CatalogEntry? {
+fun List<CatalogEntry>.currentPage(layer: AppScreenKey, ownerVisit: Int = 0): CatalogEntry? {
     if (layer == AppScreenKey.Player) return null
-    return lastOrNull { it.owner == layer.ownerId() }?.takeUnless { it.showingOwner }
+    return lastOrNull { it.owner == layer.ownerId() && it.ownerVisit == ownerVisit }?.takeUnless { it.showingOwner }
 }
 
 sealed interface ClientRoute {

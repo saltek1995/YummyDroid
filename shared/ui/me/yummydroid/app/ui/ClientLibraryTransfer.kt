@@ -175,7 +175,7 @@ internal fun LibraryTransferDialog(
             }
         },
         confirmButton = if (terminal) null else ({
-            DialogActionRow {
+            DialogActionGroup {
                 DialogActionButton(
                     text = when {
                         stopRequested -> uiText(R.string.library_stopping)

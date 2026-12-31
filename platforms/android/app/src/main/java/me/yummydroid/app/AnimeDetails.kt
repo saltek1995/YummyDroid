@@ -176,7 +176,8 @@ internal fun YummyDroidUiState.withLoadedAnimeDetails(
 ): YummyDroidUiState {
     if ((route as? AppRoute.Details)?.animeId != animeId) return this
     val targetRoute = AppRoute.Details(loaded.details.id)
-    val backStack = if (animeId == 0L && navigationBackStack.lastOrNull()?.route == targetRoute) {
+    val returning = navigationBackStack.lastOrNull()?.takeIf { animeId == 0L && it.route == targetRoute }
+    val backStack = if (returning != null) {
         navigationBackStack.dropLast(1)
     } else {
         navigationBackStack
@@ -187,6 +188,11 @@ internal fun YummyDroidUiState.withLoadedAnimeDetails(
     val selection = InitialVideoSelection(loaded.selectedVideoGroup, loaded.restoredVideoGroup)
     return copy(
         route = targetRoute,
+        titleVisit = when {
+            returning != null -> returning.titleVisit
+            animeId == targetRoute.animeId -> titleVisit
+            else -> backStack.nextTitleVisit(targetRoute.animeId)
+        },
         navigationBackStack = backStack,
         details = LoadState.Ready(title.details),
         detailsContentContext = context,
@@ -564,7 +570,7 @@ internal class AnimeDetailsStateRuntime(
             val targetRoute = path.current.route as AppRoute.Details
             val stack = path.parents
             if (cachedRoute != null) {
-                return@updateState state.withDetailsRouteCache(targetRoute, stack, cachedRoute)
+                return@updateState state.withDetailsRouteCache(targetRoute, stack, cachedRoute, titleVisit = path.current.titleVisit)
             }
             val retainedProgress = state.playbackProgress?.takeIf { it.animeId == animeId }
             val retainedHistory = state.playbackHistory.takeIf { history ->
@@ -573,6 +579,7 @@ internal class AnimeDetailsStateRuntime(
             state.copy(
                 navigationBackStack = stack,
                 route = targetRoute,
+                titleVisit = path.current.titleVisit,
                 savedTitleId = animeId.takeIf { saved },
                 details = LoadState.Loading,
                 videos = LoadState.Loading,

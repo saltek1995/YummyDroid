@@ -59,7 +59,7 @@
     <string name="ui_all_episodes">Все серии</string>
     <string name="ui_all_selected_episodes_are_already_downloaded">Все выбранные серии уже скачаны</string>
     <string name="ui_already_downloaded">Уже скачано</string>
-    <string name="ui_already_downloaded_episodes_with_the_same_quality_will_be_skipped">Уже скачанные серии с тем же качеством будут пропущены</string>
+    <string name="ui_already_downloaded_episodes_with_the_same_quality_will_be_skipped">Пропускать серии, уже скачанные в этом качестве</string>
     <string name="ui_anime">Аниме</string>
     <string name="ui_anime_card_not_found">Карточка не найдена</string>
     <string name="ui_anime_release_order">Порядок выхода аниме</string>
@@ -115,7 +115,7 @@
     <string name="ui_download_channel_description">Статус загрузки серий</string>
     <string name="ui_download_channel_name">Загрузки</string>
     <string name="ui_download_episode">Скачать серию</string>
-    <string name="ui_download_missing_episodes_only">Скачивать только отсутствующие серии</string>
+    <string name="ui_download_missing_episodes_only">Без повторов</string>
     <string name="ui_download_network_waiting">Ожидание сети</string>
     <string name="ui_download_network_waiting_unmetered">Ожидание Wi-Fi или Ethernet</string>
     <string name="ui_download_notification_idle_text">Очередь загрузок</string>

@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -54,7 +53,7 @@ internal fun PairingReceiverDialog(
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val codeWidth = if (choices) minOf(228.dp, maxWidth * 0.42f) else 196.dp
                 val body = if (choices) {
-                    Modifier.fillMaxWidth().verticalScroll(key(page) { rememberScrollState() })
+                    Modifier.fillMaxWidth().dialogVerticalScroll(key(page) { rememberScrollState() })
                 } else Modifier
                 Column(
                     body,
@@ -127,7 +126,7 @@ private fun ReceiverActions(
     dismiss: () -> Unit,
     retry: () -> Unit,
 ) {
-    DialogActionRow {
+    DialogActionGroup {
         if (!receiver.canRemember) {
             DialogActionButton(
                 uiText(R.string.ui_cancel), dismiss, Modifier.navigationEntryFocus(page !is PairingReceiverPage.Failure),

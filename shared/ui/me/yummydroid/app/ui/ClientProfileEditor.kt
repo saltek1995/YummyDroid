@@ -4,15 +4,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -25,6 +20,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -34,16 +31,12 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import me.yummydroid.app.R
 import me.yummydroid.app.data.ProfileListsVisibility
 import me.yummydroid.app.data.UserProfile
-import me.yummydroid.app.ui.components.dpadClickable
 import me.yummydroid.app.ui.theme.YummyRadii
 import me.yummydroid.app.ui.theme.YummySpacing
 
@@ -86,7 +79,7 @@ internal fun ClientProfileEditor(
         ProfileEditorStage.Partial -> uiText(R.string.profile_edit_partial_error)
         else -> null
     }
-    val scroll = rememberScrollState()
+    val retryFocus = remember { FocusRequester() }
     val showFields = stage == ProfileEditorStage.Editing || stage == ProfileEditorStage.Saving
     val picker = if (showFields) rememberProfileImagePicker(state) else null
 
@@ -101,13 +94,15 @@ internal fun ClientProfileEditor(
         maxPanelWidth = DefaultShelfDialogWidth,
         onDismissRequest = ::dismiss,
         paneTitle = title,
+        scrollBody = true,
+        messageReturnFocus = if (error != null) retryFocus else null,
         text = {
             Column(
                 Modifier.fillMaxWidth().onPreviewKeyEvent {
                     if (!it.isCtrlPressed || it.key != Key.Enter) return@onPreviewKeyEvent false
                     if (it.type == KeyEventType.KeyUp) save()
                     true
-                }.navigationVerticalScroll(scroll),
+                },
                 verticalArrangement = Arrangement.spacedBy(YummySpacing.md),
             ) {
                 when {
@@ -131,10 +126,11 @@ internal fun ClientProfileEditor(
                     } else if (state.saveFailed && stage == ProfileEditorStage.Editing) {
                         ProfileEditorError(uiText(R.string.profile_edit_save_error))
                     }
-                    DialogActionRow {
+                    DialogActionGroup {
                         if (error != null) {
                             DialogActionButton(
-                                uiText(R.string.ui_retry), state::retry, Modifier.navigationEntryFocus(true),
+                                uiText(R.string.ui_retry), state::retry,
+                                Modifier.focusRequester(retryFocus).navigationEntryFocus(true),
                                 primary = true, compact = compact,
                             )
                         } else {
@@ -164,11 +160,13 @@ internal fun ClientProfileEditor(
                 if (partial) state.discardPartial() else close()
             }
             val question = uiText(R.string.reading_discard_prompt)
+            val continueFocus = remember { FocusRequester() }
             ShelfDialog(
                 maxPanelWidth = 460.dp,
                 paneTitle = title,
                 onDismissRequest = ::dismiss,
                 scrollBody = true,
+                messageReturnFocus = continueFocus,
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
                         Text(question, style = MaterialTheme.typography.titleSmall)
@@ -177,7 +175,8 @@ internal fun ClientProfileEditor(
                 },
                 dismissButton = {
                     DialogActionButton(
-                        uiText(R.string.ui_continue), ::dismiss, Modifier.navigationEntryFocus(true), primary = true,
+                        uiText(R.string.ui_continue), ::dismiss,
+                        Modifier.focusRequester(continueFocus).navigationEntryFocus(true), primary = true,
                     )
                 },
                 confirmButton = { DialogActionButton(uiText(R.string.reading_discard), discard) },
@@ -225,33 +224,19 @@ private fun ProfileEditorFields(
         maxLines = 6,
         modifier = textInput(enabled).navigationEntryFocus(DialogNeedsKeyTarget && enabled).fillMaxWidth().padding(1.dp),
     )
-    SettingsGroup(uiText(R.string.profile_edit_list_visibility)) {
-        Column(Modifier.selectableGroup()) {
-            for (visibility in ProfileListsVisibility.entries) {
-                val label = when (visibility) {
-                    ProfileListsVisibility.Everyone -> R.string.profile_edit_everyone
-                    ProfileListsVisibility.SignedIn -> R.string.profile_edit_signed_in
-                    ProfileListsVisibility.Friends -> R.string.profile_edit_friends
-                    ProfileListsVisibility.OnlyMe -> R.string.profile_edit_only_me
-                }
-                val chosen = visibility == draft.listsVisibility
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .semantics { role = Role.RadioButton; selected = chosen }
-                        .navigationEntryFocus(!DialogNeedsKeyTarget && enabled && chosen, visibility)
-                        .dpadClickable(YummyRadii.actionShape, enabled) {
-                            state.edit(draft.copy(listsVisibility = visibility))
-                        }
-                        .padding(horizontal = YummySpacing.sm),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(YummySpacing.md),
-                ) {
-                    RadioButton(chosen, onClick = null, enabled = enabled)
-                    Text(uiText(label))
-                }
-            }
+    val choices = ProfileListsVisibility.entries.map { visibility ->
+        val label = when (visibility) {
+            ProfileListsVisibility.Everyone -> R.string.profile_edit_everyone
+            ProfileListsVisibility.SignedIn -> R.string.profile_edit_signed_in
+            ProfileListsVisibility.Friends -> R.string.profile_edit_friends
+            ProfileListsVisibility.OnlyMe -> R.string.profile_edit_only_me
         }
+        visibility to uiText(label)
     }
+    DialogChoiceGroup(
+        uiText(R.string.profile_edit_list_visibility), choices, draft.listsVisibility, enabled,
+        focusSelection = !DialogNeedsKeyTarget,
+    ) { state.edit(draft.copy(listsVisibility = it)) }
     if (draft.publicLinks.isNotEmpty()) {
         SettingsGroup(uiText(R.string.profile_edit_public_links)) {
             for ((link, visible) in draft.publicLinks) {

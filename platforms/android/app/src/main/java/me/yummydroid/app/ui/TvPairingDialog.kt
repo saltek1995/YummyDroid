@@ -301,7 +301,7 @@ private fun PhonePairingSender(exchange: TvPairingExchange.Sender, onDismiss: ()
             }
         },
         confirmButton = if (current == PairingPage.Complete) null else ({
-            DialogActionRow {
+            DialogActionGroup {
                 if (current is PairingPage.Compare) {
                     DialogActionButton(
                         text = uiText(R.string.tv_pairing_mismatch),

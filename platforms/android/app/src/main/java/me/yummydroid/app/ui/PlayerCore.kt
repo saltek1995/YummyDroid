@@ -1,6 +1,7 @@
 package me.yummydroid.app.ui
 
 import android.content.Context
+import android.os.Bundle
 import android.util.AttributeSet
 import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
@@ -193,14 +194,15 @@ internal class ReusableVideoPlayer internal constructor(
         startPositionMs: Long,
         playWhenReady: Boolean,
     ) {
+        val remote = targetPlayer.deviceInfo.playbackType == androidx.media3.common.DeviceInfo.PLAYBACK_TYPE_REMOTE
+        require(!remote || stream.canPlayOnCast()) { "Media requires local playback" }
         updateProviderState()
         // Diagnostics are attached to the owned ExoPlayer, while the target can be a display/cast wrapper.
         player.recordPlaybackLoad(activeStream, stream)
         val previousStream = activeStream
         activeStream = stream
         val previousSession = try {
-            httpDataSourceFactory.update(stream,
-                activateSession = targetPlayer.deviceInfo.playbackType != androidx.media3.common.DeviceInfo.PLAYBACK_TYPE_REMOTE)
+            httpDataSourceFactory.update(stream, activateSession = !remote)
         } catch (failure: Exception) {
             activeStream = previousStream
             throw failure
@@ -446,12 +448,42 @@ internal fun initialVideoBitrateEstimate(qualities: List<SourceQuality>): Long {
         .coerceIn(DEFAULT_INITIAL_VIDEO_BITRATE, MAX_INITIAL_VIDEO_BITRATE)
 }
 
+// PlaybackRequestHeaders.playback adds these browser defaults even to public direct URLs.
+// The receiver issues its own requests. Never send provider headers or session details.
+private val castOptionalHeaders = setOf(
+    "accept", "accept-encoding", "accept-language", "user-agent", "origin", "referer",
+    "sec-fetch-dest", "sec-fetch-mode", "sec-fetch-site",
+)
+
+internal fun ResolvedVideoStream.canPlayOnCast(): Boolean {
+    if (provider == PlaybackProvider.Yummy || isBrowserFrame) return false
+    if (url.startsWith("file:", true) || url.startsWith("content:", true)) return true
+    // CVH validates the original browser identity and referer on its CDN.
+    if (sessionDescriptor != null || provider == PlaybackProvider.Cvh) return false
+    val media = url.toHttpUrlOrNull() ?: return false
+    if (media.username.isNotEmpty() || media.password.isNotEmpty()) return false
+    return headers.all { (name, value) -> value.isBlank() || name.trim().lowercase() in castOptionalHeaders }
+}
+
+private const val LOCAL_PLAYBACK_ONLY = "me.yummydroid.app.localPlaybackOnly"
+
+internal fun MediaItem.requiresLocalPlayback(): Boolean =
+    requestMetadata.extras?.getBoolean(LOCAL_PLAYBACK_ONLY) == true
+
 internal fun ResolvedVideoStream.toMediaItem(
     mediaMetadata: MediaMetadata = MediaMetadata.EMPTY,
     mediaId: String = "",
 ): MediaItem {
     val mediaItemBuilder = MediaItem.Builder().setUri(url)
         .setMediaMetadata(mediaMetadata)
+    if (!canPlayOnCast()) {
+        // Keep only the decision on the item so later Media3 transfers can check it too.
+        mediaItemBuilder.setRequestMetadata(
+            MediaItem.RequestMetadata.Builder()
+                .setExtras(Bundle().apply { putBoolean(LOCAL_PLAYBACK_ONLY, true) })
+                .build(),
+        )
+    }
     if (mediaId.isNotBlank()) mediaItemBuilder.setMediaId(mediaId)
     mimeType?.let { mediaItemBuilder.setMimeType(it) }
     val subtitleConfigurations = subtitles.mapNotNull { it.toMedia3SubtitleConfiguration() }

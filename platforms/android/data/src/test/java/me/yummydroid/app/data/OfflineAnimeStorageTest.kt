@@ -191,6 +191,50 @@ class OfflineAnimeStorageTest {
     }
 
     @Test
+    fun cleanupRetainsAllTracksOfPendingVideosAndReclaimsAbandonedPairs() {
+        val video = video()
+        val target = video.offlineTargetFile(rootDir, "mp4", "720p")
+        val old = System.currentTimeMillis() - TimeUnit.HOURS.toMillis(7)
+        fun stale(name: String) = File(target.parentFile, name).apply {
+            writeText("checkpoint data")
+            assertTrue(setLastModified(old))
+        }
+        fun track(suffix: String, sidecar: String = "state"): List<File> {
+            val part = stale(target.name + suffix)
+            return listOf(part, stale("${part.name}.$sidecar"))
+        }
+        val owned = listOf(".part", ".hls-0.part", ".hls-1.part", ".dash-0.part", ".dash-1.part")
+            .flatMap { track(it) } + track(".direct.part", "identity")
+        val abandoned = listOf(
+            stale("99_720p.ts.hls.part"), stale("99_720p.ts.hls.part.state"),
+            stale("99_720p.mp4.direct.part"), stale("99_720p.mp4.direct.part.identity"),
+            stale("orphan.part.state"), stale("orphan.part.identity"), stale("${target.name}.mux.part"),
+        )
+        val newerPart = stale("98_720p.ts.hls.part").apply { appendText("fresh") }
+        val olderState = stale("${newerPart.name}.state")
+        val olderPart = stale("97_720p.mp4.direct.part")
+        val newerIdentity = stale("${olderPart.name}.identity").apply { appendText("fresh") }
+        var pending = setOf(video.id)
+        var reads = 0
+        val registry = OfflineDownloadRegistry(rootDir) { animeId ->
+            assertEquals(video.animeId, animeId)
+            reads++
+            pending
+        }
+        registry.completedFilesBySlot(video.animeId, cleanup = false)
+        assertEquals(0, reads)
+        assertTrue(registry.completedFilesBySlot(video.animeId).isEmpty())
+        assertEquals(1, reads)
+        assertTrue(owned.all(File::isFile))
+        assertTrue(abandoned.none(File::exists))
+        assertTrue(listOf(newerPart, olderState, olderPart, newerIdentity).all(File::isFile))
+
+        pending = emptySet()
+        registry.completedFilesBySlot(video.animeId)
+        assertTrue(owned.none(File::exists))
+    }
+
+    @Test
     fun unavailableRegistryNeverDeletesCompletedMediaEvenAfterAnotherRegistration() {
         for (missing in listOf(false, true)) {
             val video = video()

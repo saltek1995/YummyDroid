@@ -9,6 +9,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.unit.dp
 import me.yummydroid.app.R
 import me.yummydroid.app.data.AppSettings
@@ -40,7 +48,7 @@ internal fun PlaybackTimingDialog(
         onDismissRequest = onDismiss,
         paneTitle = uiText(R.string.playback_timing),
         text = {
-            Column(Modifier.fillMaxWidth().navigationVerticalScroll(rememberScrollState())) {
+            Column(Modifier.fillMaxWidth().dialogVerticalScroll(rememberScrollState())) {
                 SettingsSwitchRow(
                     title = uiText(R.string.ui_skip_op_ed),
                     checked = draft.skipOpeningsAndEndings,
@@ -69,10 +77,19 @@ internal fun PlaybackTimingDialog(
             }
         },
         confirmButton = {
-            DialogActionRow {
+            val cancel = remember { FocusRequester() }
+            var wrapped by remember { mutableStateOf(false) }
+            DialogActionGroup {
                 DialogActionButton(text = uiText(R.string.ui_reset), onClick = { draft = AppSettings() })
-                DialogActionButton(text = uiText(R.string.ui_cancel), onClick = onDismiss)
-                DialogActionButton(text = uiText(R.string.ui_apply), primary = true, onClick = {
+                DialogActionButton(text = uiText(R.string.ui_cancel), onClick = onDismiss, modifier = Modifier.focusRequester(cancel))
+                // A centred primary under two equally wide buttons has no unique
+                // neighbour above it. Up must return to Cancel, never to Reset.
+                val apply = Modifier.onPlaced { wrapped = it.positionInParent().y >= it.size.height / 2f }
+                    .navigationKeyPolicy { event ->
+                        wrapped && event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp &&
+                            event.unmodified() && cancel.requestFocusSafely()
+                    }
+                DialogActionButton(text = uiText(R.string.ui_apply), modifier = apply, primary = true, onClick = {
                     onApply(settings.copy(
                         skipOpeningsAndEndings = draft.skipOpeningsAndEndings,
                         skipCountdownSeconds = draft.skipCountdownSeconds,

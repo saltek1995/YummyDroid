@@ -39,25 +39,27 @@
         }
 
         update(payload, currentPositionMs, durationMs) {
-            const video = payload?.video;
-            const source = video?.skipSegments;
-            if (source !== this.source || video !== this.video || durationMs !== this.durationMs) {
-                this.video = video;
-                this.source = source;
-                this.durationMs = durationMs;
-                this.segments = normalizeSegments(source, durationMs);
-                const key = playbackBindingKey(payload, this.segments);
-                if (key !== this.bindingKey) {
-                    this.bindingKey = key;
-                    this.dismissedKeys.clear();
-                    this.clearActivePrompt(false);
-                }
-                this.renderTimelineSegments(this.segments, durationMs);
-            }
+            this.bindSegments(payload?.video, durationMs);
             this.currentPositionMs = Math.max(0, Number(currentPositionMs) || 0);
             this.skipEnabled = payload?.skipOpeningsAndEndings !== false;
             if (!this.activePrompt && (!this.skipEnabled || !this.segments.length)) return;
             this.poll();
+        }
+
+        bindSegments(video, durationMs) {
+            const source = video?.skipSegments;
+            if (source === this.source && video === this.video && durationMs === this.durationMs) return;
+            this.video = video;
+            this.source = source;
+            this.durationMs = durationMs;
+            this.segments = normalizeSegments(source, durationMs);
+            const key = playbackBindingKey(video, this.segments);
+            if (key !== this.bindingKey) {
+                this.bindingKey = key;
+                this.dismissedKeys.clear();
+                this.clearActivePrompt(false);
+            }
+            this.renderTimelineSegments(this.segments, durationMs);
         }
 
         cancelAutoCountdown() {
@@ -167,33 +169,33 @@
         }
     }
 
+    function normalizeSegment(candidate, limit) {
+        const start = Number(candidate?.startMs);
+        const end = Number(candidate?.endMs);
+        if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+        const startMs = Math.max(0, Math.min(limit, start));
+        const endMs = Math.max(0, Math.min(limit, end));
+        if (endMs <= startMs) return null;
+        const kind = String(candidate.kind || '').toLowerCase();
+        return { kind, startMs, endMs, key: `${kind}:${startMs}:${endMs}` };
+    }
+
     function normalizeSegments(value, durationMs) {
-        const duration = Number(durationMs) || 0;
-        const unique = new Map();
         if (!Array.isArray(value)) return [];
+        const limit = durationMs > 0 ? Number(durationMs) : Infinity;
+        const unique = new Map();
         for (const candidate of value) {
-            const kind = String(candidate?.kind || '').toLowerCase();
-            const rawStartMs = Number(candidate?.startMs);
-            const rawEndMs = Number(candidate?.endMs);
-            if (!Number.isFinite(rawStartMs) || !Number.isFinite(rawEndMs)) continue;
-            const startMs = Math.max(0, Math.min(duration > 0 ? duration : rawStartMs, rawStartMs));
-            const endMs = Math.max(0, Math.min(duration > 0 ? duration : rawEndMs, rawEndMs));
-            if (endMs <= startMs) continue;
-            const key = `${kind}:${startMs}:${endMs}`;
-            unique.set(key, { kind, startMs, endMs, key });
+            const segment = normalizeSegment(candidate, limit);
+            if (segment) unique.set(segment.key, segment);
         }
         return Array.from(unique.values()).sort((left, right) =>
             left.startMs - right.startMs || left.endMs - right.endMs || left.kind.localeCompare(right.kind));
     }
 
-    function playbackBindingKey(payload, segments) {
-        const video = payload?.video || {};
+    function playbackBindingKey(video, segments) {
+        const { animeId, id, episode, dubbing, player } = video || {};
         return [
-            video.animeId,
-            video.id,
-            video.episode,
-            video.dubbing,
-            video.player,
+            animeId, id, episode, dubbing, player,
             segments.map((segment) => segment.key).join(';'),
         ].join('|');
     }
@@ -205,26 +207,20 @@
     }
 
     function connectedCluster(segments, seed) {
-        const sameKind = segments.filter((segment) => segment.kind === seed.kind);
-        let startMs = seed.startMs;
-        let endMs = seed.endMs;
-        let changed = true;
-        while (changed) {
-            changed = false;
-            for (const segment of sameKind) {
-                const connected = segment.startMs <= endMs + CLUSTER_TOLERANCE_MS &&
-                    segment.endMs + CLUSTER_TOLERANCE_MS >= startMs;
-                if (!connected) continue;
-                const expandedStart = Math.min(startMs, segment.startMs);
-                const expandedEnd = Math.max(endMs, segment.endMs);
-                if (expandedStart !== startMs || expandedEnd !== endMs) changed = true;
-                startMs = expandedStart;
-                endMs = expandedEnd;
+        // Segments are ordered by start time. Once the seed's cluster ends,
+        // no later mark can bridge the gap.
+        const cluster = [];
+        let endMs = 0;
+        for (const segment of segments) {
+            if (segment.kind !== seed.kind) continue;
+            if (segment.startMs > endMs + CLUSTER_TOLERANCE_MS) {
+                if (segment.startMs > seed.startMs) break;
+                cluster.length = 0;
             }
+            cluster.push(segment);
+            endMs = Math.max(endMs, segment.endMs);
         }
-        return sameKind.filter((segment) =>
-            segment.startMs <= endMs + CLUSTER_TOLERANCE_MS &&
-            segment.endMs + CLUSTER_TOLERANCE_MS >= startMs);
+        return cluster;
     }
 
     global.YummyCastSkipController = YummyCastSkipController;
@@ -266,13 +262,7 @@ const selectionControls = {
 };
 
 let selectionSubtitle = '';
-const selectionState = {
-    episode: { title: 'Серии', options: [], selectedKey: null },
-    speed: { title: 'Скорость', options: [], selectedKey: null },
-    voice: { title: 'Озвучка', options: [], selectedKey: null },
-    source: { title: 'Источник', options: [], selectedKey: null },
-    quality: { title: 'Качество', options: [], selectedKey: null },
-};
+let selectionState = selectionGroups({});
 
 let timelineSeeking = false;
 let seekTarget = null;
@@ -402,8 +392,16 @@ function bufferedPosition(total) {
     return total > 0 && ranges.length ? Math.min(total, ranges.end(ranges.length - 1)) : 0;
 }
 
+function hasActiveMedia() {
+    return Boolean(playerData.media) && playbackPhase === 'active';
+}
+
+function validDuration(seconds) {
+    return Number.isFinite(seconds) && seconds > 0;
+}
+
 function canSeek(total) {
-    if (!playerData.media || playbackPhase !== 'active' || !Number.isFinite(total) || total <= 0) return false;
+    if (!hasActiveMedia() || !validDuration(total)) return false;
     const commands = playerManager.getSupportedMediaCommands?.() ?? RECEIVER_SUPPORTED_COMMANDS;
     return (commands & cast.framework.messages.Command.SEEK) !== 0;
 }
@@ -429,14 +427,18 @@ function hasSelectionMenu(type) {
     return selectionState[type].options.length >= (type === 'quality' ? 1 : 2);
 }
 
+function setControlAvailable(button, available) {
+    button.hidden = !available;
+    button.disabled = !available;
+}
+
 function updateSelectionControls() {
     for (const type of SELECTION_TYPES) {
         const group = selectionState[type];
         const button = selectionControls[type];
         const label = selectedOption(group)?.label || '';
         if (type === 'quality') setText(button, group.controlText || label.split(' • ')[0]);
-        button.hidden = !hasSelectionMenu(type);
-        button.disabled = button.hidden;
+        setControlAvailable(button, hasSelectionMenu(type));
         button.setAttribute('aria-label', label ? `${group.title}: ${label}` : group.title);
     }
 }
@@ -445,7 +447,7 @@ function receiverPlaybackPresentation() {
     const state = playerData.state || cast.framework.ui.State.LAUNCHING;
     const hasMedia = Boolean(playerData.media);
     const durationSeconds = Number(playerData.duration);
-    const total = Number.isFinite(durationSeconds) && durationSeconds > 0 ? durationSeconds : 0;
+    const total = validDuration(durationSeconds) ? durationSeconds : 0;
     const interactive = hasInteractiveSender();
     const needsSelection = playbackNeedsSelection(state, hasMedia, total, interactive);
     const isIdle = !interactive && (
@@ -477,40 +479,51 @@ function setText(element, text) {
     if (element.textContent !== text) element.textContent = text;
 }
 
-function updateInterface() {
-    const payload = playbackPayload();
-    const current = Number(playerData.currentTime) || 0;
-    const presentation = receiverPlaybackPresentation();
-    const { isIdle, isLoading, isPlaying, total } = presentation;
-    skipController?.update(playerData.media && playbackPhase === 'active' ? payload : null, current * 1_000, total * 1_000);
-    const showControls = shouldShowReceiverControls(isIdle, isPlaying);
-
+function updateReceiverClasses({ isIdle, isLoading, isPlaying }, showControls) {
     receiver.classList.toggle('receiver--idle', isIdle);
     receiver.classList.toggle('receiver--loading', isLoading);
     receiver.classList.toggle('receiver--failed', playbackPhase === 'failed');
     receiver.classList.toggle('receiver--playing', isPlaying);
     receiver.classList.toggle('receiver--controls-visible', showControls);
+}
+
+function updateMediaDescription(payload) {
+    setText(title, playerData.title || payload?.animeTitle || 'YummyDroid');
+    const subtitleText = mediaSubtitle(payload);
+    setText(subtitle, subtitleText);
+    if (subtitle.hidden !== !subtitleText) subtitle.hidden = !subtitleText;
+}
+
+function updateInterface() {
+    const payload = playbackPayload();
+    const current = Number(playerData.currentTime) || 0;
+    const presentation = receiverPlaybackPresentation();
+    const { isIdle, isPlaying, total } = presentation;
+    skipController?.update(hasActiveMedia() ? payload : null, current * 1_000, total * 1_000);
+    const showControls = shouldShowReceiverControls(isIdle, isPlaying);
+    updateReceiverClasses(presentation, showControls);
 
     // CAF emits ANY_CHANGE for every position tick, including when the UI is hidden.
     // Always process the skip state above, but leave the hidden DOM untouched.
     if (!showControls && controlsRendered && !selectionDirty) return;
     controlsRendered = true;
-    setText(title, playerData.title || payload?.animeTitle || 'YummyDroid');
-    const subtitleText = mediaSubtitle(payload);
-    setText(subtitle, subtitleText);
-    if (subtitle.hidden !== !subtitleText) subtitle.hidden = !subtitleText;
+    updateMediaDescription(payload);
     if (selectionDirty) {
         updateSelectionControls();
         selectionDirty = false;
     }
 
-    setText(duration, formatTime(total));
-    if (!timelineSeeking) {
-        setText(currentTime, formatTime(seekTarget ?? current));
-        updateTimeline(seekTarget ?? current, total);
-    }
+    updatePlaybackTime(current, total);
     updatePlaybackControls(payload, presentation);
     if (showControls) restoreAvailableControlFocus(presentation);
+}
+
+function updatePlaybackTime(current, total) {
+    setText(duration, formatTime(total));
+    if (timelineSeeking) return;
+    const position = seekTarget ?? current;
+    setText(currentTime, formatTime(position));
+    updateTimeline(position, total);
 }
 
 function seekStepSeconds(payload = playbackPayload()) {
@@ -518,16 +531,13 @@ function seekStepSeconds(payload = playbackPayload()) {
     return Number.isSafeInteger(step) && step > 0 && step <= 60 ? step : 10;
 }
 
-function updatePlaybackControls(payload, { hasMedia, needsSelection, isPlaying, total }) {
+function updatePlaybackControls(payload, { hasMedia, needsSelection, isPlaying, total, interactive }) {
     const episodes = episodeAvailability(payload);
-    previousButton.hidden = !episodes.previous || !activeSenderId;
-    previousButton.disabled = previousButton.hidden;
-    nextButton.hidden = !episodes.next || !activeSenderId;
-    nextButton.disabled = nextButton.hidden;
+    setControlAvailable(previousButton, interactive && episodes.previous);
+    setControlAvailable(nextButton, interactive && episodes.next);
 
     const subtitles = subtitleState();
-    captionsButton.hidden = !subtitles.available;
-    captionsButton.disabled = !subtitles.available;
+    setControlAvailable(captionsButton, subtitles.available);
     captionsButton.setAttribute('aria-pressed', String(subtitles.active));
 
     const seekable = canSeek(total);
@@ -543,20 +553,21 @@ function updatePlaybackControls(payload, { hasMedia, needsSelection, isPlaying, 
     playPauseButton.setAttribute('aria-label', playLabel);
 }
 
-function restoreAvailableControlFocus({ isLoading, needsSelection, interactive }) {
-    if (!selectionMenu.hidden) return;
-    const active = document.activeElement;
-    if (active?.disabled || active?.hidden || (skipControls.hidden && (active === skipButton || active === watchButton))) {
-        focusPrimaryControl();
-        return;
-    }
+function controlIsAvailable(control) {
+    return !control.hidden && !control.disabled;
+}
+
+function focusNeedsRestoring(active, { isLoading, needsSelection, interactive }) {
+    if (!controlIsAvailable(active)) return true;
+    if (active === document.body) return interactive;
+    if (active === skipButton || active === watchButton) return skipControls.hidden;
     // A seek can briefly buffer. Keep the remote on the selected step button.
-    if (active === seekBackButton || active === seekForwardButton) return;
-    const centerControlUnavailable = (isLoading || needsSelection) && availableCenterButtons().includes(active);
-    const focusMissing = active === document.body && interactive;
-    if (centerControlUnavailable || focusMissing) {
-        focusPrimaryControl();
-    }
+    return (isLoading || needsSelection) && [previousButton, playPauseButton, nextButton].includes(active);
+}
+
+function restoreAvailableControlFocus(presentation) {
+    const active = document.activeElement;
+    if (selectionMenu.hidden && active && focusNeedsRestoring(active, presentation)) focusPrimaryControl();
 }
 
 function requestControls(refresh = true) {
@@ -586,7 +597,7 @@ function controlsAreVisible() {
 
 function availableCenterButtons() {
     return [previousButton, seekBackButton, playPauseButton, seekForwardButton, nextButton]
-        .filter((button) => !button.hidden && !button.disabled);
+        .filter(controlIsAvailable);
 }
 
 function availableSkipButtons() {
@@ -595,13 +606,12 @@ function availableSkipButtons() {
 
 function availableBottomControls() {
     const { episode, quality, source, voice, speed } = selectionControls;
-    return [episode, quality, source, voice, captionsButton, speed]
-        .filter((button) => !button.hidden && !button.disabled);
+    return [episode, quality, source, voice, captionsButton, speed].filter(controlIsAvailable);
 }
 
 function preferredSelectionControl() {
     const sourceControl = selectionControls.source;
-    if (!sourceControl.hidden && !sourceControl.disabled) return sourceControl;
+    if (controlIsAvailable(sourceControl)) return sourceControl;
     return availableBottomControls()[0];
 }
 
@@ -621,7 +631,7 @@ function primaryPlaybackControl() {
     const skipControlsAvailable = availableSkipButtons();
     if (skipControlsAvailable.length > 0) return skipControlsAvailable[0];
     if (playbackPhase === 'ended') {
-        const episodeControl = [nextButton, previousButton].find((button) => !button.hidden && !button.disabled);
+        const episodeControl = [nextButton, previousButton].find(controlIsAvailable);
         if (episodeControl) return episodeControl;
     }
     const selectionControl = preferredSelectionControl();
@@ -641,19 +651,25 @@ function moveFocusInRow(controls, active, offset) {
     controls[targetIndex]?.focus();
 }
 
+function navigationPlaybackControl(controls) {
+    if (playbackPhase === 'ended') return primaryPlaybackControl();
+    if (!playPauseButton.disabled) return playPauseButton;
+    return preferredSelectionControl() || controls[0];
+}
+
 function receiverNavigationRows() {
     const skipButtons = availableSkipButtons();
-    const bottomControls = availableBottomControls();
-    const seekControl = timeline.disabled ? null : timeline;
-    const controls = [...availableCenterButtons(), ...bottomControls];
-    const playbackControl = playbackPhase === 'ended' ? primaryPlaybackControl()
-        : playPauseButton.disabled ? preferredSelectionControl() || controls[0] : playPauseButton;
+    const seekRow = timeline.disabled ? [] : [timeline];
+    const controls = [...availableCenterButtons(), ...availableBottomControls()];
+    const playbackControl = navigationPlaybackControl(controls);
+    const belowSkip = seekRow[0] || playbackControl;
+    const abovePlayback = [seekRow[0], skipButtons[0], playbackControl, stopCastingButton]
+        .find((target) => target && target !== document.activeElement);
     return [
-        { controls: [stopCastingButton], ArrowDown: skipButtons[0] || seekControl || playbackControl },
-        { controls: skipButtons, ArrowUp: stopCastingButton, ArrowDown: seekControl || playbackControl },
-        { controls: seekControl ? [seekControl] : [], ArrowUp: skipButtons[0] || stopCastingButton, ArrowDown: playbackControl },
-        { controls, ArrowUp: seekControl || skipButtons[0] ||
-            (document.activeElement !== playbackControl && playbackControl) || stopCastingButton },
+        { controls: [stopCastingButton], ArrowDown: skipButtons[0] || belowSkip },
+        { controls: skipButtons, ArrowUp: stopCastingButton, ArrowDown: belowSkip },
+        { controls: seekRow, ArrowUp: skipButtons[0] || stopCastingButton, ArrowDown: playbackControl },
+        { controls, ArrowUp: abovePlayback },
     ];
 }
 
@@ -759,36 +775,50 @@ function seekBy(seconds) {
     seekToTarget(current + seconds, Number(playerData.duration));
 }
 
+function selectionText(value) {
+    return String(value || '').trim();
+}
+
+function normalizeSelectionOptions(options) {
+    if (!Array.isArray(options)) return [];
+    return options
+        .map((option) => ({ key: selectionText(option?.key), label: selectionText(option?.label) }))
+        .filter((option) => option.key && option.label);
+}
+
 function normalizeSelectionGroup(value, fallbackTitle) {
-    const options = Array.isArray(value?.options)
-        ? value.options
-            .map((option) => ({
-                key: String(option?.key || '').trim(),
-                label: String(option?.label || '').trim(),
-            }))
-            .filter((option) => option.key && option.label)
-        : [];
     return {
-        title: String(value?.title || fallbackTitle).trim() || fallbackTitle,
-        options,
+        title: selectionText(value?.title) || fallbackTitle,
+        options: normalizeSelectionOptions(value?.options),
         selectedKey: value?.selectedKey == null ? null : String(value.selectedKey),
-        controlText: String(value?.controlText || '').trim(),
+        controlText: selectionText(value?.controlText),
     };
+}
+
+function selectionGroups(message) {
+    return {
+        episode: normalizeSelectionGroup(message.episodes, 'Серии'),
+        speed: normalizeSelectionGroup(message.speed, 'Скорость'),
+        voice: normalizeSelectionGroup(message.voice, 'Озвучка'),
+        source: normalizeSelectionGroup(message.source, 'Источник'),
+        quality: normalizeSelectionGroup(message.quality, 'Качество'),
+    };
+}
+
+function senderPlaybackOverrides(message) {
+    const overrides = {};
+    if (Number.isSafeInteger(message.seekSeconds)) overrides.seekSeconds = message.seekSeconds;
+    for (const key of ['skipOpeningsAndEndings', 'autoplayNextEpisode', 'hasPreviousEpisode', 'hasNextEpisode']) {
+        if (typeof message[key] === 'boolean') overrides[key] = message[key];
+    }
+    return overrides;
 }
 
 function applySelectionState(message) {
     selectionDirty = true;
-    playbackOverrides = {};
-    if (Number.isSafeInteger(message.seekSeconds)) playbackOverrides.seekSeconds = message.seekSeconds;
-    for (const key of ['skipOpeningsAndEndings', 'autoplayNextEpisode', 'hasPreviousEpisode', 'hasNextEpisode']) {
-        if (typeof message[key] === 'boolean') playbackOverrides[key] = message[key];
-    }
-    selectionSubtitle = String(message.subtitle || '').trim();
-    selectionState.episode = normalizeSelectionGroup(message.episodes, 'Серии');
-    selectionState.speed = normalizeSelectionGroup(message.speed, 'Скорость');
-    selectionState.voice = normalizeSelectionGroup(message.voice, 'Озвучка');
-    selectionState.source = normalizeSelectionGroup(message.source, 'Источник');
-    selectionState.quality = normalizeSelectionGroup(message.quality, 'Качество');
+    playbackOverrides = senderPlaybackOverrides(message);
+    selectionSubtitle = selectionText(message.subtitle);
+    selectionState = selectionGroups(message);
     if (
         pendingSelection &&
         selectionState[pendingSelection.type]?.selectedKey === pendingSelection.key
@@ -961,16 +991,10 @@ function notifySenderReceiverStopping() {
     }
 }
 
-function dismissInterfaceForBack() {
-    if (openSelectionType) {
-        closeSelectionMenu();
-        return true;
-    }
-    if (controlsAreVisible()) {
-        hideControls();
-        return true;
-    }
-    return false;
+function handleBack() {
+    if (openSelectionType) closeSelectionMenu();
+    else if (controlsAreVisible()) hideControls();
+    else stopReceiverApplication();
 }
 
 function stopReceiverApplication() {
@@ -1004,7 +1028,7 @@ function normalizedRemoteKey(event) {
 function activateFocusedControl() {
     requestControls();
     const active = document.activeElement;
-    if (active?.tagName === 'BUTTON' && !active.disabled && !active.hidden) {
+    if (active?.tagName === 'BUTTON' && controlIsAvailable(active)) {
         active.click();
         return true;
     }
@@ -1077,51 +1101,37 @@ timeline.addEventListener('pointercancel', () => {
     updateInterface();
 });
 
-window.addEventListener('keydown', (event) => {
+function navigateReceiver(key) {
+    requestControls();
+    skipController.cancelAutoCountdown();
+    if (openSelectionType) moveSelectionMenuFocus(key);
+    else moveFocus(key);
+}
+
+const REMOTE_ACTIONS = new Map([
+    ['Back', handleBack],
+    ['Enter', activateFocusedControl],
+    ['MediaPlayPause', togglePlayback],
+    ['MediaPlay', () => playerManager.play()],
+    ['MediaPause', () => playerManager.pause()],
+]);
+
+function captureRemoteKey(event) {
     const key = normalizedRemoteKey(event);
-    if (event.repeat && (key === 'Back' || key === 'Enter' || event.key === 'MediaPlayPause')) {
-        consumeKeyEvent(event);
-        return;
-    }
-    if (NAVIGATION_KEYS.has(key)) {
-        consumeKeyEvent(event);
-        requestControls();
-        skipController.cancelAutoCountdown();
-        if (openSelectionType) moveSelectionMenuFocus(key);
-        else moveFocus(key);
-        return;
-    }
-    if (key === 'Back') {
-        consumeKeyEvent(event);
-        if (!dismissInterfaceForBack()) stopReceiverApplication();
-        return;
-    }
-    if (key === 'Enter') {
-        consumeKeyEvent(event);
-        activateFocusedControl();
-        return;
-    }
-    if (event.key === 'MediaPlayPause') {
-        consumeKeyEvent(event);
-        togglePlayback();
-    } else if (event.key === 'MediaPlay') {
-        playerManager.play();
-    } else if (event.key === 'MediaPause') {
-        playerManager.pause();
-    }
+    const navigation = NAVIGATION_KEYS.has(key);
+    const singlePress = key === 'Enter' || key === 'Back' || event.key === 'MediaPlayPause';
+    if (navigation || singlePress) consumeKeyEvent(event);
+    return { key, navigation, singlePress };
+}
+
+window.addEventListener('keydown', (event) => {
+    const { key, navigation, singlePress } = captureRemoteKey(event);
+    if (event.repeat && singlePress) return;
+    if (navigation) navigateReceiver(key);
+    else REMOTE_ACTIONS.get(key)?.();
 }, true);
 
-window.addEventListener('keyup', (event) => {
-    const key = normalizedRemoteKey(event);
-    if (
-        NAVIGATION_KEYS.has(key) ||
-        key === 'Enter' ||
-        key === 'Back' ||
-        event.key === 'MediaPlayPause'
-    ) {
-        consumeKeyEvent(event);
-    }
-}, true);
+window.addEventListener('keyup', captureRemoteKey, true);
 
 playerDataBinder.addEventListener(
     cast.framework.ui.PlayerDataEventType.ANY_CHANGE,

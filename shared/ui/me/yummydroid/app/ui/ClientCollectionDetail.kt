@@ -244,7 +244,7 @@ internal fun ClientCollectionDetail(
                         }
                         draft != null -> {
                             Text(adding.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                            DialogActionRow {
+                            DialogActionGroup {
                                 DialogActionButton(uiText(R.string.ui_cancel), onDismiss, enabled = !busy)
                                 DialogActionButton(uiText(R.string.ui_add), ::addEntry, Modifier.navigationEntryFocus(true),
                                     primary = true, loading = busy)
@@ -350,7 +350,7 @@ private fun CollectionAddedMessage(message: String) {
 
 @Composable
 private fun CollectionDoneButton(onDismiss: () -> Unit) {
-    DialogActionRow {
+    DialogActionGroup {
         DialogActionButton(uiText(R.string.ui_done), onDismiss, Modifier.navigationEntryFocus(true), primary = true)
     }
 }

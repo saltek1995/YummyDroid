@@ -9,8 +9,10 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import me.yummydroid.app.DownloadTaskState
 import me.yummydroid.app.data.VideoVariant
 import org.junit.Assert.assertEquals
@@ -171,6 +173,111 @@ class DesktopViewerDownloadsTest {
         assertEquals("already finished", ready.readText())
         assertEquals("partial", partial.readText())
         assertEquals(before, legacy.readText())
+    }
+
+    @Test
+    fun switchingBeforeTheFirstScanRequiresManualResumeOnReturn() = runBlocking {
+        withTimeout(5_000) {
+            val directory = folder.newFolder("viewer-41")
+            DesktopDownloadTickets.save(
+                directory, DesktopDownloadTicket(video(1), "Title", 1, pendingState = DownloadTaskState.Running),
+            )
+            val partial = directory.resolve(desktopMp4FileName(video(1)) + ".part").apply { writeText("partial") }
+            val resolved = mutableListOf<Long>()
+            val transferred = mutableListOf<Long>()
+            val downloads = fixtureDownloads(this, folder.root) { item, target, _, _, _ ->
+                transferred += item.id
+                save(target, item, "completed")
+            }
+            downloads.resolveVideos = { owner, item ->
+                resolved += owner
+                listOf(video(item.id))
+            }
+            DesktopDownloadTickets.updatesFor(directory).withLock {
+                downloads.switchViewer(41)
+                yield()
+                assertTrue(downloads.tasks.isEmpty())
+                downloads.switchViewer(52)
+                downloads.savedTitlesFor(52)
+                assertTrue(downloads.tasks.isEmpty())
+                downloads.switchViewer(41)
+            }
+            downloads.savedTitlesFor(41)
+            val task = downloads.tasks.single()
+            assertTrue(task.paused)
+            assertFalse(task.autoResume)
+            assertTrue(resolved.isEmpty())
+            assertTrue(transferred.isEmpty())
+            assertEquals(DownloadTaskState.Paused, DesktopDownloadTickets.read(directory).single().pendingState)
+            assertEquals("partial", partial.readText())
+
+            downloads.retry(task)
+            assertEquals("completed", downloads.savedFile().readText())
+            assertEquals(listOf(41L), resolved)
+            assertEquals(listOf(1L), transferred)
+        }
+    }
+
+    @Test
+    fun replacementQueueWaitsForGuestPauseEvenWhenTheInitialScanWasBlocked() = runBlocking {
+        withTimeout(5_000) {
+            val states = listOf(
+                DownloadTaskState.Queued, DownloadTaskState.Running, DownloadTaskState.Interrupted,
+                DownloadTaskState.Failed, DownloadTaskState.Paused, null, DownloadTaskState.Running,
+            )
+            states.forEachIndexed { index, state ->
+                val id = index + 1L
+                DesktopDownloadTickets.save(folder.root, DesktopDownloadTicket(video(id), "Title", id, pendingState = state))
+            }
+            val published = save(folder.root, video(7), "published")
+            val downloads = DesktopDownloads(this, folder.root)
+            val reopened = fixtureDownloads(this, folder.root) { _, _, _, _, _ -> throw AssertionError("Unexpected transfer") }
+            reopened.resolveVideos = { _, _ -> throw AssertionError("Unexpected resolution") }
+            DesktopDownloadTickets.updatesFor(folder.root).withLock {
+                downloads.refresh()
+                yield()
+                downloads.switchViewer(41)
+                reopened.refresh()
+                yield()
+            }
+            reopened.savedTitlesFor(0)
+            assertEquals(published, reopened.recordings!!.single().file)
+            assertEquals(listOf(1L, 2L, 3L, 5L, 6L), reopened.tasks.filter { it.paused }.map { it.video.id })
+            assertEquals(4L, reopened.tasks.single { it.failed }.video.id)
+            assertTrue(reopened.tasks.none { it.autoResume })
+            assertEquals(
+                List(3) { DownloadTaskState.Paused } + states.drop(3),
+                DesktopDownloadTickets.read(folder.root).map { it.pendingState },
+            )
+        }
+    }
+
+    @Test
+    fun ticketsUnavailableDuringViewerChangeStayPausedWhenTheDirectoryReturns() = runBlocking {
+        withTimeout(5_000) {
+            val directory = folder.newFile("viewer-41")
+            val downloads = fixtureDownloads(this, folder.root) { _, _, _, _, _ -> throw AssertionError("Unexpected transfer") }
+            downloads.resolveVideos = { _, _ -> throw AssertionError("Unexpected resolution") }
+            downloads.switchViewer(41)
+            downloads.savedTitlesFor(41)
+            assertNull(downloads.recordings)
+            downloads.switchViewer(52)
+            val updates = DesktopDownloadTickets.updatesFor(directory)
+            updates.withLock {
+                assertTrue(directory.delete())
+                assertTrue(directory.mkdir())
+                DesktopDownloadTickets.save(
+                    directory, DesktopDownloadTicket(video(1), "Title", 1, pendingState = DownloadTaskState.Running),
+                )
+            }
+            downloads.switchViewer(41)
+            downloads.savedTitlesFor(41)
+            assertTrue(downloads.tasks.single().paused)
+            assertFalse(downloads.tasks.single().autoResume)
+            updates.withLock {
+                assertEquals(DownloadTaskState.Paused, DesktopDownloadTickets.read(directory).single().pendingState)
+            }
+        }
     }
 
     @Test

@@ -76,7 +76,7 @@ internal fun HomeShelfMenu(
         paneTitle = uiText(R.string.home_shortcuts),
         confirmButton = null,
         text = {
-            Column(Modifier.fillMaxWidth().navigationVerticalScroll(scroll)) {
+            Column(Modifier.fillMaxWidth().dialogVerticalScroll(scroll)) {
                 SiteMenuContent(onSelect, preferred)
                 if (browserFailed) {
                     Text(uiText(R.string.ui_could_not_open_the_site), color = MaterialTheme.colorScheme.error)

@@ -105,7 +105,7 @@ internal fun PersonalFeedEditor(
             }
         },
         confirmButton = {
-            DialogActionRow {
+            DialogActionGroup {
                 DialogActionButton(uiText(R.string.ui_reset), compact = true, onClick = {
                     draft = PersonalFeedPreferences()
                     focus = draft.order.first() to 1

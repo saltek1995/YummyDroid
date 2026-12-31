@@ -1,21 +1,28 @@
 package me.yummydroid.app.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CollectionsBookmark
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -28,6 +35,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -38,7 +46,10 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,6 +65,9 @@ import me.yummydroid.app.data.ContentLanguage
 import me.yummydroid.app.data.ViewedCollection
 import me.yummydroid.app.ui.theme.YummyRadii
 import me.yummydroid.app.ui.theme.YummySpacing
+import me.yummydroid.app.ui.components.LocalFocusRow
+import me.yummydroid.app.ui.theme.YummySurfaceRole
+import me.yummydroid.app.ui.theme.yummySurfaceColor
 
 internal val collectionEditSaver = listSaver<CollectionEdit?, Any?>(
     save = { edit ->
@@ -157,7 +171,7 @@ internal fun CollectionEditor(client: ClientCollectionSource, form: CollectionPa
     var searching by rememberSaveable { mutableStateOf(false) }
     val list = rememberLazyListState()
     val cancelFocus = remember { FocusRequester() }
-    val heading = uiText(if (creating) R.string.collection_create else R.string.collection_edit)
+    val dialogTitle = uiText(if (creating) R.string.collection_create else R.string.collection_edit)
     val draft = edit.draft
     val canSave = !conflict && !unavailable && remember(draft, latest) { draft.canSaveOver(latest) }
     val publish by rememberUpdatedState(form.saved)
@@ -202,15 +216,17 @@ internal fun CollectionEditor(client: ClientCollectionSource, form: CollectionPa
     }
 
     val keyboard = LocalClientInput.current.mouse
+    val remote = LocalClientInput.current.remote
     val field = Modifier.navigationFocusTarget(textInput = true).fillMaxWidth().padding(1.dp)
     ShelfDialog(
         maxPanelWidth = DefaultShelfDialogWidth,
         onDismissRequest = ::dismiss,
-        paneTitle = heading,
+        paneTitle = dialogTitle,
         text = {
-            LazyColumn(
-                state = list,
-                modifier = Modifier.navigationScrollRegion(list).fillMaxWidth().heightIn(max = 520.dp)
+            ClientList(
+                scroll = list,
+                indicateOverflow = true,
+                modifier = Modifier.heightIn(max = 520.dp)
                     .onPreviewKeyEvent {
                         if (!it.isCtrlPressed || it.key != Key.Enter && it.key != Key.NumPadEnter) false
                         else {
@@ -218,7 +234,6 @@ internal fun CollectionEditor(client: ClientCollectionSource, form: CollectionPa
                             true
                         }
                     },
-                verticalArrangement = Arrangement.spacedBy(YummySpacing.sm),
             ) {
                 item {
                     OutlinedTextField(
@@ -228,6 +243,7 @@ internal fun CollectionEditor(client: ClientCollectionSource, form: CollectionPa
                         enabled = !saving,
                         singleLine = keyboard,
                         maxLines = if (keyboard) 1 else 4,
+                        textStyle = MaterialTheme.typography.bodyMedium,
                         isError = draft.title.isBlank() &&
                             (draft.title.isNotEmpty() || edit.baseline.title.isNotBlank()),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
@@ -239,6 +255,7 @@ internal fun CollectionEditor(client: ClientCollectionSource, form: CollectionPa
                 item {
                     OutlinedTextField(
                         value = draft.description,
+                        textStyle = MaterialTheme.typography.bodyMedium,
                         colors = shelfFieldColors(),
                         onValueChange = { change(edit.draft.copy(description = it)) },
                         enabled = !saving,
@@ -250,18 +267,7 @@ internal fun CollectionEditor(client: ClientCollectionSource, form: CollectionPa
                     )
                 }
                 item { CollectionSettings(edit.baseline, draft, !saving, ::change) }
-                item {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "${uiText(R.string.ui_anime)} · ${draft.entries.size}",
-                            Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
-                        )
-                        DialogActionButton(
-                            uiText(R.string.collection_add_anime), { searching = true },
-                            enabled = !saving,
-                        )
-                    }
-                }
+                item { CollectionEntriesHeader(draft.entries.size, !saving) { searching = true } }
                 itemsIndexed(draft.entries, key = { _, entry -> entry.id }) { index, entry ->
                     CollectionEntryRow(
                         entry, index, draft.entries.lastIndex, !saving,
@@ -275,7 +281,7 @@ internal fun CollectionEditor(client: ClientCollectionSource, form: CollectionPa
                         },
                         onRemove = {
                             // A row can disappear together with the last focus target in the viewport.
-                            if (keyboard) cancelFocus.requestFocusSafely()
+                            if (keyboard || (remote && draft.entries.size == 1)) cancelFocus.requestFocusSafely()
                             change(edit.draft.withoutEntry(entry.id))
                         },
                     )
@@ -283,38 +289,34 @@ internal fun CollectionEditor(client: ClientCollectionSource, form: CollectionPa
             }
         },
         confirmButton = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                val warning = when {
-                    conflict -> R.string.collection_conflict
-                    source == CollectionEditorSource.Failed -> R.string.collection_load_error
-                    source is CollectionEditorSource.Existing && unavailable ->
-                        if (source.collection.editable == null) R.string.collection_incomplete else R.string.collection_edit_unavailable
-                    failed -> R.string.collection_write_error
-                    else -> null
-                }
-                if (warning != null) {
-                    Text(uiText(warning), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                }
-                DialogActionRow {
-                    DialogActionButton(uiText(R.string.ui_cancel), ::dismiss, Modifier.focusRequester(cancelFocus), enabled = !saving)
-                    when {
-                        conflict -> DialogActionButton(
-                            uiText(R.string.collection_review), { reviewing = true }, primary = true,
-                        )
-                        unavailable -> DialogActionButton(
-                            uiText(R.string.ui_refresh), form.refresh,
-                            loading = source == CollectionEditorSource.Loading, primary = true,
-                        )
-                        else -> DialogActionButton(
-                            uiText(R.string.collection_save), ::submit, enabled = canSave, loading = saving, primary = true,
-                        )
-                    }
+            val warning = when {
+                conflict -> R.string.collection_conflict
+                source == CollectionEditorSource.Failed -> R.string.collection_load_error
+                source is CollectionEditorSource.Existing && unavailable ->
+                    if (source.collection.editable == null) R.string.collection_incomplete else R.string.collection_edit_unavailable
+                failed -> R.string.collection_write_error
+                else -> null
+            }
+            val cancel = uiText(R.string.ui_cancel)
+            val primary = uiText(when {
+                conflict -> R.string.collection_review
+                unavailable -> R.string.ui_refresh
+                else -> R.string.collection_save
+            })
+            CollectionEditorActions(warning?.let { uiText(it) }, conflict) {
+                DialogActionButton(cancel, ::dismiss, Modifier.focusRequester(cancelFocus), enabled = !saving)
+                when {
+                    conflict -> DialogActionButton(primary, { reviewing = true }, primary = true)
+                    unavailable -> DialogActionButton(
+                        primary, form.refresh, loading = source == CollectionEditorSource.Loading, primary = true,
+                    )
+                    else -> DialogActionButton(primary, ::submit, enabled = canSave, loading = saving, primary = true)
                 }
             }
         },
     )
     if (discarding) {
-        CollectionDiscardDialog(heading, keyboard, dismiss = { discarding = false }, confirm = form.dismiss)
+        CollectionDiscardDialog(dialogTitle, keyboard, dismiss = { discarding = false }, confirm = form.dismiss)
     }
     if (reviewing && conflict) {
         CollectionConflictReview(
@@ -338,58 +340,93 @@ internal fun CollectionEditor(client: ClientCollectionSource, form: CollectionPa
 }
 
 @Composable
+private fun CollectionEditorActions(warning: String?, conflict: Boolean, buttons: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
+        val announcement = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+        if (conflict && warning != null) {
+            Row(
+                announcement.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm),
+            ) {
+                Icon(Icons.Default.Info, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                Text(warning, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else if (warning != null) {
+            InlineErrorMessage(warning, announcement)
+        }
+        DialogActionGroup(content = buttons)
+    }
+}
+
+@Composable
+private fun CollectionEntriesHeader(count: Int, enabled: Boolean, onAdd: () -> Unit) {
+    val title = "${uiText(R.string.ui_anime)} · $count"
+    val add = uiText(R.string.collection_add_anime)
+    val heading: @Composable () -> Unit = {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
+            Icon(Icons.Default.CollectionsBookmark, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+            Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth < confirmationWidth(0.dp, title, add)) {
+            Column(verticalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
+                heading()
+                DialogActionButton(add, onAdd, Modifier.fillMaxWidth(), enabled = enabled, compact = true)
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                heading()
+                DialogActionButton(add, onAdd, enabled = enabled, compact = true)
+            }
+        }
+    }
+}
+
+@Composable
 private fun CollectionSettings(
     base: CollectionDraft,
     draft: CollectionDraft,
     enabled: Boolean,
     edit: (CollectionDraft) -> Unit,
 ) {
-    if (base.isPublic == null) {
-        CollectionChoices(
-            uiText(R.string.collection_visibility),
-            listOf(
-                null to uiText(R.string.collection_unspecified_visibility),
-                false to uiText(R.string.collection_just_me),
-                true to uiText(R.string.collection_everyone),
-            ),
-            draft.isPublic, enabled, compact = false,
-        ) { edit(draft.copy(isPublic = it)) }
-    } else {
-        SettingsSwitchRow(uiText(R.string.collection_public), draft.isPublic == true, enabled, null) {
+    val visibility: @Composable () -> Unit = {
+        val choices = buildList<Pair<Boolean?, String>> {
+            if (base.isPublic == null) add(null to uiText(R.string.collection_unspecified_visibility))
+            add(false to uiText(R.string.collection_just_me))
+            add(true to uiText(R.string.collection_everyone))
+        }
+        DialogChoiceGroup(uiText(R.string.collection_visibility), choices, draft.isPublic, enabled) {
             edit(draft.copy(isPublic = it))
         }
     }
-    val languages = buildList<Pair<ContentLanguage?, String>> {
-        if (base.language == null) add(null to uiText(R.string.collection_unchanged))
-        for (language in ContentLanguage.entries) add(language to language.collectionLabel())
+    val language: @Composable () -> Unit = {
+        val languages = buildList<Pair<ContentLanguage?, String>> {
+            if (base.language == null) add(null to uiText(R.string.collection_unchanged))
+            for (option in ContentLanguage.entries) add(option to option.collectionLabel())
+        }
+        DialogChoiceGroup(uiText(R.string.collection_language), languages, draft.language, enabled) {
+            edit(draft.copy(language = it, unknownLanguage = if (it == null) base.unknownLanguage else null))
+        }
     }
-    CollectionChoices(
-        uiText(R.string.collection_language), languages, draft.language, enabled, compact = !LocalClientInput.current.mouse,
-    ) {
-        edit(draft.copy(language = it, unknownLanguage = if (it == null) base.unknownLanguage else null))
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun <T> CollectionChoices(
-    title: String, choices: List<Pair<T, String>>, value: T, enabled: Boolean, compact: Boolean, pick: (T) -> Unit,
-) {
-    if (compact) Text(title, style = MaterialTheme.typography.labelLarge)
-    val gap = if (compact) 6.dp else YummySpacing.sm
-    FlowRow(
-        Modifier.fillMaxWidth(),
-        itemVerticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(gap),
-        verticalArrangement = Arrangement.spacedBy(gap),
-    ) {
-        if (!compact) Text(title, style = MaterialTheme.typography.titleSmall)
-        for ((option, label) in choices) {
-            val chosen = value == option
-            DialogActionButton(
-                label, { pick(option) }, Modifier.semantics { selected = chosen },
-                primary = chosen, compact = compact, enabled = enabled,
-            )
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth >= 560.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(YummySpacing.lg),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.weight(1f)) { visibility() }
+                Box(Modifier.weight(1.5f)) { language() }
+            }
+        } else {
+            Column(
+                modifier = Modifier.padding(top = YummySpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(YummySpacing.lg),
+            ) {
+                visibility()
+                language()
+            }
         }
     }
 }
@@ -409,19 +446,29 @@ private fun CollectionEntryRow(
     onMove: (Int) -> Unit, onRemove: () -> Unit,
 ) {
     val name = entry.title.ifBlank { "#${entry.id}" }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    val row = remember(index) { BringIntoViewRequester() }
+    Row(
+        Modifier.fillMaxWidth().bringIntoViewRequester(row).focusGroup()
+            .background(yummySurfaceColor(YummySurfaceRole.Panel), YummyRadii.actionShape)
+            .padding(start = YummySpacing.md),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text("${index + 1}.", Modifier.padding(end = YummySpacing.sm), color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(name, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-        DialogHeaderAction(
-            Icons.Default.KeyboardArrowUp, uiText(R.string.collection_move_up, name),
-            { onMove(-1) }, enabled = enabled && index > 0,
-        )
-        DialogHeaderAction(
-            Icons.Default.KeyboardArrowDown, uiText(R.string.collection_move_down, name),
-            { onMove(1) }, enabled = enabled && index < last,
-        )
-        DialogActionIconButton(
-            Icons.Default.Close, uiText(R.string.collection_remove_anime, name), onRemove, enabled = enabled,
-        )
+        CompositionLocalProvider(LocalFocusRow provides row) {
+            if (last > 0) {
+                DialogHeaderAction(
+                    Icons.Default.KeyboardArrowUp, uiText(R.string.collection_move_up, name),
+                    { onMove(-1) }, enabled = enabled && index > 0,
+                )
+                DialogHeaderAction(
+                    Icons.Default.KeyboardArrowDown, uiText(R.string.collection_move_down, name),
+                    { onMove(1) }, enabled = enabled && index < last,
+                )
+            }
+            DialogActionIconButton(
+                Icons.Default.DeleteOutline, uiText(R.string.collection_remove_anime, name), onRemove, enabled = enabled,
+            )
+        }
     }
 }

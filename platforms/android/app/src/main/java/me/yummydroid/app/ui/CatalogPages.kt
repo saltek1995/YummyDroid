@@ -43,10 +43,12 @@ import me.yummydroid.app.YummyDroidUiState
 internal fun rememberCatalogNavigation(
     state: YummyDroidUiState,
     modal: YummyDroidAppModalState,
+    titleVisits: Map<Long, List<Int>>,
 ): CatalogNavigation = key(state.auth.profile?.id, state.contentSessionRevision, state.forcedOfflineMode) {
+    val visits by rememberUpdatedState(titleVisits)
     rememberSaveable(saver = listSaver<CatalogNavigation, CatalogEntry>(
-        save = { it.stack }, restore = { CatalogNavigation(modal, it) },
-    )) { CatalogNavigation(modal) }
+        save = { it.stack }, restore = { CatalogNavigation(modal, it) { visits } },
+    )) { CatalogNavigation(modal) { visits } }
 }
 
 private class CatalogFrame(

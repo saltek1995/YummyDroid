@@ -530,7 +530,7 @@ private fun rememberYummyDroidAppRuntimeCore(
     )
     val browseCoordinator = androidx.compose.runtime.key(state.auth.profile?.id) { rememberYummyDroidBrowseCoordinator() }
     val layerSnapshot = rememberYummyDroidAppLayerSnapshot(state)
-    val catalog = rememberCatalogNavigation(state, modalState)
+    val catalog = rememberCatalogNavigation(state, modalState, layerSnapshot.titleVisits)
     val inputState = rememberAppNavigationController(state.homeSection)
     val pendingUpdate = resolvePendingAppUpdate(state, modalState)
     val dialogs = ClientDialogs(

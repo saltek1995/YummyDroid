@@ -110,7 +110,7 @@ internal fun ClientAccountDialog(
         }
     }
     val actions: @Composable () -> Unit = {
-        DialogActionRow {
+        DialogActionGroup {
             if (completed != null) {
                 DialogActionButton(
                     uiText(if (password) R.string.ui_done else R.string.ui_sign_in), ::dismiss,

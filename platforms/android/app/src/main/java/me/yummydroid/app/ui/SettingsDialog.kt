@@ -11,8 +11,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
@@ -34,7 +34,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import me.yummydroid.app.BuildConfig
@@ -341,16 +340,12 @@ private fun SettingsDomainsContent(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(max = 560.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(YummySpacing.sm),
     ) {
-        val navigationScrollState = androidx.compose.foundation.lazy.rememberLazyListState()
-        LazyColumn(
-            state = navigationScrollState,
-            modifier = Modifier.weight(1f, fill = false)
-                .navigationScrollRegion(navigationScrollState)
-                .fillMaxWidth()
-                .heightIn(max = 360.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ClientList(
+            scroll = rememberLazyListState(),
+            modifier = Modifier.weight(1f, fill = false).heightIn(max = 360.dp),
+            indicateOverflow = true,
         ) {
             item(key = "site-status") {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -391,7 +386,6 @@ private fun SettingsDomainRow(
 ) {
     val title = domain.domainDisplayTitle()
     val manual = domain !in SiteDomainResolver.DEFAULT_SITE_DOMAINS
-    // On a phone the full 48 dp touch target includes the icon's four dp inset.
     val inset = if (phone) 0.dp else YummySpacing.xs
     Surface(
         color = yummySurfaceColor(YummySurfaceRole.Row),
@@ -406,12 +400,7 @@ private fun SettingsDomainRow(
             horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm),
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(YummySpacing.xxs)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = if (phone) 2 else 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Text(text = title, style = MaterialTheme.typography.bodyMedium)
                 if (phone && manual) {
                     Text(
                         uiText(R.string.ux_manual_domain),
@@ -421,9 +410,12 @@ private fun SettingsDomainRow(
                 }
             }
             if (!phone && manual) {
-                Text(uiText(R.string.ux_manual_domain), style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(0.65f))
+                Text(
+                    uiText(R.string.ux_manual_domain),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(0.65f),
+                )
             }
             val remove = uiText(UiStringKey.RemoveDomain)
             val hint = if (phone) "$remove $title" else remove
@@ -433,7 +425,7 @@ private fun SettingsDomainRow(
                     onClick = onRemove,
                     shape = YummyRadii.actionShape,
                     modifier = Modifier
-                        .size(if (phone) YummySizes.actionSize else 40.dp)
+                        .size(YummySizes.actionSize)
                         .focusRing(YummyRadii.actionShape, enabled = canRemove),
                 ) {
                     Icon(Icons.Default.Close, contentDescription = hint)
@@ -454,6 +446,7 @@ private fun SettingsDomainInput(
         onValueChange = onValueChange,
         singleLine = true,
         shape = YummyRadii.actionShape,
+        colors = shelfFieldColors(),
         label = { Text(uiText(UiStringKey.NewDomain)) },
         isError = error != null,
         supportingText = error?.let { message -> { Text(message) } },
@@ -468,10 +461,9 @@ private fun SettingsDomainsActions(
     onReset: () -> Unit,
     onAdd: () -> Unit,
 ) {
-    DialogActionRow {
-        val button = Modifier.weight(1f)
-        DialogActionButton(text = uiText(UiStringKey.Reset), onClick = onReset, modifier = button, compact = true)
-        DialogActionButton(text = uiText(UiStringKey.Add), primary = true, onClick = onAdd, modifier = button, compact = true)
+    DialogActionGroup {
+        DialogActionButton(text = uiText(UiStringKey.Reset), onClick = onReset)
+        DialogActionButton(text = uiText(UiStringKey.Add), primary = true, onClick = onAdd)
     }
 }
 

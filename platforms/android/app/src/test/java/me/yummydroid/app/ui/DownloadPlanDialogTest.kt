@@ -1,6 +1,5 @@
 package me.yummydroid.app.ui
 
-import androidx.compose.ui.unit.dp
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -11,15 +10,6 @@ import me.yummydroid.app.data.downloadPlanVoiceKey
 import me.yummydroid.app.data.PreferredQuality
 
 class DownloadPlanDialogTest {
-    @Test
-    fun planActionsFitThePanelAndWrapBeforeLabelsAreClipped() {
-        assertEquals(3, downloadPlanActionColumns(300.dp, 1f))
-        assertEquals(2, downloadPlanActionColumns(268.dp, 1f))
-        assertEquals(2, downloadPlanActionColumns(300.dp, 1.5f))
-        assertEquals(1, downloadPlanActionColumns(240.dp, 1.5f))
-        assertEquals(3, downloadPlanActionColumns(640.dp, 2f))
-    }
-
     @Test
     fun voiceMenuKeepsRangesAndEpisodePicksUntilADifferentVoiceIsChosen() {
         val first = downloadPlanTestVideo(1, "CVH", "Voice A", "0", 720)

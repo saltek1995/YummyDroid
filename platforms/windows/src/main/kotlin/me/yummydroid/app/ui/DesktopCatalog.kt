@@ -95,7 +95,7 @@ internal class DesktopCatalog(
     ): List<PlaybackProgress> {
         // Keep episode IDs until the shelf merge. A title reset also covers older
         // videos which are no longer listed on the title page.
-        return collectWatchHistoryPages { limit, offset ->
+        return collectWatchHistoryPages(preserveVideoIds = true) { limit, offset ->
             val page = request(R.string.session_site_history_load_failed) {
                 api.getWatchHistory(token, limit = limit, offset = offset)
             }

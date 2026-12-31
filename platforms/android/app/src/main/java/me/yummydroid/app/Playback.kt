@@ -29,6 +29,7 @@ import me.yummydroid.app.data.episodeOrderValue
 import me.yummydroid.app.data.hasSameVoiceAs
 import me.yummydroid.app.data.isSameEpisodeAs
 import me.yummydroid.app.data.isSameSubscriptionTargetAs
+import me.yummydroid.app.data.markHistorySent
 import me.yummydroid.app.data.matchingEpisodeKey
 import me.yummydroid.app.data.matchesPlaybackMetadataSource
 import me.yummydroid.app.data.toAnimeSummary
@@ -769,6 +770,7 @@ internal class PlaybackActionRuntime(
         updateState { state ->
             state.copy(
                 route = AppRoute.Details(loaded.details.id),
+                titleVisit = state.navigationBackStack.nextTitleVisit(loaded.details.id),
                 playbackProgress = null, playbackHistory = emptyList(), playbackHistoryLoading = false,
                 selectedVideoGroup = null, commentSubmission = null,
                 detailsExtras = LoadState.Ready(AnimeDetailsExtras()), animeMark = LoadState.Ready(null),
@@ -1074,7 +1076,7 @@ internal class PlaybackActionRuntime(
                 reset = reset,
                 current = ::current,
                 delete = repository::deleteProfileProgress,
-                markSent = { playbackProgressStorage.updatePending(it, it.copy(sent = true)) },
+                markSent = { playbackProgressStorage.updatePending(it, it.markHistorySent()) },
             )
         }.getOrElse { throwable ->
             if (throwable is CancellationException) throw throwable

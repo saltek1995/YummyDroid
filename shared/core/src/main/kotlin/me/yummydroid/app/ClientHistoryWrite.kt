@@ -7,6 +7,7 @@ import kotlinx.coroutines.ensureActive
 import me.yummydroid.app.data.PendingPlaybackChange
 import me.yummydroid.app.data.PlaybackProgress
 import me.yummydroid.app.data.VideoVariant
+import me.yummydroid.app.data.acknowledgedResetIds
 
 fun resetVideoIds(
     animeId: Long,
@@ -28,7 +29,8 @@ suspend fun sendHistoryReset(
 ): Boolean {
     if (reset.sent || reset.progress != null || reset.targetedVideoIds.isNotEmpty()) return false
     if (reset.profileId <= 0L || reset.animeId <= 0L) return false
-    val ids = reset.videoIds.filter { it > 0L }.distinct()
+    val acknowledged = reset.acknowledgedResetIds
+    val ids = reset.videoIds.filter { it > 0L && it !in acknowledged }.distinct()
     // A later refresh can discover targets missing from local history.
     if (ids.isEmpty() || !current()) return false
     currentCoroutineContext().ensureActive()

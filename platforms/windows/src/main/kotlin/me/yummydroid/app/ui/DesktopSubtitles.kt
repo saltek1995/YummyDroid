@@ -41,8 +41,9 @@ internal fun desktopSubtitleId(choice: SubtitleChoice?, embedded: List<VideoTrac
 internal fun rememberDesktopSubtitleTools(
     video: VideoVariant, title: String, settings: AppSettings, controls: PlayerRemote?, input: VideoInput?, offline: Boolean,
     captions: List<ResolvedSubtitleTrack>,
+    session: SubtitleToolsSession<SubtitleDocument>,
+    popup: ShelfPopupAnchor?,
 ): (() -> Unit)? {
-    val session = rememberEpisodeSubtitles<SubtitleDocument>(video)
     val sources = remember(session) { mutableMapOf<String, SubtitleDocument>() }
     val engine = controls?.engine as? WindowsVlcEngine ?: return null
     if (input == null) return null
@@ -103,6 +104,7 @@ internal fun rememberDesktopSubtitleTools(
     return key(engine) {
         rememberPlayerSubtitles(
             session, video, title, settings.contentLanguage, offline, rows,
+            popup = popup,
             off = active < 0, disable = { engine.setSubtitle(-1) },
             search = ::desktopOpenSubtitles,
             decode = { bytes, name -> decodeSubtitleDocument(bytes, name) },

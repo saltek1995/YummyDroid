@@ -74,7 +74,7 @@ internal fun ClientTitleEpisodeDialog(
     ClientEpisodeDialog(onDismiss, reserveGrid, episodes.failure != null) {
         when {
             episodes.failure != null -> Column(
-                Modifier.fillMaxWidth().navigationVerticalScroll(rememberScrollState()),
+                Modifier.fillMaxWidth().dialogVerticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(YummySpacing.sm, Alignment.CenterVertically),
             ) {
@@ -168,9 +168,11 @@ internal fun PlayerResumeChoiceDialog(
     val time = formatPlaybackTime(positionMs)
     val start = uiText(R.string.ui_from_start)
     val resume = uiText(R.string.client_episode_resume, time)
+    val resumeFocus = remember { FocusRequester() }
     ShelfDialog(
         maxPanelWidth = confirmationWidth(280.dp, start, resume),
         scrollBody = true,
+        messageReturnFocus = resumeFocus,
         onDismissRequest = onDismiss,
         paneTitle = uiText(R.string.ui_continue_watching),
         text = {
@@ -190,7 +192,8 @@ internal fun PlayerResumeChoiceDialog(
             DialogActionButton(
                 text = resume,
                 primary = true,
-                modifier = Modifier.navigationEntryFocus(preferred = true, key = video?.id ?: title),
+                modifier = Modifier.focusRequester(resumeFocus)
+                    .navigationEntryFocus(preferred = true, key = video?.id ?: title),
                 onClick = onResume,
             )
         },

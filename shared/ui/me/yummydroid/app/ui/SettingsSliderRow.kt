@@ -53,6 +53,7 @@ internal fun SettingsSliderRow(
     val coercedValue = normalizeSliderValue(value, valueRange, valueStep)
     val label = valueText(coercedValue)
     val shape = YummyRadii.actionShape
+    val inPanel = LocalDialogPanel.current
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = Color.Transparent,
@@ -60,9 +61,12 @@ internal fun SettingsSliderRow(
         shape = shape,
     ) {
         Column(
-            modifier = if (slimCentered) Modifier.padding(horizontal = YummySpacing.sm)
-                else Modifier.padding(horizontal = YummySpacing.md, vertical = YummySpacing.sm),
-            verticalArrangement = Arrangement.spacedBy(if (slimCentered) 0.dp else 6.dp),
+            modifier = when {
+                slimCentered -> Modifier.padding(horizontal = YummySpacing.sm)
+                inPanel -> Modifier.padding(horizontal = YummySpacing.md, vertical = YummySpacing.xs)
+                else -> Modifier.padding(horizontal = YummySpacing.md, vertical = YummySpacing.sm)
+            },
+            verticalArrangement = Arrangement.spacedBy(if (slimCentered || inPanel) 0.dp else 6.dp),
         ) {
             SettingsSliderLabels(title, label)
             SettingsSliderControl(

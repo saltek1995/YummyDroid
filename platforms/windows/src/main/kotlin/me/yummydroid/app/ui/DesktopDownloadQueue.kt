@@ -186,6 +186,7 @@ internal class DesktopDownloads(
         val touched = mutableSetOf<String>()
         val restoringPlans = mutableMapOf<Pair<Long, String>, DownloadPlanProgress>()
         var restored = false
+        var pauseOnRestore = false
     }
 
     // Older versions saved unowned recordings in the root. Only guests list that directory.
@@ -232,6 +233,8 @@ internal class DesktopDownloads(
             task.switched = true
             pause(previous, task, DownloadPauseReason.ViewerChange)
         }
+        // A signed-in startup can replace the initial guest before the guest was ever bound.
+        if (!previous.restored && (scan != null || previous.queue.isNotEmpty())) pauseUnrestored(previous)
         refresh()
     }
 
@@ -423,21 +426,44 @@ internal class DesktopDownloads(
         owner.updates.withLock {
             if (task !in owner.queue || task.active) return
             val stopped = task.ticket()
-            withContext(Dispatchers.IO) {
-                try {
-                    if (Files.isDirectory(owner.directory.toPath(), NOFOLLOW_LINKS) &&
-                        !owner.directory.resolve(task.name).isRecording() && stopped.canResume &&
-                        DesktopDownloadTickets.canUseCheckpoint(owner.directory, stopped)
-                    ) DesktopDownloadTickets.save(owner.directory, stopped)
-                } catch (_: IOException) {
-                    // A read-only directory must not turn a failed transfer into success.
-                } catch (_: SecurityException) {
-                } catch (_: IllegalStateException) {
-                    // Refuse to replace an unexpected directory or link.
-                } catch (_: IllegalArgumentException) {
-                    // The original failure may have been invalid ticket metadata.
+            withContext(Dispatchers.IO) { saveStoppedTicket(owner.directory, stopped) }
+        }
+    }
+
+    private fun pauseUnrestored(owner: Viewer) {
+        owner.pauseOnRestore = true
+        // Join the directory lock's waiters before a return or a replacement queue can scan it.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            withContext(NonCancellable) {
+                owner.updates.withLock {
+                    withContext(Dispatchers.IO) {
+                        val tickets = try { DesktopDownloadTickets.read(owner.directory) }
+                        catch (_: SecurityException) { emptyList() }
+                        for (ticket in tickets) {
+                            val state = ticket.pendingState ?: continue
+                            if (state.queueState.isActive || state == DownloadTaskState.Interrupted) {
+                                saveStoppedTicket(owner.directory, ticket.copy(pendingState = DownloadTaskState.Paused))
+                            }
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    private fun saveStoppedTicket(directory: File, stopped: DesktopDownloadTicket) {
+        try {
+            if (Files.isDirectory(directory.toPath(), NOFOLLOW_LINKS) &&
+                !directory.resolve(stopped.mediaName).isRecording() && stopped.canResume &&
+                DesktopDownloadTickets.canUseCheckpoint(directory, stopped)
+            ) DesktopDownloadTickets.save(directory, stopped)
+        } catch (_: IOException) {
+            // A read-only directory must not turn a failed transfer into success.
+        } catch (_: SecurityException) {
+        } catch (_: IllegalStateException) {
+            // Refuse to replace an unexpected directory or link.
+        } catch (_: IllegalArgumentException) {
+            // The original failure may have been invalid ticket metadata.
         }
     }
 
@@ -609,8 +635,12 @@ internal class DesktopDownloads(
                     owner.restoringPlans.clear()
                     owner.restored = true
                 }
-                // Restored tickets contain no URLs. Resolve only in the active viewer's session.
-                if (resolveVideos != null) restored.filter { it.autoResume }.forEach(::retry)
+                // Tickets that were unreadable during a viewer change still need a manual resume.
+                if (owner.pauseOnRestore) {
+                    restored.forEach { pause(owner, it, DownloadPauseReason.ViewerChange) }
+                } else if (resolveVideos != null) {
+                    restored.filter { it.autoResume }.forEach(::retry)
+                }
             }
             onScanned()
         }

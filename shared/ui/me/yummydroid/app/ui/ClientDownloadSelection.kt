@@ -6,12 +6,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -46,7 +46,6 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import me.yummydroid.app.R
 import me.yummydroid.app.DownloadPlanBuildResult
@@ -126,7 +125,8 @@ internal fun DownloadPlanDialogContent(
         val first = when (state.step) {
             DownloadPlanStep.Voice -> state.voices.indexOfFirst { it.key == source.key }
             DownloadPlanStep.Source -> state.providers.indexOf(source)
-            else -> state.qualityOptions.indexOf(state.selectedQuality)
+            // Start at the selected row even if the scrolling hint fills a short viewport.
+            else -> state.qualityOptions.indexOf(state.selectedQuality).coerceAtLeast(0) + 1
         }
         rememberLazyListState(first.coerceAtLeast(0))
     }
@@ -139,19 +139,17 @@ internal fun DownloadPlanDialogContent(
                 onDismissRequest = onDismiss,
                 paneTitle = title,
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
-                        if (inGrid) {
-                            DownloadSelectionGrid(state, actions, scroll, submit, anchor) { anchor = it }
-                        } else {
-                            if (state.step == DownloadPlanStep.Quality) {
-                                Text(uiText(R.string.client_download_quality_hint), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            ClientList(scroll, Modifier.heightIn(max = 560.dp), spacing = YummySpacing.md) {
-                                when (state.step) {
-                                    DownloadPlanStep.Voice -> downloadPlanVoiceItems(state, actions)
-                                    DownloadPlanStep.Source -> downloadPlanSourceItems(state, actions)
-                                    else -> downloadPlanQualityItems(state, actions)
-                                }
+                    if (inGrid) {
+                        DownloadSelectionGrid(state, actions, scroll, submit, anchor) { anchor = it }
+                    } else {
+                        ClientList(
+                            scroll, Modifier.heightIn(max = 560.dp),
+                            indicateOverflow = true, spacing = YummySpacing.md,
+                        ) {
+                            when (state.step) {
+                                DownloadPlanStep.Voice -> downloadPlanVoiceItems(state, actions)
+                                DownloadPlanStep.Source -> downloadPlanSourceItems(state, actions)
+                                else -> downloadPlanQualityItems(state, actions)
                             }
                         }
                     }
@@ -170,25 +168,18 @@ private fun DownloadPlanDialogActions(
     actions: DownloadPlanDialogUiActions,
     submit: FocusRequester,
 ) {
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val grid = state.grid
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm),
-            verticalArrangement = Arrangement.spacedBy(YummySpacing.sm),
-            maxItemsInEachRow = downloadPlanActionColumns(maxWidth, LocalDensity.current.fontScale),
-        ) {
-            val count = if (grid.source.available.isEmpty()) uiText(R.string.client_download_complete) else {
-                val selected = remember(grid.source, grid.checked) {
-                    grid.source.selected(grid.checked).episodeCoverage()
-                }
-                selected.annotate(uiText(R.string.client_download_selected, selected.count, grid.source.available.size))
-            }
-            Text(count, Modifier.weight(1f).align(Alignment.CenterVertically))
+    val grid = state.grid
+    val count = if (grid.source.available.isEmpty()) uiText(R.string.client_download_complete) else {
+        val selected = remember(grid.source, grid.checked) {
+            grid.source.selected(grid.checked).episodeCoverage()
+        }
+        selected.annotate(uiText(R.string.client_download_selected, selected.count, grid.source.available.size))
+    }
+    val buttons: @Composable (Modifier) -> Unit = { modifier ->
+        DialogActionGroup(modifier) {
             DialogActionButton(
                 text = uiText(R.string.ui_cancel),
                 onClick = actions.onDismiss,
-                compact = true,
             )
             DialogActionButton(
                 text = uiText(R.string.ui_download),
@@ -202,14 +193,30 @@ private fun DownloadPlanDialogActions(
             )
         }
     }
-}
-
-internal fun downloadPlanActionColumns(width: Dp, fontScale: Float): Int {
-    val actionWidth = YummySpacing.md + 76.dp * fontScale.coerceAtLeast(1f)
-    return when {
-        width >= actionWidth * 3 + YummySpacing.sm * 2 -> 3
-        width >= actionWidth * 2 + YummySpacing.sm -> 2
-        else -> 1
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val wide = maxWidth >= 480.dp * scale
+        // In a low window a separate counter row can cut the range field
+        // in half. Keep the pager fixed and reserve the translated button widths.
+        val compact = !wide && currentWindowSizeDp().height < 320.dp && maxWidth >= 320.dp * scale
+        val buttonWidth = if (compact) confirmationWidth(
+            0.dp, uiText(R.string.ui_cancel), uiText(R.string.ui_download),
+        ) else 0.dp
+        if (wide || compact && buttonWidth + 120.dp * scale <= maxWidth) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm),
+            ) {
+                Text(count, Modifier.weight(1f), style = if (wide) MaterialTheme.typography.bodyMedium
+                    else MaterialTheme.typography.bodySmall)
+                buttons(if (wide) Modifier.weight(1f) else Modifier.width(buttonWidth))
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(YummySpacing.xs)) {
+                Text(count, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                buttons(Modifier)
+            }
+        }
     }
 }
 
@@ -255,6 +262,9 @@ private fun LazyListScope.downloadPlanQualityItems(
     state: DownloadPlanDialogUiState,
     actions: DownloadPlanDialogUiActions,
 ) {
+    item {
+        Text(uiText(R.string.client_download_quality_hint), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
     if (state.qualityOptions.isEmpty()) {
         item { DownloadPlanQualityStatus(state, actions) }
         return

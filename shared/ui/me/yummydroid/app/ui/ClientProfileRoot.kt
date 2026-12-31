@@ -59,7 +59,7 @@ internal fun ClientProfileRoot(
         onDismissRequest = onDismiss,
         paneTitle = profileMenuTitle(profile),
         text = {
-            Column(Modifier.fillMaxWidth().navigationVerticalScroll(scroll)) {
+            Column(Modifier.fillMaxWidth().dialogVerticalScroll(scroll)) {
                 ProfileMenuSections(
                     menu = menu, preferred = focus, onOpen = ::openEntry,
                     enabled = enabled, signInNotice = signInNotice,

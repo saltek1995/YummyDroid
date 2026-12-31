@@ -365,6 +365,7 @@ private fun WindowToolbar(
             page = state.shelfPage, sections = sections, targets = navigation.tabs,
             downloadCount = state.downloads.activeCount,
             select = { if (listPage) state.select(it) else pager.onSectionSelected(it) },
+            nestedPrimaryPage = state.currentPage?.primarySection != null,
             enter = { navigation.enter(state) },
             profile = state.profile, menu = { state.panel = DesktopPanel.Shortcuts },
             settings = { state.panel = DesktopPanel.Settings }, account = { state.panel = DesktopPanel.Profile },

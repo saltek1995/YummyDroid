@@ -7,9 +7,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.QrCode
@@ -87,7 +85,7 @@ internal fun ProfileLoginForm(
     }
 
     val actions: @Composable () -> Unit = {
-        DialogActionRow {
+        DialogActionGroup {
             DialogActionButton(uiText(R.string.ui_cancel), dialog.onDismiss)
             DialogActionButton(
                 uiText(R.string.saved_accounts_sign_in),
@@ -125,9 +123,9 @@ internal fun ProfileLoginForm(
         maxPanelWidth = 440.dp,
         onDismissRequest = dialog.onDismiss,
         paneTitle = uiText(R.string.ui_sign_in_07205a),
+        scrollBody = true,
         text = {
             Column(
-                Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(if (currentWindowSizeDp().height < 400.dp) 2.dp else 14.dp),
             ) { content() }
         },

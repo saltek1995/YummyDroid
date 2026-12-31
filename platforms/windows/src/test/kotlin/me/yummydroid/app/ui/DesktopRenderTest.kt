@@ -633,6 +633,11 @@ class DesktopRenderTest {
                     val caption = scene.visible("Тихий город").boundsInRoot
                     val minimize = scene.action("Свернуть").boundsInRoot
                     assertTrue(caption.top < minimize.bottom && caption.right <= minimize.left)
+                    for (label in listOf("Смотреть", "Серии")) {
+                        val button = scene.action(label)
+                        assertTrue("$label clipped at launch", button.boundsInRoot.height >= button.size.height - 1f)
+                        assertTrue(button.boundsInRoot.bottom <= 260f)
+                    }
                     capture("compact-title")
                     scrollToTitleSection("Смотреть")
                 }
@@ -975,6 +980,8 @@ class DesktopRenderTest {
             scene.focused("Серия 1")
             scene.click(scene.action("Перейти к серии"))
             capture("episode-ranges")
+            val lastRange = scene.action("401-420")
+            assertTrue("The last visible range must fit above the edge", lastRange.boundsInRoot.height >= lastRange.size.height - 1f)
             scene.assertNoDialogHeader("Перейти к серии")
             scene.visible("Перейти к серии")
             scene.visible("Номер серии")

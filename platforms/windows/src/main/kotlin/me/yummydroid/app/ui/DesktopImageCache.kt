@@ -11,14 +11,20 @@ import kotlinx.coroutines.sync.withPermit
 
 internal data class DesktopImageKey(val url: String, val targetWidthPx: Int?)
 
-// Adjacent grid sizes should reuse the same decode while resizing the window.
+internal const val desktopPosterMaxWidth = 1024
+
+// Keep avatars and list thumbnails small, and reuse each decode across adjacent window sizes.
 internal fun desktopImageKey(url: String, posterWidthPx: Int?) = DesktopImageKey(url, when {
     posterWidthPx == null -> null
+    posterWidthPx <= 64 -> 64
+    posterWidthPx <= 96 -> 96
+    posterWidthPx <= 128 -> 128
+    posterWidthPx <= 192 -> 192
     posterWidthPx <= 256 -> 256
     posterWidthPx <= 384 -> 384
     posterWidthPx <= 512 -> 512
     posterWidthPx <= 768 -> 768
-    else -> 1024
+    else -> desktopPosterMaxWidth
 })
 
 internal class DesktopImageCache(

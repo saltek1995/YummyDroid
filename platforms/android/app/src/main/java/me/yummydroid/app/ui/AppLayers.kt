@@ -6,11 +6,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshots.SnapshotStateMap
 import me.yummydroid.app.contentContext
 import me.yummydroid.app.AppRoute
 import me.yummydroid.app.BrowseSection
@@ -28,7 +26,7 @@ internal typealias AppScreenLayer = ClientScreenLayer<YummyDroidUiState>
 internal class YummyDroidAppLayerRuntime(
     val actions: YummyDroidAppActions,
     val browseCoordinator: BrowseRootUiCoordinator,
-    val detailsScreenUiStates: SnapshotStateMap<AppScreenKey.Details, DetailsScreenUiState>,
+    val detailsScreenUiStates: Map<AppScreenKey.Details, DetailsScreenUiState>,
     val activeLayerFocusRequestNonce: Long,
     val activeLayerFocusNonce: Long,
     val isInPictureInPicture: Boolean,
@@ -51,21 +49,46 @@ internal fun <T> activeLayerValue(active: Boolean, activeValue: T, inactiveValue
 
 internal class YummyDroidAppLayerSnapshot(
     val layers: ClientLayers<YummyDroidUiState>,
-    val detailsScreenUiStates: SnapshotStateMap<AppScreenKey.Details, DetailsScreenUiState>,
+    val detailsScreenUiStates: Map<AppScreenKey.Details, DetailsScreenUiState>,
+    val titleVisits: Map<Long, List<Int>>,
 ) {
     val activeLayerKey get() = layers.activeLayerKey
 }
 
+// Each mounted title shares its loaded discussion and editor. Only the visit
+// at the front of that title's branch supplies the viewport and focus handlers.
+internal class DetailsVisits {
+    private val byTitle = mutableMapOf<AppScreenKey.Details, MutableMap<Int, DetailsScreenUiState>>()
+
+    fun visible(
+        visits: Map<Long, List<Int>>,
+        retained: Set<AppScreenKey>,
+    ): Map<AppScreenKey.Details, DetailsScreenUiState> {
+        byTitle.keys.removeAll { it !in retained }
+        return retained.filterIsInstance<AppScreenKey.Details>().associateWith { key ->
+            val screens = byTitle.getOrPut(key) { mutableMapOf() }
+            val branch = visits[key.animeId]
+            // An exiting layer still needs its last viewport for the fade.
+            if (branch == null) return@associateWith screens.values.lastOrNull() ?: DetailsScreenUiState()
+            val current = screens.getOrPut(branch.last()) {
+                DetailsScreenUiState(screens.values.firstOrNull()?.comments ?: DetailsDiscussionState(), branch.last())
+            }
+            screens.keys.retainAll(branch)
+            current
+        }
+    }
+}
+
 @Composable
 internal fun rememberYummyDroidAppLayerSnapshot(state: YummyDroidUiState): YummyDroidAppLayerSnapshot {
+    val path = state.screenPath()
     val layers = rememberClientLayers(
-        state.contentContext(), state.screenPath(), state,
+        state.contentContext(), path, state,
     ) { state.copy(route = AppRoute.Home) }
-    val details = remember(layers.context) { mutableStateMapOf<AppScreenKey.Details, DetailsScreenUiState>() }
-    LaunchedEffect(layers.retained) {
-        details.keys.toList().forEach { if (it !in layers.retained) details.remove(it) }
-    }
-    return YummyDroidAppLayerSnapshot(layers, details)
+    val details = remember(layers.context) { DetailsVisits() }
+    val visits = path.titleVisits
+    val visible = remember(details, visits, layers.retained) { details.visible(visits, layers.retained) }
+    return YummyDroidAppLayerSnapshot(layers, visible, visits)
 }
 
 @Stable
@@ -182,10 +205,8 @@ private fun rememberDetailsLayerFocus(
     active: Boolean,
     runtime: YummyDroidAppLayerRuntime,
 ): DetailsLayerFocus {
-    val screenUiState = remember(layerKey) {
-        runtime.detailsScreenUiStates.getOrPut(layerKey) { DetailsScreenUiState() }
-    }
-    LaunchedEffect(active) {
+    val screenUiState = runtime.detailsScreenUiStates.getValue(layerKey)
+    LaunchedEffect(active, screenUiState) {
         if (!active) screenUiState.suppressInitialFocusOnReactivation = true
     }
     val shouldRequestInitialFocus = active &&
@@ -208,7 +229,7 @@ internal fun DetailsLayerScreen(
     val actions = runtime.actions
     val navigation = LocalCatalogNavigation.current
     val focus = rememberDetailsLayerFocus(layerKey, interactive, runtime)
-    key(layerKey) {
+    key(layerKey, focus.screenUiState.visit) {
         DetailsScreenModern(
             state = layer.state,
             screenUiState = focus.screenUiState,

@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -20,6 +21,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.math.abs
@@ -63,7 +65,10 @@ abstract class ClientPlayerFixture {
         override fun close() = Unit
     }
 
-    fun show(selected: VideoVariant = current, offlineOnly: Boolean = false, qualities: List<SourceQuality> = emptyList()) {
+    fun show(
+        selected: VideoVariant = current, offlineOnly: Boolean = false,
+        qualities: List<SourceQuality> = emptyList(), fontScale: Float = 1f, keyboard: Boolean = false,
+    ) {
         val input = VideoInput("video:2", startMs = 32_000L)
         val events = PlayerEvents(
             back = { back++ }, retry = {}, select = { change ->
@@ -76,10 +81,14 @@ abstract class ClientPlayerFixture {
             subtitles = { subtitleOpens++ },
         )
         compose.setContent {
+            if (keyboard) {
+                val mode = androidx.compose.ui.platform.LocalInputModeManager.current
+                LaunchedEffect(mode) { mode.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard) }
+            }
             CompositionLocalProvider(
                 LocalAppNavigationController provides remember { AppNavigationController() },
                 LocalUiLanguage provides ContentLanguage.English,
-                LocalDensity provides Density(1.125f),
+                LocalDensity provides Density(1.125f, fontScale),
             ) {
                 YummyDroidTheme {
                     val (width, height) = dimensions.value
@@ -110,6 +119,35 @@ abstract class ClientPlayerFixture {
 }
 
 class PlayerControlsLayoutTest : ClientPlayerFixture() {
+    @Test fun focusedSpaceReplaysTheEndedEpisode() {
+        dimensions.value = 860 to 540
+        show(keyboard = true)
+        val play = button("Play or pause")
+        play.performClick()
+        compose.waitForIdle()
+        snapshot.value = snapshot.value.copy(phase = VideoPhase.Ended, positionMs = 120_000L)
+        compose.waitForIdle()
+        play.performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.waitForIdle()
+        play.assertIsFocused().performKeyInput { pressKey(Key.Spacebar) }
+        compose.waitForIdle()
+        assertEquals(listOf(current to 0L), selections)
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun narrowTimelineKeepsBothClocksAboveTheSeekBar() {
+        dimensions.value = 240 to 480
+        snapshot.value = snapshot.value.copy(positionMs = 4_190_000, durationMs = 7_472_000)
+        show(fontScale = 2f)
+        val bar = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(bar.width >= 160 * 1.125f, bar.toString())
+        val clocks = listOf("1:09:50", "2:04:32").map {
+            compose.onNodeWithText(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        }
+        assertTrue(clocks[0].right < clocks[1].left && clocks.all { it.bottom <= bar.top }, "$clocks, bar=$bar")
+    }
+
     @Test fun oneEpisodeWithOtherVoicesAndSourcesHasNoEpisodeMenu() {
         dimensions.value = 860 to 540
         videos.value = listOf(current, mirror, voice)

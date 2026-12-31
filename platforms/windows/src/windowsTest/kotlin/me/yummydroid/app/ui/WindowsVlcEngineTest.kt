@@ -271,6 +271,47 @@ class WindowsVlcEngineTest {
     }
 
     @Test
+    fun replayAfterEndUsesOnlyAnExplicitSeekAndWaitsForPlay() = runBlocking {
+        for (target in listOf(null, 5_000L)) {
+            val vlc = SubtitlePlayer(expectedReleases = 2).apply {
+                phase = 3
+                durationMs = 20_000L
+            }
+            WindowsVlcEngine(VideoInput("offline.mp4")) { vlc.api }.use { engine ->
+                withTimeout(5_000) {
+                    publishFrame(engine.frames)
+                    engine.play()
+                    engine.state.first { it.phase == VideoPhase.Playing }
+                    vlc.timeMs = vlc.durationMs
+                    vlc.phase = 6
+                    val ended = engine.state.first { it.phase == VideoPhase.Ended }
+                    assertTrue(ended.seekable)
+                    if (target != null) {
+                        engine.seekTo(target)
+                        val paused = engine.state.first { it.phase == VideoPhase.Paused }
+                        assertEquals(target, paused.positionMs)
+                        assertEquals(vlc.durationMs, paused.durationMs)
+                        assertTrue(paused.seekable)
+                        assertEquals(listOf("play"), vlc.transport)
+                        assertEquals(1, vlc.players)
+                    }
+
+                    vlc.timeMs = 0L
+                    vlc.phase = 2
+                    engine.play()
+                    val reopened = engine.state.first { it.phase == VideoPhase.Buffering }
+                    assertEquals(target ?: 0L, reopened.positionMs)
+                    assertEquals(2, vlc.players)
+                    val expected = if (target == null) listOf("play", "play")
+                    else listOf("play", ":start-time=5.0", "play")
+                    assertEquals(expected, vlc.transport)
+                }
+            }
+            vlc.verifyCleanup()
+        }
+    }
+
+    @Test
     fun sessionUsesTheOriginalManifestAndFollowsPausedSeekAndNaturalEnd() = runBlocking {
         val vlc = SubtitlePlayer()
         val session = RecordingVlcSession()
@@ -288,7 +329,9 @@ class WindowsVlcEngineTest {
             assertFalse(session.states.first().playWhenReady)
             engine.setSpeed(1.5f)
             engine.seekTo(500L)
-            withTimeout(5_000) { engine.state.first { it.positionMs == 500L } }
+            val sought = withTimeout(5_000) { engine.state.first { it.positionMs == 500L } }
+            assertEquals(VideoPhase.Paused, sought.phase)
+            assertEquals(listOf(":start-paused", ":start-time=0.1", "play", "seek 500"), vlc.transport)
             publishFrame(engine.frames)
             vlc.phase = 6
             withTimeout(5_000) { engine.state.first { it.phase == VideoPhase.Ended } }
@@ -372,15 +415,17 @@ class WindowsVlcEngineTest {
         private val reject: Boolean = false,
         private val select: Boolean = true,
         private val simulatePlayback: Boolean = false,
+        expectedReleases: Int = 1,
     ) {
         val files = mutableListOf<File>()
         val delays = mutableListOf<Long>()
         val transport = mutableListOf<String>()
-        val released = CountDownLatch(1)
+        val released = CountDownLatch(expectedReleases)
         var players = 0
         var location = ""
         @Volatile var phase = 4 // Paused
         @Volatile var timeMs = 0L
+        var durationMs = 0L
         private lateinit var cacheEvent: WindowsVlcApi.Event
         private lateinit var errorEvent: WindowsVlcApi.Event
         private var selected = 7
@@ -406,7 +451,8 @@ class WindowsVlcEngineTest {
                     transport.add("play")
                     0
                 }
-                "libvlc_media_player_can_pause", "libvlc_media_player_is_seekable" -> 1
+                "libvlc_media_player_can_pause" -> 1
+                "libvlc_media_player_is_seekable" -> if (phase == 6) 0 else 1
                 "libvlc_media_player_set_pause" -> {
                     transport.add("pause ${args[1]}")
                     phase = 4
@@ -414,6 +460,7 @@ class WindowsVlcEngineTest {
                 "libvlc_media_player_set_time" -> transport.add("seek ${args[1]}")
                 "libvlc_media_player_get_state" -> phase
                 "libvlc_media_player_get_time" -> timeMs
+                "libvlc_media_player_get_length" -> durationMs
                 "libvlc_media_player_add_slave" -> {
                     files.add(File(URI(args[2] as String)))
                     if (reject || args[1] != 0 || args[3] != 1.toByte()) -1 else 0

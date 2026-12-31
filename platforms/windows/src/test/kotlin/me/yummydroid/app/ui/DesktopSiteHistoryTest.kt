@@ -182,6 +182,27 @@ class DesktopSiteHistoryTest {
     }
 
     @Test
+    fun damagedGuestHistoryKeepsVisibleItemsUntilSuccessfulRefresh() = runBlocking {
+        val directory = temporary.newFolder()
+        val shelf = DesktopShelf(directory)
+        shelf.save(0, progress(7, 7))
+        val state = state(shelf, mutableListOf()) { error("No site history for guests") }
+        state.start()
+        await { !state.historyLoading && state.history.isNotEmpty() }
+        val file = directory.resolve("history-0.json")
+        val original = file.readText()
+        file.writeText("{")
+        state.refreshHistoryNow()
+        await { state.historyError != null }
+        assertEquals(listOf(7L), state.history.map { it.anime.id })
+        assertEquals("{", file.readText())
+        file.writeText(original)
+        shelf.save(0, progress(8, 8))
+        state.refreshHistoryNow()
+        await { state.historyError == null && state.history.size == 2 }
+    }
+
+    @Test
     fun failedHistoryFetchKeepsVisibleItemsAndReloadRetriesIt() = runBlocking {
         val requests = CopyOnWriteArrayList<Request>()
         val shelf = DesktopShelf(temporary.newFolder())

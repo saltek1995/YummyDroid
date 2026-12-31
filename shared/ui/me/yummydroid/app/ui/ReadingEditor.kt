@@ -8,6 +8,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -125,7 +127,7 @@ internal fun ReadingEditorDialog(
             paneTitle = title,
             text = {
                 Column(
-                    Modifier.fillMaxWidth().submitOnEnter(control = true, submit = send).navigationVerticalScroll(scroll),
+                    Modifier.fillMaxWidth().submitOnEnter(control = true, submit = send).dialogVerticalScroll(scroll),
                     verticalArrangement = Arrangement.spacedBy(YummySpacing.sm),
                 ) {
                     fields(saving)
@@ -134,15 +136,12 @@ internal fun ReadingEditorDialog(
             },
             confirmButton = {
                 val keyboard = LocalSoftwareKeyboardController.current
-                Column(Modifier.submitOnEnter(control = true, submit = send), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    DialogActionRow {
-                        DialogActionButton(uiText(R.string.ui_cancel), { keyboard?.hide(); dismiss() }, enabled = !saving)
-                        DialogActionButton(
-                            submit, { keyboard?.hide(); send() }, primary = true,
-                            enabled = valid && !saving, loading = saving,
-                        )
-                    }
-                }
+                val shortcut = Modifier.submitOnEnter(control = true, submit = send)
+                DialogActionButton(uiText(R.string.ui_cancel), { keyboard?.hide(); dismiss() }, shortcut, enabled = !saving)
+                DialogActionButton(
+                    submit, { keyboard?.hide(); send() }, shortcut, primary = true,
+                    enabled = valid && !saving, loading = saving,
+                )
             },
         )
     }
@@ -150,16 +149,11 @@ internal fun ReadingEditorDialog(
         null -> Unit
         ReadingEditorPrompt.Discard -> {
             val question = uiText(R.string.reading_discard_prompt)
-            val discard = uiText(R.string.reading_discard)
-            val resume = { confirmation = null }
-            ShelfDialog(question, resume) {
-                Text(question)
-                Text(uiText(R.string.reading_discard_warning))
-                DialogActionRow {
-                    DialogActionButton(uiText(R.string.ui_continue), resume, Modifier.navigationEntryFocus(true))
-                    DialogActionButton(discard, onDismiss, primary = true)
-                }
-            }
+            ReadingPromptDialog(
+                title = question, question = question, warning = uiText(R.string.reading_discard_warning),
+                dismissLabel = uiText(R.string.ui_continue), onDismiss = { confirmation = null },
+                action = uiText(R.string.reading_discard), onConfirm = onDismiss,
+            )
         }
         ReadingEditorPrompt.Submit -> ReadingConfirmation(
             title, prompt, uiText(if (creating) R.string.ui_send else R.string.social_save),
@@ -180,19 +174,39 @@ internal fun ReadingConfirmation(
             onDismiss()
         }
     }
-    val confirm = { operation.run(Unit, onConfirm) }
-    ShelfDialog(title, dismiss) {
-        Column(
-            Modifier.fillMaxWidth().weight(1f, fill = false).navigationVerticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(YummySpacing.sm),
-        ) {
-            Text(question)
-            if (warning != null) Text(warning, style = MaterialTheme.typography.bodySmall)
-            if (operation.failed) ReadingError(error)
-        }
-        DialogActionRow {
-            DialogActionButton(uiText(R.string.ui_cancel), dismiss, Modifier.navigationEntryFocus(true), enabled = !sending)
-            DialogActionButton(action, confirm, primary = true, loading = sending)
-        }
-    }
+    ReadingPromptDialog(
+        title = title, question = question, warning = warning,
+        dismissLabel = uiText(R.string.ui_cancel), onDismiss = dismiss,
+        action = action, onConfirm = { operation.run(Unit, onConfirm) },
+        sending = sending, error = error.takeIf { operation.failed },
+    )
+}
+
+@Composable
+private fun ReadingPromptDialog(
+    title: String, question: String, warning: String?,
+    dismissLabel: String, onDismiss: () -> Unit, action: String, onConfirm: () -> Unit,
+    sending: Boolean = false, error: String? = null,
+) {
+    val cancel = remember { FocusRequester() }
+    ShelfDialog(
+        maxPanelWidth = 460.dp,
+        onDismissRequest = onDismiss,
+        paneTitle = title,
+        scrollBody = true,
+        messageReturnFocus = cancel,
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
+                Text(question)
+                if (warning != null) Text(warning, style = MaterialTheme.typography.bodySmall)
+                if (error != null) ReadingError(error)
+            }
+        },
+        confirmButton = {
+            DialogActionButton(
+                dismissLabel, onDismiss, Modifier.focusRequester(cancel).navigationEntryFocus(!sending), enabled = !sending,
+            )
+            DialogActionButton(action, onConfirm, primary = true, loading = sending)
+        },
+    )
 }

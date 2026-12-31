@@ -17,9 +17,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -179,6 +182,7 @@ private fun MessageQuote(text: String, modifier: Modifier = Modifier, maxLines: 
 internal fun MessageConfirmation(chat: ChatConversation, action: MessageAction, name: String) {
     val scope = rememberCoroutineScope()
     val cancel = { chat.prompt(null) }
+    val cancelFocus = remember { FocusRequester() }
     val edit = action is MessageAction.Edit
     val title = when (action) {
         is MessageAction.Edit -> uiText(R.string.messages_edit)
@@ -199,12 +203,14 @@ internal fun MessageConfirmation(chat: ChatConversation, action: MessageAction, 
     ShelfDialog(
         maxPanelWidth = if (edit) 540.dp else 460.dp,
         scrollBody = true,
+        messageReturnFocus = cancelFocus.takeUnless { edit },
         onDismissRequest = cancel,
         paneTitle = title,
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
                 when (action) {
                     is MessageAction.Edit -> OutlinedTextField(
+                        shape = YummyRadii.actionShape,
                         value = chat.editText,
                         colors = shelfFieldColors(),
                         onValueChange = { chat.editText = it },
@@ -229,7 +235,7 @@ internal fun MessageConfirmation(chat: ChatConversation, action: MessageAction, 
         },
         dismissButton = {
             DialogActionButton(
-                uiText(R.string.ui_cancel), cancel, Modifier.navigationEntryFocus(!edit && !chat.writing),
+                uiText(R.string.ui_cancel), cancel, Modifier.focusRequester(cancelFocus).navigationEntryFocus(!edit && !chat.writing),
                 primary = !edit, enabled = !chat.writing,
             )
         },

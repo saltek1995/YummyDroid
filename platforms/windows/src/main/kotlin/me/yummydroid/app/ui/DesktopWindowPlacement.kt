@@ -29,6 +29,12 @@ private fun desktopWorkAreas(): List<Rectangle> {
     }
 }
 
+internal fun java.awt.Window.expandToMonitor(): () -> Unit {
+    val previous = bounds
+    bounds = graphicsConfiguration.bounds
+    return { bounds = previous }
+}
+
 @Serializable
 internal data class DesktopWindowPlacement(
     val x: Int,

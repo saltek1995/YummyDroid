@@ -1,6 +1,7 @@
 package me.yummydroid.app.ui
 
 import me.yummydroid.app.data.OfflineAnimeEntry
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,7 +46,10 @@ internal fun DesktopSearch(
         onDismiss = onDismiss,
     )
     val title = uiText(if (history) R.string.search_in_history else R.string.ui_search)
-    DesktopDialog(title, state.actions::dismissSearch, maxPanelWidth = 460.dp) {
+    DesktopDialog(
+        title, state.actions::dismissSearch, maxPanelWidth = 460.dp,
+        bodyModifier = Modifier.dialogVerticalScroll(rememberScrollState()),
+    ) {
         ClientSearchForm(
             state = state,
             inputModifier = Modifier.onPreviewKeyEvent {

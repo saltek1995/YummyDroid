@@ -9,7 +9,6 @@ import androidx.media3.ui.PlayerView
 import java.util.Locale
 import me.yummydroid.app.R
 import me.yummydroid.app.data.AppSettings
-import me.yummydroid.app.data.OfflineVideoFile
 import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.ResolvedVideoStream
 import me.yummydroid.app.data.VideoVariant
@@ -41,11 +40,7 @@ internal class PlayerControllerBinding(
     val subtitlesLoading: Boolean,
     val selectedSubtitleKey: String,
     val onSelectedSubtitleKeyChange: (String) -> Unit,
-    val onSelectLocalQuality: (OfflineVideoFile) -> Unit,
-    val onSelectPreferredQuality: (PreferredQuality) -> Unit,
-    val onSelectGroup: (String, VideoVariant?, Long) -> Unit,
-    val onSelectSource: (VideoVariant, Long) -> Unit,
-    val onPlayVideoAt: (VideoVariant, Long) -> Unit,
+    val onCastSelection: (VideoVariant, PreferredQuality?) -> Unit,
     val canUsePictureInPicture: Boolean,
     val onEnterPictureInPicture: () -> Unit,
     val settings: AppSettings,
@@ -54,10 +49,8 @@ internal class PlayerControllerBinding(
     val onBack: () -> Unit,
     val onRequestPlay: () -> Unit,
     val onPausePlayback: () -> Unit,
-    val onPlaybackSelectionStarted: () -> Unit = {},
     val selectedVideo: VideoVariant = currentVideo,
     val selectionPending: Boolean = false,
-    val onPauseForSelection: () -> Unit = onPausePlayback,
     val onExternalOpened: () -> Unit = onPausePlayback,
     val onPlayerControlSeek: (Long) -> Unit = {},
     val retrySubtitles: (() -> Unit)? = null,

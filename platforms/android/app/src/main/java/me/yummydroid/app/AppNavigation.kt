@@ -136,6 +136,7 @@ private fun YummyDroidUiState.withLoadingDetailsRoute(
     }.orEmpty()
     return copy(
         route = route,
+        titleVisit = entry.titleVisit,
         navigationBackStack = remainingBackStack,
         homeSection = entry.homeSection,
         filters = entry.filters,
@@ -165,6 +166,7 @@ internal fun YummyDroidUiState.navigationEntry(): NavigationEntry {
         filters = filters,
         searchQuery = searchQuery,
         selectedVideoGroup = selectedVideoGroup,
+        titleVisit = if (route is AppRoute.Details) titleVisit else 0,
     )
 }
 

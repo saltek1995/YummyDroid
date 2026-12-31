@@ -1,19 +1,29 @@
 package me.yummydroid.app.ui
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import me.yummydroid.app.BrowseSection
+import me.yummydroid.app.AppRoute
+import me.yummydroid.app.YummyDroidUiState
+import me.yummydroid.app.navigationEntry
+import me.yummydroid.app.selectBrowseDestination
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -34,6 +44,65 @@ class BrowsePagerAnimationTest {
     @Test fun adjacentSectionsStillScrollSmoothly() = checkTransition(0, 1)
 
     @Test fun skippingOneSectionStillScrollsSmoothly() = checkTransition(2, 0)
+
+    @Test
+    fun onlyExplicitReselectionOfANestedPrimaryTabClearsTheParentStack() {
+        val sections = listOf(BrowseSection.Catalog, BrowseSection.History)
+        val title = YummyDroidUiState(route = AppRoute.Details(7))
+        var state = title.copy(route = AppRoute.Home, navigationBackStack = listOf(title.navigationEntry()))
+        val navigation = CatalogNavigation()
+        navigation.open(CatalogTarget.Collections)
+        navigation.open(CatalogEntry(null, CatalogTarget.All, 7, primarySection = BrowseSection.Catalog))
+        val selected = mutableListOf<BrowseSection>()
+        var entered = 0
+        compose.setContent {
+            val runtime = rememberBrowsePagerRuntime(0, BrowseSection.Catalog) { sections.size }
+            val primary = navigation.activePageFor(AppScreenKey.Home)?.primarySection
+            val binding = rememberBrowsePagerBinding(
+                active = true, effectiveSection = BrowseSection.Catalog, pagerSections = sections,
+                usePager = true, dpadFocusEnabled = false, dpadLayerFocusRequestNonce = 0,
+                runtime = runtime, focusableContentSections = sections.toSet(),
+                onBrowseSectionChange = {
+                    if (primary != null) navigation.reset()
+                    state = state.selectBrowseDestination(it)
+                    selected += it
+                },
+                onHomeBrowseBackStateChange = {}, onRequestSectionTabsFocus = { _, _ -> false },
+            )
+            CompositionLocalProvider(LocalAppNavigationController provides remember { AppNavigationController() }) {
+                ShelfTheme {
+                    val shelf = ClientShelf(
+                        page = ClientShelfPage(BrowseSection.Catalog), sections = sections,
+                        targets = emptyMap(), downloadCount = 0, select = binding.onSectionSelected,
+                        enter = { entered++; true }, profile = null, menu = null, settings = {}, account = {},
+                        nestedPrimaryPage = primary != null,
+                    )
+                    val toolbar = ClientToolbarLayout(
+                        320.dp, 480.dp, LocalDensity.current, sections.size, shelf.actions, preferTopTabs = false,
+                    )
+                    Column {
+                        HorizontalPager(runtime.pagerState, Modifier.requiredSize(320.dp, 180.dp)) { BasicText("Page $it") }
+                        shelf.Footer(toolbar)
+                    }
+                }
+            }
+        }
+        compose.runOnIdle {
+            assertTrue(selected.isEmpty())
+            assertEquals(2, navigation.stack.size)
+        }
+        compose.onNode(isSelected()).performClick()
+        compose.runOnIdle {
+            assertTrue(navigation.stack.isEmpty())
+            assertTrue(state.navigationBackStack.isEmpty())
+            assertEquals(0, entered)
+        }
+        compose.onNode(isSelected()).performClick()
+        compose.runOnIdle {
+            assertEquals(1, entered)
+            assertEquals(listOf(BrowseSection.Catalog), selected)
+        }
+    }
 
     @Test
     fun tvPagesWarmOnlyAfterSettlingAndAreReleasedBehindAnotherScreen() {

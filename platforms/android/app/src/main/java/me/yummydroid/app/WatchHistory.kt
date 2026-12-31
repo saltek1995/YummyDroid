@@ -270,7 +270,7 @@ internal class WatchHistoryProgressSync(
     }
 
     suspend fun fetchRemoteHistory(): Result<List<PlaybackProgress>> = runCatching {
-        collectWatchHistoryPages(fetchPage = fetchHistoryPage)
+        collectWatchHistoryPages(preserveVideoIds = true, fetchPage = fetchHistoryPage)
     }.onFailure { throwable ->
         if (throwable is CancellationException) throw throwable
     }

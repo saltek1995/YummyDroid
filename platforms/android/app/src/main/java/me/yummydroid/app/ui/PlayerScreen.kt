@@ -354,9 +354,10 @@ private fun Media3PlayerContent(
     actions: PlayerScreenActions,
 ) {
     val stream = presentation.playbackStream ?: return
-    fun choose(next: VideoVariant, positionMs: Long, quality: PreferredQuality = state.preferredQuality) {
+    fun choose(next: VideoVariant, positionMs: Long) {
         val change = presentation.selectedVideo.playerSelection(
-            next, if (presentation.useRetainedPlayback) state.startPositionMs else positionMs, quality, state.playWhenReady,
+            next, if (presentation.useRetainedPlayback) state.startPositionMs else positionMs,
+            state.preferredQuality, state.playWhenReady,
         )
         actions.onSelection(change)
     }
@@ -387,12 +388,9 @@ private fun Media3PlayerContent(
         allowSubscription = state.allowSubscriptions,
         subscriptionActive = presentation.hasActiveSubscription(),
         onToggleSubscription = { actions.onToggleVideoSubscription(presentation.playbackVideo) },
-        onSelectGroup = { groupKey, replacement, positionMs ->
-            if (replacement == null) actions.onSelectGroup(groupKey) else choose(replacement, positionMs)
-        },
-        onSelectSource = { source, positionMs -> choose(source, positionMs) },
-        onPlayVideoAt = { next, positionMs -> choose(next, positionMs) },
-        onPlayVideoAtQuality = ::choose,
+        onCastSelection = actions.onSelection,
+        requestedQuality = state.preferredQuality,
+        onPlayVideoAt = ::choose,
         onPlaybackFailed = actions.onPlaybackFailed,
         onPlaybackStarted = actions.onPlaybackStarted,
         onPlaybackEnded = actions.onPlaybackEnded,

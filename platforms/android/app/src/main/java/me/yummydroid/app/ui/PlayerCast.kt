@@ -79,7 +79,6 @@ internal class PlayerCastSession private constructor(
     val isRemotePlayback: State<Boolean> = remotePlayback
     val connectionPending: State<Boolean> = connectionObserver?.connectionPending ?: mutableStateOf(false)
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val selectionPlayback = CastPlaybackSelectionCoordinator()
     private var controller: PlayerCastController? = null
     private var controllerBinding: PlayerCastControllerBinding? = null
     private var episodeIndex: CastEpisodeIndex? = null
@@ -175,15 +174,9 @@ internal class PlayerCastSession private constructor(
         localPlaybackRestoredHandler = handler
     }
 
-    fun performPlaybackSelection(action: () -> Unit) {
-        selectionPlayback.perform(action)
-    }
-
-    fun consumeSelectionPlayWhenReady(defaultValue: Boolean): Boolean {
-        return selectionPlayback.consumePlayWhenReady(defaultValue)
-    }
-
     fun release() {
+        // A pending local-network permission result must not act on a released receiver.
+        remotePlayback.value = false
         controllerBinding = null
         episodeIndex = null
         localPlaybackRestoredHandler = null
@@ -295,21 +288,6 @@ internal fun resolveRemotePlaybackAfterConnectionChange(
     return connected && playerIsRemotePlayback
 }
 
-internal class CastPlaybackSelectionCoordinator {
-    private var autoPlayNextMedia = false
-
-    fun perform(action: () -> Unit) {
-        autoPlayNextMedia = true
-        action()
-    }
-
-    fun consumePlayWhenReady(defaultValue: Boolean): Boolean {
-        if (!autoPlayNextMedia) return defaultValue
-        autoPlayNextMedia = false
-        return true
-    }
-}
-
 internal data class CastPlaybackReturnState(
     val positionMs: Long,
     val playWhenReady: Boolean,
@@ -338,6 +316,7 @@ private fun transferCastPlaybackState(
     targetPlayer: Player,
     playbackReturn: CastPlaybackReturnCoordinator,
 ) {
+    if (targetPlayer.isRemotePlayback() && sourcePlayer.currentMediaItem?.requiresLocalPlayback() == true) return
     AppLog.d(
         CAST_LOG_TAG,
         "Transferring playback ${sourcePlayer.deviceInfo.playbackType} -> " +
@@ -751,6 +730,7 @@ internal class LocalCastMediaItemConverter(
     }
 
     override fun toMediaQueueItem(mediaItem: MediaItem): MediaQueueItem {
+        require(!mediaItem.requiresLocalPlayback()) { "Media requires local playback" }
         val uri = mediaItem.localConfiguration?.uri
         if (uri == null || !uri.isLocalMediaUri()) {
             uri?.toString()?.let { playbackUrl -> originalItems.put(playbackUrl, mediaItem) }

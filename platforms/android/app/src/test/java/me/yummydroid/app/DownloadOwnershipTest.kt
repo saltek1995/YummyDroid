@@ -27,6 +27,41 @@ class DownloadOwnershipTest {
     private val request = DownloadTaskRequest(1, 2, "Anime", "Episode")
 
     @Test
+    fun cleanupProtectsUnfinishedVideosAcrossPersistedGuestAndProfileQueues() {
+        fun task(id: Long, state: DownloadTaskState) =
+            request.copy(videoId = id).createTask(id).copy(state = state)
+        val guest = DownloadQueueStorage(context, null)
+        val profile = DownloadQueueStorage(context, 101L)
+        guest.write(listOf(
+            task(2, DownloadTaskState.Paused), task(3, DownloadTaskState.Failed),
+            task(4, DownloadTaskState.Completed), task(5, DownloadTaskState.Cancelled),
+        ))
+        profile.write(listOf(
+            task(6, DownloadTaskState.Interrupted), task(7, DownloadTaskState.Running),
+            task(8, DownloadTaskState.Queued), task(9, DownloadTaskState.Paused).copy(animeId = 2L),
+        ))
+        assertEquals(setOf(2L, 3L, 6L, 7L, 8L), DownloadQueueStorage.unfinishedVideoIds(context, 1))
+        assertEquals(setOf(9L), DownloadQueueStorage.unfinishedVideoIds(context, 2))
+        profile.write(emptyList())
+        assertEquals(setOf(2L, 3L), DownloadQueueStorage.unfinishedVideoIds(context, 1))
+        guest.write(emptyList())
+        assertEquals(emptySet(), DownloadQueueStorage.unfinishedVideoIds(context, 1))
+    }
+
+    @Test
+    fun cleanupCannotInferOwnershipFromMissingCorruptOrUnpinnedQueues() {
+        assertNull(DownloadQueueStorage.unfinishedVideoIds(context, 1))
+        DownloadQueueStorage(context, null).write(listOf(
+            request.copy(videoId = null, isBatchSummary = true).createTask(1).copy(state = DownloadTaskState.Paused),
+        ))
+        assertNull(DownloadQueueStorage.unfinishedVideoIds(context, 1))
+        assertEquals(emptySet(), DownloadQueueStorage.unfinishedVideoIds(context, 2))
+        context.getSharedPreferences("yummydroid_download_queue", Context.MODE_PRIVATE)
+            .edit().putString("tasks_profile_101", "{broken").apply()
+        assertNull(DownloadQueueStorage.unfinishedVideoIds(context, 2))
+    }
+
+    @Test
     fun leavingBeforeStartupResumePersistsManualPausesOnlyForAutomaticallyResumableWork() {
         val interrupted = request.createTask(1).copy(state = DownloadTaskState.Running, downloadedBytes = 512)
         val network = request.createTask(2).copy(state = DownloadTaskState.Paused, waitingForUnmetered = true)

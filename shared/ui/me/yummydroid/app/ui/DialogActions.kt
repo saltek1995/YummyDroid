@@ -6,16 +6,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.FlowRowScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -66,19 +62,6 @@ internal fun confirmationWidth(minimum: Dp, vararg labels: String): Dp {
         val gaps = YummySpacing.sm.roundToPx() * (labels.size - 1).coerceAtLeast(0)
         maxOf(minimum, (commands + gaps + YummySpacing.lg.roundToPx() * 2).toDp())
     }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun DialogActionRow(
-    content: @Composable FlowRowScope.() -> Unit,
-) {
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm, Alignment.End),
-        verticalArrangement = Arrangement.spacedBy(YummySpacing.sm),
-        content = content,
-    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -270,14 +253,17 @@ private fun DialogActionButtonContent(
         contentAlignment = Alignment.Center,
     ) {
         // Retain the label's width and semantics while the spinner replaces it.
-        Box(Modifier.padding(contentPadding).drawWithContent { if (!loading) drawContent() }) {
-            DialogActionLabel(text = text, compact = compact)
+        Row(
+            Modifier.padding(contentPadding).drawWithContent { if (!loading) drawContent() },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.weight(1f, fill = false)) { DialogActionLabel(text = text, compact = compact) }
+            if (buttonEnabled && badgeText != null) DialogActionBadge(badgeText)
         }
         if (loading) {
             val colors = MaterialTheme.colorScheme
             LoadingIndicator(color = if (lightBackground) colors.onPrimary else colors.primary)
         }
-        if (buttonEnabled && badgeText != null) DialogActionBadge(badgeText)
     }
 }
 
@@ -298,16 +284,15 @@ private fun DialogActionLabel(text: String, compact: Boolean) {
 }
 
 @Composable
-private fun BoxScope.DialogActionBadge(text: String) {
+private fun DialogActionBadge(text: String) {
     Surface(
         color = if (isLightAppearance()) MaterialTheme.colorScheme.secondary else YummyColors.offline,
         contentColor = MaterialTheme.colorScheme.onSecondary,
         shape = RoundedCornerShape(50),
         modifier = Modifier
-            .align(Alignment.TopEnd)
-            .padding(top = 2.dp, end = 2.dp)
+            .padding(start = YummySpacing.xs)
             .widthIn(min = 16.dp)
-            .height(16.dp),
+            .heightIn(min = 16.dp),
     ) {
         Text(
             text = text,

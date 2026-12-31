@@ -92,6 +92,7 @@ internal fun AdaptiveBrowseHome(
             page = ClientShelfPage(pager.effectiveSection, model.state.browseControls(pager.effectiveSection), model.forcedOfflineMode),
             sections = pager.pagerSections, targets = state.sectionTabFocusRequesters,
             downloadCount = rememberActiveDownloadCount(model.state), select = actions.onSectionSelected,
+            nestedPrimaryPage = LocalCatalogNavigation.current?.activePageFor(AppScreenKey.Home)?.primarySection != null,
             enter = {
                 val resumeVisible = pager.effectiveSection == BrowseSection.Catalog && progress != null &&
                     (model.state.catalogItems.readyListOrEmpty().isEmpty() ||

@@ -17,6 +17,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
@@ -162,15 +164,21 @@ internal fun TitleControls(
 
 @Composable
 internal fun ResetWatchProgressDialog(alsoOnSite: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    val cancelFocus = remember { FocusRequester() }
     ShelfDialog(
         maxPanelWidth = 420.dp, scrollBody = true, onDismissRequest = onDismiss,
+        messageReturnFocus = cancelFocus,
         paneTitle = uiText(R.string.ui_reset_watch_progress),
         text = {
             Text(uiText(if (alsoOnSite) R.string.reset_title_device_and_site
                 else R.string.ui_delete_watch_progress_for_all_episodes_of_this_anime))
         },
         confirmButton = { DialogActionButton(text = uiText(R.string.ui_reset), primary = true, onClick = onConfirm) },
-        dismissButton = { DialogActionButton(text = uiText(R.string.ui_cancel), onClick = onDismiss) },
+        dismissButton = {
+            DialogActionButton(
+                uiText(R.string.ui_cancel), onDismiss, Modifier.focusRequester(cancelFocus).navigationEntryFocus(true),
+            )
+        },
     )
 }
 

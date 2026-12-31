@@ -311,6 +311,8 @@ private fun FilterSearchField(
 ) {
     val phone = usePhoneLayout()
     OutlinedTextField(
+        colors = shelfFieldColors(),
+        shape = YummyRadii.actionShape,
         value = query,
         onValueChange = onQueryChange,
         singleLine = true,
@@ -496,6 +498,8 @@ private fun RangeFilterField(
     onSideExit: () -> Boolean,
 ) {
     OutlinedTextField(
+        colors = shelfFieldColors(),
+        shape = YummyRadii.actionShape,
         value = value,
         onValueChange = onValueChange,
         label = { Text(label) },

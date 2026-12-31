@@ -40,13 +40,17 @@ internal class CatalogCommunitySession {
 internal class CatalogNavigation(
     private val modal: CatalogModals? = null,
     entries: List<CatalogEntry> = emptyList(),
+    private val titleVisits: () -> Map<Long, List<Int>> = { emptyMap() },
 ) {
     var stack by mutableStateOf(entries)
         private set
     var owner: AppScreenKey? = AppScreenKey.Home
     var backHandler: (() -> Unit)? = null
+    internal val visits get() = titleVisits()
+    private fun visit(id: Long?): Int = id?.let { visits[it]?.lastOrNull() } ?: 0
+
     fun pageFor(layer: AppScreenKey?): CatalogEntry? {
-        return layer?.let { stack.currentPage(it) }
+        return layer?.let { stack.currentPage(it, visit(it.ownerId())) }
     }
 
     // A previous visit to the same title can sit below an unrelated page.
@@ -115,7 +119,8 @@ internal class CatalogNavigation(
         if (owner == AppScreenKey.Player) return false
         val origin = request.origin
         val parent = if (origin == CatalogOrigin.User && modal?.profileDialogOpen == false) CatalogOrigin.Parent else origin
-        val entry = if (modal == null) request.copy() else request.copy(
+        val page = request.copy(ownerVisit = visit(request.owner))
+        val entry = if (modal == null) page else page.copy(
             origin = parent,
             sourceArea = modal.profileEntry.takeIf { parent == CatalogOrigin.User },
             sourceVisit = modal.profileVisit.takeIf { parent == CatalogOrigin.User || parent == CatalogOrigin.Profile },
@@ -140,7 +145,8 @@ internal class CatalogNavigation(
         else -> suspended[entry] ?: entry.copy(showingOwner = false)
     }
 
-    fun isCurrent(entry: CatalogEntry): Boolean = entry === stack.lastOrNull()
+    fun isCurrent(entry: CatalogEntry): Boolean =
+        entry === stack.lastOrNull() && entry.ownerVisit == visit(entry.owner)
 
     // A title already owns this layer. Suspend its page until Back instead of
     // pushing a second copy of the title or discarding unrelated parent lists.
@@ -154,7 +160,7 @@ internal class CatalogNavigation(
 
     fun restoreSource(title: AppScreenKey.Details): Boolean {
         val entry = stack.lastOrNull() ?: return false
-        if (!entry.showingOwner || entry.owner != title.animeId) return false
+        if (!entry.showingOwner || entry.owner != title.animeId || !isCurrent(entry)) return false
         replaceStack(stack.dropLast(1) + resume(entry))
         return true
     }
@@ -190,8 +196,11 @@ internal class CatalogNavigation(
     fun keepLayers(keys: List<AppScreenKey>) {
         // A primary tab may temporarily unmount the title that opened the feed.
         val covered = stack.indexOfLast { it.primarySection != null }
+        val owners = keys.filterNot { it == AppScreenKey.Player }.mapTo(mutableSetOf()) { it.ownerId() }
+        val retained = visits
         replaceStack(stack.filterIndexed { index, entry ->
-            index < covered || keys.any { it != AppScreenKey.Player && it.ownerId() == entry.owner }
+            val branch = entry.owner?.let { retained[it] }
+            index < covered || entry.owner in owners && (branch == null || entry.ownerVisit in branch)
         })
     }
 

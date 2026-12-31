@@ -128,6 +128,7 @@ internal fun <T : Any> rememberPlayerSubtitles(
     applyFile: suspend (T) -> Unit,
     loading: Boolean = false,
     retry: (() -> Unit)? = null,
+    popup: ShelfPopupAnchor? = null,
 ): () -> Unit = key(session) {
     var searching by remember(offline) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -160,34 +161,36 @@ internal fun <T : Any> rememberPlayerSubtitles(
         session.open = false
         searching = false
     }
-    if (session.open && searching && !offline) {
-        OpenSubtitlesDialog(
-            service = remember { search() },
-            initialTitle = title, initialEpisode = video.episode, initialLanguage = language.apiCode,
-            loadedId = session.onlineFileId, decode = decode,
-            onSelect = { id, downloaded, remaining ->
-                activate(downloaded ?: checkNotNull(session.file), id, remaining ?: session.downloadsLeft)
-            },
-            onBack = { searching = false },
-        )
-    } else if (session.open) {
-        SubtitleToolsDialog(
-            options = if (offline) tracks.filterNot { it.requiresNetwork } else tracks,
-            off = off, fileName = session.file?.label, fileSelected = session.fileSelected,
-            delayMs = session.delayMs, onDelay = session::changeDelay,
-            loading = loading, importing = session.busy, failure = session.error,
-            onSelect = { row -> request(SubtitleFailure.Track, row?.requiresNetwork == true) {
-                if (row == null) disable() else row.select()
-                session.choice = row?.identity ?: SubtitleChoice.Off
-                session.open = false
-            } },
-            onSelectFile = { request(SubtitleFailure.File) { activate(checkNotNull(session.file), session.onlineFileId, session.downloadsLeft) } },
-            onlineFile = session.onlineFileId != null, downloadsLeft = session.downloadsLeft,
-            onOpenSearch = if (offline) null else ({ searching = true }),
-            onOpenDocument = { request(SubtitleFailure.File) { pick()?.let { activate(it, null, null) } } },
-            retry = retry.takeUnless { offline },
-            onDismiss = { searching = false; session.open = false },
-        )
+    CompositionLocalProvider(LocalShelfPopupAnchor provides popup) {
+        if (session.open && searching && !offline) {
+            OpenSubtitlesDialog(
+                service = remember { search() },
+                initialTitle = title, initialEpisode = video.episode, initialLanguage = language.apiCode,
+                loadedId = session.onlineFileId, decode = decode,
+                onSelect = { id, downloaded, remaining ->
+                    activate(downloaded ?: checkNotNull(session.file), id, remaining ?: session.downloadsLeft)
+                },
+                onBack = { searching = false },
+            )
+        } else if (session.open) {
+            SubtitleToolsDialog(
+                options = if (offline) tracks.filterNot { it.requiresNetwork } else tracks,
+                off = off, fileName = session.file?.label, fileSelected = session.fileSelected,
+                delayMs = session.delayMs, onDelay = session::changeDelay,
+                loading = loading, importing = session.busy, failure = session.error,
+                onSelect = { row -> request(SubtitleFailure.Track, row?.requiresNetwork == true) {
+                    if (row == null) disable() else row.select()
+                    session.choice = row?.identity ?: SubtitleChoice.Off
+                    session.open = false
+                } },
+                onSelectFile = { request(SubtitleFailure.File) { activate(checkNotNull(session.file), session.onlineFileId, session.downloadsLeft) } },
+                onlineFile = session.onlineFileId != null, downloadsLeft = session.downloadsLeft,
+                onOpenSearch = if (offline) null else ({ searching = true }),
+                onOpenDocument = { request(SubtitleFailure.File) { pick()?.let { activate(it, null, null) } } },
+                retry = retry.takeUnless { offline },
+                onDismiss = { searching = false; session.open = false },
+            )
+        }
     }
     return@key {
         session.error = null

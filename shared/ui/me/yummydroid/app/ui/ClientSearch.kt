@@ -1,7 +1,6 @@
 package me.yummydroid.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -45,7 +44,9 @@ internal fun ClientSearchForm(
     val focus = state.focus
     val keyboard = actions.layout == SearchLayout.Keyboard
     val narrow = currentWindowSizeDp().width < 340.dp
-    val firstHistory = state.historyFocusRequesters.firstOrNull() ?: FocusRequester.Default
+    // On desktop, arrows visit the action buttons between the field and the history.
+    val firstHistory = if (keyboard) FocusRequester.Default
+        else state.historyFocusRequesters.firstOrNull() ?: FocusRequester.Default
     val query = actions.draft
     val submitted = actions.submittedQuery
     val invalid = actions.catalogSearch && submitted == null
@@ -78,6 +79,7 @@ internal fun ClientSearchForm(
             value = query,
             onValueChange = state.edit,
             shape = YummyRadii.actionShape,
+            colors = shelfFieldColors(),
             leadingIcon = if (query.isEmpty() && actions.layout == SearchLayout.Directional && !narrow) {
                 { Icon(Icons.Default.Search, contentDescription = null) }
             } else null,
@@ -125,7 +127,6 @@ private fun SearchClearButton(state: ClientSearchState, firstHistory: FocusReque
     FieldAction(Icons.Default.Clear, label, state.actions::clearQuery, modifier)
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SearchActions(state: ClientSearchState, submitted: String?) {
     val actions = state.actions
@@ -135,9 +136,8 @@ private fun SearchActions(state: ClientSearchState, submitted: String?) {
         submitted == "" -> R.string.ui_reset
         else -> R.string.people_find
     }
-    DialogActionRow {
-        val button = (if (compact) Modifier.weight(1f) else Modifier)
-            .onFocusChanged { state.focus.auxiliaryFocused = it.isFocused }
+    DialogActionGroup {
+        val button = Modifier.onFocusChanged { state.focus.auxiliaryFocused = it.isFocused }
         if (actions.catalogSearch || !compact) {
             DialogActionButton(
                 text = uiText(R.string.ui_cancel),

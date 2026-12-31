@@ -105,6 +105,7 @@ private fun ApplicationScope.DesktopApplication() {
         width = initial.width.dp, height = initial.height.dp,
     )
     var restoreFullscreen by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var pendingFullscreen by remember { mutableStateOf(false) }
     fun capturePlacement() {
         if (restoreFullscreen == null) placement.current = placement.current.updated(windowState)
     }
@@ -156,6 +157,18 @@ private fun ApplicationScope.DesktopApplication() {
             }
         }
         var snap by remember(window) { mutableStateOf<DesktopWindowSnap?>(null) }
+        fun fullscreen(enable: Boolean) {
+            pendingFullscreen = enable && !window.isDisplayable
+            if (enable && !pendingFullscreen && restoreFullscreen == null) {
+                capturePlacement()
+                // Keep the same borderless peer even when native Snap is unavailable.
+                // Exclusive full screen can pin the HWND above unrelated applications.
+                restoreFullscreen = snap?.enterFullscreen() ?: window.expandToMonitor()
+            } else if (!enable) {
+                restoreFullscreen?.invoke()
+                restoreFullscreen = null
+            }
+        }
         DisposableEffect(window) {
             window.background = java.awt.Color.BLACK
             window.contentPane.background = java.awt.Color.BLACK
@@ -165,6 +178,7 @@ private fun ApplicationScope.DesktopApplication() {
                 if (!window.isDisplayable || snap != null) return
                 window.minimumSize = minimumWindowSize(Dimension(initial.width, initial.height))
                 snap = desktopPlatform.enableWindowSnap(window)
+                if (pendingFullscreen) fullscreen(true)
             }
             val listener = HierarchyListener { event ->
                 if (event.changeFlags and HierarchyEvent.DISPLAYABILITY_CHANGED.toLong() != 0L) {
@@ -187,23 +201,7 @@ private fun ApplicationScope.DesktopApplication() {
                 WindowPlacement.Floating else WindowPlacement.Maximized
         }
         val frame = DesktopFrame(
-            fullscreen = { enable ->
-                if (enable && restoreFullscreen == null) {
-                    capturePlacement()
-                    restoreFullscreen = snap?.enterFullscreen() ?: run {
-                        val previous = windowState.placement
-                        windowState.placement = WindowPlacement.Fullscreen
-                        val restore: () -> Unit = {
-                            window.placement = WindowPlacement.Floating
-                            windowState.placement = previous
-                        }
-                        restore
-                    }
-                } else if (!enable) {
-                    restoreFullscreen?.invoke()
-                    restoreFullscreen = null
-                }
-            },
+            fullscreen = ::fullscreen,
             fitVideo = { ratio ->
                 if (restoreFullscreen == null && windowState.placement == WindowPlacement.Floating &&
                     !windowState.isMinimized) snap?.fitVideo(ratio)

@@ -22,6 +22,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -86,6 +87,25 @@ private fun DownloadSelectionHeader(state: DownloadPlanDialogUiState, actions: D
                 Text(voice, modifier, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
+        if (!wide && !chooseSource && state.qualityOptions.size == 1 && !state.qualityUnavailable &&
+            compactSourceFits(maxWidth, voice, provider, quality)
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(YummySpacing.md),
+            ) {
+                voiceRow(Modifier.weight(1f))
+                Column(horizontalAlignment = Alignment.End) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YummySpacing.xs)) {
+                        Icon(Icons.Default.Dns, uiText(R.string.ui_source), Modifier.size(18.dp))
+                        Text(provider, style = MaterialTheme.typography.labelLarge)
+                    }
+                    Text(quality, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            return@BoxWithConstraints
+        }
         Column(verticalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
             if (!wide) voiceRow(Modifier.fillMaxWidth())
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -124,6 +144,20 @@ private fun DownloadSelectionHeader(state: DownloadPlanDialogUiState, actions: D
     }
 }
 
+// Keep the full-width selector for long voice names. Its two icons, gaps and
+// insets must still fit beside a passive two-line source summary.
+@Composable
+private fun compactSourceFits(width: Dp, voice: String, provider: String, quality: String): Boolean {
+    val measure = rememberTextMeasurer()
+    val typography = MaterialTheme.typography
+    val name = measure.measure(voice, typography.bodyMedium, softWrap = false, maxLines = 1).size.width
+    val source = measure.measure(provider, typography.labelLarge, softWrap = false, maxLines = 1).size.width
+    val resolution = measure.measure(quality, typography.bodySmall, softWrap = false, maxLines = 1).size.width
+    return with(LocalDensity.current) {
+        name.toDp() + 48.dp + YummySpacing.md * 5 + maxOf(source.toDp() + 18.dp + YummySpacing.xs, resolution.toDp()) <= width
+    }
+}
+
 @Composable
 private fun ColumnScope.DownloadSelectionPages(
     state: DownloadPlanDialogUiState,
@@ -149,7 +183,7 @@ private fun ColumnScope.DownloadSelectionPages(
         } else Modifier.heightIn(max = 560.dp)
         // A header above four rows can push the last row behind the footer in a short window.
         val spacing = if (headerRows > 0 && maxHeight < fullPageHeight) YummySpacing.xs else YummySpacing.sm
-        Column(verticalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
+        Column(verticalArrangement = Arrangement.spacedBy(if (maxHeight < 180.dp) YummySpacing.xs else YummySpacing.sm)) {
             DownloadEpisodeRows(state, actions, scroll, submit, layout, qualityStatus, spacing, scrollHeader,
                 Modifier.weight(1f, fill = false).then(listHeight))
             if (paged) {

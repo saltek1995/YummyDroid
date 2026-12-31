@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -60,6 +61,9 @@ class CommunityProfileEditFlowTest {
         compose.captureDialog("phone-profile-edit-retry")
         tap("Retry")
         node("Save").assertHasNoClickAction()
+        val links = node("Show links on my profile").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(links.bottom < node("Cancel").getUnclippedBoundsInRoot().top)
+        node("Friends only").assertIsSelected()
         compose.captureDialog("phone-profile-edit")
         compose.onNode(hasSetTextAction()).performScrollTo().performTextReplacement("Updated")
         tap("Save")

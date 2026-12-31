@@ -94,12 +94,14 @@ internal fun DetailsContentRuntime(
 }
 
 // DetailsScreenRuntime
-internal class DetailsScreenUiState {
+internal class DetailsScreenUiState(
+    val comments: DetailsDiscussionState = DetailsDiscussionState(),
+    val visit: Int = 0,
+) {
     val scrollState = ScrollState(0)
     var onBackToTop: ((withFocus: Boolean) -> Boolean)? = null
     val recommendationsScrollState = LazyListState()
     var relatedExpanded by mutableStateOf(false)
-    val comments = DetailsDiscussionState()
     var retainedFocusKey by mutableStateOf<Any?>(null)
     var suppressInitialFocusOnReactivation by mutableStateOf(false)
 }

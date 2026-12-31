@@ -1,7 +1,6 @@
 package me.yummydroid.app.ui
 
 import me.yummydroid.app.data.recordForHistory
-import me.yummydroid.app.data.withStorageFilePublicationLock
 import me.yummydroid.app.data.sameProgressEpisodeAs
 import me.yummydroid.app.data.editEpisodeHistory
 import me.yummydroid.app.data.EpisodeHistoryEdit
@@ -15,6 +14,7 @@ import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.StandardOpenOption.CREATE
+import java.nio.file.StandardOpenOption.READ
 import java.nio.file.StandardOpenOption.WRITE
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -28,7 +28,6 @@ import me.yummydroid.app.data.sameSlot
 import me.yummydroid.app.selectHistoryProgress
 import me.yummydroid.app.data.Anime
 import me.yummydroid.app.data.PlaybackProgress
-import me.yummydroid.app.data.decodeAppJsonOrNull
 import me.yummydroid.app.data.readJsonOrNull
 import me.yummydroid.app.data.toAnimeSummary
 import me.yummydroid.app.data.writeJson
@@ -166,7 +165,7 @@ internal class DesktopShelf(
     val socialDirectory = File(root, "community-offline")
     val accounts = DesktopAccountVault(this, root)
     val localResume = DesktopLocalResume(this, root)
-    private fun historyFile(viewer: Long) = File(root, "history-$viewer.json")
+    private fun historyStore(viewer: Long) = DesktopHistoryStore(root, viewer)
     private fun syncFile(viewer: Long) = File(root, "sync-$viewer.json")
 
     // Compatibility with the original single-session format. Account changes go through accounts.update.
@@ -177,23 +176,19 @@ internal class DesktopShelf(
 
     fun saveToken(value: String?) = accounts.saveLegacy(value)
 
-    // A single atomic file replacement commits the visible positions and their write intents.
-    // Legacy files are a plain list of positions, and are upgraded only on mutation.
-    internal fun readHistory(viewer: Long): ShelfHistory {
-        val file = historyFile(viewer)
-        // An open Windows file handle can prevent the acknowledgement from replacing this file.
-        val raw = withStorageFilePublicationLock {
-            if (Files.notExists(file.toPath())) return ShelfHistory(emptyList())
-            file.readText()
+    // A competing write is not an empty history. Wait for its publication and
+    // read both files under a shared lock, without requiring write access.
+    internal fun readHistory(viewer: Long): ShelfHistory = synchronized(writer) {
+        val lock = File(root, ".lock").toPath()
+        val store = historyStore(viewer)
+        if (Files.notExists(lock)) {
+            val initial = store.read()
+            // A first writer could have created the lock during the read.
+            if (Files.notExists(lock)) return@synchronized initial
         }
-        val snapshot = if (raw.trimStart().startsWith("[")) {
-            raw.decodeAppJsonOrNull<List<DesktopProgress>>()?.let { ShelfHistory(it) }
-        } else raw.decodeAppJsonOrNull<ShelfHistory>()
-        if (snapshot == null || snapshot.pending.any {
-                viewer <= 0 || it.profileId != viewer || it.animeId <= 0 ||
-                    (it.progress != null && it.progress?.animeId != it.animeId)
-            }) throw IOException("Не удалось прочитать сохранённые данные.")
-        return snapshot
+        FileChannel.open(lock, READ).use { channel ->
+            channel.lock(0L, Long.MAX_VALUE, true).use { store.read() }
+        }
     }
 
     fun history(viewer: Long) = mergedDesktopHistory(episodeRows(viewer), emptyList())
@@ -232,21 +227,19 @@ internal class DesktopShelf(
         viewer: Long, progress: DesktopProgress, mode: SiteHistoryMode = SiteHistoryMode.Disabled,
         mirrors: List<Long> = emptyList(),
     ): HistoryWrite? {
-        val snapshot = readHistory(viewer)
         val candidate = progress.copy(
             anime = progress.anime.snapshot(), episode = progress.episode.displayText(), voice = progress.voice.displayText(),
         )
         val sample = candidate.asProgress()
-        val previous = snapshot.pending.firstOrNull { it.progress?.sameProgressEpisodeAs(sample) == true }
-        val recorded = sample.recordForHistory(
-            viewer, mode, mirrors,
-            snapshot.rows.filter { it.anime.id == sample.animeId }.map { it.asProgress() }, previous,
-        ) ?: return null
-        val entry = candidate.copy(positionMs = recorded.progress.positionMs, durationMs = recorded.progress.durationMs)
-        val change = recorded.change?.takeUnless { entry.reflectedOnSite }
-        val pending = if (change == null) snapshot.pending else snapshot.pending.filterNot { it.sameSlot(change) } + change
-        historyFile(viewer).writeJson(ShelfHistory(snapshot.rows.recordEpisode(entry), pending))
-        return HistoryWrite(entry, change)
+        return historyStore(viewer).record(sample) { snapshot ->
+            val previous = snapshot.pending.firstOrNull { it.progress?.sameProgressEpisodeAs(sample) == true }
+            val recorded = sample.recordForHistory(
+                viewer, mode, mirrors,
+                snapshot.rows.filter { it.anime.id == sample.animeId }.map { it.asProgress() }, previous,
+            ) ?: return@record null
+            val entry = candidate.copy(positionMs = recorded.progress.positionMs, durationMs = recorded.progress.durationMs)
+            HistoryWrite(entry, recorded.change?.takeUnless { entry.reflectedOnSite })
+        }
     }
 
     fun commitAccountHistory(
@@ -256,7 +249,7 @@ internal class DesktopShelf(
         current: () -> Boolean,
     ): List<DesktopProgress>? = update {
         // Another window may have recorded, reset or cleared a title while the network was busy.
-        if (viewer <= 0L || !current() || !historyMode(viewer).receive || readHistory(viewer) != expected) {
+        if (viewer <= 0L || !current() || !historyMode(viewer).receive || historyStore(viewer).read() != expected) {
             return@update null
         }
         val changes = snapshot.acknowledgements
@@ -275,22 +268,17 @@ internal class DesktopShelf(
         }
         if (!current()) return@update null
         val next = ShelfHistory(entries, pending)
-        if (expected != next) historyFile(viewer).writeJson(next)
+        if (expected != next) historyStore(viewer).replace(next)
         next.effectiveRows(viewer)
     }
 
     fun markSent(change: PendingPlaybackChange): Boolean = update {
-        val before = readHistory(change.profileId)
-        if (change.sent || change !in before.pending) return@update false
-        val pending = before.pending.map { if (it == change) it.copy(sent = true) else it }
-        historyFile(change.profileId).writeJson(before.copy(pending = pending))
-        true
+        historyStore(change.profileId).markSent(change)
     }
 
     fun clearHistory(viewer: Long) = update {
         localResume.clearLocked(viewer)
-        Files.deleteIfExists(historyFile(viewer).toPath())
-        Unit
+        historyStore(viewer).clear()
     }
 
     fun setEpisodesWatched(
@@ -303,7 +291,7 @@ internal class DesktopShelf(
         if (viewer <= 0L || !historyMode(viewer).receive || targets.keys.firstOrNull()?.animeId != anime.id) {
             return@update null
         }
-        val snapshot = readHistory(viewer)
+        val snapshot = historyStore(viewer).read()
         val (local, others) = snapshot.rows.partition { it.anime.id == anime.id }
         val (pending, remaining) = snapshot.pending.partition { it.animeId == anime.id }
         val saved = local.associateBy { it.asProgress() }
@@ -319,7 +307,7 @@ internal class DesktopShelf(
                 reflectedOnSite = row !in targets,
             )
         }
-        historyFile(viewer).writeJson(ShelfHistory(others + rows, remaining + edit.pending))
+        historyStore(viewer).replace(ShelfHistory(others + rows, remaining + edit.pending))
         edit
     }
 
@@ -327,7 +315,7 @@ internal class DesktopShelf(
         viewer: Long, animeId: Long, recordingKeys: Set<String>, videoIds: List<Long>, send: Boolean,
     ): PendingPlaybackChange? = update {
         require(viewer >= 0 && animeId > 0)
-        val before = readHistory(viewer)
+        val before = historyStore(viewer).read()
         val (removed, retained) = before.rows.partition { it.anime.id == animeId }
         val reset = if (send && viewer > 0) {
             historyReset(viewer, animeId, videoIds + removed.map { it.videoId }, before.pending)
@@ -335,7 +323,7 @@ internal class DesktopShelf(
         val changes = before.pending.filterNot { it.animeId == animeId } + listOfNotNull(reset)
         localResume.removeLocked(viewer, recordingKeys)
         val after = ShelfHistory(retained, changes)
-        if (after != before) historyFile(viewer).writeJson(after)
+        if (after != before) historyStore(viewer).replace(after)
         reset
     }
 

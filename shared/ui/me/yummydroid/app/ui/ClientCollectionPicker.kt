@@ -49,6 +49,7 @@ internal fun ColumnScope.ClientCollectionPicker(
     ) {
         OutlinedTextField(
             query, state::search, Modifier.weight(1f).navigationFocusTarget(textInput = true), singleLine = true,
+            colors = shelfFieldColors(),
             shape = YummyRadii.actionShape,
             label = { Text(uiText(R.string.collection_pages_filter), maxLines = 1, overflow = TextOverflow.Ellipsis) },
             leadingIcon = { Icon(Icons.Default.Search, null) },

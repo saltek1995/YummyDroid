@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreHoriz
@@ -35,7 +36,8 @@ internal class PlayerTool(
     val value: String = label,
     val compactText: Boolean = false,
     val custom: (@Composable (Modifier) -> Unit)? = null,
-    val invoke: (FocusRequester) -> Unit,
+    val menu: PlaybackMenu? = null,
+    val invoke: () -> Unit,
 )
 
 internal data class PlayerBarLayout(
@@ -129,20 +131,19 @@ internal fun SeekButton(seconds: Int, enabled: Boolean, modifier: Modifier, cont
 }
 
 @Composable
-internal fun InlineTool(tool: PlayerTool, size: Dp) {
-    val opener = remember { FocusRequester() }
-    val modifier = Modifier.size(size).focusRequester(opener).semantics {
+internal fun InlineTool(tool: PlayerTool, size: Dp, modifier: Modifier) {
+    val button = modifier.size(size).semantics {
         if (tool.value != tool.label) stateDescription = tool.value
     }
     when {
-        tool.custom != null -> ActionHint(tool.label) { tool.custom.invoke(modifier) }
+        tool.custom != null -> ActionHint(tool.label) { tool.custom.invoke(button) }
         tool.compactText -> {
             var hasFocus by remember { mutableStateOf(false) }
             val focused = hasFocus && showsKeyboardFocus()
             ActionHint(tool.label) {
                 IconButton(
-                    onClick = { tool.invoke(opener) },
-                    modifier = modifier.onFocusChanged { hasFocus = it.isFocused }.semantics { contentDescription = tool.label },
+                    onClick = tool.invoke,
+                    modifier = button.onFocusChanged { hasFocus = it.isFocused }.semantics { contentDescription = tool.label },
                     colors = IconButtonDefaults.iconButtonColors(
                         containerColor = if (focused) MaterialTheme.colorScheme.primary else Color.Transparent,
                         contentColor = if (focused) MaterialTheme.colorScheme.onPrimary else Color.White,
@@ -152,27 +153,29 @@ internal fun InlineTool(tool: PlayerTool, size: Dp) {
                 }
             }
         }
-        else -> PlaybackIcon(tool.icon, tool.label, modifier = modifier) { tool.invoke(opener) }
+        else -> PlaybackIcon(tool.icon, tool.label, modifier = button, onClick = tool.invoke)
     }
 }
 
 @Composable
-internal fun PlayerMore(tools: List<PlayerTool>, size: Dp, expanded: Boolean, show: (Boolean) -> Unit) {
+internal fun PlayerMore(tools: List<PlayerTool>, size: Dp, expanded: Boolean, show: (Boolean) -> Unit, modifier: Modifier) {
     val opener = remember { FocusRequester() }
     val first = remember { FocusRequester() }
+    val anchor = if (LocalClientInput.current.mouse) remember { ShelfPopupAnchor() } else null
+    val label = uiText(R.string.player_more)
+    val dismiss: () -> Unit = {
+        show(false)
+        opener.requestFocusSafely()
+    }
     Box {
-        PlaybackIcon(Icons.Default.MoreHoriz, uiText(R.string.player_more),
-            modifier = Modifier.size(size).focusRequester(opener)) { show(true) }
-        DropdownMenu(
-            modifier = Modifier.observeNavigationInput(),
-            expanded = expanded, onDismissRequest = { show(false); opener.requestFocusSafely() },
-            shape = RoundedCornerShape(16.dp), containerColor = MaterialTheme.colorScheme.surface,
-        ) {
+        PlaybackIcon(Icons.Default.MoreHoriz, label,
+            modifier = modifier.size(size).focusRequester(opener).popupAnchor(anchor)) { show(true) }
+        val entries: @Composable ColumnScope.() -> Unit = {
             tools.forEachIndexed { index, tool ->
                 key(tool.label) {
                     var hasFocus by remember { mutableStateOf(false) }
                     val focused = hasFocus && showsKeyboardFocus()
-                    val modifier = Modifier.padding(horizontal = 6.dp)
+                    val row = Modifier.padding(horizontal = 6.dp)
                         .then(if (index == 0) Modifier.focusRequester(first) else Modifier)
                         .onFocusChanged { hasFocus = it.hasFocus }
                         .background(if (focused) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(12.dp))
@@ -183,14 +186,27 @@ internal fun PlayerMore(tools: List<PlayerTool>, size: Dp, expanded: Boolean, sh
                         trailingIcon = tool.custom?.let { render -> { render(Modifier.size(48.dp)) } },
                         onClick = {
                             // A native action needs its attached button to present the system dialog.
-                            if (tool.custom == null) { show(false); opener.requestFocusSafely() }
-                            tool.invoke(opener)
+                            if (tool.custom == null) dismiss()
+                            tool.invoke()
                         },
-                        modifier = modifier.semantics { contentDescription = tool.label },
+                        modifier = row.semantics { contentDescription = tool.label },
                     )
                 }
             }
             LaunchedEffect(Unit) { withFrameNanos { }; first.requestFocusSafely() }
+        }
+        if (anchor == null) {
+            DropdownMenu(
+                modifier = Modifier.observeNavigationInput(),
+                expanded = expanded, onDismissRequest = dismiss,
+                shape = RoundedCornerShape(16.dp), containerColor = MaterialTheme.colorScheme.surface,
+                content = entries,
+            )
+        } else if (expanded) {
+            CompositionLocalProvider(LocalShelfPopupAnchor provides anchor) {
+                ShelfDialog(label, dismiss, Modifier.navigationVerticalScroll(rememberScrollState()),
+                    maxPanelWidth = 224.dp, content = entries)
+            }
         }
     }
 }

@@ -125,16 +125,14 @@ internal fun ShelfDialog(
     // Each modal has its own window. Carry the mode used to open it across that boundary once.
     val owner = LocalInputModeManager.current
     val openedWithKeys = remember { owner.inputMode == InputMode.Keyboard }
-    Dialog(
-        onDismissRequest = onDismissRequest,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
+    val anchor = LocalShelfPopupAnchor.current
+    val panel: @Composable () -> Unit = {
         val input = LocalInputModeManager.current
         LaunchedEffect(input) {
             if (openedWithKeys && input.inputMode == InputMode.Touch) input.requestInputMode(InputMode.Keyboard)
         }
         BoxWithConstraints(Modifier.observeNavigationInput(), contentAlignment = Alignment.Center) {
-            DialogBackdrop(onDismissRequest)
+            if (anchor == null) DialogBackdrop(onDismissRequest)
             val short = maxHeight < 400.dp
             val margin = when {
                 short || maxWidth < 320.dp -> 8.dp
@@ -142,7 +140,8 @@ internal fun ShelfDialog(
                 else -> 24.dp
             }
             val width = minOf(maxPanelWidth, (maxWidth - margin * 2).coerceAtLeast(1.dp))
-            val height = (maxHeight - margin * 2).coerceAtLeast(1.dp)
+            val verticalMargin = if (maxHeight < 500.dp) minOf(margin, 16.dp) else margin
+            val height = if (anchor != null) maxHeight else (maxHeight - verticalMargin * 2).coerceAtLeast(1.dp)
             // Async panels keep the same bounds through loading, errors and short/long results.
             val panelHeight = preferredPanelHeight?.coerceIn(1.dp, height)
             val inset = when {
@@ -152,7 +151,10 @@ internal fun ShelfDialog(
             }
             val gap = if (short) YummySpacing.sm else YummySpacing.md
             val colors = MaterialTheme.colorScheme
-            CompositionLocalProvider(LocalShelfOverlayInsets provides PaddingValues(0.dp)) {
+            CompositionLocalProvider(
+                LocalShelfOverlayInsets provides PaddingValues(0.dp),
+                LocalDialogPanel provides !edgeToEdge,
+            ) {
                 Surface(
                     modifier = Modifier.width(width).heightIn(min = panelHeight ?: 0.dp, max = panelHeight ?: height)
                         .semantics {
@@ -165,6 +167,7 @@ internal fun ShelfDialog(
                         .dialogNavigation(onDismissRequest)
                         .yummyDialogMotion(),
                     shape = ShelfPanelShape,
+                    border = ShelfPanelBorder,
                     color = ShelfPanelColor,
                     contentColor = colors.onSurface,
                 ) {
@@ -187,12 +190,12 @@ internal fun ShelfDialog(
                             ProvideTextStyle(MaterialTheme.typography.bodyMedium, text)
                         }
                         if (confirmButton == null && dismissButton == null) return@Column
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth().heightIn(max = height * 0.45f)
-                                .navigationVerticalScroll(rememberScrollState())
+                        val twoRows = YummySizes.actionSize * 2 + YummySpacing.sm + gap
+                        val footerLimit = maxOf(height * .45f, minOf(twoRows, height * .60f))
+                        DialogActionGroup(
+                            modifier = Modifier.fillMaxWidth().heightIn(max = footerLimit)
+                                .dialogVerticalScroll(rememberScrollState())
                                 .padding(top = gap),
-                            horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm, Alignment.End),
-                            verticalArrangement = Arrangement.spacedBy(YummySpacing.sm),
                         ) {
                             dismissButton?.invoke()
                             confirmButton?.invoke()
@@ -202,13 +205,22 @@ internal fun ShelfDialog(
             }
         }
     }
+    if (anchor != null) {
+        ShelfPopup(anchor, onDismissRequest, panel)
+    } else {
+        Dialog(
+            onDismissRequest = onDismissRequest,
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            content = panel,
+        )
+    }
 }
 
 @Composable
-private fun Modifier.dialogBodyScroll(returnFocus: FocusRequester?): Modifier {
+internal fun Modifier.dialogBodyScroll(returnFocus: FocusRequester?): Modifier {
     val scroll = rememberScrollState()
     // Interactive forms already have their own focus targets. A plain message only needs one when clipped.
-    if (returnFocus == null || scroll.viewportSize == 0 || scroll.maxValue == 0) return navigationVerticalScroll(scroll)
+    if (returnFocus == null || scroll.viewportSize == 0 || scroll.maxValue == 0) return dialogVerticalScroll(scroll)
     val scope = rememberCoroutineScope()
     return focusRing(YummyRadii.mediumShape)
         .navigationKeyPolicy { event ->
@@ -226,5 +238,5 @@ private fun Modifier.dialogBodyScroll(returnFocus: FocusRequester?): Modifier {
         }
         .focusable()
         .padding(YummySpacing.xs)
-        .navigationVerticalScroll(scroll)
+        .dialogVerticalScroll(scroll)
 }

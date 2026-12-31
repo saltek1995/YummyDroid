@@ -29,6 +29,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -300,7 +302,7 @@ internal fun ClientSavedAccounts(
             }
         },
         confirmButton = if (legacy != null) null else ({
-            DialogActionRow {
+            DialogActionGroup {
                 if (choosingViewer && profile == null) {
                     DialogActionButton(uiText(R.string.startup_viewer_guest), ::back, enabled = !busy)
                 }
@@ -388,6 +390,7 @@ private fun AccountConfirmation(
         else -> uiText(R.string.saved_accounts_switch_confirm)
     }
     val cancel = uiText(R.string.ui_cancel)
+    val cancelFocus = remember { FocusRequester() }
     val skip = uiText(R.string.saved_accounts_skip)
     val confirm = uiText(when {
         offerSave -> R.string.saved_accounts_save_continue
@@ -404,11 +407,12 @@ private fun AccountConfirmation(
             Text(if (action is AccountPrompt.Forget || action is AccountPrompt.Switch) "$title $message" else message)
         },
         scrollBody = true,
+        messageReturnFocus = cancelFocus,
         onDismissRequest = onCancel,
         confirmButton = {
-            DialogActionRow {
+            DialogActionGroup {
                 DialogActionButton(
-                    cancel, onCancel, Modifier.navigationEntryFocus(true), enabled = !busy,
+                    cancel, onCancel, Modifier.focusRequester(cancelFocus).navigationEntryFocus(true), enabled = !busy,
                 )
                 if (offerSave) {
                     DialogActionButton(skip, { onConfirm(false) }, enabled = !busy)

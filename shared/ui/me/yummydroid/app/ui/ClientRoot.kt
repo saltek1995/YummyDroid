@@ -279,7 +279,7 @@ internal fun <T> ClientRoot(
     val playing = layers.activeLayerKey == AppScreenKey.Player
     // A covered owner can miss a frame. Its pages and draft still belong to the path.
     SideEffect { navigation.owner = layers.activeLayerKey }
-    LaunchedEffect(navigation, layers.keys) { navigation.keepLayers(layers.keys) }
+    LaunchedEffect(navigation, layers.keys, navigation.visits) { navigation.keepLayers(layers.keys) }
     Box(Modifier.observeNavigationInput().then(modifier).fillMaxSize()) {
         val context = layers.context
         // Saved state must survive process recreation. Enum identity hashes do not.

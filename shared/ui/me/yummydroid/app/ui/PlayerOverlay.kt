@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.offset
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -105,12 +106,13 @@ internal fun BoxScope.PlayerOverlay(
     choices: PlayerChoices,
     queue: ClientEpisodeQueue<VideoVariant>,
     ranges: List<PlaybackSkipRange>,
-    pick: (PlaybackMenu, FocusRequester) -> Unit,
+    pick: (PlaybackMenu) -> Unit,
     select: (VideoVariant) -> Unit,
     skip: (@Composable () -> Unit)?,
     showChrome: Boolean,
     chromeInteraction: MutableInteractionSource,
     more: Boolean, showMore: (Boolean) -> Unit,
+    targetMenu: PlaybackMenu?, modifier: Modifier,
 ) {
     val shade = Color.Black.copy(alpha = .86f)
     val episode = uiText(R.string.ui_episode)
@@ -124,7 +126,7 @@ internal fun BoxScope.PlayerOverlay(
     val platformTools = events.platformActions()
     val tools = buildList {
         fun tool(menu: PlaybackMenu, icon: ImageVector, label: String, value: String = label) {
-            add(PlayerTool(label, icon, value, compactText = menu == PlaybackMenu.Quality) { pick(menu, it) })
+            add(PlayerTool(label, icon, value, compactText = menu == PlaybackMenu.Quality, menu = menu) { pick(menu) })
         }
         if (queue.episodes.size > 1) {
             tool(PlaybackMenu.Episodes, Icons.AutoMirrored.Filled.PlaylistPlay, PlaybackMenu.Episodes.label())
@@ -133,7 +135,7 @@ internal fun BoxScope.PlayerOverlay(
         if (choices.sources.size > 1) tool(PlaybackMenu.Sources, Icons.Default.Dns, PlaybackMenu.Sources.label(), source)
         if (choices.voices.size > 1) tool(PlaybackMenu.Voices, Icons.Default.RecordVoiceOver, PlaybackMenu.Voices.label(), item.video.matchingVoiceTitle)
         if (engine != null && !failed) {
-            events.subtitles?.let { open -> add(PlayerTool(PlaybackMenu.Subtitles.label(), Icons.Default.Subtitles) { open() }) }
+            if (events.subtitles != null) tool(PlaybackMenu.Subtitles, Icons.Default.Subtitles, PlaybackMenu.Subtitles.label())
             tool(PlaybackMenu.Speed, Icons.Default.Speed, PlaybackMenu.Speed.label(), "${state.speed}×")
             if (state.canSetVolume) tool(PlaybackMenu.Volume,
                 if (state.volume == 0) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
@@ -142,6 +144,7 @@ internal fun BoxScope.PlayerOverlay(
             events.pictureInPicture?.let { pip -> add(PlayerTool(uiText(R.string.player_pip), Icons.Default.PictureInPictureAlt) { pip() }) }
         }
     }
+    fun targetFor(tool: PlayerTool) = if (tool.menu == targetMenu) modifier else Modifier
     val chromeHover = Modifier.hoverable(chromeInteraction)
     val safe = WindowInsets.safeDrawing
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Horizontal))
@@ -197,7 +200,7 @@ internal fun BoxScope.PlayerOverlay(
         ) {
             // A pending duration reserves the same space without exposing a disabled slider.
             if (!failed) Box(
-                Modifier.height(40.dp).fillMaxWidth().avoidPlayerCutouts(events.cutouts).padding(horizontal = 8.dp),
+                Modifier.heightIn(min = 40.dp).fillMaxWidth().avoidPlayerCutouts(events.cutouts).padding(horizontal = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 if (state.durationMs <= 0) return@Box
@@ -212,9 +215,10 @@ internal fun BoxScope.PlayerOverlay(
                             .padding(horizontal = 5.dp),
                         color = Color.White, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(playerClock(preview?.let { (it * state.durationMs).toLong() } ?: state.positionMs),
-                        color = Color.White, maxLines = 1)
+                TimelineRow(
+                    playerClock(preview?.let { (it * state.durationMs).toLong() } ?: state.positionMs),
+                    playerClock(state.durationMs),
+                ) {
                     val accent = MaterialTheme.colorScheme.primary
                     var timelineFocused by remember { mutableStateOf(false) }
                     val emphasizeThumb = timelineFocused && showsKeyboardFocus()
@@ -224,7 +228,7 @@ internal fun BoxScope.PlayerOverlay(
                     Slider(
                         state = timeline,
                         onValueChange = { preview = it }, enabled = state.seekable,
-                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp).onFocusChanged { timelineFocused = it.isFocused }.onPreviewKeyEvent { event ->
+                        modifier = Modifier.padding(horizontal = 8.dp).onFocusChanged { timelineFocused = it.isFocused }.onPreviewKeyEvent { event ->
                             if (!state.seekable) return@onPreviewKeyEvent false
                             val delta = when (event.key) {
                                 Key.DirectionLeft -> -item.seekMs
@@ -245,12 +249,11 @@ internal fun BoxScope.PlayerOverlay(
                             preview = null
                         },
                     )
-                    Text(playerClock(state.durationMs), color = Color.White, maxLines = 1)
                 }
             }
             if (failed) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                    for (tool in tools) key(tool.label) { InlineTool(tool, 48.dp) }
+                    for (tool in tools) key(tool.label) { InlineTool(tool, 48.dp, targetFor(tool)) }
                 }
             } else BoxWithConstraints(Modifier.fillMaxWidth().height(48.dp).avoidPlayerCutouts(events.cutouts)) {
                 // Each button is measured in whole pixels, including at fractional desktop scaling.
@@ -265,18 +268,54 @@ internal fun BoxScope.PlayerOverlay(
                     if (previous == null) Spacer(slot) else PlaybackIcon(Icons.Default.SkipPrevious, uiText(R.string.player_previous), modifier = slot) { select(previous) }
                     if (bar.stepIcons) SeekButton(-item.seekSeconds, state.seekable, slot, controls)
                     PlaybackIcon(if (active) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        uiText(R.string.player_play_pause), modifier = slot.focusRequester(entry), enabled = engine != null || item.loading) {
-                        if (state.phase == VideoPhase.Ended) events.select(item.video.playerSelection(item.video, 0, item.preferredQuality, controls.intentPlaying, replay = true))
-                        else controls.toggle()
-                    }
+                        uiText(R.string.player_play_pause), modifier = slot.focusRequester(entry),
+                        enabled = engine != null || item.loading, onClick = controls::toggle)
                     if (bar.stepIcons) SeekButton(item.seekSeconds, state.seekable, slot, controls)
                     if (next == null) Spacer(slot) else PlaybackIcon(Icons.Default.SkipNext, uiText(R.string.player_next), modifier = slot) { select(next) }
                 }
                 Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
-                    for (tool in tools.take(bar.inline)) key(tool.label) { InlineTool(tool, bar.slot) }
-                    if (bar.overflow) PlayerMore(tools.drop(bar.inline), bar.slot, more, showMore)
+                    for (tool in tools.take(bar.inline)) key(tool.label) { InlineTool(tool, bar.slot, targetFor(tool)) }
+                    if (bar.overflow) {
+                        val overflow = tools.drop(bar.inline)
+                        PlayerMore(overflow, bar.slot, more, showMore,
+                            if (overflow.any { it.menu == targetMenu }) modifier else Modifier)
+                    }
                 }
             }
+        }
+    }
+}
+
+// Measure the actual clocks at the current font scale. Keep a single Slider in the
+// composition so resizing the window does not interrupt a seek or lose TV focus.
+@Composable
+private fun TimelineRow(elapsed: String, duration: String, slider: @Composable () -> Unit) {
+    val clockSize = remember { CompactLabelSize(9.sp, 16.sp) }
+    Layout(
+        modifier = Modifier.fillMaxWidth(),
+        content = {
+            Text(elapsed, color = Color.White, maxLines = 1, autoSize = clockSize)
+            Text(duration, color = Color.White, maxLines = 1, autoSize = clockSize)
+            Box(propagateMinConstraints = true) { slider() }
+        },
+    ) { children, constraints ->
+        val width = constraints.maxWidth
+        val clockBounds = Constraints(maxWidth = ((width - 8.dp.roundToPx()) / 2).coerceAtLeast(0))
+        val start = children[0].measure(clockBounds)
+        val end = children[1].measure(clockBounds)
+        // Reserve room for the hour digit even when the current position is below one hour.
+        val stacked = width - 2 * maxOf(start.width, end.width) < 112.dp.roundToPx()
+        val available = if (stacked) width else width - start.width - end.width
+        val clockHeight = maxOf(start.height, end.height)
+        val top = if (stacked) clockHeight else 0
+        val trackHeight = minOf((if (stacked) 48.dp else 40.dp).roundToPx(), (constraints.maxHeight - top).coerceAtLeast(0))
+        val track = children[2].measure(Constraints.fixed(available, trackHeight))
+        val height = maxOf(top + track.height, clockHeight).coerceIn(constraints.minHeight, constraints.maxHeight)
+        val labelArea = if (stacked) top else height
+        layout(width, height) {
+            start.placeRelative(0, (labelArea - start.height) / 2)
+            end.placeRelative(width - end.width, (labelArea - end.height) / 2)
+            track.placeRelative(if (stacked) 0 else start.width, height - track.height)
         }
     }
 }
@@ -348,6 +387,10 @@ internal fun PlaybackPicker(
     events: PlayerEvents, controls: PlayerRemote, playerVolume: PlayerVolume, select: (VideoVariant) -> Unit, dismiss: () -> Unit,
 ) {
     if (menu == PlaybackMenu.Volume) {
+        if (LocalShelfPopupAnchor.current != null) {
+            PlayerVolumePopup(menu.label(), playerVolume, engine, state.volume, dismiss)
+            return
+        }
         ShelfDialog(menu.label(), dismiss, maxPanelWidth = 460.dp) {
             Column {
                 val level = playerVolume.level ?: state.volume

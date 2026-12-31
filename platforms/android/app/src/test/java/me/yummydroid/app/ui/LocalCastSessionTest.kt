@@ -16,11 +16,14 @@ import java.net.InetAddress
 import java.net.URI
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import me.yummydroid.app.R
 import me.yummydroid.app.CastEpisode
 import me.yummydroid.app.YummyCastPlaybackPayload
+import me.yummydroid.app.data.ResolvedVideoStream
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.junit.runner.RunWith
@@ -34,6 +37,24 @@ import org.robolectric.shadows.ShadowDialog
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], application = Application::class)
 class LocalCastSessionTest {
+    @Test
+    fun castConverterRejectsRestrictedItemsBeforeBuildingReceiverData() {
+        val payload = YummyCastPlaybackPayload(
+            animeTitle = "Series", video = CastEpisode(1, 2, "Direct", "Voice", "1", emptyList()),
+        )
+        val converter = LocalCastMediaItemConverter(RuntimeEnvironment.getApplication(), payload)
+        val stream = ResolvedVideoStream("https://cdn.example/episode.mp4", "video/mp4", mapOf("Cookie" to "private"))
+        val item = stream.toMediaItem().buildUpon().setTag(Any()).build()
+        assertTrue(item.requiresLocalPlayback())
+        val failure = assertFailsWith<IllegalArgumentException> { converter.toMediaQueueItem(item) }
+        assertFalse(failure.message.orEmpty().contains("private"))
+        val direct = stream.copy(headers = mapOf("User-Agent" to "sender-only")).toMediaItem()
+        assertFalse(direct.requiresLocalPlayback())
+        val media = checkNotNull(converter.toMediaQueueItem(direct).media)
+        assertEquals(stream.url, media.contentUrl)
+        assertFalse(media.customData.toString().contains("sender-only"))
+    }
+
     @Test
     fun localMediaFollowsTheCurrentAddressAndRotatesPathsBetweenSessions() {
         val context = RuntimeEnvironment.getApplication()

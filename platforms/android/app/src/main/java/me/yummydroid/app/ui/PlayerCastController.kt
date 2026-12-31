@@ -35,6 +35,8 @@ import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.data.isPlaybackOnlySource
 import me.yummydroid.app.data.matchingEpisodeKey
+import me.yummydroid.app.data.withOfflineFile
+import me.yummydroid.app.data.withoutLocalPlayback
 import me.yummydroid.app.player.PlayerChoices
 
 class YummyCastRouteButton : MediaRouteButton {
@@ -128,9 +130,9 @@ internal fun PlayerControllerBinding.toCastControllerBinding(
         .associateBy(SourceOption::key)
     val castQualityOptions = qualityOptions
         .filter { option ->
-            option.localFile != null ||
-                option.preferredQuality != null ||
-                PreferredQuality.fromHeight(option.height) != null
+            // While a replacement resolves, the old frame can still report its files.
+            if (option.localFile != null) selectedVideo.offlineFiles.any { it.playbackUrl == option.localFile.playbackUrl }
+            else option.preferredQuality != null || PreferredQuality.fromHeight(option.height) != null
         }
         .distinctBy(QualityOption::qualityOptionIdentity)
     val qualityOptionsByKey = castQualityOptions.associateBy(QualityOption::qualityOptionIdentity)
@@ -145,12 +147,12 @@ internal fun PlayerControllerBinding.toCastControllerBinding(
         selectionPending = selectionPending,
         onPrevious = {
             previousVideo?.let { video ->
-                performCastPlaybackSelection(context, video.isOfflineAvailable) { onPlayVideoAt(video, 0L) }
+                performCastPlaybackSelection(context, video)
             }
         },
         onNext = {
             nextVideo?.let { video ->
-                performCastPlaybackSelection(context, video.isOfflineAvailable) { onPlayVideoAt(video, 0L) }
+                performCastPlaybackSelection(context, video)
             }
         },
         selectionState = CastSelectionState(
@@ -189,7 +191,7 @@ internal fun PlayerControllerBinding.toCastControllerBinding(
         ),
         onSelectEpisode = { key ->
             index.byKey[key]?.let { video ->
-                performCastPlaybackSelection(context, video.isOfflineAvailable) { onPlayVideoAt(video, 0L) }
+                performCastPlaybackSelection(context, video)
             }
         },
         onSelectSpeed = { key ->
@@ -204,55 +206,41 @@ internal fun PlayerControllerBinding.toCastControllerBinding(
         },
         onSelectSource = { key ->
             sourceOptionsByKey[key]?.let { option ->
-                performCastPlaybackSelection(context, option.video.isOfflineAvailable) {
-                    onSelectSource(option.video, playbackPlayer.currentPosition.coerceAtLeast(0L))
-                }
+                performCastPlaybackSelection(context, option.video)
             }
         },
         onSelectQuality = { key ->
             qualityOptionsByKey[key]?.let { option ->
-                performCastPlaybackSelection(context, option.localFile != null) {
-                    when {
-                        option.localFile != null -> onSelectLocalQuality(option.localFile)
-                        else -> (option.preferredQuality ?: PreferredQuality.fromHeight(option.height))
-                            ?.let(onSelectPreferredQuality)
-                    }
-                }
+                val file = option.localFile
+                val video = if (file != null) selectedVideo.withOfflineFile(file) else selectedVideo.withoutLocalPlayback()
+                val quality = option.preferredQuality ?: PreferredQuality.fromHeight(option.height)
+                performCastPlaybackSelection(context, video, quality)
             }
         },
     )
 }
 
 internal fun PlayerControllerBinding.selectCastVoice(context: Context, voice: VideoVariant) {
-    if (voice.isPlaybackOnlySource) return
-    performCastPlaybackSelection(context, voice.isOfflineAvailable) {
-        onSelectGroup(voice.groupKey, voice, playbackPlayer.currentPosition.coerceAtLeast(0L))
-    }
+    performCastPlaybackSelection(context, voice)
 }
 
 private fun PlayerControllerBinding.performCastPlaybackSelection(
     context: Context,
-    local: Boolean,
-    action: () -> Unit,
+    video: VideoVariant,
+    quality: PreferredQuality? = null,
 ) {
-    fun select() {
-        castSession.performPlaybackSelection {
-            onPlaybackSelectionStarted()
-            onPausePlayback()
-            action()
-        }
-    }
+    if (video.isPlaybackOnlySource || video.isExternalVideo) return
 
     // A session started with an online stream can switch to Local from either remote.
-    if (local && Build.VERSION.SDK_INT >= 37 &&
+    if (video.isOfflineAvailable && Build.VERSION.SDK_INT >= 37 &&
         context.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED
     ) {
         val host = context.findActivity() as? MainActivityRuntime ?: return
         host.requestLocalCastPermission {
-            if (castSession.isRemotePlayback.value && !host.isDestroyed && !host.isFinishing) select()
+            if (castSession.isRemotePlayback.value && !host.isDestroyed && !host.isFinishing) onCastSelection(video, quality)
         }
     } else {
-        select()
+        onCastSelection(video, quality)
     }
 }
 

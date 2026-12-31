@@ -111,6 +111,7 @@ internal class PlayerEvents(
     val fullScreen: (() -> Unit)? = null,
     val openBrowser: ((PlayerBrowserTarget) -> Unit)? = null,
     val subtitles: (() -> Unit)? = null,
+    val subtitlePopup: ShelfPopupAnchor? = null,
     val pictureInPicture: (() -> Unit)? = null,
 )
 

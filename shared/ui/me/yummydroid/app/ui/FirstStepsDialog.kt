@@ -127,7 +127,7 @@ private fun LessonContent(lesson: Lesson) {
     }
     Column(
         modifier = Modifier.fillMaxWidth().tabSwipe(motion = motion) { step(it) }
-            .navigationVerticalScroll(rememberScrollState()),
+            .dialogVerticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(uiText(R.string.first_steps_try), color = MaterialTheme.colorScheme.onSurfaceVariant)

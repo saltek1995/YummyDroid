@@ -60,6 +60,9 @@ data class NavigationEntry(
     val filters: BrowseFilters,
     val searchQuery: String,
     val selectedVideoGroup: String?,
+    // Occurrence within this title's current branch. Keep it on the visit so
+    // trimming the oldest parents never renumbers the remaining viewports.
+    val titleVisit: Int = 0,
 )
 
 val AppRoute.screenKey: AppScreenKey
@@ -77,6 +80,10 @@ val AppRoute.screenKey: AppScreenKey
 class ClientScreenPath(val current: NavigationEntry, parents: List<NavigationEntry> = emptyList()) {
     val parents = parents.limitParents()
     val hasParent get() = current.route != AppRoute.Home || parents.isNotEmpty()
+
+    val titleVisits: Map<Long, List<Int>>
+        get() = (parents + current).filter { it.route is AppRoute.Details }
+            .groupBy({ (it.route as AppRoute.Details).animeId }, { it.titleVisit })
 
     val keys: List<AppScreenKey>
         get() {
@@ -104,16 +111,17 @@ class ClientScreenPath(val current: NavigationEntry, parents: List<NavigationEnt
         if (target == route) return this
         // An unresolved link is a placeholder, never a destination for Back.
         val next = push(remember && route != AppRoute.Details(0L))
-        return ClientScreenPath(current.copy(route = target, selectedVideoGroup = null), next)
+        val visit = next.nextTitleVisit(id)
+        return ClientScreenPath(current.copy(route = target, selectedVideoGroup = null, titleVisit = visit), next)
     }
 
     fun play(route: AppRoute.Player): ClientScreenPath =
-        ClientScreenPath(current.copy(route = route), push(current.route !is AppRoute.Player))
+        ClientScreenPath(current.copy(route = route, titleVisit = 0), push(current.route !is AppRoute.Player))
 
     fun select(section: BrowseSection, reset: Boolean): ClientScreenPath {
         val atHome = current.route == AppRoute.Home
         val next = if (reset && atHome) emptyList() else push(!atHome)
-        return ClientScreenPath(current.copy(route = AppRoute.Home, homeSection = section), next)
+        return ClientScreenPath(current.copy(route = AppRoute.Home, homeSection = section, titleVisit = 0), next)
     }
 
     fun enterCatalog(transition: TitleCatalogTransition): ClientScreenPath =
@@ -136,6 +144,9 @@ class ClientScreenPath(val current: NavigationEntry, parents: List<NavigationEnt
         return ClientScreenPath(current, previous)
     }
 }
+
+fun List<NavigationEntry>.nextTitleVisit(id: Long): Int =
+    lastOrNull { (it.route as? AppRoute.Details)?.animeId == id }?.let { it.titleVisit + 1 } ?: 0
 
 private fun List<NavigationEntry>.limitParents(): List<NavigationEntry> {
     val limit = APP_LAYER_STACK_LIMIT - 1

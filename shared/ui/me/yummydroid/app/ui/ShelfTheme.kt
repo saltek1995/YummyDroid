@@ -35,9 +35,15 @@ private val shelfPalette = ShelfPalette()
 
 @Composable
 internal fun shelfFieldColors(): TextFieldColors {
-    if (!isLightAppearance()) return OutlinedTextFieldDefaults.colors()
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val colors = MaterialTheme.colorScheme
+    val light = isLightAppearance()
+    val muted = if (light) colors.onSurfaceVariant else colors.onSurface.copy(alpha = .50f)
     return OutlinedTextFieldDefaults.colors(
+        unfocusedContainerColor = colors.onSurface.copy(alpha = if (light) .03f else .04f),
+        focusedContainerColor = colors.primary.copy(alpha = if (light) .04f else .06f),
+        unfocusedBorderColor = colors.outline.copy(alpha = if (light) .8f else .56f),
+        unfocusedLabelColor = colors.onSurfaceVariant,
+        focusedBorderColor = colors.primary,
         disabledTextColor = muted,
         disabledLabelColor = muted,
         disabledPlaceholderColor = muted,

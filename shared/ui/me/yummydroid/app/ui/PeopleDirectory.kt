@@ -132,7 +132,7 @@ internal fun PeopleDirectory(
             }
             return@ShelfDialog
         }
-        ClientList(screen.scroll, Modifier.heightIn(max = 480.dp), showScrollbar = directory != null) {
+        ClientList(screen.scroll, Modifier.heightIn(max = 480.dp)) {
             items(page.users, key = CommunityUser::id) { user ->
                 PersonSummary(user, Modifier.navigationEntryFocus(entry == user.id)) { onSelect(user) }
             }
@@ -163,6 +163,7 @@ private fun SearchField(screen: PeopleRoute.Search, refresh: () -> Unit, submit:
         keyboard?.hide()
     }
     OutlinedTextField(
+        colors = shelfFieldColors(),
         value = screen.nickname,
         onValueChange = {
             if (it.trim() != screen.nickname.trim()) screen.reset()

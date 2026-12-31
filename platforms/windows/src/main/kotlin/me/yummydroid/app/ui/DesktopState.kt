@@ -889,7 +889,7 @@ internal class DesktopState(
         ) { visit ->
             if (session == null) {
                 shelfUpdates.withLock {
-                    val rows = withContext(Dispatchers.IO) { shelf.episodeRows(owner) }
+                    val rows = withContext(Dispatchers.IO) { shelf.readHistory(owner).effectiveRows(owner) }
                     if (!visit.lease.isCurrent) return@request
                     localHistory = rows
                     showHistory(desktopHistorySnapshot(rows, emptyList()))

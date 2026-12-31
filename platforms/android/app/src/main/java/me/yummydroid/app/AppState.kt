@@ -349,12 +349,14 @@ internal fun YummyDroidUiState.withDetailsRouteCache(
     homeSection: BrowseSection = this.homeSection,
     filters: BrowseFilters = this.filters,
     searchQuery: String = this.searchQuery,
+    titleVisit: Int = this.titleVisit,
 ): YummyDroidUiState {
     if (cachedRoute.context != contentContext()) return this
     val cachedProgress = cachedRoute.playbackProgress
     val cachedHistory = cachedRoute.playbackHistory
     return copy(
         route = route,
+        titleVisit = titleVisit,
         savedTitleId = null,
         navigationBackStack = navigationBackStack,
         homeSection = homeSection,
@@ -439,6 +441,7 @@ data class YummyDroidUiState(
     val detailsContentContext: ContentContext? = ContentContext(),
     val route: AppRoute = AppRoute.Home,
     val navigationBackStack: List<NavigationEntry> = emptyList(),
+    val titleVisit: Int = 0,
     val siteBaseUrl: String = DEFAULT_SITE_BASE_URL,
     val homeSection: BrowseSection = BrowseSection.Catalog,
     val featured: LoadState<List<Anime>> = LoadState.Loading,

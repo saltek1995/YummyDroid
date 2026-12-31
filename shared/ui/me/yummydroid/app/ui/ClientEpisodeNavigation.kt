@@ -6,6 +6,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.text.KeyboardActions
@@ -34,6 +35,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import me.yummydroid.app.R
 import me.yummydroid.app.data.PlaybackProgress
@@ -111,8 +113,15 @@ internal fun EpisodeJumpDialog(
                 val viewport = constraints.maxHeight
                 val scroll = rememberScrollState()
                 val input = Modifier.articlePaging(grid)
+                val gap = 6.dp
+                val labelHeight = MaterialTheme.typography.labelLarge.lineHeight
+                val rowHeight = with(LocalDensity.current) {
+                    maxOf(YummySizes.actionSize, labelHeight.toDp() * 2 + YummySpacing.xs * 2)
+                }
                 Layout(modifier = input.navigationVerticalScroll(scroll), content = {
                     OutlinedTextField(
+                        colors = shelfFieldColors(),
+                        shape = YummyRadii.actionShape,
                         value = query,
                         onValueChange = { query = it },
                         singleLine = true,
@@ -142,25 +151,7 @@ internal fun EpisodeJumpDialog(
                         keyboardActions = KeyboardActions(onGo = { choose() }),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Go),
                     )
-                    LazyVerticalGrid(
-                        columns = GridCells.Adaptive(104.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)),
-                        state = grid,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.fillMaxWidth().navigationScrollRegion(grid).heightIn(max = 300.dp),
-                    ) {
-                        items(layout.pageCount) { page ->
-                            val start = page * layout.pageSize
-                            val end = minOf(start + layout.pageSize, videos.size)
-                            DialogActionButton(
-                                text = remember(videos, start, end) { videos.episodePageNumbers(start, end) },
-                                primary = page == layout.normalizedPage,
-                                modifier = Modifier.navigationEntryFocus(focusRange && page == layout.normalizedPage, page),
-                                compact = true,
-                                onClick = { onSelect(start) },
-                            )
-                        }
-                    }
+                    EpisodeRangeGrid(videos, layout, grid, focusRange, rowHeight, gap, onSelect)
                 }) { children, constraints ->
                     // Keep the input mounted and focused while the IME changes the available height.
                     val width = constraints.maxWidth
@@ -174,8 +165,11 @@ internal fun EpisodeJumpDialog(
                     val field = children[0].measure(constraints.copy(minWidth = 0, maxWidth = fieldWidth))
                     val x = if (inline) field.width + 12.dp.roundToPx() else 0
                     val y = if (inline) 0 else field.height + 8.dp.roundToPx()
+                    val space = gap.roundToPx()
+                    val pitch = rowHeight.roundToPx() + space
+                    val rows = ((viewport - y + space) / pitch).coerceIn(1, 6)
                     val ranges = children[1].measure(
-                        constraints.copy(minWidth = 0, maxWidth = width - x, minHeight = 0, maxHeight = (viewport - y).coerceAtLeast(64.dp.roundToPx())),
+                        constraints.copy(minWidth = 0, maxWidth = width - x, minHeight = 0, maxHeight = rows * pitch - space),
                     )
                     layout(width, maxOf(field.height, y + ranges.height)) {
                         field.placeRelative(0, 0)
@@ -186,6 +180,40 @@ internal fun EpisodeJumpDialog(
         },
         confirmButton = null,
     )
+}
+
+@Composable
+private fun EpisodeRangeGrid(
+    videos: List<VideoVariant>,
+    layout: EpisodeGridLayout,
+    grid: LazyGridState,
+    focusRange: Boolean,
+    rowHeight: Dp,
+    gap: Dp,
+    onSelect: (Int) -> Unit,
+) {
+    Box {
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(104.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)),
+            state = grid,
+            horizontalArrangement = Arrangement.spacedBy(gap),
+            verticalArrangement = Arrangement.spacedBy(gap),
+            modifier = Modifier.fillMaxWidth().navigationScrollRegion(grid),
+        ) {
+            items(layout.pageCount) { page ->
+                val start = page * layout.pageSize
+                val end = minOf(start + layout.pageSize, videos.size)
+                DialogActionButton(
+                    text = remember(videos, start, end) { videos.episodePageNumbers(start, end) },
+                    primary = page == layout.normalizedPage,
+                    modifier = Modifier.height(rowHeight).navigationEntryFocus(focusRange && page == layout.normalizedPage, page),
+                    compact = true,
+                    onClick = { onSelect(start) },
+                )
+            }
+        }
+        Box(Modifier.matchParentSize().offset(x = 6.dp)) { ChoiceScrollIndicator(grid) }
+    }
 }
 
 @Composable

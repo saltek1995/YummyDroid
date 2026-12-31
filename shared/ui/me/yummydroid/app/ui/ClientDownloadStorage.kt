@@ -141,7 +141,7 @@ internal fun ClientDownloadStorage(
             }
         },
         confirmButton = if (entriesState is LoadState.Error) ({
-            DialogActionRow { DialogActionButton(uiText(R.string.ui_retry), onRetry, primary = true) }
+            DialogActionGroup { DialogActionButton(uiText(R.string.ui_retry), onRetry, primary = true) }
         }) else null,
     )
 }

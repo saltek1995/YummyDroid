@@ -7,6 +7,7 @@ import me.yummydroid.app.LibrarySection
 import me.yummydroid.app.LibrarySelection
 import me.yummydroid.app.ReconciledHistory
 import me.yummydroid.app.data.Anime
+import me.yummydroid.app.data.SiteHistoryMode
 import me.yummydroid.app.data.historyReset
 import me.yummydroid.app.data.historyWrite
 import me.yummydroid.app.data.writeJson
@@ -236,6 +237,79 @@ class DesktopShelfTest {
         } finally {
             pool.shutdownNow()
         }
+    }
+
+    @Test
+    fun largeHistoryCheckpointsCommitPositionAndExactJournalSlotTogether() {
+        val file = folder.root.resolve("history-91.json")
+        file.writeJson((1L..300L).map { progress(it, 1) })
+        fun save(time: Long, mirror: Long) = shelf.saveOnline(
+            91, progress(10, time).copy(positionMs = time, durationMs = 900),
+            SiteHistoryMode.Synchronize, listOf(mirror),
+        )?.change
+        save(2, 11)
+        val base = file.readText()
+        val first = checkNotNull(save(3, 12))
+        val next = checkNotNull(save(3, 13))
+        assertNull(save(2, 11))
+        assertFalse(shelf.markSent(first))
+        assertTrue(shelf.markSent(next))
+        assertEquals(base, file.readText())
+        val latest = shelf.readHistory(91)
+        assertEquals(300, latest.rows.size)
+        assertEquals(3L, latest.rows.first().positionMs)
+        assertEquals(listOf(next.copy(sent = true)), latest.pending)
+        assertTrue(shelf.readHistory(92).rows.isEmpty())
+        val oldFile = folder.root.listFiles()!!.single { it.extension == "position" }
+        val oldBytes = oldFile.readBytes()
+        shelf.save(91, progress(11, 4))
+        assertFalse(oldFile.exists())
+        oldFile.writeBytes(oldBytes)
+        assertEquals(3L, shelf.readHistory(91).rows.single { it.anime.id == 10L }.positionMs)
+        shelf.resetTitleProgress(91, 10, emptySet(), emptyList(), send = false)
+        assertFalse(shelf.readHistory(91).rows.any { it.anime.id == 10L })
+        assertTrue(shelf.pending(91).none { it.animeId == 10L })
+    }
+
+    @Test
+    fun damagedSnapshotOfTheSameLengthCannotAcceptANewPositionOrAcknowledgement() {
+        val file = folder.root.resolve("history-91.json")
+        file.writeJson((1L..300L).map { progress(it, 1) })
+        fun save(time: Long) = shelf.saveOnline(91, progress(10, time), SiteHistoryMode.Synchronize, listOf(11))
+        save(2)
+        val change = checkNotNull(save(3)?.change)
+        val checkpoint = folder.root.listFiles()!!.single { it.extension == "position" }
+        val saved = checkpoint.readText()
+        val original = file.readText()
+        val changedAt = file.lastModified() + 5_000
+        file.writeText(original.dropLast(1) + "?")
+        assertTrue(file.setLastModified(changedAt))
+        assertTrue(runCatching { save(4) }.exceptionOrNull() is IOException)
+        assertTrue(runCatching { shelf.markSent(change) }.exceptionOrNull() is IOException)
+        assertEquals(saved, checkpoint.readText())
+        file.writeText(original)
+        assertTrue(shelf.markSent(change))
+        assertEquals(300, shelf.readHistory(91).rows.size)
+    }
+
+    @Test
+    fun invalidGuestCheckpointCannotBeOverwrittenOrResurrectedByClear() {
+        val file = folder.root.resolve("history-0.json")
+        file.writeJson((1L..300L).map { progress(it, 1) })
+        shelf.save(0, progress(10, 2))
+        shelf.save(0, progress(10, 3))
+        val checkpoint = folder.root.listFiles()!!.single { it.extension == "position" }
+        val saved = checkpoint.readBytes()
+        checkpoint.writeText("{")
+        assertTrue(runCatching { shelf.readHistory(0) }.exceptionOrNull() is IOException)
+        assertTrue(runCatching { shelf.save(0, progress(10, 4)) }.exceptionOrNull() is IOException)
+        assertEquals("{", checkpoint.readText())
+        shelf.clearHistory(0)
+        assertFalse(checkpoint.exists())
+        checkpoint.writeBytes(saved)
+        assertTrue(shelf.readHistory(0).rows.isEmpty())
+        shelf.save(0, progress(12, 4))
+        assertEquals(listOf(12L), shelf.history(0).map { it.anime.id })
     }
 
     private fun progress(id: Long, updatedAt: Long = 1_750_000_000_000) =

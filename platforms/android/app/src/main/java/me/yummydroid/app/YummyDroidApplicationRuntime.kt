@@ -12,6 +12,7 @@ import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import me.yummydroid.app.data.OfflineAnimeStorage
+import me.yummydroid.app.data.OfflineDownloadQueue
 import me.yummydroid.app.data.imageHttpClient
 import me.yummydroid.app.data.totalSizeBytes
 
@@ -30,7 +31,10 @@ internal fun Context.mediaMemoryBudget(): MediaMemoryBudget {
 }
 
 // YummyDroidApplicationRuntime
-class YummyDroidApplication : Application(), ImageLoaderFactory {
+class YummyDroidApplication : Application(), ImageLoaderFactory, OfflineDownloadQueue {
+    override fun unfinishedVideoIds(animeId: Long): Set<Long>? =
+        DownloadQueueStorage.unfinishedVideoIds(this, animeId)
+
     internal val socialDrafts by lazy {
         me.yummydroid.app.ui.SocialDrafts(me.yummydroid.app.data.SocialDraftStorage(this))
     }

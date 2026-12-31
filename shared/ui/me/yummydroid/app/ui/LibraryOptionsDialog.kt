@@ -52,7 +52,7 @@ internal fun LibraryOptionsDialog(
             }
         },
         confirmButton = {
-            DialogActionRow {
+            DialogActionGroup {
                 DialogActionButton(uiText(R.string.ui_reset), { draft = LibraryPreferences() }, compact = true)
                 DialogActionButton(uiText(R.string.ui_apply), { onApply(draft) }, compact = true, primary = true)
             }

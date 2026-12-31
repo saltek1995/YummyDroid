@@ -75,7 +75,7 @@ internal fun SubtitleToolsDialog(
     ShelfDialog(
         title = title,
         onDismiss = onDismiss,
-        modifier = Modifier.navigationVerticalScroll(rememberScrollState()),
+        modifier = Modifier.dialogVerticalScroll(rememberScrollState()),
         maxPanelWidth = 480.dp,
     ) {
         Text(
@@ -87,6 +87,7 @@ internal fun SubtitleToolsDialog(
         if (options.isNotEmpty() || localLabel != null) {
             val searchLabel = uiText(R.string.subtitle_search)
             OutlinedTextField(
+                colors = shelfFieldColors(),
                 value = query,
                 onValueChange = { query = it },
                 modifier = Modifier.fillMaxWidth().navigationFocusTarget(textInput = true)

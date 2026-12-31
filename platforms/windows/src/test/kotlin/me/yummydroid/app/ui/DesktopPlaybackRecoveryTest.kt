@@ -1,19 +1,27 @@
 package me.yummydroid.app.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import kotlin.test.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,6 +32,7 @@ import me.yummydroid.app.PlaybackFailureKind
 import me.yummydroid.app.data.*
 import me.yummydroid.app.player.*
 import me.yummydroid.app.ui.theme.YummyDroidTheme
+import org.jetbrains.skia.Bitmap
 
 @OptIn(ExperimentalComposeUiApi::class)
 class DesktopPlaybackRecoveryTest {
@@ -687,6 +696,119 @@ class DesktopPlaybackRecoveryTest {
         } finally {
             scene.close()
             session.finished.cancel()
+        }
+    }
+
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    @Test
+    fun playerMenusFollowButtonsWithoutDimmingOrPausingVideo() = runBlocking(Dispatchers.Swing) {
+        val engine = Engine(VideoInput(first.url))
+        engine.state.value = VideoSnapshot(VideoPhase.Playing, 7_000L, 30_000L, seekable = true)
+        val variants = listOf(video, video.copy(player = "Other", id = 2, url = second.url),
+            video.copy(id = 3, dubbing = "Dub")) +
+            (2..40).map { video.copy(id = 100L + it, index = it, episode = it.toString()) }
+        val item = PlayerItem("Title", video, variants, engine.input, qualities = listOf(SourceQuality(720), SourceQuality(480)))
+        val width = mutableStateOf(1200.dp)
+        val scene = ImageComposeScene(1200, 640, Density(1f), coroutineContext = coroutineContext) {
+            YummyDroidTheme {
+                val session = rememberEpisodeSubtitles<SubtitleDocument>(video)
+                val anchor = remember { ShelfPopupAnchor() }.takeIf { session.open }
+                val open = rememberPlayerSubtitles(
+                    session, video, "Title", ContentLanguage.Russian, true, emptyList(), off = true,
+                    disable = {}, search = { error("Offline") }, decode = { _, _ -> error("No file") },
+                    pick = { null }, applyFile = {}, popup = anchor,
+                )
+                val events = PlayerEvents(back = { fail("Player closed") }, retry = {}, select = { fail("Selection") },
+                    progress = { _, _ -> }, ended = {}, subtitles = open, subtitlePopup = anchor)
+                Box(Modifier.width(width.value)) {
+                    ClientVideoPlayer(item, events, { engine }) { _, modifier -> Box(modifier.background(Color.White)) }
+                }
+            }
+        }
+        var time = 0L
+        suspend fun settle() {
+            repeat(10) { yield(); scene.render(time).close(); time += 40_000_000L }
+        }
+        fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
+        fun nodes() = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+        fun button(label: String) = nodes().first { label in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
+        fun panel() = nodes().singleOrNull { SemanticsProperties.PaneTitle in it.config }
+        fun click(point: Offset, secondary: Boolean = false) {
+            val button = if (secondary) PointerButton.Secondary else PointerButton.Primary
+            scene.sendPointerEvent(PointerEventType.Press, point, button = button,
+                buttons = PointerButtons(isPrimaryPressed = !secondary, isSecondaryPressed = secondary))
+            scene.sendPointerEvent(PointerEventType.Release, point, button = button, buttons = PointerButtons())
+        }
+        fun key(key: Key) {
+            scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyDown))
+            scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyUp))
+        }
+        try {
+            settle()
+            val labels = listOf("Серии", "Качество", "Источник", "Озвучка", "Субтитры", "Скорость", "Громкость плеера")
+            for ((index, label) in labels.withIndex()) {
+                val bounds = button(label).boundsInWindow
+                click(bounds.center)
+                settle()
+                val popup = assertNotNull(panel(), label).boundsInWindow
+                assertTrue(popup.bottom <= bounds.top && bounds.top - popup.bottom < 12f, "$label $bounds $popup")
+                assertTrue(bounds.center.x in popup.left..popup.right && popup.right <= 1200 && popup.top >= 0, "$label $popup")
+                scene.render(time).use { image ->
+                    Bitmap.makeFromImage(image).use { assertEquals(Color.White.toArgb(), it.getColor(160, 300), label) }
+                }
+                if (label == "Громкость плеера") {
+                    val slider = nodes().single { SemanticsActions.SetProgress in it.config && it.boundsInWindow.height > it.boundsInWindow.width }.boundsInWindow
+                    click(Offset(slider.center.x, slider.bottom - 20))
+                    settle()
+                    assertTrue(engine.volumes.last() < 25)
+                    click(Offset(slider.center.x, slider.top + 20))
+                    settle()
+                    assertTrue(engine.volumes.last() > 75)
+                    val before = engine.volumes.last()
+                    scene.sendPointerEvent(PointerEventType.Scroll, slider.center, scrollDelta = Offset(0f, 1f))
+                    settle()
+                    assertEquals(before - 5, engine.volumes.last())
+                    key(Key.DirectionUp)
+                    settle()
+                    assertEquals(before, engine.volumes.last())
+                }
+                when (index % 3) {
+                    0 -> key(Key.Escape)
+                    1 -> click(Offset(240f, 220f))
+                    else -> click(popup.center, secondary = true)
+                }
+                settle()
+                assertNull(panel(), label)
+                assertTrue(nodes().any {
+                    it.config.getOrNull(SemanticsProperties.Focused) == true && it.boundsInWindow == bounds
+                }, "Focus did not return to $label")
+                assertEquals(true, engine.playing)
+                assertTrue(engine.seeks.isEmpty())
+            }
+            width.value = 360.dp
+            settle()
+            val more = button("Ещё").boundsInWindow
+            click(more.center)
+            settle()
+            val options = assertNotNull(panel()).boundsInWindow
+            assertTrue(more.center.x in options.left..options.right && options.bottom <= more.top)
+            click(button("Скорость").boundsInWindow.center)
+            settle()
+            val compact = assertNotNull(panel()).boundsInWindow
+            assertTrue(more.center.x in compact.left..compact.right && compact.bottom <= more.top, "$more $compact")
+            width.value = 1200.dp
+            settle()
+            val speed = button("Скорость").boundsInWindow
+            val expanded = assertNotNull(panel()).boundsInWindow
+            assertTrue(speed.center.x in expanded.left..expanded.right && expanded.bottom <= speed.top)
+            key(Key.Escape)
+            settle()
+            assertNull(panel())
+            assertTrue(nodes().any {
+                it.config.getOrNull(SemanticsProperties.Focused) == true && it.boundsInWindow == speed
+            })
+        } finally {
+            scene.close()
         }
     }
 

@@ -134,11 +134,22 @@ private fun List<OfflineVideoFile>.validOfflineFiles(): List<OfflineVideoFile> {
 }
 
 // OfflineAnimeStorageRuntime
-class OfflineAnimeStorage internal constructor(private val rootDir: File) {
-    constructor(context: Context) : this(resolveOfflineContentRoot(context.applicationContext).apply { mkdirs() })
+fun interface OfflineDownloadQueue {
+    /** All viewers share the media directory. Null means ownership could not be established. */
+    fun unfinishedVideoIds(animeId: Long): Set<Long>?
+}
+
+class OfflineAnimeStorage internal constructor(
+    private val rootDir: File,
+    queue: OfflineDownloadQueue? = null,
+) {
+    constructor(context: Context) : this(
+        resolveOfflineContentRoot(context.applicationContext).apply { mkdirs() },
+        context.applicationContext as? OfflineDownloadQueue,
+    )
 
     private val indexFile = File(rootDir, OFFLINE_ANIME_INDEX_FILE_NAME)
-    private val downloadRegistry = OfflineDownloadRegistry(rootDir)
+    private val downloadRegistry = OfflineDownloadRegistry(rootDir, queue)
     val changes: StateFlow<Long> = OfflineStorageAccess.changes(rootDir)
 
     fun readAll(): List<OfflineAnimeEntry> = synchronized(OfflineStorageAccess) {
@@ -269,7 +280,8 @@ class OfflineAnimeStorage internal constructor(private val rootDir: File) {
         if (updatedVideos.none { it.isOfflineAvailable }) {
             index.remove(animeId)
             val directory = File(rootDir, animeId.toString())
-            if (!OfflineStorageAccess.isDownloading(directory)) directory.deleteRecursively()
+            // Removing the last completed episode does not cancel paused siblings.
+            if (!OfflineStorageAccess.isDownloading(directory)) directory.delete()
         } else {
             index[animeId] = entry.copy(videos = updatedVideos, updatedAtMs = System.currentTimeMillis())
         }
@@ -553,7 +565,10 @@ internal object OfflineStorageAccess {
     fun isDownloading(directory: File): Boolean = directory.canonicalFile in writers
 }
 
-internal class OfflineDownloadRegistry(private val rootDir: File) {
+internal class OfflineDownloadRegistry(
+    private val rootDir: File,
+    private val queue: OfflineDownloadQueue? = null,
+) {
     fun completedFilesBySlot(
         animeId: Long,
         cleanup: Boolean = true,
@@ -601,7 +616,8 @@ internal class OfflineDownloadRegistry(private val rootDir: File) {
             !matches
         }
         removed.forEach { it.playbackUrl.toOfflineLocalFile()?.deleteOfflineDownloadPackage() }
-        writeIndex(animeId, index.copy(records = retained))
+        if (retained.isEmpty()) indexFile(animeId).delete()
+        else writeIndex(animeId, index.copy(records = retained))
     }
 
     private fun completedRecords(animeId: Long): List<OfflineDownloadRecord> {
@@ -666,28 +682,39 @@ internal class OfflineDownloadRegistry(private val rootDir: File) {
         val keepPaths = records.mapNotNullTo(mutableSetOf()) { record ->
             record.playbackUrl.toOfflineLocalFile()?.absolutePath
         }
-        val now = System.currentTimeMillis()
+        val cutoff = System.currentTimeMillis() - STALE_PARTIAL_DOWNLOAD_MS
+        val unfinished = lazy(LazyThreadSafetyMode.NONE) { queue?.unfinishedVideoIds(animeId) }
         animeDir.walkBottomUp().forEach { file ->
-            cleanupFile(file, animeDir, keepPaths, now)
+            when {
+                file == animeDir -> Unit
+                file.isDirectory -> if (file.listFiles().isNullOrEmpty()) file.delete()
+                file.absolutePath in keepPaths -> Unit
+                file.isAbandonedPartial(cutoff, unfinished) -> file.delete()
+                // Missing registry metadata is not proof that completed media can be deleted.
+                else -> Unit
+            }
         }
     }
 
-    private fun cleanupFile(file: File, animeDir: File, keepPaths: Set<String>, nowMs: Long) {
-        when {
-            file == animeDir -> Unit
-            file.isDirectory -> if (file.listFiles().isNullOrEmpty()) file.delete()
-            file.name == OFFLINE_ANIME_DOWNLOAD_INDEX_FILE_NAME -> Unit
-            file.absolutePath in keepPaths -> Unit
-            file.isStalePartialDownload(nowMs) -> file.deleteOfflineDownloadPackage()
-            // Missing registry metadata is not proof that completed media can be deleted.
-            else -> Unit
+    private fun File.isAbandonedPartial(cutoff: Long, unfinished: Lazy<Set<Long>?>): Boolean {
+        val part = when {
+            extension.equals("part", ignoreCase = true) -> this
+            extension.equals("state", ignoreCase = true) || name.endsWith(".part.identity") ->
+                File(parentFile, nameWithoutExtension)
+            else -> return false
         }
-    }
+        if (lastModified() > cutoff) return false
+        if (!part.name.endsWith(".part") || !part.isFile || part.length() == 0L) return true
 
-    private fun File.isStalePartialDownload(nowMs: Long): Boolean {
-        val isPartial = extension.equals("part", ignoreCase = true) ||
-            extension.equals("state", ignoreCase = true)
-        return isPartial && nowMs - lastModified().coerceAtLeast(0L) >= STALE_PARTIAL_DOWNLOAD_MS
+        // A track and its checkpoint form one unit, even if only one timestamp changed.
+        // This covers legacy single-track names, both HLS/DASH tracks and direct transfers.
+        val checkpoints = listOf(part.hlsStateFile(), File(part.parentFile, "${part.name}.identity"))
+            .filter { it.isFile && it.length() > 0L }
+        if (checkpoints.isEmpty()) return true
+        if (part.lastModified() > cutoff || checkpoints.any { it.lastModified() > cutoff }) return false
+        val owned = unfinished.value ?: return false
+        val videoId = part.name.substringBefore('_').toLongOrNull() ?: return true
+        return videoId !in owned
     }
 }
 

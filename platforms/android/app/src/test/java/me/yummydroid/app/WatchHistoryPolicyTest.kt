@@ -3,7 +3,9 @@ package me.yummydroid.app
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -118,17 +120,30 @@ class WatchHistoryPolicyTest {
     }
 
     @Test
-    fun pageCollectorDeduplicatesEntriesAndStopsAfterTwoDuplicatePages() = runBlocking {
+    fun twoRepeatedPagesAreAnIncompleteSnapshot() = runBlocking {
         val firstPage = listOf(watchHistoryProgress(animeId = 1, videoId = 10, updatedAtMs = 100))
         val requestedOffsets = mutableListOf<Int>()
 
-        val result = collectWatchHistoryPages(pageSize = 100, maxOffset = 1_000) { _, offset ->
-            requestedOffsets += offset
-            firstPage
+        assertFailsWith<IncompleteWatchHistoryException> {
+            collectWatchHistoryPages(pageSize = 100, maxOffset = 1_000) { _, offset ->
+                requestedOffsets += offset
+                firstPage
+            }
         }
 
-        assertEquals(firstPage, result)
         assertEquals(listOf(0, 100, 200), requestedOffsets)
+    }
+
+    @Test
+    fun repeatedPageCannotReplaceTheStoredOrVisibleHistory() = runBlocking {
+        val saved = watchHistoryProgress(animeId = 1, videoId = 10, updatedAtMs = 100)
+        val stored = mutableListOf(saved)
+        val coordinator = watchHistoryCoordinator(stored, fetchHistoryPage = { _, _ ->
+            listOf(watchHistoryProgress(animeId = 2, videoId = 20, updatedAtMs = 200))
+        })
+        val result = coordinator.load(WatchHistoryRefreshPlan(false), { true }, {}, { false })
+        assertEquals(mapOf(1L to saved), assertIs<WatchHistoryResolution.Ready>(result).progress)
+        assertEquals(listOf(saved), stored)
     }
 
     @Test

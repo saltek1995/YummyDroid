@@ -6,12 +6,16 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.read
 import kotlin.concurrent.write
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.decodeFromStream
 
 class AccountVideoSubscriptionStorage internal constructor(private val prefs: SharedPreferences) {
     constructor(context: Context) : this(context.applicationContext.getSharedPreferences(
@@ -366,14 +370,17 @@ class AuthStorage internal constructor(
 
 // FileAnimeContentCacheStorage
 class AnimeContentCacheStorage internal constructor(
-    private val rootDir: File,
+    rootDir: File,
     diskWriter: CacheDiskWriter = CacheDiskWriter.Default,
 ) {
     constructor(context: Context) : this(File(context.cacheDir, CACHE_DIR_NAME))
 
-    private class CacheState(val diskWriter: CacheDiskWriter) {
+    private class CacheState(rootDir: File, val diskWriter: CacheDiskWriter) {
         val clearLock = ReentrantReadWriteLock()
-        val fileLocks = ConcurrentHashMap<String, Any>()
+        // A snapshot operation can take a file lock. Separate stripes keep that order acyclic.
+        val snapshotLocks = Array(32) { Any() }
+        val fileLocks = Array(32) { Any() }
+        val diskBudget = AnimeContentDiskBudget(rootDir, FILTER_CATALOG_CACHE_TTL_MS, ::isSavedMarks)
         val memoryCache = ConcurrentHashMap<String, MemoryCacheEntry>()
         val pending = ConcurrentHashMap<String, PendingWrite>()
         val suppressedDiskKeys = ConcurrentHashMap.newKeySet<String>()
@@ -381,7 +388,8 @@ class AnimeContentCacheStorage internal constructor(
         var generation = 0L
     }
 
-    private val state = states.getOrPut(rootDir.canonicalFile) { CacheState(diskWriter) }
+    private val rootDir = rootDir.canonicalFile
+    private val state = states.getOrPut(this.rootDir) { CacheState(this.rootDir, diskWriter) }
 
     internal fun generation(): Long = state.clearLock.read { state.generation }
 
@@ -496,7 +504,11 @@ class AnimeContentCacheStorage internal constructor(
     )
 
     fun saveUserAnimeMarks(userId: Long, marks: Map<Long, UserAnimeMark>) {
-        write(name = animeContentCacheName("user_anime_marks_v1", userId.animeContentCacheUserPart()), value = marks)
+        write(
+            name = animeContentCacheName("user_anime_marks_v1", userId.animeContentCacheUserPart()),
+            value = marks,
+            persistent = true,
+        )
     }
 
     fun readAnimeWithVideos(
@@ -567,8 +579,10 @@ class AnimeContentCacheStorage internal constructor(
         Unit
     }
 
-    private inline fun <T> withVideoCacheLock(language: ContentLanguage, userId: Long?, animeId: Long, block: () -> T): T =
-        withCacheFileLock(animeContentCacheName("video_snapshot", language.apiCode, userId.animeContentCacheUserPart(), animeId), block)
+    private inline fun <T> withVideoCacheLock(language: ContentLanguage, userId: Long?, animeId: Long, block: () -> T): T {
+        val name = animeContentCacheName("video_snapshot", language.apiCode, userId.animeContentCacheUserPart(), animeId)
+        return withCacheLock(state.snapshotLocks, name, block)
+    }
 
     fun readSchedule(language: ContentLanguage): List<ScheduleAnime>? = readFresh(
         name = animeContentCacheName("schedule", language.apiCode),
@@ -582,7 +596,6 @@ class AnimeContentCacheStorage internal constructor(
     fun clear() {
         state.clearLock.write {
             state.generation += 1L
-            state.fileLocks.clear()
             state.memoryCache.clear()
             state.pending.clear()
             state.suppressedDiskKeys.clear()
@@ -598,7 +611,6 @@ class AnimeContentCacheStorage internal constructor(
         state.memoryCache.keys.removeIf { it !in publicKeys }
         state.pending.keys.removeIf { it !in publicKeys }
         state.suppressedDiskKeys.removeIf { it !in publicKeys }
-        state.fileLocks.keys.removeIf { it !in publicKeys }
         enqueueClear {
             rootDir.listFiles().orEmpty().filterNot { it.nameWithoutExtension in publicKeys }
                 .map { it.delete() || !it.exists() }.all { it }
@@ -609,6 +621,7 @@ class AnimeContentCacheStorage internal constructor(
         val generation = state.generation
         state.diskReadsEnabled = false
         state.diskWriter.enqueue {
+            state.diskBudget.reset()
             val deleted = delete()
             state.clearLock.write {
                 if (state.generation == generation && deleted) state.diskReadsEnabled = true
@@ -644,12 +657,14 @@ class AnimeContentCacheStorage internal constructor(
         }
     }
 
-    private inline fun <reified T> write(name: String, value: T) {
+    private inline fun <reified T> write(name: String, value: T, persistent: Boolean = false) {
         withCacheFileLock(name) {
             val savedAtMs = System.currentTimeMillis()
             putMemoryCacheEntry(name, savedAtMs, value)
             enqueueWrite(name, PendingWrite(MemoryCacheEntry(savedAtMs, value ?: return@withCacheFileLock))) {
-                cacheFile(name).writeJson(CacheEnvelope(savedAtMs = savedAtMs, value = value))
+                val file = cacheFile(name)
+                file.writeJson(CacheEnvelope(savedAtMs = savedAtMs, value = value))
+                if (persistent) state.diskBudget.remove(file) else state.diskBudget.record(file)
             }
         }
     }
@@ -659,6 +674,7 @@ class AnimeContentCacheStorage internal constructor(
         enqueueWrite(name, PendingWrite(null)) {
             val file = cacheFile(name)
             check(file.delete() || !file.exists()) { "Cannot delete cache entry" }
+            state.diskBudget.remove(file)
         }
     }
 
@@ -696,9 +712,12 @@ class AnimeContentCacheStorage internal constructor(
             .forEach { entry -> state.memoryCache.remove(entry.key, entry.value) }
     }
 
-    private inline fun <T> withCacheFileLock(name: String, block: () -> T): T {
+    private inline fun <T> withCacheFileLock(name: String, block: () -> T): T =
+        withCacheLock(state.fileLocks, name, block)
+
+    private inline fun <T> withCacheLock(locks: Array<Any>, name: String, block: () -> T): T {
         return state.clearLock.read {
-            synchronized(state.fileLocks.getOrPut(name) { Any() }) {
+            synchronized(locks[(name.hashCode() and Int.MAX_VALUE) % locks.size]) {
                 block()
             }
         }
@@ -729,6 +748,17 @@ class AnimeContentCacheStorage internal constructor(
     }
 
     private companion object {
+        // Existing filenames are opaque hashes. Only marks use a map payload and have no expiry.
+        @OptIn(ExperimentalSerializationApi::class)
+        fun isSavedMarks(file: File): Boolean = try {
+            file.inputStream().buffered().use { AppJson.decodeFromStream<CacheEnvelope<Map<Long, UserAnimeMark>>>(it) }
+            true
+        } catch (_: SerializationException) {
+            false
+        } catch (_: IOException) {
+            true // Leave unreadable snapshots alone.
+        }
+
         val states = ConcurrentHashMap<File, CacheState>()
         const val CACHE_DIR_NAME = "anime_text_cache"
         const val BROWSE_CACHE_TTL_MS = 20L * 60L * 1000L

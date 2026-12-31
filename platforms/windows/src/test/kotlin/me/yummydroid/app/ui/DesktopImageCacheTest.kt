@@ -2,7 +2,10 @@ package me.yummydroid.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -15,6 +18,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
@@ -50,12 +54,48 @@ class DesktopImageCacheTest {
             widths += width
             bitmap(2, 3)
         }
+        for (width in listOf(36, 44, 58, 64, 65, 87, 96, 116, 128, 144, 192)) {
+            cache.load(desktopImageKey("cover", width))
+        }
         val poster = cache.load(desktopImageKey("cover", 220))
         assertSame(poster, cache.load(desktopImageKey("cover", 256)))
         for (width in listOf(257, 384, 385, 513, 769, 1100, null)) {
             cache.load(desktopImageKey("cover", width))
         }
-        assertEquals(listOf(256, 384, 512, 768, 1024, null), widths)
+        assertEquals(listOf(64, 96, 128, 192, 256, 384, 512, 768, 1024, null), widths)
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test fun rowImagesUsePhysicalPixelsBeforeTheFirstFetch() = runBlocking(Dispatchers.Swing) {
+        val requests = ConcurrentLinkedQueue<DesktopImageKey>()
+        val cache = DesktopImageCache { url, width, _ ->
+            requests.add(DesktopImageKey(url, width))
+            val pixels = width ?: 1024
+            bitmap(pixels, if (url == "avatar") pixels else pixels * 3 / 2)
+        }
+        val scene = ImageComposeScene(320, 240, Density(2f), coroutineContext = coroutineContext) {
+            Box(Modifier.fillMaxSize()) {
+                PosterImage("avatar", null, Modifier.size(44.dp), cornerRadius = 22.dp, cache = cache)
+                PosterImage("download", null, Modifier.width(58.dp).aspectRatio(2f / 3f), cache = cache)
+            }
+        }
+        try {
+            var time = 0L
+            withTimeout(5_000) {
+                do {
+                    scene.render(time).close()
+                    time += 16_000_000L
+                    delay(10)
+                } while (requests.size < 2 || requests.any { cache.peek(it) == null })
+            }
+            assertEquals(
+                listOf(DesktopImageKey("avatar", 96), DesktopImageKey("download", 128)),
+                requests.sortedBy { it.url },
+            )
+            assertEquals((96L * 96 + 128L * 192) * 4, cache.memoryBytes())
+        } finally {
+            scene.close()
+        }
     }
 
     @Test fun entryAndPixelBudgetsEvictInAccessOrderAndSkipOversizedImages() = runBlocking {
@@ -160,7 +200,10 @@ class DesktopImageCacheTest {
                 CompositionLocalProvider(imageNetworkAccess(saved)) {
                     if (gallery) {
                         CompositionLocalProvider(LocalScreenshotFallbacks provides mapOf("full" to "small")) {
-                            PosterImage("full", null, Modifier.fillMaxSize(), cache = cache)
+                            PosterImage(
+                                "full", null, Modifier.fillMaxSize(), cache = cache,
+                                artwork = ArtworkFrame(ArtworkPage.Current, 0, null) {},
+                            )
                         }
                     } else PosterImage("cover", null, Modifier.fillMaxSize(), fallbackId = 1L, cache = cache)
                 }
@@ -179,7 +222,7 @@ class DesktopImageCacheTest {
             saved = true
             renderUntil { cancelled.isCompleted && calls.size >= 2 }
             saved = false
-            renderUntil { cache.peek(desktopImageKey("cover", null)) != null }
+            renderUntil { cache.peek(desktopImageKey("cover", 8)) != null }
             session = ContentContext(offline = true)
             gallery = true
             renderUntil { calls.size >= 5 }

@@ -24,7 +24,7 @@ internal fun GuestHistoryDialog(
             Text(uiText(R.string.ui_local_watch_history_merge_message, viewer.nickname, offer.entryCount))
         },
         confirmButton = {
-            DialogActionRow {
+            DialogActionGroup {
                 DialogActionButton(
                     text = uiText(R.string.ui_do_not_add),
                     onClick = dismiss,

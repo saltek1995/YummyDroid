@@ -7,6 +7,14 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import me.yummydroid.app.data.PlaybackProvider
+import me.yummydroid.app.data.PlaybackRequestHeaders
+import me.yummydroid.app.data.PlaybackSessionDescriptor
+import me.yummydroid.app.data.PreferredQuality
+import me.yummydroid.app.data.ResolvedVideoStream
+import me.yummydroid.app.data.VideoVariant
+import me.yummydroid.app.player.PlaybackChangeKind
+import okhttp3.OkHttpClient
 
 class PlayerCastTest {
     @Test
@@ -151,18 +159,63 @@ class PlayerCastTest {
     }
 
     @Test
-    fun castSelectionAutoplayAppliesToExactlyOneFollowingMediaLoad() {
-        val coordinator = CastPlaybackSelectionCoordinator()
-        var actionCalled = false
-
-        assertFalse(coordinator.consumePlayWhenReady(defaultValue = false))
-        coordinator.perform { actionCalled = true }
-
-        assertTrue(actionCalled)
-        assertTrue(coordinator.consumePlayWhenReady(defaultValue = false))
-        assertFalse(coordinator.consumePlayWhenReady(defaultValue = false))
-        assertTrue(coordinator.consumePlayWhenReady(defaultValue = true))
+    fun castPreservesReceiverIntentAndPositionWithinAnEpisode() {
+        val video = castVideo()
+        val targets = mapOf(
+            PlaybackChangeKind.Quality to video,
+            PlaybackChangeKind.Source to video.copy(id = 2L, player = "Other"),
+            PlaybackChangeKind.Voice to video.copy(id = 3L, dubbing = "Another studio"),
+        )
+        for ((kind, target) in targets) for (playing in listOf(false, true)) {
+            val change = video.castPlaybackSelection(target, PreferredQuality.P720, 42_500L, playing, null, !playing)
+            assertEquals(kind, change.kind)
+            assertEquals(42_500L, change.positionMs)
+            assertEquals(playing, change.playWhenReady)
+            assertEquals(playing, change.previousPlayWhenReady)
+        }
     }
+
+    @Test
+    fun episodeStartsOnConfirmationAndCancelledChoiceCannotStartAnotherSelection() {
+        val video = castVideo()
+        val next = video.copy(id = 2L, episode = "2", index = 2)
+        val request = video.castPlaybackSelection(next, PreferredQuality.Auto, 7_000L, false, null, true)
+        assertEquals(PlaybackChangeKind.Episode, request.kind)
+        assertEquals(0L, request.positionMs)
+        assertTrue(request.playWhenReady)
+        assertFalse(request.previousPlayWhenReady)
+        val afterCancel = video.castPlaybackSelection(video, PreferredQuality.P720, 7_000L, false, null, true)
+        assertFalse(afterCancel.playWhenReady)
+        val replacement = video.castPlaybackSelection(video, PreferredQuality.P480, 0L, false, 8_000L, true)
+        assertTrue(replacement.playWhenReady)
+        assertEquals(8_000L, replacement.positionMs)
+    }
+
+    @Test
+    fun castAllowsDirectAndLocalMediaAndRejectsBrowserBoundStreams() {
+        val url = "https://cdn.example/episode.mp4"
+        val defaults = PlaybackRequestHeaders({ "https://site.example" }) { null }.playback(url, url)
+        val stream = ResolvedVideoStream(url, "video/mp4", defaults)
+        assertTrue(stream.canPlayOnCast())
+        assertTrue(stream.copy(headers = emptyMap()).canPlayOnCast())
+        assertTrue(stream.copy(url = "file:///local.mp4").canPlayOnCast())
+        assertTrue(stream.copy(url = "content://downloads/123").canPlayOnCast())
+        assertFalse(stream.copy(provider = PlaybackProvider.Yummy).canPlayOnCast())
+        assertFalse(stream.copy(provider = PlaybackProvider.Cvh).canPlayOnCast())
+        assertFalse(stream.copy(url = "https://user:pass@cdn.example/video").canPlayOnCast())
+        for (name in listOf("cookie", "AUTHORIZATION", "Authorizations", "Accepts-Controls", "X-Access")) {
+            assertFalse(stream.copy(headers = defaults + (name to "private")).canPlayOnCast(), name)
+        }
+        val session = object : PlaybackSessionDescriptor {
+            override fun open(client: OkHttpClient) = error("Checking access must not start a provider session")
+        }
+        assertFalse(stream.copy(sessionDescriptor = session).canPlayOnCast())
+    }
+
+    private fun castVideo() = VideoVariant(
+        1L, 1L, "Direct", dubbing = "Studio", episode = "1", url = "https://cdn.example/episode.mp4",
+        index = 1, durationSeconds = 1200, views = 0L,
+    )
 
     @Test
     fun castDisconnectWaitsForPlaybackTransferBeforeShowingLocalPlayer() {

@@ -130,7 +130,7 @@ internal fun RandomTitleDialog(
                     ) {
                         Text(
                             uiText(R.string.site_menu_random_failed),
-                            Modifier.weight(1f, fill = false).navigationVerticalScroll(rememberScrollState()),
+                            Modifier.weight(1f, fill = false).dialogVerticalScroll(rememberScrollState()),
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.error,
                             textAlign = TextAlign.Center,

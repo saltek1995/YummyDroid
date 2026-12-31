@@ -285,7 +285,7 @@ private fun <T> MessagePanel(
                     // Several failures can coexist. Keep the list and draft reachable even with the IME open.
                     Column(
                         Modifier.fillMaxWidth().heightIn(max = if (emptyInbox) availableHeight else availableHeight * 0.3f)
-                            .navigationVerticalScroll(rememberScrollState()),
+                            .dialogVerticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         val failed = pages.failedAt
@@ -304,7 +304,7 @@ private fun <T> MessagePanel(
                     if (composer != null) {
                         Column(
                             Modifier.fillMaxWidth().heightIn(max = availableHeight * 0.6f)
-                                .navigationVerticalScroll(rememberScrollState()).padding(top = 6.dp),
+                                .dialogVerticalScroll(rememberScrollState()).padding(top = 6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             composer(availableHeight < 320.dp, narrow)

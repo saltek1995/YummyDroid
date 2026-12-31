@@ -5,7 +5,6 @@ import me.yummydroid.app.data.toOfflineFilterCatalog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,7 +16,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -33,10 +31,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import me.yummydroid.app.R
 import me.yummydroid.app.data.BrowseFilters
@@ -102,8 +98,8 @@ internal fun CatalogFiltersDialog(
         paneTitle = uiText(if (isHistory) R.string.history_filters else R.string.ui_filters),
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 620.dp).navigationVerticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(max = 620.dp).dialogVerticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(YummySpacing.sm),
             ) {
                 if (isHistory) {
                     SettingsSwitchRow(
@@ -242,8 +238,6 @@ private fun OfflineFilterNotice() {
             Text(
                 text = uiText(R.string.ui_offline_only_downloaded_anime_are_shown),
                 style = MaterialTheme.typography.bodyMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -258,93 +252,18 @@ private fun FiltersDialogActions(
     activeCount: Int,
     enabled: Boolean,
 ) {
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val buttonRowWidth = if (activeCount > 0) 344.dp else 320.dp
-        val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-        if (maxWidth < 220.dp * scale && usePhoneLayout()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                DialogActionIconButton(Icons.Default.RestartAlt, uiText(R.string.ui_reset), onReset)
-                DialogActionButton(
-                    text = uiText(R.string.ui_apply),
-                    badgeText = activeCount.takeIf { it > 0 }?.toString(),
-                    primary = true,
-                    compact = true,
-                    modifier = Modifier.weight(1f).focusRequester(applyFocusRequester),
-                    enabled = enabled,
-                    onClick = onApply,
-                )
-            }
-        } else if (maxWidth < buttonRowWidth * scale) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(YummySpacing.sm),
-            ) {
-                SecondaryFiltersDialogActions(onReset, onCancel)
-                DialogActionButton(
-                    text = uiText(R.string.ui_apply),
-                    badgeText = activeCount.takeIf { it > 0 }?.toString(),
-                    primary = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(applyFocusRequester),
-                    enabled = enabled,
-                    onClick = onApply,
-                )
-            }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                SecondaryFiltersDialogAction(uiText(R.string.ui_reset), onReset)
-                SecondaryFiltersDialogAction(uiText(R.string.ui_cancel), onCancel)
-                DialogActionButton(
-                    text = uiText(R.string.ui_apply),
-                    badgeText = activeCount.takeIf { it > 0 }?.toString(),
-                    primary = true,
-                    compact = true,
-                    modifier = Modifier
-                        .weight(1.25f)
-                        .focusRequester(applyFocusRequester),
-                    enabled = enabled,
-                    onClick = onApply,
-                )
-            }
-        }
+    DialogActionGroup {
+        DialogActionButton(uiText(R.string.ui_reset), onReset)
+        DialogActionButton(uiText(R.string.ui_cancel), onCancel)
+        DialogActionButton(
+            text = uiText(R.string.ui_apply),
+            badgeText = activeCount.takeIf { it > 0 }?.toString(),
+            primary = true,
+            modifier = Modifier.focusRequester(applyFocusRequester),
+            enabled = enabled,
+            onClick = onApply,
+        )
     }
-}
-
-@Composable
-private fun SecondaryFiltersDialogActions(
-    onReset: () -> Unit,
-    onCancel: () -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        SecondaryFiltersDialogAction(uiText(R.string.ui_reset), onReset)
-        SecondaryFiltersDialogAction(uiText(R.string.ui_cancel), onCancel)
-    }
-}
-
-@Composable
-private fun androidx.compose.foundation.layout.RowScope.SecondaryFiltersDialogAction(
-    text: String,
-    onClick: () -> Unit,
-) {
-    DialogActionButton(
-        text = text,
-        modifier = Modifier.weight(1f),
-        compact = true,
-        onClick = onClick,
-    )
 }
 
 @Composable

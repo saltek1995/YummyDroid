@@ -8,12 +8,16 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -167,14 +171,14 @@ class DownloadScreenUiTest {
         }
     }
 
-    private fun openPickerWithSavedEpisodes() {
+    private fun openPickerWithSavedEpisodes(language: ContentLanguage = ContentLanguage.English) {
         val videos = (1L..12L).map { id -> downloadPlanTestVideo(id, "CVH", "Voice A", id.toString(), 720).copy(playerId = 1) } +
             downloadPlanTestVideo(13, "CVH", "Voice B", "1", 720)
         val first = videos.first()
         compose.setContent {
             CompositionLocalProvider(
                 LocalAppNavigationController provides remember { AppNavigationController() },
-                LocalUiLanguage provides ContentLanguage.English,
+                LocalUiLanguage provides language,
             ) {
                 DownloadScreenTheme {
                     DownloadPlanDialog(
@@ -190,12 +194,94 @@ class DownloadScreenUiTest {
     }
 
     @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun phonePlanFillsTheRowWithBothActionsBelowTheCount() {
+        openPickerWithSavedEpisodes()
+        compose.captureDialog("android-download-picker-phone")
+        checkPlanFooter("Selected ·", "Cancel", "Download")
+    }
+
+    @Test
+    @Config(qualifiers = "ru-rRU-w320dp-h760dp-port-mdpi", fontScale = 2f)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun largePhoneLabelsKeepTheFullDownloadAndCancelActions() {
+        openPickerWithSavedEpisodes(ContentLanguage.Russian)
+        compose.captureDialog("android-download-picker-phone-large")
+        checkPlanFooter("Выбрано", "Отмена", "Скачать")
+    }
+
+    @Test
+    @Config(qualifiers = "ru-rRU-w360dp-h260dp-land-mdpi", fontScale = 1.6f)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun shortPlanCanScrollToBothLargeActions() {
+        openPickerWithSavedEpisodes(ContentLanguage.Russian)
+        checkPlanFooter("Выбрано", "Отмена", "Скачать")
+        compose.captureDialog("android-download-picker-short-large")
+    }
+
+    private fun checkPlanFooter(countLabel: String, cancelLabel: String, downloadLabel: String, inline: Boolean = false) {
+        val footer = compose.onNode(
+            SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and
+                hasAnyDescendant(hasText(cancelLabel)),
+            useUnmergedTree = true,
+        ).getUnclippedBoundsInRoot()
+        val count = compose.onNodeWithText(countLabel, substring = true).getUnclippedBoundsInRoot()
+        val cancel = compose.onNodeWithText(cancelLabel).getUnclippedBoundsInRoot()
+        val download = compose.onNodeWithText(downloadLabel).getUnclippedBoundsInRoot()
+        assertEquals(footer.left, count.left)
+        assertEquals(footer.right, download.right)
+        if (inline) {
+            assertTrue(count.right < cancel.left && count.bottom > cancel.top)
+        } else {
+            assertTrue(count.bottom < cancel.top)
+            assertEquals(footer.left, cancel.left)
+        }
+        if (cancel.top == download.top) {
+            assertTrue(cancel.right < download.left)
+        } else {
+            assertTrue(cancel.bottom < download.top)
+            assertEquals(footer.right, cancel.right)
+            assertEquals(footer.left, download.left)
+        }
+        for (label in listOf(cancelLabel, downloadLabel)) {
+            val button = compose.onNodeWithText(label).performScrollTo().assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp).getUnclippedBoundsInRoot()
+            val layouts = mutableListOf<TextLayoutResult>()
+            val text = compose.onNodeWithText(label, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                .getUnclippedBoundsInRoot()
+            val layout = layouts.single()
+            val width = layout.getLineRight(0) - layout.getLineLeft(0)
+            val geometry = "'$label' text=$text button=$button footer=$footer size=${layout.size}px " +
+                "paragraph=${layout.multiParagraph.width}×${layout.multiParagraph.height}px " +
+                "constraints=${layout.layoutInput.constraints} overflow=${layout.hasVisualOverflow} " +
+                "lines=${layout.lineCount} ellipsis=${layout.isLineEllipsized(0)} " +
+                "line=${layout.getLineLeft(0)}..${layout.getLineRight(0)} " +
+                "width=$width bottom=${layout.getLineBottom(0)} " +
+                "glyphWidths=${label.indices.map { layout.getBoundingBox(it).width }}"
+            assertEquals(1, layout.lineCount, geometry)
+            assertFalse(layout.isLineEllipsized(0), geometry)
+            assertEquals(label.length, layout.getLineEnd(0, visibleEnd = true), geometry)
+            // A centered paragraph can be wider than its single line. Check the visible line
+            // against the integer pixel size and the actual text node against its button.
+            assertTrue(width - layout.size.width < 1f, geometry)
+            assertTrue(layout.getLineBottom(0) - layout.size.height < 1f, geometry)
+            assertTrue(text.left >= button.left && text.right <= button.right, geometry)
+            assertTrue(text.top >= button.top && text.bottom <= button.bottom, geometry)
+            assertTrue(button.top >= footer.top && button.bottom <= footer.bottom, geometry)
+        }
+    }
+
+    @Test
     @Config(qualifiers = "w360dp-h260dp-land-mdpi")
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun minimumWindowKeepsEpisodesReachableAcrossPages() {
         openPickerWithSavedEpisodes()
+        checkPlanFooter("Selected ·", "Cancel", "Download", inline = true)
         compose.captureDialog("android-download-picker-minimum")
         val list = compose.onNode(hasScrollToIndexAction()).assertHeightIsAtLeast(48.dp)
+        val range = compose.onNode(hasSetTextAction()).assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(range.bottom <= list.getUnclippedBoundsInRoot().bottom)
         fun episode(number: Int) = compose.onNodeWithText("Episode $number").also {
             list.performScrollToNode(hasText("Episode $number"))
             it.performScrollTo().assertIsDisplayed()
@@ -214,6 +300,7 @@ class DownloadScreenUiTest {
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun shortPickerFitsTheMissingOnlyOptionAndFourCompleteRows() {
         openPickerWithSavedEpisodes()
+        checkPlanFooter("Selected ·", "Cancel", "Download", inline = true)
         compose.captureDialog("android-download-picker-short")
         val field = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
         val all = compose.onNodeWithText("All available").assertHeightIsAtLeast(48.dp).fetchSemanticsNode().boundsInRoot

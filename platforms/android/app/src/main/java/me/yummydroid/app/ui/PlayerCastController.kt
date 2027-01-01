@@ -15,6 +15,7 @@ import android.view.LayoutInflater
 import android.view.SoundEffectConstants
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.widget.FrameLayout
 import android.widget.ImageButton
@@ -301,6 +302,7 @@ internal class PlayerCastController(
         bindEpisode(content)
         dialog = Dialog(context, R.style.Theme_YummyDroid_MediaRouteDialog).apply {
             setContentView(content)
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             setCanceledOnTouchOutside(true)
             setOnDismissListener { cleanup() }
             show()
@@ -376,9 +378,12 @@ internal class PlayerCastController(
                 val key = group.options[item.itemId].key
                 dispatchCastSelectionCommand(CastSelectionCommand(type, key), binding)
             }
-            val window = popup.showInDialog()
-            window.setOnDismissListener { if (selectionMenu === window) selectionMenu = null }
-            selectionMenu = window
+            selectionMenu = popup.showInDialog { window ->
+                if (selectionMenu === window) {
+                    selectionMenu = null
+                    if (!cleanedUp && anchor.isShown) anchor.requestFocus()
+                }
+            }
         }
     }
 

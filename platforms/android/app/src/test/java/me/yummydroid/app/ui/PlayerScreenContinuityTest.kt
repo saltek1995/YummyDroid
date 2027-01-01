@@ -9,7 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -127,7 +127,7 @@ class PlayerScreenContinuityTest {
         }
         compose.onNodeWithContentDescription(sourceLabel).performClick()
         // The toolbar also shows the current source while the picker is open.
-        fun sourceOption(label: String) = compose.onNode(hasText(label) and hasAnyAncestor(isDialog()))
+        fun sourceOption(label: String) = compose.onNode(hasText(label) and hasAnyAncestor(isPopup()))
         sourceOption("Alloha").assertIsDisplayed()
         compose.runOnIdle {
             selected.value = selected.value.copy(video = second, streamState = LoadState.Loading)

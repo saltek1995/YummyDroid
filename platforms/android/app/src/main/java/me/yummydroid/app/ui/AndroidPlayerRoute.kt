@@ -150,6 +150,9 @@ private fun androidPlayerEvents(
     val siteError = uiText(UiStringKey.CouldNotOpenTheSite)
     val video = presentation.playbackVideo
     val selected = presentation.selectedVideo
+    val subtitles = if (session != null && controller != null) {
+        rememberSubtitleTools(controller, session.playerView.value, state.forcedOfflineMode)
+    } else null
     return PlayerEvents(
         hiddenCursor = remember(context) {
             PointerIcon(android.view.PointerIcon.getSystemIcon(context, android.view.PointerIcon.TYPE_NULL))
@@ -167,9 +170,8 @@ private fun androidPlayerEvents(
         seek = { actions.onPlayerControlSeek(selected, it) },
         intent = { actions.onPlayerControlIntentChanged(selected, it) },
         speed = { actions.onSettingsChange(state.settings.copy(playerSpeed = it)) },
-        subtitles = if (session != null && controller != null) {
-            rememberSubtitleTools(controller, session.playerView.value, state.forcedOfflineMode)
-        } else null,
+        subtitles = subtitles?.open,
+        subtitlePopup = subtitles?.anchor,
         pictureInPicture = actions.onEnterPictureInPicture.takeIf {
             input != null && state.canUsePictureInPicture && controller?.isRemotePlayback != true
         },

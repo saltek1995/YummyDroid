@@ -8,6 +8,7 @@ import android.os.Looper
 import android.view.ContextThemeWrapper
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowManager
 import android.widget.ListView
 import android.widget.SeekBar
 import android.widget.TextView
@@ -271,6 +272,29 @@ class CastControllerFailuresTest {
             assertEquals(72_000L, player.currentPosition)
             assertEquals("1:12", position.text.toString())
             assertTrue(forward.isEnabled)
+        }
+    }
+
+    @Test
+    fun sourcePopupOpensAboveTheControllerButtonAndRestoresFocusWithoutDimming() {
+        withController { dialog, _, _ ->
+            val source = dialog.findViewById<View>(R.id.cast_controller_source)
+            dialog.findViewById<View>(R.id.cast_controller_play_pause).requestFocusFromTouch()
+            assertTrue(source.performClick())
+            main.idle()
+            val popup = assertNotNull(shadowOf(app).latestPopupWindow)
+            val params = popup.contentView.rootView.layoutParams as WindowManager.LayoutParams
+            val button = IntArray(2)
+            source.getLocationInWindow(button)
+            assertTrue(params.y + popup.height <= button[1])
+            assertEquals(0, params.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            assertEquals(0, assertNotNull(dialog.window).attributes.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            assertTrue(popup.isOutsideTouchable)
+            popup.dismiss()
+            main.idle()
+            assertTrue(source.hasFocus())
+            assertTrue(dialog.isShowing)
+            assertTrue(actions.isEmpty())
         }
     }
 

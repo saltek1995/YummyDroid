@@ -245,6 +245,7 @@
     <string name="ui_refresh">Оновити</string>
     <string name="ui_refresh_history">Оновити історію</string>
     <string name="ui_history_refreshed">Історію оновлено</string>
+    <string name="ui_history_upload_failed">Прогрес збережено на пристрої. Не вдалося надіслати його на сайт.</string>
     <string name="ui_history_refresh_failed">Не вдалося оновити історію. Спробуйте ще раз.</string>
     <string name="ui_history_sync_sign_in">Увійдіть в обліковий запис, щоб синхронізувати історію.</string>
     <string name="ui_released">Вийшло</string>

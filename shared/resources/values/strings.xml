@@ -246,6 +246,7 @@
     <string name="ui_refresh">Обновить</string>
     <string name="ui_refresh_history">Обновить историю</string>
     <string name="ui_history_refreshed">История обновлена</string>
+    <string name="ui_history_upload_failed">Прогресс сохранён на устройстве. Не удалось отправить его на сайт.</string>
     <string name="ui_history_refresh_failed">Не удалось обновить историю. Попробуйте ещё раз.</string>
     <string name="ui_history_sync_sign_in">Войдите в аккаунт, чтобы синхронизировать историю.</string>
     <string name="ui_released">Вышло</string>

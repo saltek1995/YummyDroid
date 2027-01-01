@@ -1,5 +1,9 @@
 package me.yummydroid.app.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
@@ -53,8 +57,10 @@ class PlayerSubtitleBindingTest {
                 YummyDroidTheme {
                     val controller = binding(player, cast, loading.value,
                         if (loading.value) null else ({ retries++ }))
-                    val open = checkNotNull(rememberSubtitleTools(controller, view = null, offline = offline.value))
-                    Button(onClick = open) { Text("Tracks") }
+                    val menu = checkNotNull(rememberSubtitleTools(controller, view = null, offline = offline.value))
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                        Button(onClick = menu.open, modifier = Modifier.popupAnchor(menu.anchor)) { Text("Tracks") }
+                    }
                 }
             }
         }

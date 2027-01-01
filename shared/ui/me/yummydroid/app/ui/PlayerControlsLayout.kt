@@ -168,7 +168,7 @@ internal fun InlineTool(tool: PlayerTool, size: Dp, modifier: Modifier) {
 internal fun PlayerMore(tools: List<PlayerTool>, size: Dp, expanded: Boolean, show: (Boolean) -> Unit, modifier: Modifier) {
     val opener = remember { FocusRequester() }
     val first = remember { FocusRequester() }
-    val anchor = if (LocalClientInput.current.mouse) remember { ShelfPopupAnchor() } else null
+    val anchor = remember { ShelfPopupAnchor() }
     val label = uiText(R.string.player_more)
     val dismiss: () -> Unit = {
         show(false)
@@ -185,14 +185,7 @@ internal fun PlayerMore(tools: List<PlayerTool>, size: Dp, expanded: Boolean, sh
             }
             LaunchedEffect(Unit) { withFrameNanos { }; first.requestFocusSafely() }
         }
-        if (anchor == null) {
-            DropdownMenu(
-                modifier = Modifier.observeNavigationInput(),
-                expanded = expanded, onDismissRequest = dismiss,
-                shape = RoundedCornerShape(16.dp), containerColor = MaterialTheme.colorScheme.surface,
-                content = entries,
-            )
-        } else if (expanded) {
+        if (expanded) {
             CompositionLocalProvider(LocalShelfPopupAnchor provides anchor) {
                 ShelfDialog(label, dismiss, Modifier.navigationVerticalScroll(rememberScrollState()),
                     maxPanelWidth = 224.dp, content = entries)

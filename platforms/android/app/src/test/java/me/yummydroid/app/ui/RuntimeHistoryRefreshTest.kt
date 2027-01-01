@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Looper
 import java.io.IOException
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -23,6 +24,7 @@ import me.yummydroid.app.data.PlaybackProgressStorage
 import me.yummydroid.app.data.SiteDomainResolver
 import me.yummydroid.app.data.SiteHistoryMode
 import me.yummydroid.app.data.UserProfile
+import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.data.hasInternetConnection
 import me.yummydroid.app.data.uiLanguage
 import okhttp3.OkHttpClient
@@ -100,6 +102,32 @@ class RuntimeHistoryRefreshTest : OfflineGuestFixture() {
     }
 
     @Test
+    fun signedInPlaybackUploadsPausedAndOutgoingEpisodesEvenAfterBack() = withHistory {
+        runtime.setHistoryMode(state.contentContext(), SiteHistoryMode.Synchronize)
+        await("sync enabled") { state.canSendSiteProgress && !state.historyRefreshing }
+        val url = "file:///fixture.mp4"
+        val first = VideoVariant(
+            id = 11, animeId = 100, player = "Local", dubbing = "Studio", episode = "1", index = 1,
+            url = url, durationSeconds = 180, views = 0, localPlaybackUrl = url, localMimeType = "video/mp4",
+        )
+        val second = first.copy(id = 12L, episode = "2", index = 2)
+        runtime.playVideo(first, "Anime")
+        await("first player") { state.route is AppRoute.Player }
+        runtime.savePlaybackProgress(first, 31_250L, 180_000L)
+        assertEquals(31_250L, storedHistory().single().positionMs)
+        assertEquals(listOf(11L), PlaybackProgressStorage(app).pendingChanges(viewer.id).single().videoIds)
+        await("paused frame uploaded") { "/video/11" to 31L in sent }
+        runtime.savePlaybackProgress(first, 39_750L, 180_000L)
+        runtime.playVideo(second, "Anime")
+        await("second player") { (state.route as? AppRoute.Player)?.video?.id == second.id }
+        runtime.navigateBack()
+        // The native player's final frame can arrive after the route has already popped.
+        runtime.savePlaybackProgress(second, 12_500L, 180_000L)
+        await("both outgoing frames uploaded") { "/video/11" to 39L in sent && "/video/12" to 12L in sent }
+        assertEquals(mapOf(11L to 39_750L, 12L to 12_500L), storedHistory().associate { it.videoId to it.positionMs })
+    }
+
+    @Test
     fun offlineLibraryCanReloadLocalHistoryWithoutLeavingDownloads() {
         saveLocalProgress()
         withGuest {
@@ -147,7 +175,8 @@ class RuntimeHistoryRefreshTest : OfflineGuestFixture() {
         val main = shadowOf(Looper.getMainLooper())
         val deadline = System.nanoTime() + 10_000_000_000L
         while (!ready() && System.nanoTime() < deadline) {
-            main.idle()
+            // The progress queue batches updates on Main. Its delay must elapse on the paused test clock.
+            main.idleFor(10, TimeUnit.MILLISECONDS)
             Thread.sleep(5)
         }
         assertTrue(ready(), description)
@@ -155,6 +184,7 @@ class RuntimeHistoryRefreshTest : OfflineGuestFixture() {
 
     private inner class Session(scope: CoroutineScope, signedIn: Boolean) {
         val requests = AtomicInteger()
+        val sent = CopyOnWriteArrayList<Pair<String, Long>>()
         @Volatile var historyPage: () -> String = { "[]" }
         private val auth = GuiAuditSession.create(app).also {
             if (signedIn) it.saveSession("fixture", viewer)
@@ -169,6 +199,15 @@ class RuntimeHistoryRefreshTest : OfflineGuestFixture() {
                     "/profile/token" -> """{"token":"renewed"}"""
                     "/profile" -> """{"id":42,"nickname":"Viewer"}"""
                     "/anime/catalog" -> "{}"
+                    "/video/11", "/video/12" -> {
+                        check(request.method == "PUT")
+                        val buffer = okio.Buffer()
+                        checkNotNull(request.body).writeTo(buffer)
+                        val payload = org.json.JSONObject(buffer.readUtf8())
+                        check(payload.getLong("duration") == 180L)
+                        sent += request.url.encodedPath to payload.getLong("time")
+                        "true"
+                    }
                     "/video/watch-history" -> {
                         requests.incrementAndGet()
                         // Even a short page needs an empty successor to prove the snapshot is complete.

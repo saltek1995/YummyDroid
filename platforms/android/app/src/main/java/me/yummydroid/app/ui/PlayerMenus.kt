@@ -2,6 +2,7 @@ package me.yummydroid.app.ui
 
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
@@ -10,6 +11,7 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.widget.AdapterView
 import android.widget.AbsListView
 import android.widget.BaseAdapter
@@ -17,6 +19,10 @@ import android.widget.FrameLayout
 import android.widget.ListView
 import android.widget.PopupWindow
 import android.widget.TextView
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.graphics.drawable.toDrawable
 import java.util.WeakHashMap
 import kotlin.math.ceil
@@ -93,7 +99,7 @@ internal class CastSelectionMenu(
     }
 
     // The Cast remote lives in a separate Android system dialog.
-    fun showInDialog(): PopupWindow {
+    fun showInDialog(onDismiss: (PopupWindow) -> Unit): PopupWindow {
         val items = menu.items
         val layout = context.playerPopupLayout(items, context.playerPopupLayoutCacheKey(items))
         val adapter = PlayerPopupMenuAdapter(items, layout.rowHeight)
@@ -101,11 +107,48 @@ internal class CastSelectionMenu(
             isFocusable = true
             setSelection(adapter.selectedIndex)
         }
-        return PopupWindow(list, layout.width, layout.height, true).apply {
+        val minHeight = layout.rowHeight + list.paddingTop + list.paddingBottom
+        val bounds = popupBounds(layout, minHeight)
+        return PopupWindow(list, bounds.width, bounds.height, true).apply {
             isOutsideTouchable = true
             setBackgroundDrawable(android.graphics.Color.TRANSPARENT.toDrawable())
-            showAsDropDown(anchor, (anchor.width - layout.width) / 2, 0)
+            // Bounds are physical pixels from the left edge, including in RTL layouts.
+            val edge = if (anchor.layoutDirection == View.LAYOUT_DIRECTION_RTL) Gravity.END else Gravity.START
+            showAtLocation(anchor, Gravity.getAbsoluteGravity(Gravity.TOP or edge, anchor.layoutDirection), bounds.left, bounds.top)
+            val observer = anchor.viewTreeObserver
+            val reposition = ViewTreeObserver.OnGlobalLayoutListener {
+                if (!anchor.isShown) {
+                    dismiss()
+                } else {
+                    val next = popupBounds(layout, minHeight)
+                    update(next.left, next.top, next.width, next.height)
+                }
+            }
+            observer.addOnGlobalLayoutListener(reposition)
+            setOnDismissListener {
+                if (observer.isAlive) observer.removeOnGlobalLayoutListener(reposition)
+                onDismiss(this)
+            }
         }
+    }
+
+    private fun popupBounds(layout: PlayerPopupLayout, minHeight: Int): IntRect {
+        val frame = Rect()
+        anchor.getWindowVisibleDisplayFrame(frame)
+        if (frame.isEmpty) frame.set(0, 0, layout.screenWidth, layout.screenHeight)
+        val location = IntArray(2)
+        anchor.getLocationOnScreen(location)
+        val button = IntRect(
+            IntOffset(location[0] - frame.left, location[1] - frame.top),
+            IntSize(anchor.width, anchor.height),
+        )
+        val bounds = castPopupBounds(
+            button, IntSize(frame.width(), frame.height()), IntSize(layout.width, layout.height),
+            minHeight, context.playerMenuDp(6),
+        )
+        // The visible frame is in screen coordinates. PopupWindow uses the floating dialog's origin.
+        anchor.getLocationInWindow(location)
+        return bounds.translate(IntOffset(location[0] - button.left, location[1] - button.top))
     }
 
     private fun createRow(rowHeight: Int): FrameLayout {
@@ -152,6 +195,7 @@ internal class CastSelectionMenu(
             // ListView's single-choice mode overwrites row activation during layout.
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
             isVerticalScrollBarEnabled = true
+            isScrollbarFadingEnabled = false
             scrollBarSize = context.playerMenuDp(4)
             scrollBarStyle = View.SCROLLBARS_INSIDE_INSET
             background = context.playerMenuPanelBackground()
@@ -216,6 +260,15 @@ internal class CastSelectionMenu(
         val marker: View,
         val label: TextView,
     )
+}
+
+internal fun castPopupBounds(
+    button: IntRect, viewport: IntSize, content: IntSize, minHeight: Int, gap: Int,
+): IntRect {
+    val available = (button.top - 2 * gap).coerceAtLeast(minHeight)
+    val size = IntSize(minOf(content.width, viewport.width), minOf(content.height, available, viewport.height))
+    val origin = AboveButtonPosition(button, gap).calculatePosition(button, viewport, LayoutDirection.Ltr, size)
+    return IntRect(origin, size)
 }
 
 private fun Context.playerPopupLayout(

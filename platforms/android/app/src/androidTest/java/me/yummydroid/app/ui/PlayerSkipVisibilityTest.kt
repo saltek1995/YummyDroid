@@ -16,8 +16,10 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.flow.MutableStateFlow
 import me.yummydroid.app.R
+import me.yummydroid.app.data.PlayerSpeed
 import me.yummydroid.app.data.SourceQuality
 import me.yummydroid.app.data.VideoSkipKind
 import me.yummydroid.app.data.VideoSkipSegment
@@ -39,6 +41,7 @@ class PlayerSkipVisibilityTest {
     private var skip = ""
     private var watch = ""
     private var more = ""
+    private var speed = ""
     private var labels = listOf<String>()
     private var menuLabels = listOf<String>()
     private val seeks = mutableListOf<Long>()
@@ -52,6 +55,21 @@ class PlayerSkipVisibilityTest {
     @Test fun narrowPortraitWithEveryAction() = stableControls(320, 568)
     @Test fun shortLandscapeWithEveryAction() = stableControls(492, 246)
     @Test fun landscapeWithInlineAndOverflowActions() = stableControls(640, 320)
+
+    @Test fun narrowPlayerOpensSpeedAboveMoreAndReturnsFocusOnBack() {
+        show(DpSize(320.dp, 568.dp), withSkip = false, allActions = true)
+        val button = compose.onNodeWithContentDescription(more)
+        compose.onNodeWithContentDescription(speed).assertDoesNotExist()
+        button.performSemanticsAction(SemanticsActions.RequestFocus)
+            .assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNode(hasContentDescription(speed) and hasAnyAncestor(isPopup()))
+            .performScrollTo().performClick()
+        compose.assertPlayerMenuAbove(more)
+        compose.onNode(hasText(PlayerSpeed.Normal.title) and hasAnyAncestor(isPopup())).assertIsSelected()
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        compose.onNode(playerMenuPopup).assertDoesNotExist()
+        button.assertIsDisplayed().assertIsFocused()
+    }
 
     private fun stableControls(width: Int, height: Int) {
         engine.state.value = engine.state.value.copy(durationMs = 0)
@@ -237,9 +255,10 @@ class PlayerSkipVisibilityTest {
                         skip = uiText(R.string.ui_skip)
                         watch = uiText(R.string.player_watch)
                         more = uiText(R.string.player_more)
+                        speed = uiText(R.string.player_speed)
                         if (allActions) menuLabels = listOf(
                             uiText(R.string.ui_episodes), uiText(R.string.player_voice), uiText(R.string.player_source),
-                            uiText(R.string.player_quality), uiText(R.string.player_speed), uiText(R.string.player_subtitles),
+                            uiText(R.string.player_quality), speed, uiText(R.string.player_subtitles),
                             uiText(R.string.player_adjustments_volume), uiText(R.string.player_pip),
                             "Platform 0", "Platform 1", "Platform 2",
                         )

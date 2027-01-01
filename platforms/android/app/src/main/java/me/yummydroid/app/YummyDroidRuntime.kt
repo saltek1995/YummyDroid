@@ -155,6 +155,7 @@ internal class YummyDroidRuntime(
         playbackHistoryOperations = playbackHistoryOperations,
         profilePlaybackHistoryCache = profilePlaybackHistoryCache,
         saveProgressToSite = repository::saveProfileProgress,
+        onUploadFailure = { playerNoticeRuntime.showTransientNotice(uiString(R.string.ui_history_upload_failed)) },
         requestCaptchaRetry = { throwable, action -> requestCaptchaRetry(throwable, action) },
         isActiveProfile = ::isActiveProfile,
     )

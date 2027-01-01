@@ -71,6 +71,7 @@ class AndroidHistoryRecoveryTest {
     private val sample = watchHistoryProgress(10, 101, updatedAtMs = 8_000)
     private val remote = watchHistoryProgress(20, 201, updatedAtMs = 4_000)
     private var retry: (suspend () -> Unit)? = null
+    private var notifications = 0
 
     @Test
     fun verificationDuringGuestTransferDoesNotReuseConsentOrLoseEitherHistory() = runBlocking {
@@ -141,6 +142,29 @@ class AndroidHistoryRecoveryTest {
         assertEquals(listOf(101L, 102L, 101L, 102L, 101L, 102L), calls)
         assertEquals(change.copy(sent = true), storage.pendingPosition(1, sample))
         assertEquals(listOf(sample), cache.historyForAnime(1, sample.animeId))
+    }
+
+    @Test
+    fun failedCheckpointsNotifyOnceUntilTheSiteAcceptsAnUpdate() = runBlocking {
+        var accept = false
+        val runtime = history { accept }
+        runtime.setHistoryMode(state.value.contentContext(), SiteHistoryMode.Synchronize)
+        coroutineContext.job.children.toList().joinAll()
+        suspend fun deliver(time: Long) {
+            val position = sample.copy(updatedAtMs = time)
+            storage.save(position, videoIds = listOf(position.videoId))
+            val change = checkNotNull(storage.pendingPosition(1, position))
+            runtime.uploadPlaybackProgressToSite(change, storage.viewer, 0, StateOperationLease { true })
+            assertEquals(accept, storage.pendingPosition(1, position)?.sent)
+        }
+        deliver(10_000L)
+        deliver(25_000L)
+        assertEquals(1, notifications)
+        accept = true
+        deliver(40_000L)
+        accept = false
+        deliver(55_000L)
+        assertEquals(2, notifications)
     }
 
     @Test
@@ -245,6 +269,7 @@ class AndroidHistoryRecoveryTest {
                 true
             },
             isActiveProfile = { it == state.value.auth.profile?.id },
+            onUploadFailure = { notifications++ },
         )
     }
 }

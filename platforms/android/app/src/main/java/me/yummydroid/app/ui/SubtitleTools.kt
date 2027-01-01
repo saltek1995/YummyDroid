@@ -28,13 +28,15 @@ internal fun rememberSubtitleToolsSession(video: VideoVariant, player: ExoPlayer
     return session
 }
 
+internal class AndroidSubtitleMenu(val open: () -> Unit, val anchor: ShelfPopupAnchor?)
+
 @OptIn(UnstableApi::class)
 @Composable
 internal fun rememberSubtitleTools(
     binding: PlayerControllerBinding,
     view: PlayerView?,
     offline: Boolean = false,
-): (() -> Unit)? {
+): AndroidSubtitleMenu? {
     val player = binding.player as? ExoPlayer ?: return null
     if (binding.isRemotePlayback) return null
     val session = rememberSubtitleToolsSession(binding.currentVideo, player)
@@ -53,7 +55,8 @@ internal fun rememberSubtitleTools(
     if (session.fileSelected && file != null && view != null) {
         LocalSubtitleOverlay(player, view, file, binding.settings.subtitleAppearance, session.delayMs)
     }
-    return rememberPlayerSubtitles(
+    val anchor = remember(session) { ShelfPopupAnchor() }.takeIf { session.open }
+    val open = rememberPlayerSubtitles(
         session, binding.currentVideo, binding.animeTitle, binding.settings.contentLanguage, offline,
         tracks = binding.subtitleOptions.map { option ->
             SubtitleRow(option.label, option.language, option.matchesSelectedSubtitleKey(binding.selectedSubtitleKey)) {
@@ -82,5 +85,7 @@ internal fun rememberSubtitleTools(
         applyFile = { select(null) },
         loading = binding.subtitlesLoading,
         retry = binding.retrySubtitles,
+        popup = anchor,
     )
+    return AndroidSubtitleMenu(open, anchor)
 }

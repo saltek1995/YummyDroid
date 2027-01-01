@@ -40,8 +40,9 @@ private class Transport(
         val last = active.state.value
         if (!started || last.phase == VideoPhase.Failed || last.phase == VideoPhase.Ended) return
         val position = active.currentPositionMs()
-        if (position >= 0L && last.durationMs > 0L) {
-            events.value.progress(position.coerceAtMost(last.durationMs), last.durationMs)
+        if (last.hasProgress(position)) {
+            val elapsed = if (last.durationMs > 0L) position.coerceAtMost(last.durationMs) else position
+            events.value.progress(elapsed, last.durationMs)
         }
     }
 
@@ -103,6 +104,10 @@ private class Transport(
     }
 }
 
+// A missing length still permits a local checkpoint. An empty timeline must not reset history.
+private fun VideoSnapshot.hasProgress(position: Long = positionMs): Boolean =
+    position > 0L || (position == 0L && durationMs > 0L)
+
 private fun Transport.phaseChanged(snapshot: VideoSnapshot) {
     val callbacks = events.value
     if (snapshot.phase == VideoPhase.Ended) {
@@ -130,7 +135,7 @@ private suspend fun Transport.monitor(engine: VideoEngine) {
             VideoPhase.Paused -> {
                 intentPlaying = false
                 val changed = previousPhase != phase || snapshot.positionMs != lastPosition
-                if (started && snapshot.durationMs > 0 && changed) {
+                if (started && changed && snapshot.hasProgress()) {
                     lastPosition = snapshot.positionMs
                     events.value.progress(lastPosition, snapshot.durationMs)
                 }
@@ -251,7 +256,7 @@ private class PlayerPanel {
 
     @Composable
     fun popupAnchor(): ShelfPopupAnchor? =
-        if (picker != null && LocalClientInput.current.mouse) remember(picker) { ShelfPopupAnchor() } else null
+        picker?.let { remember(it) { ShelfPopupAnchor() } }
 
     private fun dismissUnavailablePicker(enabled: Boolean, failed: Boolean) {
         val availableOnError = when (picker) {

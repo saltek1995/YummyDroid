@@ -106,11 +106,11 @@ class PausedPlaybackSelectionTest {
         val tool = compose.onNodeWithContentDescription(menu)
         if (compose.onAllNodesWithContentDescription(menu).fetchSemanticsNodes().isEmpty()) {
             compose.onNodeWithContentDescription(more).assertIsDisplayed().performClick()
-            tool.performScrollTo()
+            tool.assert(hasAnyAncestor(isPopup())).performScrollTo()
         }
         tool.assertIsDisplayed().assertIsEnabled().performClick()
-        compose.onNode(hasText(option) and hasAnyAncestor(isDialog())).performClick()
-        compose.onNode(isDialog()).assertDoesNotExist()
+        compose.onNode(hasText(option) and hasAnyAncestor(isPopup())).performClick()
+        compose.onNode(playerMenuPopup).assertDoesNotExist()
     }
 
     private fun assertExternalSourceKeepsSession(fixture: Fixture) {

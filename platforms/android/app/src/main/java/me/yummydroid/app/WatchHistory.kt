@@ -351,7 +351,9 @@ internal class PlaybackHistoryStateRuntime(
     private val saveProgressToSite: suspend (Long, PlaybackProgress) -> Boolean,
     private val requestCaptchaRetry: (Throwable, suspend () -> Unit) -> Boolean,
     private val isActiveProfile: (Long) -> Boolean,
+    private val onUploadFailure: () -> Unit = {},
 ) {
+    private var notifiedViewer: PlaybackProgressStorage.Viewer? = null
     val historySession = GuestHistorySession()
     private val deviceHistory = ClientHistoryClear(
         scope, playbackProgressOperations, watchHistoryCoordinator.refreshState, playbackHistoryOperations, historySession,
@@ -368,6 +370,7 @@ internal class PlaybackHistoryStateRuntime(
 
     fun setHistoryMode(expected: ContentContext, mode: SiteHistoryMode) {
         if (!persistHistoryMode(expected, mode)) return
+        notifiedViewer = null
         playbackProgressOperations.cancelAll()
         watchHistoryCoordinator.refreshState.cancel(playbackHistoryOperations)
         if (!mode.receive) historySession.clear()
@@ -717,17 +720,27 @@ internal class PlaybackHistoryStateRuntime(
             throw cancelled
         } catch (failure: Exception) {
             if (!current(profileId) || playbackProgressStorage.pendingPosition(profileId, sample) != change) return
-            requestCaptchaRetry(failure) {
+            val waitingForCaptcha = requestCaptchaRetry(failure) {
                 if (current(profileId)) playbackProgressOperations.retry(sample, scope) { retry ->
                     uploadPlaybackProgressToSite(change, viewer, sessionRevision, retry)
                 }
             }
-            return
+            if (waitingForCaptcha) return
+            PositionDelivery.Failed
         }
         when (result) {
             PositionDelivery.Skipped -> return
-            PositionDelivery.Failed -> AppLog.w("YummyDroidHistory", "Failed to save anime watch progress on site")
-            PositionDelivery.Sent -> cacheSentHistory(profileId, sample.animeId, storedHistory, ::current)
+            PositionDelivery.Failed -> {
+                if (!current(profileId) || notifiedViewer === viewer) return
+                if (playbackProgressStorage.pendingPosition(profileId, sample) != change) return
+                notifiedViewer = viewer
+                AppLog.w("YummyDroidHistory", "Failed to save anime watch progress on site")
+                onUploadFailure()
+            }
+            PositionDelivery.Sent -> {
+                if (current(profileId)) notifiedViewer = null
+                cacheSentHistory(profileId, sample.animeId, storedHistory, ::current)
+            }
         }
     }
 

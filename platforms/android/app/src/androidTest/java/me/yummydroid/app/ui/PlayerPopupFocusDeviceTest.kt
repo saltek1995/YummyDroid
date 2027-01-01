@@ -1,8 +1,13 @@
 package me.yummydroid.app.ui
 
+import android.view.WindowManager
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import me.yummydroid.app.player.VideoPhase
@@ -10,6 +15,35 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+
+// Returning focus to a toolbar button can also open its non-interactive hint popup.
+internal val playerMenuPopup = isPopup() and hasAnyDescendant(hasClickAction())
+
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeTestRule.assertPlayerMenuAbove(opener: String) {
+    onNode(isDialog()).assertDoesNotExist()
+    val button = onNodeWithContentDescription(opener).assertIsDisplayed().fetchSemanticsNode()
+    val popup = onNode(playerMenuPopup).assertIsDisplayed().fetchSemanticsNode()
+    val root = popup.root as ViewRootForTest
+    waitUntil(5_000) { runOnUiThread { root.view.hasWindowFocus() } }
+    runOnIdle {
+        val params = root.view.rootView.layoutParams as WindowManager.LayoutParams
+        assertEquals(0, params.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        val anchor = button.boundsOnScreen()
+        val menu = popup.boundsOnScreen()
+        assertTrue("Expected menu $menu just above $opener $anchor",
+            menu.bottom <= anchor.top + 1f && anchor.top - menu.bottom < anchor.height / 2 &&
+                anchor.center.x in menu.left..menu.right)
+    }
+}
+
+@OptIn(ExperimentalTestApi::class)
+private fun SemanticsNode.boundsOnScreen(): Rect {
+    // The popup and activity have independent Compose roots and Android window origins.
+    val origin = IntArray(2)
+    (root as ViewRootForTest).view.getLocationOnScreen(origin)
+    return boundsInRoot.translate(origin[0].toFloat(), origin[1].toFloat())
+}
 
 @RunWith(AndroidJUnit4::class)
 @OptIn(ExperimentalTestApi::class)
@@ -37,24 +71,25 @@ class PlayerPopupFocusDeviceTest : ClientPlayerDeviceFixture() {
             compose.onNodeWithContentDescription(more).assertIsDisplayed()
                 .performSemanticsAction(SemanticsActions.RequestFocus)
                 .assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
-            speedTool.performScrollTo()
+            speedTool.assert(hasAnyAncestor(isPopup())).performScrollTo()
         }
         speedTool.assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.RequestFocus)
             .assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
-        compose.onNode(isFocused() and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        compose.assertPlayerMenuAbove(opener)
+        compose.onNode(isFocused() and hasAnyAncestor(isPopup())).assertIsDisplayed()
     }
 
     private fun assertSpeedFocus() {
-        compose.onNode(isDialog()).assertDoesNotExist()
-        compose.onNode(isPopup()).assertDoesNotExist()
+        compose.onNode(playerMenuPopup).assertDoesNotExist()
         compose.onNodeWithContentDescription(opener).assertIsDisplayed().assertIsFocused()
     }
 
     @Test fun speedSelectionReturnsToTheSameButton() {
         openSpeedMenu()
-        compose.onNode(isFocused() and hasAnyAncestor(isDialog())).performKeyInput { pressKey(Key.DirectionDown) }
-        compose.onNode(isFocused() and hasAnyAncestor(isDialog())).performKeyInput { pressKey(Key.DirectionCenter) }
+        val focused = compose.onNode(isFocused() and hasAnyAncestor(isPopup()))
+        focused.performKeyInput { pressKey(Key.DirectionDown) }
+        focused.performKeyInput { pressKey(Key.DirectionCenter) }
         assertSpeedFocus()
         compose.runOnIdle { assertTrue(engine.state.value.speed > 1f) }
     }

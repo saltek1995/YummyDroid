@@ -10,6 +10,7 @@ import kotlinx.coroutines.withContext
 import me.yummydroid.app.ContentContext
 import me.yummydroid.app.data.*
 import me.yummydroid.app.offlinePlaybackCandidates
+import me.yummydroid.app.player.resolvedPlaybackDurationMs
 import me.yummydroid.app.titleAccess
 import me.yummydroid.app.ui.DesktopDownloads.Recording
 
@@ -125,7 +126,9 @@ internal class DesktopPlaybackSession(
         // A zero duration means the engine has not reported the length yet.
         if (duration > 0 && time > duration) return
         if (video !in videos) return
-        positions[video] = if (time == duration) 0 else time
-        onProgress(video, time, duration)
+        // A catalog estimate shorter than the observed position must not mark the episode finished.
+        val length = resolvedPlaybackDurationMs(duration, 0L, video.durationSeconds)?.takeIf { it >= time } ?: 0L
+        positions[video] = if (time == length) 0 else time
+        onProgress(video, time, length)
     }
 }

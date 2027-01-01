@@ -4,8 +4,10 @@ import android.app.Application
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.media3.common.C
 import androidx.media3.common.DeviceInfo
 import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import kotlin.test.assertEquals
@@ -43,6 +45,28 @@ class NativeControllerJourneyTest {
 
     @After
     fun releasePlayers() = sessions.forEach { it.release() }
+
+    @Test
+    fun periodicProgressUsesThePlayingEpisodesDurationAndPublishesNewTimingWhenAvailable() {
+        val saved = mutableListOf<Triple<VideoVariant, Long, Long>>()
+        val local = object : ForwardingPlayer(TestTransportPlayer()) {
+            var contentDurationMs = C.TIME_UNSET
+            override fun getDuration() = C.TIME_UNSET
+            override fun getContentDuration() = contentDurationMs
+        }
+        val current = binding().copy(
+            selectedVideo = next.copy(durationSeconds = 456),
+            onPlaybackProgress = { video, position, duration -> saved += Triple(video, position, duration) },
+        )
+        val active = session(current, local = local)
+        active.reportProgress()
+        active.reportProgress()
+        assertEquals(Triple(episode, 35_000L, 100_000L), saved.single())
+        local.contentDurationMs = 101_234L
+        active.reportProgress()
+        assertEquals(Triple(episode, 35_000L, 101_234L), saved.last())
+        assertEquals(2, saved.size)
+    }
 
     @Test
     fun openingAnExternalPickerSavesTheNewPlaybackBeforePausingAndReturningResumesOnlyThatPlayer() {
@@ -211,11 +235,12 @@ class NativeControllerJourneyTest {
     private fun session(
         binding: NativeVideoPlayerRuntimeBinding,
         remote: Boolean = false,
+        local: Player = TestTransportPlayer(),
         onQuality: (String?) -> Unit = {},
     ): NativeVideoPlayerRuntimeSession {
-        val player = if (remote) object : ForwardingPlayer(TestTransportPlayer()) {
+        val player = if (remote) object : ForwardingPlayer(local) {
             override fun getDeviceInfo() = DeviceInfo.Builder(DeviceInfo.PLAYBACK_TYPE_REMOTE).build()
-        } else TestTransportPlayer()
+        } else local
         val cast = PlayerCastSession.localOnly(player)
         sessions += cast
         val actions = NativePlayerPlaybackActions(player, AppNavigationController(), onControlIntent = {

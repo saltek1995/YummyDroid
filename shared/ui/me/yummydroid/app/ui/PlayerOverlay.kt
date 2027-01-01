@@ -491,6 +491,10 @@ internal fun PlaybackPicker(
         }
         PlaybackMenu.Quality -> {
             val quality = item.qualityMenu(state)
+            if (quality.options.size < 2) {
+                LaunchedEffect(menu) { dismiss() }
+                return
+            }
             val current by rememberUpdatedState(quality)
             SettingsPickerDialog(
                 title = menu.label(), options = quality.options.keys.toList(), selected = quality.selected.orEmpty(),

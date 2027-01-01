@@ -128,7 +128,7 @@ class PlayerPopupRefreshTest : ClientPlayerFixture() {
             activeHeight = 480
             snapshot.value = snapshot.value.copy(positionMs = positionMs)
         }
-        compose.onNode(isDialog()).assertDoesNotExist()
+        compose.onNode(isPopup()).assertDoesNotExist()
         assertTrue(selections.isEmpty())
         clickOption("Quality")
         compose.onNode(hasText("480p") and isSelected()).assertIsDisplayed()
@@ -139,7 +139,7 @@ class PlayerPopupRefreshTest : ClientPlayerFixture() {
             assertTrue(requestedQualities.isEmpty())
         }
         compose.onNodeWithText("1080p").assertIsNotSelected().performClick()
-        compose.onNode(isDialog()).assertDoesNotExist()
+        compose.onNode(isPopup()).assertDoesNotExist()
         assertEquals(listOf(target to positionMs), selections)
         assertEquals(listOf(PreferredQuality.P1080), requestedQualities)
     }
@@ -180,7 +180,7 @@ class PlayerPopupRefreshTest : ClientPlayerFixture() {
         clickOption("Source")
         compose.onNodeWithText("Mirror").assertIsDisplayed()
         compose.runOnIdle { videos.value = listOf(first, current, next) }
-        compose.onNode(isDialog()).assertDoesNotExist()
+        compose.onNode(isPopup()).assertDoesNotExist()
         button("Source").assertDoesNotExist()
         button("Play or pause").assertIsDisplayed()
         assertTrue(selections.isEmpty())

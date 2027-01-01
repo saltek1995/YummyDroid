@@ -148,11 +148,11 @@ class PlayerShellErrorFocusTest : ClientPlayerDeviceFixture() {
         compose.onNodeWithContentDescription(source).performSemanticsAction(SemanticsActions.RequestFocus)
             .assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
 
-        compose.onNode(hasText(primary.player) and hasAnyAncestor(isDialog()))
+        compose.onNode(hasText(primary.player) and hasAnyAncestor(isPopup()))
             .assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
         compose.onNodeWithText(mirror.player).assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
 
-        compose.onNode(isDialog()).assertDoesNotExist()
+        compose.onNode(playerMenuPopup).assertDoesNotExist()
         compose.onNodeWithText(retry).assertIsFocused()
         compose.runOnIdle { assertEquals(listOf(Triple(mirror, RESUME_MS, PreferredQuality.P720)), selections) }
     }

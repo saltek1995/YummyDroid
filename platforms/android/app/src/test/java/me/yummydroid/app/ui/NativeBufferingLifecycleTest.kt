@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composition
 import androidx.compose.runtime.Recomposer
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.media3.common.C
 import androidx.media3.common.DeviceInfo
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.PlaybackException
@@ -256,6 +257,144 @@ class NativeBufferingLifecycleTest {
     }
 
     @Test
+    fun pauseBeforeFirstTickSavesOnceAndStillCheckpointsTheRouteOnExit() {
+        val saved = mutableListOf<Pair<Long, Long>>()
+        val checkpoints = mutableListOf<Pair<Long, Boolean>>()
+        player.durationMs = C.TIME_UNSET
+        player.contentDurationMs = 610_000L
+        harness.setContent {
+            NativePlayerLifecycle(binding(mutableListOf(), startPositionMs = 100_000L,
+                onSnapshot = { position, duration -> saved += position to duration },
+                onCheckpoint = { position, play -> checkpoints += position to play }))
+        }
+        harness.flush()
+        player.emitIsPlaying(true)
+        player.positionMs = 102_345L
+        player.emitPlayWhenReady(false)
+        player.emitIsPlaying(false)
+        assertEquals(listOf(102_345L to 610_000L), saved)
+        assertEquals(0, checkpoints.size)
+        harness.setContent {}
+        harness.flush()
+        assertEquals(1, saved.size)
+        assertEquals(listOf(102_345L to false), checkpoints)
+    }
+
+    @Test
+    fun audioFocusSuppressionAndSystemPauseSaveProgressWithoutChangingUserIntent() {
+        val saved = mutableListOf<Pair<Long, Long>>()
+        val intents = mutableListOf<Boolean>()
+        player.durationMs = C.TIME_UNSET
+        player.contentDurationMs = C.TIME_UNSET
+        harness.setContent {
+            NativePlayerLifecycle(binding(mutableListOf(), metadataDurationSeconds = 654,
+                onSnapshot = { position, duration -> saved += position to duration },
+                onIntent = intents::add))
+        }
+        harness.flush()
+        player.emitIsPlaying(true)
+        player.emitSuppression(Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS)
+        player.emitIsPlaying(false)
+        assertEquals(listOf(100_000L to 654_000L), saved)
+        player.emitSuppression(Player.PLAYBACK_SUPPRESSION_REASON_NONE)
+        player.emitIsPlaying(true)
+        player.positionMs = 101_234L
+        player.emitPlayWhenReady(false, Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)
+        assertEquals(listOf(100_000L to 654_000L, 101_234L to 654_000L), saved)
+        assertEquals(emptyList<Boolean>(), intents)
+    }
+
+    @Test
+    fun retainedFramesBufferingAndErrorsDoNotProducePauseSnapshots() {
+        val active = mutableStateOf(false)
+        val saved = mutableListOf<Long>()
+        harness.setContent {
+            NativePlayerLifecycle(binding(mutableListOf(), acceptsFailures = active.value,
+                onSnapshot = { position, _ -> saved += position }))
+        }
+        harness.flush()
+        player.emitIsPlaying(true)
+        player.emitPlayWhenReady(false)
+        active.value = true
+        harness.flush()
+        player.emitPlayWhenReady(true)
+        player.emitIsPlaying(true)
+        player.playbackStateValue = Player.STATE_BUFFERING
+        player.emitPlaybackState()
+        player.emitIsPlaying(false)
+        player.emitPlayWhenReady(false)
+        player.playbackStateValue = Player.STATE_READY
+        player.emitPlayWhenReady(true)
+        player.emitIsPlaying(true)
+        player.emitSourceError()
+        player.emitPlayWhenReady(false)
+        assertEquals(emptyList<Long>(), saved)
+    }
+
+    @Test
+    fun failingBeforePlaybackCannotSaveThePendingPositionOnPauseOrExit() {
+        val saved = mutableListOf<Long>()
+        player.playbackStateValue = Player.STATE_BUFFERING
+        harness.setContent {
+            NativePlayerLifecycle(binding(mutableListOf(), onSnapshot = { position, _ -> saved += position }))
+        }
+        harness.flush()
+        player.emitSourceError()
+        player.playbackStateValue = Player.STATE_IDLE
+        player.emitPlayWhenReady(false)
+        harness.setContent {}
+        harness.flush()
+        assertEquals(emptyList<Long>(), saved)
+    }
+
+    @Test
+    fun emptyTimelineDoesNotCompleteAnEpisodeFromMetadataAlone() {
+        val saved = mutableListOf<Long>()
+        player.durationMs = C.TIME_UNSET
+        player.contentDurationMs = C.TIME_UNSET
+        player.positionMs = 0L
+        harness.setContent {
+            NativePlayerLifecycle(binding(mutableListOf(), onSnapshot = { position, _ -> saved += position }))
+        }
+        harness.flush()
+        player.playbackStateValue = Player.STATE_ENDED
+        player.emitPlaybackState()
+        assertEquals(emptyList<Long>(), saved)
+    }
+
+    @Test
+    fun shortCatalogEstimateDoesNotTruncateProgressAndARealLengthCanStillArrive() {
+        val saved = mutableListOf<Pair<Long, Long>>()
+        val progress = NativeProgressSnapshots()
+        player.durationMs = C.TIME_UNSET
+        player.contentDurationMs = C.TIME_UNSET
+        player.positionMs = 90_000L
+        fun save() = progress.report(player, metadataDurationSeconds = 60) { position, duration ->
+            saved += position to duration
+        }
+        save()
+        player.durationMs = 120_000L
+        save()
+        assertEquals(listOf(90_000L to 0L, 90_000L to 120_000L), saved)
+    }
+
+    @Test
+    fun exitUsesEpisodeDurationWhenNeitherMediaDurationIsKnown() {
+        val saved = mutableListOf<Pair<Long, Long>>()
+        player.durationMs = C.TIME_UNSET
+        player.contentDurationMs = C.TIME_UNSET
+        harness.setContent {
+            NativePlayerLifecycle(binding(mutableListOf(), metadataDurationSeconds = 412,
+                onSnapshot = { position, duration -> saved += position to duration }))
+        }
+        harness.flush()
+        player.emitIsPlaying(true)
+        harness.setContent {}
+        harness.flush()
+        assertEquals(listOf(100_000L to 412_000L), saved)
+    }
+
+    @Test
     fun leavingAnUnchangedPausedEpisodeDoesNotPromoteItInHistory() {
         val saved = mutableListOf<Long>()
         player.playWhenReadyValue = false
@@ -479,6 +618,7 @@ class NativeBufferingLifecycleTest {
         stream: ResolvedVideoStream = ResolvedVideoStream("https://fixture.invalid/paused.mp4", null, emptyMap()),
         acceptsFailures: Boolean = true,
         onError: (Long, PlaybackException) -> Unit = { _, _ -> },
+        onIntent: (Boolean) -> Unit = {},
     ) = NativePlayerLifecycleBinding(
         player = player,
         localPlayer = localPlayer,
@@ -513,6 +653,7 @@ class NativeBufferingLifecycleTest {
             onPlaybackError = onError,
             onProgressSnapshot = onSnapshot,
             onCheckpoint = onCheckpoint,
+            onIntentChanged = onIntent,
             onDispose = {},
         ),
         receivedNetworkBytes = receivedBytes,
@@ -527,6 +668,8 @@ class NativeBufferingLifecycleTest {
             private set
         var playbackStateValue = Player.STATE_READY
         var positionMs = 100_000L
+        var durationMs = 600_000L
+        var contentDurationMs = 600_000L
         var bufferedPositionMs = 170_000L
         var isLoadingValue = false
         var playWhenReadyValue = true
@@ -547,11 +690,12 @@ class NativeBufferingLifecycleTest {
         override fun getPlaybackState() = playbackStateValue
         override fun getCurrentPosition() = positionMs
         override fun getBufferedPosition() = bufferedPositionMs
-        override fun getDuration() = 600_000L
-        override fun getContentDuration() = 600_000L
+        override fun getDuration() = durationMs
+        override fun getContentDuration() = contentDurationMs
         override fun getPlayWhenReady() = playWhenReadyValue
         override fun isLoading() = isLoadingValue
-        override fun getPlaybackSuppressionReason() = Player.PLAYBACK_SUPPRESSION_REASON_NONE
+        private var suppression = Player.PLAYBACK_SUPPRESSION_REASON_NONE
+        override fun getPlaybackSuppressionReason() = suppression
 
         fun emitPlaybackState() = listeners.toList().forEach { it.onPlaybackStateChanged(playbackStateValue) }
         fun emitSourceError() = listeners.toList().forEach {
@@ -559,11 +703,13 @@ class NativeBufferingLifecycleTest {
         }
         fun emitFirstFrame() = listeners.toList().forEach { it.onRenderedFirstFrame() }
         fun emitIsPlaying(isPlaying: Boolean) = listeners.toList().forEach { it.onIsPlayingChanged(isPlaying) }
-        fun emitPlayWhenReady(ready: Boolean) {
+        fun emitSuppression(reason: Int) {
+            suppression = reason
+            listeners.toList().forEach { it.onPlaybackSuppressionReasonChanged(reason) }
+        }
+        fun emitPlayWhenReady(ready: Boolean, reason: Int = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
             playWhenReadyValue = ready
-            listeners.toList().forEach {
-                it.onPlayWhenReadyChanged(ready, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
-            }
+            listeners.toList().forEach { it.onPlayWhenReadyChanged(ready, reason) }
         }
     }
 

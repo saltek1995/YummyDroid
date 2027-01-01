@@ -39,7 +39,13 @@ class NativeQualityJourneyTest {
     fun autoIsStillSelectedAfterTheDecoderReportsAVideoSize() =
         verifyQuality(PreferredQuality.Auto, "Auto")
 
-    private fun verifyQuality(preference: PreferredQuality, expected: String) {
+    @Test
+    fun shortPlaybackSavesOnPauseAndOpensTheMenuAtTheActualDeviceWidth() =
+        verifyQuality(PreferredQuality.Auto, "Auto", InterfaceMode.Automatic)
+
+    private fun verifyQuality(
+        preference: PreferredQuality, expected: String, mode: InterfaceMode = InterfaceMode.Television,
+    ) {
         val root = File(instrumentation.targetContext.cacheDir, "quality-${UUID.randomUUID()}").apply { check(mkdir()) }
         var mounted by mutableStateOf(true)
         try {
@@ -48,13 +54,19 @@ class NativeQualityJourneyTest {
                 id = 42, animeId = 1, player = "Fixture", dubbing = "Studio", episode = "1", index = 1,
                 url = url, durationSeconds = 6, views = 0,
             )
-            val settings = AppSettings(interfaceMode = InterfaceMode.Television, defaultQuality = preference)
+            val settings = AppSettings(interfaceMode = mode, defaultQuality = preference)
             val state = YummyDroidUiState(
                 route = AppRoute.Player(video, "Episode", 0, settings.defaultQuality, playWhenReady = false),
                 settings = settings, selectedVideoGroup = video.groupKey, videos = LoadState.Ready(listOf(video)),
                 playerStream = LoadState.Ready(ResolvedVideoStream(url, "application/x-mpegURL", emptyMap())),
             )
-            val actions = noOpActions(selection = { error("Opening the menu must not reselect the track") })
+            var savedAtMs = -1L
+            val actions = noOpActions(
+                selection = { error("Opening the menu must not reselect the track") },
+                progress = { item, position, duration ->
+                    if (item.id == video.id && duration > 0) savedAtMs = position
+                },
+            )
             compose.setContent {
                 CompositionLocalProvider(LocalPlayerCastEnabled provides false, LocalUiLanguage provides settings.uiLanguage) {
                     YummyDroidTheme {
@@ -65,6 +77,8 @@ class NativeQualityJourneyTest {
                 }
             }
             seekAndPause(preference)
+            // The seek reports 3000 ms. Only pausing this six-second clip can report the later frame.
+            compose.runOnIdle { check(savedAtMs >= 3_250L) { "Pause did not save playback, last position $savedAtMs" } }
             verifyQualityMenu(expected)
         } finally {
             compose.runOnIdle { mounted = false }
@@ -106,6 +120,7 @@ class NativeQualityJourneyTest {
         else opener.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, expected))
         opener.performClick()
         compose.onNode(hasText(expected) and isSelected()).assertIsDisplayed()
+        compose.assertPlayerMenuAbove(if (overflow) more else quality)
         for (label in listOf("Auto", "720p", "480p", "360p") - expected) {
             compose.onNodeWithText(label).assertIsNotSelected()
         }

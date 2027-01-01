@@ -1,5 +1,9 @@
 package me.yummydroid.app.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import android.app.Activity
 import android.content.ContextWrapper
 import android.content.Intent
@@ -207,8 +211,10 @@ class AndroidSubtitleEnvironmentTest : RobolectricComposeFixture() {
                 onEnterPictureInPicture = {}, onSettingsChange = {}, onBack = {},
                 onRequestPlay = { resumes++; player.play() }, onPausePlayback = player::pause,
             )
-            val open = checkNotNull(rememberSubtitleTools(binding, view, offline = true))
-            Button(onClick = open) { Text("Tracks") }
+            val menu = checkNotNull(rememberSubtitleTools(binding, view, offline = true))
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                Button(onClick = menu.open, modifier = Modifier.popupAnchor(menu.anchor)) { Text("Tracks") }
+            }
         }
     }
 

@@ -344,6 +344,32 @@ internal class NativePlayerEventCallbacks(
     val onDispose: () -> Unit = {},
 )
 
+private fun Player.historyDurationMs(metadataDurationSeconds: Int?, positionMs: Long): Long {
+    // A short catalog estimate must not truncate a later frame and mark the episode complete.
+    val estimate = metadataDurationSeconds?.takeIf { it * 1_000L >= positionMs }
+    return resolvedPlaybackDurationMs(duration, contentDuration, estimate) ?: 0L
+}
+
+// A tick, opening an external player, pausing and disposing can all observe the same frame.
+internal class NativeProgressSnapshots {
+    private var last: PlaybackPosition? = null
+
+    fun report(
+        player: Player,
+        metadataDurationSeconds: Int?,
+        positionMs: Long = player.currentPosition,
+        seek: Boolean = false,
+        publish: (Long, Long) -> Unit,
+    ) {
+        val snapshot = PlaybackPosition.observed(
+            positionMs, player.historyDurationMs(metadataDurationSeconds, positionMs), allowReset = seek,
+        ) ?: return
+        if (!seek && snapshot == last) return
+        last = snapshot
+        publish(snapshot.positionMs, snapshot.durationMs)
+    }
+}
+
 internal class NativePlayerLifecycleBinding(
     val player: Player,
     val localPlayer: Player,
@@ -358,6 +384,7 @@ internal class NativePlayerLifecycleBinding(
     val canDelayNextEpisode: () -> Boolean = { true },
     val showNextEpisodeCountdown: Boolean = true,
     val acceptsFailures: Boolean = true,
+    val progress: NativeProgressSnapshots = NativeProgressSnapshots(),
 )
 
 @Composable
@@ -402,6 +429,8 @@ private class NativePlayerEventListener(
     private val countdown: NextEpisodeCountdown,
 ) : Player.Listener {
     private val binding: NativePlayerLifecycleBinding get() = currentBinding()
+    private val progress = binding.progress
+    private var playedSincePause = binding.player.isPlaying
     private var fallbackReported = false
     private var playbackStartedReported = false
     private var playbackEndedReported = false
@@ -415,6 +444,7 @@ private class NativePlayerEventListener(
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
         if (isPlaying) {
+            playedSincePause = true
             playbackEndedReported = false
             reportPlaybackStarted()
         }
@@ -422,11 +452,34 @@ private class NativePlayerEventListener(
     }
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-        if (!playWhenReady) countdown.cancel()
+        if (!playWhenReady) {
+            countdown.cancel()
+            reportPause()
+        }
         if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
             binding.callbacks.onIntentChanged(playWhenReady)
         }
         updatePlaybackWatchdog()
+    }
+
+    override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+        // Transient audio focus loss stops playback without changing the viewer's intent.
+        if (playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) reportPause()
+    }
+
+    private fun reportPause() {
+        if (!playedSincePause) return
+        playedSincePause = false
+        if (playbackEndedReported || fallbackReported || !binding.acceptsFailures) return
+        if (binding.player.playbackState == Player.STATE_READY) reportIfMoved(binding.player.currentPosition)
+    }
+
+    private fun reportIfMoved(positionMs: Long) {
+        // A paused preview can render its first frame without advancing playback.
+        if (positionMs == binding.startPositionMs) return
+        progress.report(
+            binding.player, binding.metadataDurationSeconds, positionMs, publish = binding.callbacks.onProgressSnapshot,
+        )
     }
 
     override fun onRenderedFirstFrame() {
@@ -467,8 +520,14 @@ private class NativePlayerEventListener(
         if (playbackState == Player.STATE_READY) binding.state.onPlaybackReady()
         if (playbackState == Player.STATE_ENDED && !playbackEndedReported) {
             playbackEndedReported = true
+            val player = binding.player
+            val position = player.currentPosition
+            // Metadata alone cannot establish completion on an empty timeline.
+            val duration = if (position > 0L) {
+                player.historyDurationMs(binding.metadataDurationSeconds, position)
+            } else player.duration
             me.yummydroid.app.finishPlayback(
-                binding.player.currentPosition, binding.player.duration,
+                position, duration,
                 binding.callbacks.onProgressSnapshot, binding.callbacks.onPlaybackEnded,
             )
             countdown.start()
@@ -487,9 +546,10 @@ private class NativePlayerEventListener(
             countdown.cancel()
             val positionMs = newPosition.positionMs.coerceAtLeast(0L)
             binding.callbacks.onSeek(positionMs)
-            PlaybackPosition.observed(positionMs, binding.player.duration, allowReset = true)?.let {
-                binding.callbacks.onProgressSnapshot(it.positionMs, it.durationMs)
-            }
+            progress.report(
+                binding.player, binding.metadataDurationSeconds, positionMs, seek = true,
+                publish = binding.callbacks.onProgressSnapshot,
+            )
         }
     }
 
@@ -507,6 +567,7 @@ private class NativePlayerEventListener(
     }
 
     fun dispose() {
+        val failedBeforeStart = fallbackReported && !playbackStartedReported
         fallbackReported = true
         countdown.cancel()
         watchdogJob?.cancel()
@@ -517,12 +578,7 @@ private class NativePlayerEventListener(
         if (!playbackEndedReported && player.canCheckpointOnDispose()) {
             binding.callbacks.onCheckpoint(position, player.playWhenReady)
         }
-        // A paused preview can render its first frame without advancing playback.
-        if (!playbackEndedReported && position != binding.startPositionMs) {
-            PlaybackPosition.observed(position, player.duration)?.let {
-                binding.callbacks.onProgressSnapshot(it.positionMs, it.durationMs)
-            }
-        }
+        if (!playbackEndedReported && !failedBeforeStart) reportIfMoved(position)
     }
 
     private fun Player.canCheckpointOnDispose(): Boolean =
@@ -866,8 +922,10 @@ internal data class NativeVideoPlayerRuntimeBinding(
 )
 
 internal fun NativeVideoPlayerRuntimeSession.reportProgress() {
-    val position = PlaybackPosition.observed(playbackPlayer.currentPosition, playbackPlayer.duration) ?: return
-    currentProgressCallback.value(currentProgressVideo.value, position.positionMs, position.durationMs)
+    val video = currentProgressVideo.value
+    progress.report(playbackPlayer, video.durationSeconds) { positionMs, durationMs ->
+        currentProgressCallback.value(video, positionMs, durationMs)
+    }
 }
 
 internal fun NativeVideoPlayerRuntimeBinding.shouldPlayOnLoad(replacedIntent: Boolean? = null): Boolean =
@@ -1015,6 +1073,7 @@ private fun createNativePlayerLifecycleBinding(
         showNextEpisodeCountdown = binding.interactive && !binding.isInPictureInPicture,
         acceptsFailures = !binding.playbackSelectionResolving && binding.playbackError == null &&
             binding.selectionPositionMs == null,
+        progress = session.progress,
         callbacks = createNativePlayerEventCallbacks(binding, session),
         receivedNetworkBytes = { session.reusablePlayer?.networkProgress?.receivedBytes ?: 0L },
     )
@@ -1128,6 +1187,7 @@ internal class NativeVideoPlayerRuntimeSession(
     val latestStreamSelectedQualityKey: State<String?>,
     val fallbackSuppressedUntilMs: MutableLongState,
     val selectionLoading: MutableState<Boolean>,
+    val progress: NativeProgressSnapshots = NativeProgressSnapshots(),
 )
 
 private data class NativePlayerControlSelection(
@@ -1203,6 +1263,9 @@ internal fun rememberNativeVideoPlayerRuntimeSession(
         currentSettings = currentSettings,
         currentProgressCallback = currentProgressCallback,
         currentProgressVideo = currentProgressVideo,
+        progress = remember(playbackPlayer, binding.currentVideo.id, binding.stream.playbackEventIdentity()) {
+            NativeProgressSnapshots()
+        },
         latestQualityOptions = rememberUpdatedState(controls.selection.qualityOptions),
         latestSelectedQualityKey = rememberUpdatedState(controls.selection.selectedQualityKey),
         latestPlaybackPreferredQuality = rememberUpdatedState(binding.playbackPreferredQuality),

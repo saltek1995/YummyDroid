@@ -55,13 +55,14 @@ class PlayerAuditRenderTest : ClientPlayerFixture() {
                 LocalUiLanguage provides ContentLanguage.Russian,
             ) {
                 ClassicAuditTheme {
+                    val popup = remember { ShelfPopupAnchor() }.takeIf { subtitles.open }
                     val openSubtitles = rememberPlayerSubtitles(
                         subtitles, selected, title, ContentLanguage.Russian, offline,
                         tracks = listOf(
                             SubtitleRow("Русские субтитры", "ru", !subtitlesOff) { subtitlesOff = false },
                             SubtitleRow("Сетевая дорожка", "ru", false, requiresNetwork = true) { error("Network") },
                         ),
-                        off = subtitlesOff, disable = { subtitlesOff = true },
+                        popup = popup, off = subtitlesOff, disable = { subtitlesOff = true },
                         search = { error("Unexpected subtitle search") },
                         decode = { _, _ -> error("Unexpected subtitle import") },
                         pick = { error("Unexpected file picker") }, applyFile = { error("Unexpected file") },
@@ -78,7 +79,7 @@ class PlayerAuditRenderTest : ClientPlayerFixture() {
                             select = { selections += it.video to it.positionMs },
                             progress = { position, duration -> positions += position to duration },
                             ended = { error("Unexpected end") }, openBrowser = { error("Browser must stay closed") },
-                            pictureInPicture = { pip.value = true }, subtitles = openSubtitles,
+                            pictureInPicture = { pip.value = true }, subtitles = openSubtitles, subtitlePopup = popup,
                         ),
                         create = { engineCount++; engine }, surface = { _, modifier -> Box(modifier) },
                     )
@@ -100,9 +101,9 @@ class PlayerAuditRenderTest : ClientPlayerFixture() {
         }
         button("Озвучка").performScrollTo().performClick()
         compose.onNodeWithText(studio).assertIsDisplayed()
-        capture("320x568-voice", compose.onNode(isDialog()))
+        capture("320x568-voice", compose.onNode(isPopup()))
         compose.onNodeWithText(studio).performClick()
-        compose.onNode(isDialog()).assertDoesNotExist()
+        compose.onNode(isPopup()).assertDoesNotExist()
         button("Ещё").assertIsFocused()
         assertTrue(selections.isEmpty())
         assertEquals(0, back)
@@ -135,7 +136,7 @@ class PlayerAuditRenderTest : ClientPlayerFixture() {
         checkControls(840, 720, tools)
         button("Источник").performClick()
         compose.onNodeWithText("Mirror").assertIsDisplayed()
-        capture("840x720-sources", compose.onNode(isDialog()))
+        capture("840x720-sources", compose.onNode(isPopup()))
         compose.onNodeWithText("Primary").performClick()
         assertTrue(selections.isEmpty())
         button("Источник").assertIsFocused().performKeyInput { pressKey(Key.Back) }
@@ -176,20 +177,20 @@ class PlayerAuditRenderTest : ClientPlayerFixture() {
         compose.onNodeWithText("Найти на OpenSubtitles").assertDoesNotExist()
         compose.onNodeWithText("Сетевая дорожка").assertDoesNotExist()
         compose.onNodeWithText("Русские субтитры").performScrollTo().assertIsDisplayed()
-        capture("320x568-subtitles", compose.onNode(isDialog()))
+        capture("320x568-subtitles", compose.onNode(isPopup()))
             .assertClassicSecondaryButton(compose.onNodeWithText("Раньше"))
         val delayActions = listOf("Раньше", "Сбросить", "Позже")
         for (label in delayActions + "Открыть файл субтитров") {
             compose.onNodeWithText(label).performScrollTo().assertIsDisplayed().assertIsEnabled().assertHasClickAction()
         }
-        val delayFrame = capture("320x568-delay", compose.onNode(isDialog()))
+        val delayFrame = capture("320x568-delay", compose.onNode(isPopup()))
         delayActions.forEach { delayFrame.assertClassicSecondaryButton(compose.onNodeWithText(it)) }
         compose.onNodeWithText("Позже").performScrollTo().performClick()
         assertEquals(SUBTITLE_DELAY_STEP_MS, subtitles.delayMs)
         compose.onNodeWithText("Сбросить").performScrollTo().performClick()
         assertEquals(0, subtitles.delayMs)
         compose.onNodeWithText("Выкл.").performScrollTo().performClick()
-        compose.onNode(isDialog()).assertDoesNotExist()
+        compose.onNode(isPopup()).assertDoesNotExist()
         assertTrue(subtitlesOff)
         checkError("320x568-offline", offline = true)
     }

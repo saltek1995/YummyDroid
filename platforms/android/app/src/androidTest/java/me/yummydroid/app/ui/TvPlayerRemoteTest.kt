@@ -48,9 +48,11 @@ class TvPlayerRemoteTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val router = MainActivityInputRouter()
     private val selections = mutableListOf<PlayerSelection>()
+    private val saved = mutableMapOf<Long, Long>()
     private var exits = 0
     private lateinit var playPause: String
     private lateinit var seekForward: String
+    private lateinit var nextEpisode: String
     private lateinit var voices: String
     private lateinit var more: String
     private lateinit var clientInput: ClientInput
@@ -184,20 +186,20 @@ class TvPlayerRemoteTest {
         press(KeyEvent.KEYCODE_DPAD_RIGHT)
         val opener = if (compose.onAllNodesWithContentDescription(voices).fetchSemanticsNodes().isEmpty()) more else voices
         openVoices(opener, first)
-        dialogPress(KeyEvent.KEYCODE_DPAD_DOWN)
+        popupPress(KeyEvent.KEYCODE_DPAD_DOWN)
         voiceRow(second).assertIsFocused()
-        dialogPress(KeyEvent.KEYCODE_BACK)
-        compose.onNode(isDialog()).assertDoesNotExist()
+        popupPress(KeyEvent.KEYCODE_BACK)
+        compose.onNode(playerMenuPopup).assertDoesNotExist()
         compose.onNodeWithContentDescription(opener).assertIsFocused()
         compose.runOnIdle {
             assertTrue(selections.isEmpty())
             assertEquals(0, exits)
         }
         openVoices(opener, first)
-        dialogPress(KeyEvent.KEYCODE_DPAD_DOWN)
+        popupPress(KeyEvent.KEYCODE_DPAD_DOWN)
         voiceRow(second).assertIsFocused()
-        dialogPress(KeyEvent.KEYCODE_ENTER)
-        compose.onNode(isDialog()).assertDoesNotExist()
+        popupPress(KeyEvent.KEYCODE_ENTER)
+        compose.onNode(playerMenuPopup).assertDoesNotExist()
         compose.runOnIdle {
             val selection = selections.single()
             assertEquals(PlaybackChangeKind.Voice, selection.kind)
@@ -213,8 +215,60 @@ class TvPlayerRemoteTest {
         compose.runOnIdle { assertEquals(1, exits) }
     }
 
+    @Test
+    fun playingWithHiddenControlsKeepsSavingTheCurrentEpisode() = withPlayer { first, _ ->
+        press(KeyEvent.KEYCODE_MEDIA_PLAY)
+        awaitPlaying(first.id, 30_500L)
+        press(KeyEvent.KEYCODE_BACK)
+        compose.onNodeWithContentDescription(playPause).assertDoesNotExist()
+        compose.mainClock.advanceTimeBy(15_100L)
+        compose.runOnIdle {
+            assertEquals(0, exits)
+            assertTrue(checkNotNull(player()).isPlaying)
+            assertTrue("No periodic checkpoint: $saved", (saved[first.id] ?: 0L) >= 30_500L)
+        }
+    }
+
+    @Test
+    fun leavingWithTheRemoteSavesTheLastFrameBeforeTheFirstTimerTick() = withPlayer { first, _ ->
+        press(KeyEvent.KEYCODE_MEDIA_PLAY)
+        awaitPlaying(first.id, 30_500L)
+        press(KeyEvent.KEYCODE_MEDIA_PAUSE)
+        val paused = compose.runOnIdle { checkNotNull(saved[first.id]) }
+        assertTrue(paused >= 30_500L)
+        press(KeyEvent.KEYCODE_MEDIA_PLAY)
+        awaitPlaying(first.id, paused + 500L)
+        press(KeyEvent.KEYCODE_BACK)
+        if (exits == 0) press(KeyEvent.KEYCODE_BACK)
+        compose.runOnIdle {
+            assertEquals(1, exits)
+            assertTrue("Exit lost progress after $paused ms: $saved", checkNotNull(saved[first.id]) > paused)
+        }
+    }
+
+    @Test
+    fun advancingWithTheRemoteSavesTheOutgoingEpisode() = withPlayer(episodes = true) { first, second ->
+        press(KeyEvent.KEYCODE_MEDIA_PLAY)
+        awaitPlaying(first.id, 30_500L)
+        val next = compose.onNodeWithContentDescription(nextEpisode)
+        next.performSemanticsAction(SemanticsActions.RequestFocus)
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        awaitPlaying(second.id, 250L)
+        compose.runOnIdle { assertTrue("Wrong episode saved: $saved", (saved[first.id] ?: 0L) >= 30_500L) }
+    }
+
+    private fun awaitPlaying(id: Long, position: Long) {
+        compose.waitUntil(10_000) {
+            compose.runOnUiThread {
+                val current = player()
+                current?.currentMediaItem?.mediaId == "video:$id" && current.isPlaying && current.currentPosition >= position
+            }
+        }
+    }
+
     private fun withPlayer(
         segments: List<VideoSkipSegment> = emptyList(),
+        episodes: Boolean = false,
         test: (VideoVariant, VideoVariant) -> Unit,
     ) {
         val media = File.createTempFile("tv-player-", ".mp4", instrumentation.targetContext.cacheDir)
@@ -229,7 +283,8 @@ class TvPlayerRemoteTest {
                 url = url, index = 1, durationSeconds = 180, views = 0, localPlaybackUrl = url, localMimeType = "video/mp4",
                 skipSegments = segments,
             )
-            val second = first.copy(id = 2, dubbing = "Second dub")
+            val second = if (episodes) first.copy(id = 2, episode = "2", index = 2)
+                else first.copy(id = 2, dubbing = "Second dub")
             showPlayer(first, second) { mounted }
             awaitPaused(first, 30_000L)
             test(first, second)
@@ -252,7 +307,12 @@ class TvPlayerRemoteTest {
             videos = LoadState.Ready(listOf(first, second)), playerStream = LoadState.Ready(stream),
         ))
         val actions = noOpActions(
-            register = router::setHandler, back = { exits++ },
+            register = router::setHandler,
+            progress = { video, time, duration -> if (duration > 0) saved[video.id] = time },
+            back = {
+                exits++
+                state = state.copy(route = AppRoute.Details(first.animeId))
+            },
             selection = { change ->
                 selections += change
                 state = state.copy(
@@ -269,6 +329,7 @@ class TvPlayerRemoteTest {
                     clientInput = LocalClientInput.current
                     playPause = uiText(R.string.player_play_pause)
                     seekForward = uiText(R.string.player_seek_seconds, settings.seekSeconds)
+                    nextEpisode = uiText(R.string.player_next)
                     voices = uiText(R.string.player_voice)
                     more = uiText(R.string.player_more)
                     skip = uiText(R.string.ui_skip)
@@ -306,18 +367,19 @@ class TvPlayerRemoteTest {
         compose.onNodeWithContentDescription(opener).assertIsDisplayed().assertIsFocused()
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         if (opener == more) {
-            compose.onNodeWithContentDescription(voices).assertIsFocused()
-            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+            compose.onNodeWithContentDescription(voices).assert(hasAnyAncestor(isPopup())).assertIsFocused()
+            popupPress(KeyEvent.KEYCODE_DPAD_CENTER)
         }
+        compose.assertPlayerMenuAbove(opener)
         voiceRow(current).assertIsDisplayed().assertIsFocused()
     }
 
     private fun voiceRow(video: VideoVariant) =
-        compose.onNode(hasText(video.matchingVoiceTitle) and hasAnyAncestor(isDialog()))
+        compose.onNode(hasText(video.matchingVoiceTitle) and hasAnyAncestor(isPopup()))
 
-    // Compose dialogs own a separate Android window and bypass the activity's input router.
-    private fun dialogPress(code: Int) {
-        compose.onNode(isDialog()).assertIsDisplayed()
+    // Focusable popups handle keys in their own window, bypassing the activity's input router.
+    private fun popupPress(code: Int) {
+        compose.onNode(playerMenuPopup).assertIsDisplayed()
         instrumentation.sendKeyDownUpSync(code)
         compose.waitForIdle()
     }

@@ -13,6 +13,7 @@ internal fun noOpActions(
     openAnimeTarget: (AnimeOpenTarget) -> Unit = {},
     refreshOfflineDownloads: () -> Unit = {},
     selection: (me.yummydroid.app.player.PlayerSelection) -> Unit = {},
+    progress: (me.yummydroid.app.data.VideoVariant, Long, Long) -> Unit = { _, _, _ -> },
     back: () -> Unit = {},
 ) = YummyDroidAppActions(
     communityRepository = repository,
@@ -21,7 +22,7 @@ internal fun noOpActions(
     onTitleCatalog = { _, _ -> null },
     onSelectVideoGroup = {}, onPlayVideo = {}, onPlayVideoAt = { _, _ -> },
     onSelection = selection, onChoosePlayerResumePosition = {}, onRetryVideo = {},
-    onPlaybackFailed = { _, _, _ -> }, onPlaybackStarted = {}, onPlaybackEnded = {}, onPlaybackProgress = { _, _, _ -> },
+    onPlaybackFailed = { _, _, _ -> }, onPlaybackStarted = {}, onPlaybackEnded = {}, onPlaybackProgress = progress,
     onResetAnimeWatchProgress = {}, onEnterPictureInPicture = {}, onLogin = { _, _, _ -> }, onCaptchaSolved = {}, onCaptchaCanceled = {},
     onLogout = {}, onGuestHistoryAnswer = { _, _ -> }, onSelectAnimeListMark = {},
     onToggleFavorite = {}, onSetAnimeRating = {}, onAddAnimeComment = {}, onToggleVideoSubscription = {},

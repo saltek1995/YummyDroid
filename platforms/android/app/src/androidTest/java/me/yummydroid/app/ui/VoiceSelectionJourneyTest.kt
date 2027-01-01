@@ -15,6 +15,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.abs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.MainScope
@@ -29,6 +30,8 @@ import me.yummydroid.app.data.AppSettings
 import me.yummydroid.app.data.HistoryAnimeCacheStorage
 import me.yummydroid.app.data.PlaybackProgressStorage
 import me.yummydroid.app.data.PreferredQuality
+import me.yummydroid.app.data.SiteHistoryMode
+import me.yummydroid.app.data.UserProfile
 import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.data.YummyAnimeRepository
 import me.yummydroid.app.data.matchingVoiceTitle
@@ -52,6 +55,16 @@ class VoiceSelectionJourneyTest {
         File(instrumentation.targetContext.cacheDir, "voice-" + java.util.UUID.randomUUID()).apply { check(mkdir()) }
     }
     private val scope = MainScope()
+    private val sent = CopyOnWriteArrayList<Pair<Long, Long>>()
+    private val isolatedPrefs = mutableSetOf<String>()
+    private val historyContext = object : android.content.ContextWrapper(instrumentation.targetContext) {
+        override fun getApplicationContext() = this
+        override fun getSharedPreferences(name: String, mode: Int): android.content.SharedPreferences {
+            val file = fixtures.name + "-" + name
+            isolatedPrefs += file
+            return super.getSharedPreferences(file, mode)
+        }
+    }
     private val state = MutableStateFlow(YummyDroidUiState())
     private val current = { state.value }
     private val update: ((YummyDroidUiState) -> YummyDroidUiState) -> Unit = { state.update(it) }
@@ -82,6 +95,28 @@ class VoiceSelectionJourneyTest {
         toggle()
         awaitReady(first, playing = true)
         awaitTone(440)
+    }
+
+    @Test
+    fun signedInViewerSendsTheDecodedFrameForEachSelectedVoice() {
+        openPlayer(viewer = UserProfile(42, "Test", ""))
+        toggle()
+        awaitReady(first, playing = false)
+        val position = compose.runOnIdle { checkNotNull(player()).currentPosition }
+        compose.waitUntil(5_000) { sent.any { it.first == first.id } }
+        assertNear(position, sent.last().second)
+        pick(second, retained = first, playing = false)
+        resolve(second, playing = false)
+        toggle()
+        awaitReady(second, playing = true)
+        compose.waitUntil(5_000) { compose.runOnUiThread { checkNotNull(player()).currentPosition > position + 1_000L } }
+        // The API truncates to seconds. The player keeps advancing during queueing and HTTP dispatch.
+        val before = compose.runOnIdle { checkNotNull(player()).currentPosition / 1_000L * 1_000L }
+        compose.mainClock.advanceTimeBy(15_100L)
+        compose.waitUntil(5_000) { sent.any { (id, time) -> id == second.id && time >= before } }
+        val after = compose.runOnIdle { checkNotNull(player()).currentPosition }
+        assertEquals(second.id, sent.last().first)
+        assertTrue(sent.last().second in before..after)
     }
 
     @Test
@@ -180,12 +215,14 @@ class VoiceSelectionJourneyTest {
         awaitTone(440)
     }
 
-    private fun openPlayer(preference: PreferredQuality = PreferredQuality.Auto) {
+    private fun openPlayer(preference: PreferredQuality = PreferredQuality.Auto, viewer: UserProfile? = null) {
         first = video(1L, "First dub", "av-180s.mp4", 180)
         second = video(2L, "Second dub", "stereo-60s.mp4", 60)
         state.value = YummyDroidUiState(
             settings = AppSettings(autoplayNextEpisode = false, skipOpeningsAndEndings = false, defaultQuality = preference),
             videos = LoadState.Ready(listOf(first, second)),
+            auth = AuthUiState(viewer),
+            historyMode = if (viewer == null) SiteHistoryMode.Disabled else SiteHistoryMode.Synchronize,
         )
         val session = PlaybackSessionCoordinator(
             scope, PlaybackSourceCoordinator(
@@ -210,8 +247,8 @@ class VoiceSelectionJourneyTest {
             onToggleVideoSubscription = {}, onRetry = runtime::retryVideo,
             onPlaybackFailed = { _, position, failure -> error("Playback failed at $position ms ($failure)") },
             onPlaybackStarted = runtime::confirmPlaybackSource, onPlaybackEnded = runtime::handlePlaybackEnded,
-            // Exercise checkpoints and commands without writing to the device's guest history.
-            onPlaybackProgress = { video, position, _ -> session.observePlaybackProgress(video, position) },
+            onPlaybackProgress = if (viewer != null) runtime::savePlaybackProgress
+                else { video, position, _ -> session.observePlaybackProgress(video, position) },
             onPlaybackCheckpoint = session::savePlaybackCheckpoint,
             onPlaybackSeek = runtime::updatePendingRecoveryPosition,
             onPlaybackIntentChanged = runtime::updatePendingRecoveryIntent,
@@ -245,6 +282,7 @@ class VoiceSelectionJourneyTest {
             compose.waitForIdle()
         } finally {
             scope.cancel()
+            isolatedPrefs.forEach { instrumentation.targetContext.deleteSharedPreferences(it) }
             fixtures.deleteRecursively()
         }
     }
@@ -278,12 +316,12 @@ class VoiceSelectionJourneyTest {
         val tool = compose.onNodeWithContentDescription(voice)
         if (compose.onAllNodesWithContentDescription(voice).fetchSemanticsNodes().isEmpty()) {
             compose.onNodeWithContentDescription(more).performClick()
-            tool.performScrollTo()
+            tool.assert(hasAnyAncestor(isPopup())).performScrollTo()
         }
         tool.assertIsDisplayed().assertIsEnabled().performClick()
         compose.runOnIdle { pending = null }
-        compose.onNode(hasText(target.matchingVoiceTitle) and hasAnyAncestor(isDialog())).performClick()
-        compose.onNode(isDialog()).assertDoesNotExist()
+        compose.onNode(hasText(target.matchingVoiceTitle) and hasAnyAncestor(isPopup())).performClick()
+        compose.onNode(playerMenuPopup).assertDoesNotExist()
         compose.waitUntil("Voice resolver did not start", 5_000) { compose.runOnUiThread { pending != null } }
         return compose.runOnIdle {
             assertEquals(LoadState.Loading, state.value.playerStream)
@@ -349,8 +387,21 @@ class VoiceSelectionJourneyTest {
         val repository = YummyAnimeRepository(
             api = profileNavigationApi { error("Unexpected API call") }, context = context, isNetworkAvailable = { false },
         )
-        val progress = PlaybackProgressStorage(context)
-        val storage = HistoryAnimeCacheStorage(context)
+        val progress = PlaybackProgressStorage(historyContext)
+        val storage = HistoryAnimeCacheStorage(historyContext)
+        val viewer = state.value.auth.profile?.id
+        if (viewer != null) {
+            progress.switchProfile(viewer)
+            check(progress.setHistoryMode(progress.viewer, state.value.historyMode))
+        }
+        val account = profileNavigationApi { request ->
+            check(request.method == "PUT" && viewer != null)
+            val buffer = okio.Buffer()
+            checkNotNull(request.body).writeTo(buffer)
+            val seconds = org.json.JSONObject(buffer.readUtf8()).getLong("time")
+            sent += request.url.pathSegments.last().toLong() to seconds * 1_000L
+            "true"
+        }
         val delivery = ClientProgressDelivery()
         val cache = ProfilePlaybackHistoryCache()
         val operations = LatestStateOperationCoordinator()
@@ -364,8 +415,12 @@ class VoiceSelectionJourneyTest {
         return PlaybackActionRuntime(
             scope, repository, session, marks,
             PlaybackHistoryStateRuntime(
-                scope, state, progress, history, delivery, operations, cache, { _, _ -> error("Guest upload") },
-                retry, { false },
+                scope, state, progress, history, delivery, operations, cache,
+                { owner, sample ->
+                    check(owner == viewer)
+                    account.saveWatchProgress(sample, "fixture")
+                },
+                retry, { it == viewer },
             ),
             progress, storage, delivery, cache, browse, current, update,
             updateCachedPlaybackProgress = { _, _ -> }, clearCachedPlaybackProgress = {},

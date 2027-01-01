@@ -97,6 +97,7 @@ private class DesktopPlayerState(
     val recovery = PlaybackRecovery(System::currentTimeMillis)
     var initialSizeHandled by mutableStateOf(false)
     var fullscreen by mutableStateOf(session.options.fullscreen)
+        private set
     var current by mutableStateOf(session.initial)
     var position by mutableLongStateOf(session.resume(current))
     var playWhenReady by mutableStateOf(true)
@@ -153,6 +154,10 @@ private class DesktopPlayerState(
     private fun cancelChoice() {
         pending = null
         controls?.setPlaying(restorePlaying)
+    }
+
+    fun toggleFullscreen() {
+        fullscreen = !fullscreen
     }
 
     fun back() {
@@ -460,12 +465,12 @@ private class DesktopPlayerBinding(
             transparentSurface = web,
             host = { engine, content -> Host(engine, retained, content) },
             bindControls = { player.bindControls(it, boundInput) },
-            windowDragArea = if (player.fullscreen) null else frame.dragArea,
+            windowDragArea = { frame.dragArea(it, draggable = !player.fullscreen, onDoubleClick = player::toggleFullscreen) },
             windowDragInput = frame.titleDrag,
             hiddenCursor = desktopHiddenCursor,
             windowActions = if (player.fullscreen) null else ({
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    DesktopWindowActions(frame, Modifier.width(ToolbarTarget)) { player.fullscreen = true }
+                    DesktopWindowActions(frame, Modifier.width(ToolbarTarget), player::toggleFullscreen)
                 }
             }),
             back = player::back,
@@ -478,7 +483,7 @@ private class DesktopPlayerBinding(
             episodeAdvance = countdown,
             ended = { ended(countdown) },
             speed = preferences::changePlayerSpeed,
-            fullScreen = { player.fullscreen = !player.fullscreen },
+            fullScreen = player::toggleFullscreen,
             openBrowser = { target ->
                 if (!player.offlineOnly) runCatching { Desktop.getDesktop().browse(java.net.URI(target.url)) }
             },

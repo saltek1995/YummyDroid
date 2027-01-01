@@ -38,11 +38,19 @@ internal class DesktopFrame(
     val maximize: () -> Unit = {},
     val maximized: Boolean = false,
     val close: () -> Unit = {},
-    val dragArea: @Composable (Modifier) -> Unit = { Spacer(it) },
+    private val snap: DesktopWindowSnap? = null,
+    private val fallbackDragArea: @Composable (Modifier) -> Unit = { Spacer(it) },
     val screenHeightPx: () -> Int? = { null },
     val fitVideo: (Double) -> Unit = {},
-    val titleDrag: Modifier = Modifier,
-)
+) {
+    val titleDrag = Modifier.windowCaptionInput(snap)
+
+    @Composable
+    fun dragArea(modifier: Modifier, draggable: Boolean = true, onDoubleClick: () -> Unit = maximize) {
+        val area = modifier.windowCaptionInput(if (draggable) snap else null, onDoubleClick)
+        if (draggable && snap == null) fallbackDragArea(area) else Spacer(area)
+    }
+}
 
 // The native AWT window needs its own icons at small and large sizes for fractional DPI.
 internal fun desktopWindowIcons(): List<Image> {
@@ -62,7 +70,7 @@ internal fun minimumWindowSize(size: Dimension) = Dimension(minOf(size.width, 36
 // Let AWT count clicks using the user's own double-click settings. Complete a
 // double-click on release, so a drag on the second press cannot also toggle.
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
-internal fun Modifier.windowCaptionInput(snap: DesktopWindowSnap?, toggle: (() -> Unit)? = null) = pointerInput(snap) {
+internal fun Modifier.windowCaptionInput(snap: DesktopWindowSnap?, toggle: (() -> Unit)? = null) = pointerInput(snap, toggle) {
     val threshold = DragSource.getDragThreshold() * density
     awaitPointerEventScope {
         var start: Offset? = null
@@ -268,22 +276,18 @@ private fun FrameWindowScope.DesktopWindowFrame(state: DesktopState, controller:
     val windowState = controller.windowState
     LaunchedEffect(window) { controller.observePlacement(window) }
     val snap by rememberWindowSnap(window, controller)
-    val toggle = controller::toggleMaximized
     val frame = DesktopFrame(
         fullscreen = { controller.setFullscreen(it, window, snap) },
         fitVideo = { controller.fitVideo(it, snap) },
         minimize = controller::minimize,
-        maximize = toggle,
+        maximize = controller::toggleMaximized,
         maximized = windowState.placement == WindowPlacement.Maximized,
         close = close,
         screenHeightPx = {
             window.graphicsConfiguration.device.displayMode.run { minOf(width, height).takeIf { it > 0 } }
         },
-        titleDrag = Modifier.windowCaptionInput(snap),
-        dragArea = { modifier ->
-            val area = modifier.windowCaptionInput(snap, toggle)
-            if (snap != null) Spacer(area) else WindowDraggableArea(area) { }
-        },
+        snap = snap,
+        fallbackDragArea = { WindowDraggableArea(it) { } },
     )
     val density = LocalDensity.current
     val scale = state.preferences.current.interfaceScale.multiplier

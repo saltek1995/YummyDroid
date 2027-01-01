@@ -1,8 +1,6 @@
 package me.yummydroid.app.ui
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.pointer.PointerButton
@@ -133,11 +131,7 @@ internal class DesktopRenderTitleTest : DesktopRenderFixture() {
 
     @Test fun titleCaptionTogglesByMouseWithoutKeyboardFocus() = runBlocking(Dispatchers.Swing) {
         val state = startAtTitle(fixtures.denseTitleId, signedIn = false)
-        val frame = DesktopFrame(
-            titleDrag = Modifier.windowCaptionInput(null),
-            dragArea = { Box(it.windowCaptionInput(null) {}) },
-        )
-        withScene(state, 1710, 1505, density = 2.5f, frame = frame) {
+        withScene(state, 1710, 1505, density = 2.5f) {
             settle()
             fun clickHeading(label: String, onArrow: Boolean) {
                 val area = scene.action(label).boundsInWindow

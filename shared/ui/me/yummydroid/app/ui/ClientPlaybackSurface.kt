@@ -277,13 +277,14 @@ private class PlayerPanel {
 
     @Composable
     fun ManageFocus(
-        enabled: Boolean, visible: Boolean, failed: Boolean,
+        enabled: Boolean, visible: Boolean, failed: Boolean, fullscreen: Boolean,
         menu: PlaybackMenu?, skip: PlaybackSkipRange?, promptFocused: () -> Boolean,
     ) {
         val input = LocalClientInput.current
         val mode = LocalInputModeManager.current
         LaunchedEffect(failed, enabled) { dismissUnavailablePicker(enabled, failed) }
-        LaunchedEffect(visible, menu, failed, enabled, skip) {
+        // Switching fullscreen replaces the window buttons, including the one that held focus.
+        LaunchedEffect(visible, menu, failed, enabled, skip, fullscreen) {
             if (menu != null || !enabled) return@LaunchedEffect
             withFrameNanos { }
             when {
@@ -504,12 +505,13 @@ private fun PlaybackFrame.PlayerContent(
     var watched by remember(item.video.id) { mutableStateOf(emptySet<String>()) }
     val skip = activeSkip(options.ranges, watched)
     val anchor = events.subtitlePopup ?: panel.popupAnchor()
-    panel.ManageFocus(item.showControls, visible, failed, menu, skip) { controls.promptFocused }
     val gestures = remember(events.touchGestures) { PlaybackGestures(events.touchGestures) }
     val chromeInteraction = remember { MutableInteractionSource() }
     AutoHideChrome(gestures, chromeInteraction)
     val keyboard = Modifier.playbackKeys(options.adjacent) { controls.promptFocused }
     events.host(renderedEngine) {
+        // The Windows web player mounts its controls in a separate window after the video host.
+        panel.ManageFocus(item.showControls, visible, failed, events.fullscreen, menu, skip) { controls.promptFocused }
         Box(Modifier.playerSurface(gestures, renderedEngine, keyboard)) {
             VideoLayer(this@PlayerContent, gestures, renderedEngine, surface)
             val skipButton: (@Composable () -> Unit)? = if (skip == null) null else ({

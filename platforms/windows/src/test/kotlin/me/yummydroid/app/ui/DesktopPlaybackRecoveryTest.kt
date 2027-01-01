@@ -22,6 +22,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import java.awt.Canvas
+import java.awt.event.MouseEvent
 import kotlin.test.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -560,6 +562,59 @@ class DesktopPlaybackRecoveryTest {
 
     @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
     @Test
+    fun playerCaptionVideoAndKeysSwitchTheSameFullscreenMode() = runBlocking(Dispatchers.Swing) {
+        val changes = mutableListOf<Boolean>()
+        val session = DesktopPlaybackSession("Title", listOf(video), 0, 7_000L, DesktopPlayerOptions(), { _, _, _ -> },
+            resolve = { _, _ -> media })
+        val engines = mutableListOf<Engine>()
+        var maximizations = 0
+        val frame = DesktopFrame(fullscreen = { changes += it }, maximize = { maximizations++ })
+        val scene = playerScene(session, engines, frame)
+        val frames = DesktopDialogFrames(scene, 6, 16_000_000L)
+        val source = Canvas()
+        val title = Offset(110f, 24f)
+        val center = Offset(480f, 270f)
+        suspend fun doubleClick(point: Offset) {
+            scene.sendPointerEvent(PointerEventType.Move, point)
+            frames.settle()
+            val now = System.currentTimeMillis()
+            for (count in 1..2) {
+                val time = now + (count - 1) * 90
+                val press = MouseEvent(source, MouseEvent.MOUSE_PRESSED, time, 0,
+                    point.x.toInt(), point.y.toInt(), count, false, MouseEvent.BUTTON1)
+                scene.sendPointerEvent(PointerEventType.Press, point, timeMillis = time, nativeEvent = press,
+                    buttons = PointerButtons(isPrimaryPressed = true), button = PointerButton.Primary)
+                scene.sendPointerEvent(PointerEventType.Release, point, timeMillis = time + 20,
+                    buttons = PointerButtons(), button = PointerButton.Primary)
+            }
+            frames.settle()
+        }
+        try {
+            withTimeout(5_000) { while (engines.isEmpty()) frames.settle() }
+            engines.single().state.value = VideoSnapshot(VideoPhase.Playing, 7_000L, 30_000L, seekable = true)
+            frames.settle()
+            doubleClick(title)
+            assertEquals(listOf(false, true), changes)
+            doubleClick(center)
+            doubleClick(center)
+            doubleClick(title)
+            assertEquals(listOf(false, true, false, true, false), changes)
+            doubleClick(title)
+            frames.press(Key.F)
+            frames.press(Key.F11)
+            doubleClick(title)
+            assertEquals(List(9) { it % 2 == 1 }, changes)
+            assertEquals(0, maximizations)
+            assertTrue(session.finished.isActive)
+            assertTrue(engines.single().seeks.isEmpty())
+        } finally {
+            scene.close()
+            session.finished.cancel()
+        }
+    }
+
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    @Test
     fun videoDragsTheWindowWithAndWithoutControlsAndTheTimelineStillSeeks() = runBlocking(Dispatchers.Swing) {
         var drags = 0
         val snap = object : DesktopWindowSnap {
@@ -569,10 +624,7 @@ class DesktopPlaybackRecoveryTest {
         val session = DesktopPlaybackSession("Title", listOf(video), 0, 7_000L, DesktopPlayerOptions(), { _, _, _ -> },
             resolve = { _, _ -> media })
         val engines = mutableListOf<Engine>()
-        val scene = playerScene(session, engines, DesktopFrame(
-            dragArea = { Box(it.windowCaptionInput(snap) {}) },
-            titleDrag = androidx.compose.ui.Modifier.windowCaptionInput(snap),
-        ))
+        val scene = playerScene(session, engines, DesktopFrame(snap = snap))
         var time = 0L
         suspend fun frame() {
             scene.render(time).close()

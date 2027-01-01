@@ -1,6 +1,7 @@
 package me.yummydroid.app.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import kotlin.test.Test
@@ -54,6 +55,42 @@ class DesktopPlayerHostTest {
         settle()
         assertTrue(session.finished.isCompleted)
         assertEquals(next.id, session.finished.await())
+    }
+
+    @Test
+    fun latePlayerWindowAcceptsFullscreenKeysBeforeTheFirstClick() {
+        val attached = mutableStateOf(false)
+        val fullscreen = mutableStateOf(false)
+        val engine = HostEngine(VideoInput("https://media.test/1.mp4"))
+        val item = PlayerItem("Title", first, listOf(first), engine.input)
+        withSettingsWindow({
+            val events = PlayerEvents(
+                host = { _, controls -> if (attached.value) controls() },
+                fullscreen = fullscreen.value, fullScreen = { fullscreen.value = !fullscreen.value },
+                back = { error("Unexpected back") }, retry = {}, select = {}, progress = { _, _ -> }, ended = {},
+            )
+            ClientVideoPlayer(item, events, { engine }) { _, modifier -> Box(modifier) }
+        }) {
+            attached.value = true
+            settle()
+            press(Key.F)
+            assertTrue(fullscreen.value)
+            press(Key.F11)
+            assertFalse(fullscreen.value)
+        }
+    }
+
+    @Test
+    fun replacingTheFocusedFullscreenButtonKeepsKeyboardControl() = play { session, original ->
+        for (key in listOf(Key.F, Key.F11)) {
+            focus(action(R.string.controls_fullscreen))
+            press(Key.Enter)
+            assertTrue(fullscreenChanges.last())
+            press(key)
+            assertFalse(fullscreenChanges.last())
+        }
+        assertTrue(session.finished.isActive)
+        assertFalse(original.closed)
     }
 
     @Test

@@ -31,7 +31,7 @@ internal fun SectionPageFrame(title: String, onBack: () -> Unit, content: @Compo
     } else {
         val frame = LocalSectionWindow.current
         StandaloneSectionPage(
-            title, Modifier.dialogNavigation(onBack), dragArea = { frame?.dragArea?.invoke(it) },
+            title, Modifier.dialogNavigation(onBack), dragArea = { frame?.dragArea(it) },
             windowControls = { if (frame != null) DesktopWindowActions(frame, it) }, content = content,
         )
     }

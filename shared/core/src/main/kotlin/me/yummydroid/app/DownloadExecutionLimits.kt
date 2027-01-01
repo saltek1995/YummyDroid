@@ -167,6 +167,30 @@ class DownloadExecutionLimits(initialSettings: AppSettings = AppSettings()) {
         }
     }
 
+    private suspend fun <T> runAttempt(
+        output: String?,
+        attempt: Int,
+        shouldStop: () -> Boolean,
+        onStatus: (DownloadExecutionStatus) -> Unit,
+        action: suspend (Int) -> Result<T>,
+    ): Result<T>? = withPermit(output) {
+        if (shouldStop()) return@withPermit null
+        onStatus(DownloadExecutionStatus.Running(attempt))
+        try {
+            action(attempt)
+        } catch (failure: Exception) {
+            Result.failure(failure)
+        }
+    }
+
+    private fun Throwable.nextAttempt(attempt: Int): Int? {
+        // A stored provider deadline did not make a request. Only count actual refusals.
+        if (this is DownloadSourceCoolingDown && statusCode == null) return attempt
+        if (attempt >= DOWNLOAD_TASK_MAX_ATTEMPTS) return null
+        if (this !is DownloadSourceCoolingDown && !isTransientTransferFailure()) return null
+        return attempt + 1
+    }
+
     /** Waiting for the source or a retry never holds a writer permit. */
     suspend fun <T> execute(
         output: String? = null,
@@ -179,37 +203,22 @@ class DownloadExecutionLimits(initialSettings: AppSettings = AppSettings()) {
         var attempt = 1
         while (true) {
             if (shouldStop()) return null
-            val result = withPermit(output) {
-                if (shouldStop()) return@withPermit null
-                onStatus(DownloadExecutionStatus.Running(attempt))
-                try {
-                    action(attempt)
-                } catch (failure: Exception) {
-                    Result.failure(failure)
-                }
-            } ?: return null
+            val result = runAttempt(output, attempt, shouldStop, onStatus, action) ?: return null
             currentCoroutineContext().ensureActive()
             val failure = result.exceptionOrNull() ?: return DownloadAttempt(attempt, result)
-            if (failure is CancellationException) throw failure
-            if (failure is Error) throw failure
+            if (failure is CancellationException || failure is Error) throw failure
             if (shouldStop()) return null
+            val next = failure.nextAttempt(attempt) ?: return DownloadAttempt(attempt, result)
             if (failure is DownloadSourceCoolingDown) {
-                // A stored provider deadline did not make a request. Only count actual refusals.
-                val refused = failure.statusCode != null
-                if (refused && attempt >= DOWNLOAD_TASK_MAX_ATTEMPTS) return DownloadAttempt(attempt, result)
                 val ready = awaitSource(failure, shouldStop, { minutes ->
                     onStatus(DownloadExecutionStatus.WaitingForSource(attempt, minutes, failure.statusCode))
                 }, nowMs, wait)
                 if (!ready) return null
-                if (refused) attempt++
-                continue
+            } else {
+                onStatus(DownloadExecutionStatus.Retrying(attempt, failure.downloadHttpStatus()))
+                wait(DOWNLOAD_TASK_RETRY_DELAY_MS * attempt)
             }
-            if (attempt >= DOWNLOAD_TASK_MAX_ATTEMPTS || !failure.isTransientTransferFailure()) {
-                return DownloadAttempt(attempt, result)
-            }
-            onStatus(DownloadExecutionStatus.Retrying(attempt, failure.downloadHttpStatus()))
-            wait(DOWNLOAD_TASK_RETRY_DELAY_MS * attempt)
-            attempt++
+            attempt = next
         }
     }
 }

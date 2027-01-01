@@ -153,10 +153,11 @@ internal class AppNavigationController(initialHomeSection: BrowseSection = Brows
 
     fun editorOwnsKey(key: Key): Boolean = focusWindows.values.any { targets -> targets.any { it.ownsEditingKey(key) } }
 
-    fun moveFocusedControl(direction: VisualGridDirection): Boolean {
-        val scope = focusWindows.entries.firstOrNull { (_, targets) -> targets.any { it.focused && it.enabled() } }?.key
-        return scope?.let { moveWindowFocus(it, direction) } == true
-    }
+    private fun focusedScope(): Any? =
+        focusWindows.entries.firstOrNull { (_, targets) -> targets.any { it.focused && it.enabled() } }?.key
+
+    fun moveFocusedControl(direction: VisualGridDirection): Boolean =
+        focusedScope()?.let { moveWindowFocus(it, direction) } == true
 
     private data class InputContext(
         val activeLayerKey: AppScreenKey?,
@@ -267,12 +268,20 @@ internal class AppNavigationController(initialHomeSection: BrowseSection = Brows
             layerHadPointerInput = activeLayerHadPointerInput,
             catalogPage = catalogPage,
         )
-        if (!initializeFocus) return false
+        if (!initializeFocus) return event.action in DpadFocusActions && recoverOrphanedTitleFocus(activeLayerKey)
         // Switching input modes can already have focused a child. Do not activate it
         // with the same press, or restart a pending layout request on every repeat.
         if (contentHasFocus || isActive(UiControlOperation.NavigationLatest)) return true
         if (activeDpadFocusRecoveryHandler(activeLayerKey)?.invoke() != true) activeLayerFocusNonce += 1L
         return true
+    }
+
+    // The Compose root can keep focus after the fullscreen player has gone.
+    // Ask the title grid before consuming a key, since it can also own unregistered controls.
+    private fun recoverOrphanedTitleFocus(layer: AppScreenKey): Boolean {
+        if (layer !is AppScreenKey.Details || isActive(UiControlOperation.NavigationLatest)) return false
+        if (focusedScope() != null) return false
+        return activeDpadFocusRecoveryHandler(layer)?.invoke() == true
     }
 
     fun synchronizeInputContext(

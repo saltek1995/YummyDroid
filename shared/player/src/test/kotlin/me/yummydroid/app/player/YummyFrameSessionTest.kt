@@ -25,6 +25,47 @@ class YummyFrameSessionTest {
     )
 
     @Test
+    fun onlyAStudioChangeOnTheCurrentEpisodeKeepsTheBrowser() {
+        val video = VideoVariant(1, 2, "Yummy", 12, "A", "1", "$url?default_audio=84", 0, 360, 1)
+        val next = video.copy(id = 3, dubbing = "B", url = "$url?default_audio=48")
+        val change = video.playerSelection(next, 15_000, PreferredQuality.P720, false)
+        assertEquals("48", yummyVoiceSwitch(video, video.url, change))
+        for (invalid in listOf(
+            "$url?default_audio=0", "$url?default_audio=48&default_audio=84", "$url?default_audio=84",
+            "$url?default_audio=48&default_subs=1", "$url?default_audio=48&parent_origin=other",
+            "${url}0?default_audio=48", "https://example.org/player/1/1?default_audio=48",
+        )) {
+            assertEquals(null, yummyVoiceSwitch(video, video.url, change.copy(video = next.copy(url = invalid))))
+        }
+        assertEquals(null, yummyVoiceSwitch(video, next.url, change))
+        assertEquals(null, yummyVoiceSwitch(video, video.url, change.copy(kind = PlaybackChangeKind.Replay)))
+    }
+
+    @Test
+    fun pausedAudioSwitchWaitsForTheRequestedStudioWithoutSeekingOrPlaying() {
+        val frame = session(play = false)
+        assertFalse(frame.selectAudio("48"))
+        frame.receive("""{"type":"state","ready":true,"paused":true,"time":15,"audio":"A"}""")
+        commands.clear()
+        assertTrue(frame.selectAudio("48"))
+        assertFalse(frame.selectAudio("84"))
+        frame.receive("""{"type":"dub","studio":84}""")
+        frame.receive("""{"type":"state","ready":true,"time":90,"audio":"A"}""")
+        assertTrue(frame.audioPending)
+        frame.receive("""{"type":"dub","studio":48}""")
+        frame.receive("""{"type":"audio-timeout","studio":48}""")
+        assertFalse(frame.audioPending)
+        assertEquals(15_000L, frame.state.value.positionMs)
+        frame.receive("""{"type":"state","ready":true,"paused":true,"time":15,"audio":"B"}""")
+        assertEquals("B", frame.frameMetadata.value.audioLabel)
+        assertEquals(VideoPhase.Paused, frame.state.value.phase)
+        assertEquals(listOf(YummyFrameProtocol.audio("48")), commands)
+        assertTrue(frame.selectAudio("84"))
+        frame.receive("""{"type":"audio-timeout","studio":"84"}""")
+        assertEquals(VideoPhase.Failed, frame.state.value.phase)
+    }
+
+    @Test
     fun pausedStartAndRecoveryUseTheSameFrameAndIntent() {
         val session = session(play = false)
         val frame = session.frameUrl(url)
@@ -50,6 +91,20 @@ class YummyFrameSessionTest {
         assertFalse(session.ready)
         assertEquals("15.5", session.frameUrl(url).queryParameter("start_from"))
         assertEquals("autoplay", session.frameUrl(url).queryParameter("enable"))
+    }
+
+    @Test
+    fun bufferingAndUnexpectedPausesDoNotChangeTheRequestedPlaybackIntent() {
+        val session = session()
+        session.receive("""{"type":"state","ready":true,"time":20,"buffering":true}""")
+        assertEquals(VideoPhase.Buffering, session.state.value.phase)
+        session.receive("""{"type":"ad","phase":"unknown"}""")
+        assertTrue(adChanges.isEmpty())
+        session.receive("""{"type":"state","ready":true,"time":20,"paused":true}""")
+        assertEquals(VideoPhase.Buffering, session.state.value.phase)
+        session.receive("""{"type":"state","ready":true,"time":21}""")
+        assertEquals(VideoPhase.Playing, session.state.value.phase)
+        assertEquals(21_000L, session.state.value.positionMs)
     }
 
     @Test
@@ -81,7 +136,7 @@ class YummyFrameSessionTest {
         assertEquals(124_000L, session.state.value.positionMs)
         assertEquals(listOf(
             YummyFrameProtocol.seek(124_000), YummyFrameProtocol.rate(1.5f),
-            YummyFrameProtocol.intent(false), YummyFrameProtocol.quality(PreferredQuality.P1080, listOf(1080, 720), 800),
+            YummyFrameProtocol.intent(false), YummyFrameProtocol.quality(1080),
         ), commands.drop(1))
     }
 
@@ -136,6 +191,191 @@ class YummyFrameSessionTest {
         assertTrue("height:1080" in commands.single())
         session.receive("""{"type":"state","ready":true,"heights":[]}""")
         assertTrue(session.frameMetadata.value.qualities.isEmpty())
+    }
+
+    @Test
+    fun seekRestoresTheRequestedHeightOnceAtTheNewPosition() {
+        val session = session()
+        session.receive("""{"type":"state","ready":true,"time":15,"height":720,"heights":[1080,720,360]}""")
+        commands.clear()
+        session.seekTo(90_000)
+        session.receive("""{"type":"state","ready":false,"time":90}""")
+        session.receive("""{"type":"state","ready":true,"time":15,"height":360,"heights":[360]}""")
+        assertEquals(listOf(YummyFrameProtocol.seek(90_000)), commands)
+        assertEquals(720, session.frameMetadata.value.currentHeight)
+        val lower = """{"type":"state","ready":true,"time":90.1,"height":360}"""
+        repeat(3) { session.receive(lower) }
+        assertEquals(listOf(
+            YummyFrameProtocol.seek(90_000),
+            YummyFrameProtocol.quality(720),
+        ), commands)
+        assertEquals(360, session.frameMetadata.value.currentHeight)
+        assertEquals(VideoPhase.Playing, session.state.value.phase)
+        commands.clear()
+        session.seekTo(10_000)
+        session.receive("""{"type":"state","ready":true,"time":10,"height":720}""")
+        assertEquals(listOf(YummyFrameProtocol.seek(10_000)), commands)
+    }
+
+    @Test
+    fun seekIgnoresTheProvisionalListWhileTheNewFrameIsBuffering() {
+        val session = session()
+        session.receive("""{"type":"state","ready":true,"time":15,"height":720,"heights":[720,360]}""")
+        commands.clear()
+        session.seekTo(500_000)
+        session.receive("""{"type":"state","ready":true,"time":500,"height":360,"heights":[360],"buffering":true}""")
+        assertEquals(VideoPhase.Buffering, session.state.value.phase)
+        assertEquals(listOf(YummyFrameProtocol.seek(500_000)), commands)
+        session.receive("""{"type":"state","ready":true,"time":500.1,"height":360}""")
+        assertEquals(YummyFrameProtocol.quality(720), commands.last())
+        assertEquals(listOf(720, 360), session.frameMetadata.value.qualities.map { it.height })
+    }
+
+    @Test
+    fun delayedDropAfterTheFirstSeekResponseIsCorrectedOnlyOnce() {
+        val session = session()
+        val frame = """{"type":"state","ready":true,"time":15,"height":720,"heights":[720,360]}"""
+        session.receive(frame)
+        session.seekTo(95_000)
+        commands.clear()
+        session.receive("""{"type":"state","ready":true,"time":95,"height":720}""")
+        now += 500
+        session.receive("""{"type":"state","ready":true,"time":95.5,"height":360,"heights":[360]}""")
+        assertTrue(commands.isEmpty())
+        now += 500
+        val low = """{"type":"state","ready":true,"time":96,"height":360,"heights":[720,360]}"""
+        repeat(3) { session.receive(low) }
+        assertEquals(listOf(YummyFrameProtocol.quality(720)), commands)
+        session.seekTo(15_000)
+        commands.clear()
+        session.receive(frame)
+        now += 2_500
+        session.receive("""{"type":"state","ready":true,"time":17.5,"height":360}""")
+        assertTrue(commands.isEmpty())
+    }
+
+    @Test
+    fun aPostSeekCorrectionCanRetryOnceIfTheFirstRequestWasIgnored() {
+        val session = session()
+        val low = """{"type":"state","ready":true,"time":95,"height":480,"heights":[720,480]}"""
+        session.receive("""{"type":"state","ready":true,"time":10,"height":720,"heights":[720,480]}""")
+        session.seekTo(95_000)
+        commands.clear()
+        session.receive(low)
+        now += 1_000
+        session.receive(low)
+        val target = YummyFrameProtocol.quality(720)
+        assertEquals(listOf(target), commands)
+        now += 400
+        repeat(3) { session.receive(low) }
+        assertEquals(listOf(target, target), commands)
+        now += 2_000
+        session.receive(low)
+        assertEquals(2, commands.size)
+    }
+
+    @Test
+    fun aConfirmedOrSupersededCorrectionNeverResendsAnOldSelection() {
+        val session = session()
+        val low = """{"type":"state","ready":true,"time":95,"height":480,"heights":[720,480]}"""
+        val high = """{"type":"state","ready":true,"time":95,"height":720,"heights":[720,480]}"""
+        session.receive(high)
+        for (manual in listOf(false, true)) {
+            session.seekTo(95_000)
+            commands.clear()
+            session.receive(low)
+            if (manual) session.selectQuality(PreferredQuality.P480) else session.receive(high)
+            commands.clear()
+            now += 1_500
+            session.receive(if (manual) high else low)
+            assertTrue(commands.isEmpty())
+        }
+    }
+
+    @Test
+    fun qualityCorrectionKeepsProtectingTheListUntilTheSeekSettles() {
+        val session = session()
+        val full = """{"type":"state","ready":true,"time":15,"height":720,"heights":[720,360]}"""
+        session.receive(full)
+        session.seekTo(15_000)
+        commands.clear()
+        session.receive("""{"type":"state","ready":true,"time":15,"height":360}""")
+        assertEquals(listOf(YummyFrameProtocol.quality(720)), commands)
+        for (offered in listOf("[360]", "[]", "[720,360]")) {
+            now += 350
+            session.receive("""{"type":"state","ready":true,"time":15.5,"height":360,"heights":$offered}""")
+            assertEquals(listOf(720, 360), session.frameMetadata.value.qualities.map { it.height })
+        }
+        session.receive(full)
+        assertEquals(listOf(YummyFrameProtocol.quality(720)), commands)
+    }
+
+    @Test
+    fun missingUnrelatedRenditionDoesNotDelayRecoveryOrOverrideAManualChange() {
+        val session = session()
+        session.receive("""{"type":"state","ready":true,"time":10,"height":720,"heights":[1080,720,360]}""")
+        session.seekTo(95_000)
+        commands.clear()
+        session.receive("""{"type":"state","ready":true,"time":95,"height":360,"heights":[720,360]}""")
+        assertEquals(listOf(YummyFrameProtocol.quality(720)), commands)
+        session.selectQuality(PreferredQuality.P1080)
+        session.receive("""{"type":"state","ready":true,"time":95.5,"height":720,"heights":[720,360]}""")
+        session.receive("""{"type":"state","ready":true,"time":96,"height":1080,"heights":[1080,720,360]}""")
+        assertEquals(listOf(YummyFrameProtocol.quality(720), YummyFrameProtocol.quality(1080)), commands)
+        assertEquals(1080, session.frameMetadata.value.currentHeight)
+    }
+
+    @Test
+    fun queuedReplyFromANearbySeekCannotConfirmTheLatestPosition() {
+        val session = session()
+        session.receive("""{"type":"state","ready":true,"time":15,"height":720,"heights":[720,360]}""")
+        session.seekTo(18_000)
+        session.seekTo(19_000)
+        commands.clear()
+        session.receive("""{"type":"state","seekId":1,"ready":true,"time":18.125,"height":360}""")
+        assertEquals(19_000L, session.state.value.positionMs)
+        assertTrue(commands.isEmpty())
+        session.receive("""{"type":"state","seekId":2,"ready":true,"time":19.1,"height":720}""")
+        assertEquals(19_100L, session.state.value.positionMs)
+        session.detachFrame()
+        session.receive("""{"type":"state","seekId":0,"ready":true,"time":19.2}""")
+        assertEquals(19_200L, session.state.value.positionMs)
+    }
+
+    @Test
+    fun changedRenditionsAreAcceptedAfterTheSeekHasSettled() {
+        val session = session()
+        session.receive("""{"type":"state","ready":true,"time":15,"height":720,"heights":[720,360]}""")
+        session.seekTo(90_000)
+        commands.clear()
+        val partial = """{"type":"state","ready":true,"time":90,"height":360,"heights":[360]}"""
+        session.receive(partial)
+        assertTrue(commands.isEmpty())
+        assertEquals(listOf(720, 360), session.frameMetadata.value.qualities.map { it.height })
+        now += 2_001
+        session.receive(partial)
+        assertEquals(listOf(360), session.frameMetadata.value.qualities.map { it.height })
+        assertEquals(listOf(YummyFrameProtocol.quality(360)), commands)
+    }
+
+    @Test
+    fun onlyTheLatestSeekAndQualityApplyWhilePaused() {
+        val session = session(play = false)
+        session.receive("""{"type":"state","ready":true,"time":15,"height":720,"heights":[1080,720,360]}""")
+        session.seekTo(95_000)
+        session.seekTo(5_000)
+        session.selectQuality(PreferredQuality.P1080)
+        commands.clear()
+        session.receive("""{"type":"state","ready":true,"time":95,"height":360}""")
+        assertTrue(commands.isEmpty())
+        session.receive("""{"type":"state","ready":true,"time":5,"height":360}""")
+        assertEquals(YummyFrameProtocol.quality(1080), commands.single())
+        assertEquals(VideoPhase.Paused, session.state.value.phase)
+        assertEquals(5_000L, session.state.value.positionMs)
+        session.seekTo(100_000)
+        session.fail()
+        session.receive("""{"type":"state","ready":true,"time":100,"height":360}""")
+        assertEquals(YummyFrameProtocol.seek(100_000), commands.last())
     }
 
     @Test

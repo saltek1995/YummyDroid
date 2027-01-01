@@ -148,9 +148,9 @@ class HlsDownloadSessionTest {
             """.trimIndent()
             val client = defaultVideoDownloadClient()
             fun attempt() = runBlocking {
-                client.downloadHlsAsSingleVideoFile(
-                    storage, video, stream, PreferredQuality.P720, {}, { false }, { false }, NoOpDownloadBandwidthLimiter,
-                )
+                OfflineVideoTransfer(
+                    client, storage, video, stream, PreferredQuality.P720, {}, { false }, { false }, NoOpDownloadBandwidthLimiter,
+                ).download()
             }
             server.enqueue(MockResponse().setBody(playlist))
             server.enqueue(MockResponse().setBody("init"))
@@ -207,32 +207,70 @@ class HlsDownloadSessionTest {
     }
 
     @Test
-    fun missingOrTruncatedPayloadRestartsInsteadOfSkippingSegments() {
-        for (missing in listOf(false, true)) withTarget { target ->
-            val initial = checkpoint(target)
-            if (missing) assertTrue(initial.temp.delete()) else initial.temp.writeText("init")
-            val resumed = HlsDownloadSession(target, plan, "720p", "Voice")
-            resumed.prepareResume()
-            assertEquals(0, resumed.nextSegmentIndex)
-            assertEquals(plan.initUrl, resumed.pendingInitUrl())
-            assertEquals(0L, resumed.temp.length())
+    fun shrinkingAfterCheckpointValidationDoesNotPadThePartial() = withTarget { target ->
+        val partial = checkpoint(target).temp
+        val shrinking = object : File(partial.path) {
+            override fun length(): Long {
+                val before = super.length()
+                partial.writeText("init")
+                return before
+            }
         }
+        val resumed = HlsDownloadSession(target, plan, "", "", temp = shrinking)
+        assertFailsWith<IOException> { resumed.prepareResume() }
+        assertEquals("init", partial.readText())
+        assertTrue(partial.hlsStateFile().isFile)
     }
 
     @Test
-    fun legacyInvalidAndOutOfRangeCheckpointsRestartSafely() {
-        for (state in listOf("true\n1", "true\n-1\n11", "true\n99\n11", "false\n1\n11", "true\n1\n-1",
-            "true\n0\n0", "false\n0\n11")) {
-            withTarget { target ->
-                val initial = checkpoint(target)
-                initial.temp.hlsStateFile().writeText("${plan.signature()}\n$state")
-                val resumed = HlsDownloadSession(target, plan, "720p", "Voice")
-                resumed.prepareResume()
-                assertEquals(0, resumed.nextSegmentIndex, state)
-                assertEquals(plan.initUrl, resumed.pendingInitUrl(), state)
-                assertEquals(0L, resumed.temp.length(), state)
-            }
-        }
+    fun longPlainPlaylistSignatureStillRestoresTheCommittedSegment() = withTarget { target ->
+        val url = "https://example.test/segment?token=" + "a".repeat(4096)
+        val single = plan.copy(initUrl = null, segments = listOf(HlsMediaSegment(url, null, 6.0)))
+        val temp = target.partFile()
+        temp.writeText("one")
+        temp.hlsStateFile().writeText("0||mp4|0|$url@6.0@@@\ntrue\n1\n3")
+        val resumed = HlsDownloadSession(target, single, "", "")
+        resumed.prepareResume()
+        assertEquals(1, resumed.nextSegmentIndex)
+        assertEquals("one", temp.readText())
+    }
+
+    @Test
+    fun missingOrTruncatedPayloadRestartsInsteadOfSkippingSegments() = withTarget { target ->
+        val truncated = checkpoint(target)
+        truncated.temp.writeText("init")
+        assertRestarted(target, "truncated payload")
+
+        val missing = checkpoint(target)
+        assertTrue(missing.temp.delete())
+        assertRestarted(target, "missing payload")
+    }
+
+    @Test fun legacyCheckpointWithoutByteCountRestarts() = rejectLegacyCheckpoint("true\n1")
+    @Test fun negativeLegacySegmentIndexRestarts() = rejectLegacyCheckpoint("true\n-1\n11")
+    @Test fun legacySegmentPastThePlaylistRestarts() = rejectLegacyCheckpoint("true\n99\n11")
+    @Test fun legacyMediaWithoutInitializationRestarts() = rejectLegacyCheckpoint("false\n1\n11")
+    @Test fun negativeLegacyByteCountRestarts() = rejectLegacyCheckpoint("true\n1\n-1")
+    @Test fun emptyLegacyInitializationRestarts() = rejectLegacyCheckpoint("true\n0\n0")
+    @Test fun strayLegacyBytesBeforeInitializationRestart() = rejectLegacyCheckpoint("false\n0\n11")
+    @Test fun legacyByteCountPastThePayloadRestarts() = rejectLegacyCheckpoint("true\n1\n12")
+
+    private fun rejectLegacyCheckpoint(state: String) = withTarget { target ->
+        val payload = target.partFile()
+        val checkpoint = payload.hlsStateFile()
+        payload.writeText("initsegment")
+        checkpoint.writeText("${plan.signature()}\n$state")
+        assertRestarted(target, state)
+        assertFalse(checkpoint.exists(), "A rejected checkpoint must not survive the next restart")
+        assertRestarted(target, "reopened after rejecting $state")
+    }
+
+    private fun assertRestarted(target: File, reason: String) {
+        val resumed = HlsDownloadSession(target, plan, "720p", "Voice")
+        resumed.prepareResume()
+        assertEquals(0, resumed.nextSegmentIndex, reason)
+        assertEquals(plan.initUrl, resumed.pendingInitUrl(), reason)
+        assertEquals(0L, resumed.temp.length(), reason)
     }
 
     @Test

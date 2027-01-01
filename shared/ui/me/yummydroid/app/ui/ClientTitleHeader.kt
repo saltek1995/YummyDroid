@@ -47,25 +47,12 @@ internal fun ClientTitleHeader(
     externalRating: @Composable (ExternalRatingDisplay) -> Unit = { ExternalRatingText(it) },
     whileStarted: suspend (suspend () -> Unit) -> Unit = { it() },
 ) {
-    var expanded by rememberSaveable(details.id, details.title, details.otherTitles) { mutableStateOf(false) }
+    val expansion = rememberSaveable(details.id, details.title, details.otherTitles) { mutableStateOf(false) }
+    val expanded by expansion
     var posterOpen by remember(details.id, details.posterUrl, interactive) { mutableStateOf(false) }
     val separateCounts = geometry.separateViewCounts(details)
     val toggle: @Composable (Boolean) -> Modifier = { hasAlternate ->
-        val label = uiText(when {
-            expanded -> R.string.mobile_titles_collapse
-            hasAlternate -> R.string.mobile_titles_expand
-            else -> R.string.mobile_title_expand
-        })
-        headingModifier(expanded)
-            .semantics(mergeDescendants = caption != null) {
-                heading()
-                role = Role.Button
-                contentDescription = label
-            }
-            .dpadClickable(YummyRadii.smallShape) {
-                expanded = !expanded
-                if (!expanded) onCollapse()
-            }
+        headingModifier(expanded).titleToggle(expansion, caption, hasAlternate, onCollapse)
     }
     Column(modifier) {
         if (caption != null) {
@@ -82,10 +69,7 @@ internal fun ClientTitleHeader(
             titlesExpanded = caption == null && expanded,
             titleModifier = if (caption == null) toggle else null,
             ratings = {
-                rating()
-                if (!separateCounts) DetailsViewCounts(details)
-                val external = remember(details.ratingDetails) { detailsHeroExternalRatingDisplays(details.ratingDetails) }
-                for (entry in external) externalRating(entry)
+                TitleRatings(details, separateCounts, rating, externalRating)
                 DetailsHeroProgressSummary(episodeSummary, downloadedSummary, episodeAvailabilitySummary)
                 ReleaseCountdown(details, online, interactive, whileStarted)
             },
@@ -109,6 +93,43 @@ internal fun ClientTitleHeader(
         )
     }
     if (posterOpen && interactive) posterViewer(details.posterUrl) { posterOpen = false }
+}
+
+@Composable
+private fun TitleRatings(
+    details: AnimeDetails,
+    separateCounts: Boolean,
+    rating: @Composable () -> Unit,
+    externalRating: @Composable (ExternalRatingDisplay) -> Unit,
+) {
+    rating()
+    if (!separateCounts) DetailsViewCounts(details)
+    val external = remember(details.ratingDetails) { detailsHeroExternalRatingDisplays(details.ratingDetails) }
+    for (entry in external) externalRating(entry)
+}
+
+@Composable
+private fun Modifier.titleToggle(
+    expansion: MutableState<Boolean>,
+    caption: ClientTitleCaption?,
+    hasAlternate: Boolean,
+    onCollapse: () -> Unit,
+): Modifier {
+    var expanded by expansion
+    val label = uiText(when {
+        expanded -> R.string.mobile_titles_collapse
+        hasAlternate -> R.string.mobile_titles_expand
+        else -> R.string.mobile_title_expand
+    })
+    return semantics(mergeDescendants = caption != null) {
+            heading()
+            role = Role.Button
+            contentDescription = label
+        }
+        .dpadClickable(YummyRadii.smallShape) {
+            expanded = !expanded
+            if (!expanded) onCollapse()
+        }
 }
 
 internal enum class RatingProvider(val title: String, val size: Dp) {
@@ -157,7 +178,6 @@ internal fun detailsFactLabel(field: DetailsFactLabel): String = uiText(when (fi
     DetailsFactLabel.Type -> R.string.ui_type
     DetailsFactLabel.AgeRating -> R.string.ui_age_rating
     DetailsFactLabel.Status -> R.string.ui_status
-    DetailsFactLabel.EpisodeCount -> R.string.ui_episode_count
     DetailsFactLabel.Duration -> R.string.ui_duration
 })
 

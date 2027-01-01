@@ -53,22 +53,8 @@ class PlayerShellStatusLayoutTest {
         val error = List(80) { "Источник временно недоступен. Проверьте соединение и повторите попытку." }.joinToString("\n")
         compose.setContent {
             DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(size)) {
-                val base = LocalContext.current
-                val config = LocalConfiguration.current
                 val currentDensity = LocalDensity.current.density
-                val configuration = remember(config, size, currentDensity) {
-                    Configuration(config).apply {
-                        densityDpi = (currentDensity * 160).roundToInt()
-                        this.fontScale = fontScale
-                        screenWidthDp = size.width.value.roundToInt()
-                        screenHeightDp = size.height.value.roundToInt()
-                        smallestScreenWidthDp = minOf(screenWidthDp, screenHeightDp)
-                        orientation = if (screenWidthDp > screenHeightDp) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
-                        uiMode = (uiMode and Configuration.UI_MODE_TYPE_MASK.inv()) or
-                            if (television) Configuration.UI_MODE_TYPE_TELEVISION else Configuration.UI_MODE_TYPE_NORMAL
-                    }
-                }
-                val context = remember(base, configuration) { base.createConfigurationContext(configuration) }
+                val context = statusContext(size, currentDensity, fontScale, television)
                 val navigation = remember { AppNavigationController() }
                 val focus = remember { FocusRequester() }
                 SideEffect { density = currentDensity }
@@ -116,5 +102,24 @@ class PlayerShellStatusLayoutTest {
         assertEquals(before, retry.fetchSemanticsNode().boundsInRoot)
         retry.performClick()
         compose.runOnIdle { assertEquals(1, clicks) }
+    }
+
+    @Composable
+    private fun statusContext(size: DpSize, currentDensity: Float, fontScale: Float, television: Boolean): Context {
+        val base = LocalContext.current
+        val config = LocalConfiguration.current
+        val configuration = remember(config, size, currentDensity) {
+            Configuration(config).apply {
+                densityDpi = (currentDensity * 160).roundToInt()
+                this.fontScale = fontScale
+                screenWidthDp = size.width.value.roundToInt()
+                screenHeightDp = size.height.value.roundToInt()
+                smallestScreenWidthDp = minOf(screenWidthDp, screenHeightDp)
+                orientation = if (screenWidthDp > screenHeightDp) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
+                uiMode = (uiMode and Configuration.UI_MODE_TYPE_MASK.inv()) or
+                    if (television) Configuration.UI_MODE_TYPE_TELEVISION else Configuration.UI_MODE_TYPE_NORMAL
+            }
+        }
+        return remember(base, configuration) { base.createConfigurationContext(configuration) }
     }
 }

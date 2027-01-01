@@ -30,6 +30,7 @@ import me.yummydroid.app.LoginVerification
 import me.yummydroid.app.loginVerification
 import me.yummydroid.app.data.DEFAULT_SITE_BASE_URL
 import me.yummydroid.app.data.CaptchaRequiredException
+import me.yummydroid.app.data.ContentLanguage
 import me.yummydroid.app.data.UserProfile
 
 @Composable
@@ -163,11 +164,7 @@ internal fun DesktopLoginDialog(
                     isCurrent = { scope.isActive && state.sessionRevision == revision && attempt === owner },
                     repeatLogin = { signIn(login, password, remember) },
                 )
-                error = when (result) {
-                    LoginVerification.AwaitingAnswer -> null
-                    LoginVerification.WebsiteRequired -> desktopText(language, R.string.desktop_captcha_required)
-                    LoginVerification.NotRequested -> desktopText(language, R.string.desktop_login_captcha_required)
-                }
+                error = result.errorText(language)
             } catch (_: Exception) {
                 error = desktopText(language, R.string.desktop_login_failed)
             } finally {
@@ -193,4 +190,10 @@ internal fun DesktopLoginDialog(
             },
         ),
     )
+}
+
+private fun LoginVerification.errorText(language: ContentLanguage): String? = when (this) {
+    LoginVerification.AwaitingAnswer -> null
+    LoginVerification.WebsiteRequired -> desktopText(language, R.string.desktop_captcha_required)
+    LoginVerification.NotRequested -> desktopText(language, R.string.desktop_login_captcha_required)
 }

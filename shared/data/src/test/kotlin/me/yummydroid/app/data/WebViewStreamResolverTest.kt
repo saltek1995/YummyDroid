@@ -5,6 +5,7 @@ import java.net.ServerSocket
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -12,7 +13,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -21,6 +25,24 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class WebViewStreamResolverTest {
+    @Test
+    fun unnamedQualityEntriesUseTheirOwnHeightOrTheEnclosingQuality() {
+        val body = """{"currentSource":{"quality":{
+            "hd":"https://cdn.test/720p/index.m3u8",
+            "sd":{"height":480,"file":"https://cdn.test/sd.mp4"},
+            "360":{"quality":{"primary":["https://cdn.test/low.mp4","https://mirror.test/low.mp4"]}},
+            "unknown":"https://cdn.test/unlabelled.mp4"
+        }}}"""
+        assertEquals(
+            listOf(
+                AllohaRuntimeStream("https://cdn.test/720p/index.m3u8", 720),
+                AllohaRuntimeStream("https://cdn.test/sd.mp4", 480),
+                AllohaRuntimeStream("https://cdn.test/low.mp4", 360),
+            ),
+            body.extractAllohaRuntimeStreams("https://player.test/"),
+        )
+    }
+
     @Test
     fun qualitySelectionCannotSwitchTranslationsOrInferAnUnknownAudioId() {
         val source = "https://cdn.test/selected.m3u8"
@@ -165,6 +187,106 @@ class WebViewStreamResolverTest {
     }
 
     @Test
+    fun genericFrameIgnoresPreviewQueriesAndLateRequestsAfterCapturingVideo() = runBlocking {
+        withTimeout(5_000) {
+            val browser = DiscoveryBrowser()
+            val result = async { browser.resolve("https://site.example/embed/1") }
+            val config = browser.loaded.await()
+            assertNull(config.bridgeName)
+            assertFalse(config.loadImages || config.requireGesture)
+            val preview = PageRequest("https://site.example/frame?preview=clip.mp4", "GET", emptyMap())
+            assertNull(config.intercept(preview))
+            val video = PageRequest("https://cdn.test/video.mp4", "GET", emptyMap())
+            assertNull(config.intercept(video.copy(method = "POST")))
+            assertEquals("video/mp4", config.intercept(video)?.mimeType)
+            assertEquals(video.url, result.await().url)
+            assertEquals("text/plain", config.intercept(video)?.mimeType)
+        }
+    }
+
+    @Test
+    fun optionalSubtitleRefusalDoesNotStopMediaOrUnrelatedRequests() = runBlocking {
+        withTimeout(5_000) {
+            val browser = DiscoveryBrowser()
+            val policy = PlaybackResolveRequestPolicy()
+            val source = "https://site.example/embed/1"
+            val result = async(policy) { runCatching { browser.resolve(source) } }
+            val config = browser.loaded.await()
+            config.httpError(source, 500)
+            config.httpError("https://cdn.test/caption.vtt", 404)
+            policy.subtitlePolicy().beforeRequest()
+            config.httpError("https://cdn.test/caption.vtt", 403)
+            assertFailsWith<SourceHttpRestricted> { policy.subtitlePolicy().beforeRequest() }
+            config.httpError("https://cdn.test/style.css", 429)
+            config.httpError("https://cdn.test/preroll.mp4", 403)
+            policy.beforeRequest()
+            config.httpError(source, 429)
+            assertTrue(result.await().exceptionOrNull() is SourceHttpRestricted)
+            assertTrue(browser.closed.isCompleted)
+        }
+    }
+
+    @Test
+    fun directSubtitleCacheOnlyReceivesSuccessfulNonemptyResponses() = runBlocking {
+        withTimeout(5_000) {
+            val browser = DiscoveryBrowser { request ->
+                val path = request.url.encodedPath
+                if (path == "/failed.vtt") throw IOException("Offline")
+                val body = if (path == "/empty.vtt") "" else "WEBVTT\n"
+                Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                    .code(if (path == "/missing.vtt") 404 else 200).message("Fixture")
+                    .body(body.toResponseBody()).build()
+            }
+            val cache = object : CapturedSubtitleCache {
+                override fun materializeCapturedBody(
+                    url: String, contentType: String?, body: String, cacheGeneration: Long,
+                ) = ResolvedSubtitleTrack("file:///${url.substringAfterLast('/')}")
+
+                override suspend fun validateTracks(
+                    tracks: List<ResolvedSubtitleTrack>, headers: Map<String, String>, cacheGeneration: Long,
+                ) = error("Unexpected subtitle playlist")
+
+                override suspend fun prepareTracks(
+                    tracks: List<ResolvedSubtitleTrack>, headers: Map<String, String>, defer: Boolean,
+                ) = error("Unexpected subtitle preparation")
+            }
+            val result = async { browser.resolve("https://site.example/embed/1", cache) }
+            val config = browser.loaded.await()
+            fun get(path: String) = config.intercept(PageRequest("https://cdn.test/$path", "GET", emptyMap()))
+            assertTrue(get("failed.vtt")?.body?.isEmpty() == true)
+            assertEquals(404, get("missing.vtt")?.statusCode)
+            assertEquals(200, get("empty.vtt")?.statusCode)
+            assertEquals(200, get("captions.vtt")?.statusCode)
+            get("video.mp4")
+            assertEquals("file:///captions.vtt", result.await().subtitles.single().uri)
+        }
+    }
+
+    @Test
+    fun interceptedManifestRetainsEmbeddedTracksAndDoesNotDuplicateCaptions() = runBlocking {
+        withTimeout(5_000) {
+            val body = """
+                #EXTM3U
+                #EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID="cc",NAME="English",INSTREAM-ID="CC1"
+                #EXT-X-STREAM-INF:BANDWIDTH=400000,CLOSED-CAPTIONS="cc"
+                main.m3u8
+            """.trimIndent()
+            val browser = DiscoveryBrowser { request ->
+                Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                    .body(body.toResponseBody()).build()
+            }
+            val result = async { browser.resolve("https://site.example/embed/1") }
+            val config = browser.loaded.await()
+            val manifest = PageRequest("https://alloha.example/player/master.m3u8", "GET", emptyMap())
+            repeat(2) { assertEquals(body, config.intercept(manifest)?.body?.decodeToString()) }
+            val stream = result.await()
+            assertEquals(manifest.url, stream.url)
+            assertTrue(stream.hasEmbeddedSubtitles)
+            assertEquals("CC1", stream.embeddedSubtitles.single().id)
+        }
+    }
+
+    @Test
     fun vkDiscoveryRecognizesTheManifestOnBothCdnFamiliesButNotMediaSegments() {
         for (host in listOf("vkvd615.okcdn.ru", "vklive8-9.vkuser.net")) {
             assertTrue("https://$host/?expires=42&type=1&ct=video".isVkDashManifestUrl())
@@ -251,12 +373,7 @@ class WebViewStreamResolverTest {
                 {"audioId":"active","quality":{"720":"$selected or $mirror","480":"$lower"}},
                 {"audioId":"other","quality":{"720":"$other"}}
             ]}"""
-            val session = """{
-                "pageUrl":"$page","captureNonce":"$nonce","providerReadiness":{"contentOnly":true},
-                "socketUrl":"wss://socket.test/channel?sid=one&v=2.1","startTemplate":"{\"type\":\"playback_start\"}",
-                "telemetry":{"token":"t","domain":"site.test","fileId":"file","pageEpochMs":1,"statInfo":{},
-                    "envelope":{"token":"t","domain":"site.test","clientSessionId":"s","clientRequestId":"r","env":{}}}
-            }"""
+            val session = readySession(page, nonce)
             fun preload(url: String) {
                 config.intercept(PageRequest(url, "GET", mapOf("Authorization" to "preload")))
             }
@@ -265,21 +382,39 @@ class WebViewStreamResolverTest {
             preload(mirror)
             preload(other)
             config.message("captureResponse", listOf(lower, "application/x-mpegURL", "#EXTM3U\n#EXTINF:5,\nchunk.ts"))
+            val eventHeaders = mapOf("X-Event" to "fixture", "Cookie" to "stale", "Content-Length" to "10")
+            config.intercept(PageRequest("https://alloha.example/events", "POST", eventHeaders))
             config.message("captureSession", listOf(session))
             browser.handoff.await()
+            config.intercept(PageRequest(selected, "GET", mapOf("X-Media" to "selected")))
+            config.message("handoffSession", listOf("invalid json"))
+            config.message("handoffSession", listOf(session.replace(nonce, "other")))
+            config.message("handoffSession", listOf(session.replace(page, "https://alloha.example/embed/2")))
+            kotlinx.coroutines.withContext(browser.dispatcher) { assertFalse(browser.closed.isCompleted) }
             config.message("handoffSession", listOf(session))
             val stream = result.await()
             assertEquals(selected, stream.url)
             assertEquals("active", stream.providerAudioId)
             assertEquals(720, stream.selectedVideoHeight)
             assertEquals(lower, stream.alternatives.single().url)
+            assertEquals("selected", stream.headers["X-Media"])
             assertFalse("Authorization" in stream.headers)
-            assertEquals(setOf("cdn.test"), (stream.sessionDescriptor as AllohaSessionDescriptor).mediaHosts)
+            val descriptor = stream.sessionDescriptor as AllohaSessionDescriptor
+            assertEquals(setOf("cdn.test"), descriptor.mediaHosts)
+            val headers = requireNotNull(descriptor.telemetry).endpointHeaders.getValue("/events")
+            assertEquals("fixture", headers["X-Event"])
+            assertFalse("Cookie" in headers || "Content-Length" in headers)
+            assertEquals("same-origin", headers["Sec-Fetch-Site"])
+            assertEquals("cors", headers["Sec-Fetch-Mode"])
+            assertEquals("empty", headers["Sec-Fetch-Dest"])
         }
     }
 
-    private class DiscoveryBrowser : PlaybackBrowserHost, PlaybackPage {
-        override val dispatcher = Dispatchers.Default.limitedParallelism(1)
+    internal class DiscoveryBrowser(
+        override val dispatcher: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1),
+        private val loadFailure: IOException? = null,
+        private val respond: (Request) -> Response = { error("Unexpected network request") },
+    ) : PlaybackBrowserHost, PlaybackPage {
         override val userAgent = "Test browser"
         override val version = "1"
         val loaded = CompletableDeferred<PageConfig>()
@@ -287,7 +422,10 @@ class WebViewStreamResolverTest {
         val closed = CompletableDeferred<Unit>()
 
         override fun newPage() = this
-        override fun load(config: PageConfig) { loaded.complete(config) }
+        override fun load(config: PageConfig) {
+            loadFailure?.let { throw it }
+            loaded.complete(config)
+        }
         override fun cookie(url: String): String? = null
         override suspend fun setCookie(url: String, value: String) = Unit
         override fun evaluate(script: String) {
@@ -295,8 +433,8 @@ class WebViewStreamResolverTest {
         }
         override fun close() { closed.complete(Unit) }
 
-        suspend fun resolve(source: String): ResolvedVideoStream {
-            val client = OkHttpClient.Builder().addInterceptor { error("Unexpected network request") }.build()
+        suspend fun resolve(source: String, cache: CapturedSubtitleCache? = null): ResolvedVideoStream {
+            val client = OkHttpClient.Builder().addInterceptor { respond(it.request()) }.build()
             val resolver = ClientStreamResolver(client)
             val base = "https://site.example/"
             val headers = resolver.playbackRequestHeaders
@@ -305,7 +443,7 @@ class WebViewStreamResolverTest {
                 host = this,
                 providerStreamResolver = resolver.providerStreamResolver,
                 subtitleMetadataParser = subtitles,
-                capture = null,
+                capture = cache,
                 playbackRequestHeaders = headers,
                 playerMetadataInspector = PlayerMetadataInspector(subtitles, headers) { base },
                 fallbackSiteBaseUrl = { base },

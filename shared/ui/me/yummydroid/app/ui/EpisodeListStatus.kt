@@ -51,6 +51,16 @@ internal fun EpisodeScheduleStatus(
         }
         return
     }
+    EpisodeScheduleSummary(message, hasSchedule, refreshLabel, onRefresh)
+}
+
+@Composable
+private fun EpisodeScheduleSummary(
+    message: String,
+    hasSchedule: Boolean,
+    refreshLabel: String,
+    onRefresh: (() -> Unit)?,
+) {
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().padding(start = YummySpacing.xs),

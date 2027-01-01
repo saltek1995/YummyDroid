@@ -32,27 +32,19 @@ internal suspend fun resumeShelfEpisode(
     readProgress: suspend () -> PlaybackProgress?,
 ) {
     val home = state.value
-    if (home.route != AppRoute.Home || home.homeSection != BrowseSection.Catalog) return
-    val requested = home.shelfResume?.takeIf { it.animeId == animeId && it.hasResumePosition() } ?: return
-    if (home.cardAnimeMarks[animeId]?.list == UserAnimeListMark.Watched) return
+    val requested = home.resumeRequest(animeId) ?: return
     open(animeId)
     // Opening details pushes Home synchronously. Wait for this opening only,
     // so Back or a manual player launch cannot trigger another playback.
-    val expectedRoute = AppRoute.Details(animeId)
     // The loader may recreate Details, but keeps this opening's back stack.
-    val openingStack = state.value.navigationBackStack
-    fun YummyDroidUiState.isCurrent() = route == expectedRoute && navigationBackStack === openingStack &&
-        contentContext() == home.contentContext()
-    val loaded = state.first {
-        !it.isCurrent() || it.details is LoadState.Error || it.videos is LoadState.Error ||
-            (it.details is LoadState.Ready && it.videos is LoadState.Ready)
-    }
-    if (!loaded.isCurrent() || loaded.details.readyDataOrNull()?.id != animeId) return
+    val opening = ShelfOpening(AppRoute.Details(animeId), state.value.navigationBackStack, home.contentContext())
+    val loaded = state.first { !opening.isCurrent(it) || it.finishedLoadingShelfEpisode() }
+    if (!opening.isCurrent(loaded) || loaded.details.readyDataOrNull()?.id != animeId) return
     // A cached details route is displayed before its asynchronous history refresh.
     // Check the same profile's persisted record rather than autoplaying the cached episode.
     val saved = readProgress()
     val details = state.value
-    if (!details.isCurrent()) return
+    if (!opening.isCurrent(details)) return
     val title = details.details.readyDataOrNull()?.takeIf { it.id == animeId } ?: return
     if (details.cardAnimeMarks[animeId]?.list == UserAnimeListMark.Watched) return unavailable()
     val target = saved.resolveShelfResume(
@@ -62,6 +54,24 @@ internal suspend fun resumeShelfEpisode(
     )
     if (target == null) unavailable() else play(target.video, target.positionMs)
 }
+
+private fun YummyDroidUiState.resumeRequest(animeId: Long): PlaybackProgress? {
+    if (route != AppRoute.Home || homeSection != BrowseSection.Catalog) return null
+    if (cardAnimeMarks[animeId]?.list == UserAnimeListMark.Watched) return null
+    return shelfResume?.takeIf { it.animeId == animeId && it.hasResumePosition() }
+}
+
+private class ShelfOpening(
+    val route: AppRoute.Details,
+    val stack: List<NavigationEntry>,
+    val context: ContentContext,
+) {
+    fun isCurrent(state: YummyDroidUiState) =
+        state.route == route && state.navigationBackStack === stack && state.contentContext() == context
+}
+
+private fun YummyDroidUiState.finishedLoadingShelfEpisode() =
+    details is LoadState.Error || videos is LoadState.Error || (details is LoadState.Ready && videos is LoadState.Ready)
 
 private data class ShelfRequest(
     val context: ContentContext,

@@ -16,22 +16,9 @@ fun episodeProgressTargets(
     requested: List<VideoVariant>,
     nowMs: Long,
 ): Map<PlaybackProgress, List<Long>> {
-    if (requested.isEmpty()) return emptyMap()
-    val first = requested.first()
-    val available = videos.filter {
-        it.animeId == title.id && it.id > 0L && it.downloadPlanVoiceKey == first.downloadPlanVoiceKey &&
-            it.subscriptionVoiceKey == first.subscriptionVoiceKey
-    }
-    val byId = available.associateBy { it.id }
-    val selected = requested.map { request ->
-        val video = byId[request.id] ?: return emptyMap()
-        if (request.animeId != title.id || request.downloadPlanVoiceKey != video.downloadPlanVoiceKey ||
-            request.subscriptionVoiceKey != video.subscriptionVoiceKey || !video.isSameEpisodeAs(request)
-        ) {
-            return emptyMap()
-        }
-        video
-    }.distinctBy { it.matchingEpisodeKey }.sortedBy { it.episodeOrderValue() }
+    val first = requested.firstOrNull() ?: return emptyMap()
+    val available = videos.filter { it.animeId == title.id && it.id > 0L && it.matchesSelectionVoice(first) }
+    val selected = selectedEpisodes(requested, available) ?: return emptyMap()
     val byEpisode = available.groupBy { it.matchingEpisodeKey }
     val previous = playbackHistory.associateBy { it.videoId }
     return selected.mapIndexed { index, video ->
@@ -44,6 +31,20 @@ fun episodeProgressTargets(
             ?.toProgress(video, title.title, title.posterUrl, nowMs - selected.lastIndex + index) ?: return emptyMap()
         progress to mirrors.map { it.id }
     }.toMap()
+}
+
+private fun VideoVariant.matchesSelectionVoice(other: VideoVariant): Boolean =
+    downloadPlanVoiceKey == other.downloadPlanVoiceKey && subscriptionVoiceKey == other.subscriptionVoiceKey
+
+private fun selectedEpisodes(requested: List<VideoVariant>, available: List<VideoVariant>): List<VideoVariant>? {
+    val byId = available.associateBy { it.id }
+    return requested.map { request ->
+        val video = byId[request.id] ?: return null
+        if (request.animeId != video.animeId || !request.matchesSelectionVoice(video) || !video.isSameEpisodeAs(request)) {
+            return null
+        }
+        video
+    }.distinctBy { it.matchingEpisodeKey }.sortedBy { it.episodeOrderValue() }
 }
 
 fun VideoVariant.isFinalEpisodeFor(details: AnimeDetails, allVideos: List<VideoVariant>): Boolean {

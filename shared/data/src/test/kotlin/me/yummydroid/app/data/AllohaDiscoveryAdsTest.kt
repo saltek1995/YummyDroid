@@ -7,6 +7,14 @@ import kotlin.test.assertTrue
 class AllohaDiscoveryAdsTest {
     private val page = "https://provider.test/player?id=synthetic"
 
+    @Test fun scriptMatchUsesTheWholeOriginAndExactPath() {
+        val script = "/js/rmp-vast.min.js"
+        assertTrue(isAllohaAdvertisingRequest("https://provider.test:443$script", page))
+        assertFalse(isAllohaAdvertisingRequest("http://provider.test:443$script", page))
+        assertFalse(isAllohaAdvertisingRequest("https://provider.test$script/extra", page))
+        assertFalse(isAllohaAdvertisingRequest("https://provider.test$script", "invalid"))
+    }
+
     @Test fun blocksOnlyTheKnownAdvertisingResources() {
         assertTrue(isAllohaAdvertisingRequest("https://provider.test/js/rmp-vast.min.js?v=2.6", page))
         assertTrue(isAllohaAdvertisingRequest("https://imasdk.googleapis.com/cekh8i", page))

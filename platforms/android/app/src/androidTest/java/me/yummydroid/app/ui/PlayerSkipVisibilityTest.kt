@@ -107,15 +107,7 @@ class PlayerSkipVisibilityTest {
         assertEquals((bounds.first().left + bounds.last().right) / 2f, bounds[2].center.x, 1f)
         // The circular seek glyphs must draw real foreground inside the button, even unfocused.
         for (index in listOf(1, 3)) {
-            val pixels = nodes[index].captureToImage().toPixelMap()
-            var iconPixels = 0
-            for (x in pixels.width / 4 until pixels.width * 3 / 4) {
-                for (y in pixels.height / 4 until pixels.height * 3 / 4) {
-                    val color = pixels[x, y]
-                    if (color.alpha > .7f && color.red > .8f && color.green > .8f && color.blue > .8f) iconPixels++
-                }
-            }
-            assertTrue("Seek glyph missing at $width x $height", iconPixels > 5)
+            assertSeekGlyph(nodes[index], width, height)
         }
         nodes[1].performClick()
         nodes[3].performClick()
@@ -127,13 +119,25 @@ class PlayerSkipVisibilityTest {
         }
     }
 
+    private fun assertSeekGlyph(node: SemanticsNodeInteraction, width: Int, height: Int) {
+        val pixels = node.captureToImage().toPixelMap()
+        var iconPixels = 0
+        for (x in pixels.width / 4 until pixels.width * 3 / 4) {
+            for (y in pixels.height / 4 until pixels.height * 3 / 4) {
+                val color = pixels[x, y]
+                if (color.alpha > .7f && color.red > .8f && color.green > .8f && color.blue > .8f) iconPixels++
+            }
+        }
+        assertTrue("Seek glyph missing at $width x $height", iconPixels > 5)
+    }
+
     @Test fun hidingChromeKeepsManualSkipAvailableUntilTheSegmentEnds() {
         show()
         compose.runOnIdle { checkNotNull(remote).setPlaying(true) }
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(4_500)
         compose.onNodeWithContentDescription(labels[2]).assertDoesNotExist()
-        compose.onNodeWithText(skip).assertIsDisplayed().performClick()
+        compose.onNodeWithText(skip).assertIsDisplayed().performTouchInput { click() }
         compose.onNodeWithText(skip).assertDoesNotExist()
         compose.runOnIdle { assertEquals(listOf(segment.endMs), engine.seeks) }
     }
@@ -178,7 +182,7 @@ class PlayerSkipVisibilityTest {
         compose.onNodeWithText(skip).assertIsDisplayed()
         // The decoder advanced, but its last periodic snapshot still shows the opening.
         compose.runOnIdle { engine.actualPosition = 90_001L }
-        compose.onNodeWithText(skip).performClick()
+        compose.onNodeWithText(skip).performTouchInput { click() }
         compose.runOnIdle {
             assertTrue(engine.seeks.isEmpty())
             assertTrue(seeks.isEmpty())
@@ -206,23 +210,7 @@ class PlayerSkipVisibilityTest {
         size: DpSize = DpSize(640.dp, 360.dp), withSkip: Boolean = true, auto: Boolean = false,
         allActions: Boolean = false, countdown: Int = 8,
     ) {
-        val videos = (1..3).map { n ->
-            VideoVariant(id = n.toLong(), animeId = 1L, player = "Test", dubbing = "Voice", episode = "$n",
-                url = "https://example.invalid/$n", index = n, durationSeconds = 120, views = 0,
-                skipSegments = if (withSkip) listOf(
-                    segment.copy(endMs = 45_000L), segment.copy(startMs = 40_000L),
-                    VideoSkipSegment(VideoSkipKind.Ending, 100_000L, 119_000L),
-                ) else emptyList())
-        }
-        val options = if (allActions) listOf(
-            videos[1].copy(id = 4L, player = "Mirror"),
-            videos[1].copy(id = 5L, dubbing = "Alternative"),
-        ) else emptyList()
-        val item = PlayerItem(
-            "Title", videos[1], videos + options, VideoInput("video:2"), playWhenReady = false, autoSkip = auto,
-            skipCountdownSeconds = countdown,
-            qualities = if (allActions) listOf(SourceQuality(720), SourceQuality(1080)) else emptyList(),
-        )
+        val item = playbackItem(withSkip, auto, allActions, countdown)
         val events = PlayerEvents(
             back = {}, retry = {}, select = {}, progress = { _, _ -> }, ended = {},
             bindControls = { remote = it }, seek = { seeks += it }, intent = { intents += it },
@@ -261,6 +249,26 @@ class PlayerSkipVisibilityTest {
             }
         }
         compose.waitForIdle()
+    }
+
+    private fun playbackItem(withSkip: Boolean, auto: Boolean, allActions: Boolean, countdown: Int): PlayerItem {
+        val videos = (1..3).map { n ->
+            VideoVariant(id = n.toLong(), animeId = 1L, player = "Test", dubbing = "Voice", episode = "$n",
+                url = "https://example.invalid/$n", index = n, durationSeconds = 120, views = 0,
+                skipSegments = if (withSkip) listOf(
+                    segment.copy(endMs = 45_000L), segment.copy(startMs = 40_000L),
+                    VideoSkipSegment(VideoSkipKind.Ending, 100_000L, 119_000L),
+                ) else emptyList())
+        }
+        val options = if (allActions) listOf(
+            videos[1].copy(id = 4L, player = "Mirror"),
+            videos[1].copy(id = 5L, dubbing = "Alternative"),
+        ) else emptyList()
+        return PlayerItem(
+            "Title", videos[1], videos + options, VideoInput("video:2"), playWhenReady = false, autoSkip = auto,
+            skipCountdownSeconds = countdown,
+            qualities = if (allActions) listOf(SourceQuality(720), SourceQuality(1080)) else emptyList(),
+        )
     }
 
     private class TestEngine : VideoEngine {

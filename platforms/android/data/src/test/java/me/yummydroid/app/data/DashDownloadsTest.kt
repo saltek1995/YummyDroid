@@ -9,6 +9,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
@@ -83,8 +84,8 @@ class DashDownloadsTest {
         val target = storage.targetFile(video, "mp4", "720p")
         val dash = File(target.parentFile, target.name + ".dash-0.part").apply { writeText("prior DASH") }
         val progress = mutableListOf<Float>()
-        suspend fun download() = client.downloadHlsAsSingleVideoFile(
-            storage, video, source, PreferredQuality.P720, { progress += it.fraction },
+        suspend fun download() = OfflineVideoTransfer(
+            client, storage, video, source, PreferredQuality.P720, { progress += it.fraction },
             { false }, { false }, NoOpDownloadBandwidthLimiter,
         ) { picture, audio, output, height, duration, _ ->
             assertFalse(target.exists())
@@ -93,7 +94,7 @@ class DashDownloadsTest {
             assertEquals(720, height)
             assertEquals(12_000_000L, duration)
             output.writeBytes(ByteArray(MIN_COMPLETED_VIDEO_BYTES.toInt()))
-        }
+        }.download()
         val failure = assertFailsWith<DownloadTransferFailure> { download() }
         assertEquals(429, failure.statusCode)
         val playlists = listOf("main.m3u8", "picture.m3u8", "sound.m3u8")
@@ -144,15 +145,15 @@ class DashDownloadsTest {
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("offline")
                 .code(if (generation == 1 && name == "sound-4.m4s") 403 else 200).body(body.toResponseBody()).build()
         }.build()
-        suspend fun download() = http.downloadHlsAsSingleVideoFile(
-            storage, video, source, PreferredQuality.P1080, {}, { false }, { false }, NoOpDownloadBandwidthLimiter,
+        suspend fun download() = OfflineVideoTransfer(
+            http, storage, video, source, PreferredQuality.P1080, {}, { false }, { false }, NoOpDownloadBandwidthLimiter,
         ) { picture, audio, output, height, _, _ ->
             fun bytes(name: String) = "$name.mp4" + (1..4).joinToString("") { "$name-$it.m4s" }
             assertEquals(bytes("picture"), picture.readText())
             assertEquals(bytes("sound"), audio?.readText())
             assertEquals(1080, height)
             output.writeBytes(ByteArray(MIN_COMPLETED_VIDEO_BYTES.toInt()))
-        }
+        }.download()
         assertEquals(403, assertFailsWith<DownloadTransferFailure> { download() }.statusCode)
         assertEquals(2, root.walk().count { it.extension == "state" })
         requests.clear()
@@ -177,19 +178,19 @@ class DashDownloadsTest {
         var paused = false
         val target = storage.targetFile(video, "mp4", "720p")
         assertFailsWith<IllegalStateException> {
-            client.downloadDashVideo(
-                storage, video, stream, PreferredQuality.P720,
+            OfflineVideoTransfer(
+                client, storage, video, stream, PreferredQuality.P720,
                 { if (it.downloadedBytes >= "init.mp4a.m4s".length) paused = true },
                 { paused }, { false }, NoOpDownloadBandwidthLimiter,
-            )
+            ).download()
         }
         assertFalse(target.exists())
         assertEquals(listOf("main.mpd", "init.mp4", "a.m4s"), requested)
         val state = root.walk().single { it.extension == "state" }
         assertFalse(state.readText().contains("https:"))
         val progress = mutableListOf<Float>()
-        val published = client.downloadDashVideo(
-            storage, video, stream, PreferredQuality.P720, { progress += it.fraction },
+        val published = OfflineVideoTransfer(
+            client, storage, video, stream, PreferredQuality.P720, { progress += it.fraction },
             { false }, { true }, NoOpDownloadBandwidthLimiter,
         ) { picture, sound, output, height, duration, _ ->
             assertEquals(720, height)
@@ -198,7 +199,7 @@ class DashDownloadsTest {
             assertEquals("init.mp4a.m4sb.m4s", picture.readText())
             assertEquals("audio.m4a", sound?.readText())
             output.writeBytes(ByteArray(MIN_COMPLETED_VIDEO_BYTES.toInt()))
-        }
+        }.download()
         assertEquals(listOf("main.mpd", "init.mp4", "a.m4s", "main.mpd", "b.m4s", "audio.m4a"), requested)
         assertEquals(target, published)
         assertEquals(1f, progress.last())
@@ -210,22 +211,57 @@ class DashDownloadsTest {
     fun failedRemuxNeverRegistersPartialOutputAndExplicitRemovalClearsCheckpoints() = withStorage { root, storage ->
         val client = client { request -> if (request.url.toString() == video.url) manifest else "bytes" }
         assertFailsWith<IOException> {
-            client.downloadDashVideo(
-                storage, video, stream, PreferredQuality.Auto, {}, { false }, { true }, NoOpDownloadBandwidthLimiter,
+            OfflineVideoTransfer(
+                client, storage, video, stream, PreferredQuality.Auto, {}, { false }, { true }, NoOpDownloadBandwidthLimiter,
             ) { _, _, output, _, _, _ ->
                 output.writeBytes(ByteArray(MIN_COMPLETED_VIDEO_BYTES.toInt()))
                 throw IOException("Unsupported codec")
-            }
+            }.download()
         }
         assertFalse(root.walk().any { it.isFile })
         var removed = false
         assertFailsWith<IllegalStateException> {
-            client.downloadDashVideo(
-                storage, video, stream, PreferredQuality.Auto, { removed = true }, { removed }, { true },
+            OfflineVideoTransfer(
+                client, storage, video, stream, PreferredQuality.Auto, { removed = true }, { removed }, { true },
                 NoOpDownloadBandwidthLimiter,
-            )
+            ).download()
         }
         assertFalse(root.walk().any { it.isFile })
+    }
+
+    @Test
+    fun remuxOutputCannotOverwriteEitherInputThroughAnAlias() = withStorage { root, _ ->
+        val picture = File(root, "picture.mp4").apply { writeText("picture") }
+        val audio = File(root, "audio.m4a").apply { writeText("audio") }
+        for (input in listOf(picture, audio)) {
+            val alias = File(File(root, "."), input.name)
+            assertFailsWith<IllegalArgumentException> { remuxDash(picture, audio, alias, 720, null) { false } }
+        }
+        assertEquals("picture", picture.readText())
+        assertEquals("audio", audio.readText())
+    }
+
+    @Test
+    fun errorDocumentsAndEncodedResponsesNeverBecomeTrackBytes() = withStorage { root, storage ->
+        for ((mime, encoding) in listOf("text/html" to "identity", "application/json" to "identity", "video/mp4" to "gzip")) {
+            val requested = mutableListOf<String>()
+            val http = OkHttpClient.Builder().addInterceptor { chain ->
+                val request = chain.request()
+                val name = request.url.pathSegments.last()
+                requested += name
+                val response = Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("OK").code(200)
+                if (name == "main.mpd") response.body(manifest.toResponseBody())
+                else response.header("Content-Encoding", encoding).body("refused".toResponseBody(mime.toMediaType()))
+                response.build()
+            }.build()
+            assertFailsWith<IOException> {
+                OfflineVideoTransfer(
+                    http, storage, video, stream, PreferredQuality.P720, {}, { false }, { true }, NoOpDownloadBandwidthLimiter,
+                ).download()
+            }
+            assertEquals(listOf("main.mpd", "init.mp4"), requested)
+            assertFalse(root.walk().any { it.isFile && it.length() > 0L && it.extension != "state" })
+        }
     }
 
     @Test
@@ -236,9 +272,9 @@ class DashDownloadsTest {
             if (request.url.toString() == video.url) manifest.replace("sourceURL=", "range=\"0-3\" sourceURL=") else "data"
         }
         assertFailsWith<IOException> {
-            client.downloadDashVideo(
-                storage, video, stream, PreferredQuality.Auto, {}, { false }, { true }, NoOpDownloadBandwidthLimiter,
-            )
+            OfflineVideoTransfer(
+                client, storage, video, stream, PreferredQuality.Auto, {}, { false }, { true }, NoOpDownloadBandwidthLimiter,
+            ).download()
         }
         assertEquals(listOf(null, "bytes=0-3"), requested)
         assertFalse(root.walk().any { it.extension == "mp4" })
@@ -255,9 +291,9 @@ class DashDownloadsTest {
             var attempts = 0
             val client = client { attempts++; blocked }
             assertFailsWith<IOException> {
-                client.downloadDashVideo(
-                    storage, video, stream, PreferredQuality.Auto, {}, { false }, { true }, NoOpDownloadBandwidthLimiter,
-                )
+                OfflineVideoTransfer(
+                    client, storage, video, stream, PreferredQuality.Auto, {}, { false }, { true }, NoOpDownloadBandwidthLimiter,
+                ).download()
             }
             assertEquals(1, attempts)
             assertFalse(root.walk().any { it.isFile })
@@ -272,10 +308,10 @@ class DashDownloadsTest {
         File(target.parentFile, target.name + ".dash-1.part.state").writeText("old")
         File(target.parentFile, target.name + ".mux.part").writeText("old")
         val progress = mutableListOf<Float>()
-        val cached = client { error("Cache hit must not request a manifest") }.downloadDashVideo(
-            storage, video, stream, PreferredQuality.P720, { progress += it.fraction },
+        val cached = OfflineVideoTransfer(
+            client { error("Cache hit must not request a manifest") }, storage, video, stream, PreferredQuality.P720, { progress += it.fraction },
             { false }, { true }, NoOpDownloadBandwidthLimiter,
-        )
+        ).download()
         assertEquals(target, cached)
         assertEquals(listOf(1f), progress)
         assertEquals(listOf(target), root.walk().filter { it.isFile }.toList())
@@ -307,19 +343,19 @@ class DashDownloadsTest {
                 .body(payload.toResponseBody()).build()
         }.build()
         assertFailsWith<IOException> {
-            client.downloadDashVideo(
-                storage, video, stream, PreferredQuality.P720, {}, { false }, { true }, NoOpDownloadBandwidthLimiter,
-            )
+            OfflineVideoTransfer(
+                client, storage, video, stream, PreferredQuality.P720, {}, { false }, { true }, NoOpDownloadBandwidthLimiter,
+            ).download()
         }
         assertEquals("init", root.walk().single { it.extension == "part" }.readText())
         short = false
-        val target = client.downloadDashVideo(
-            storage, video, stream, PreferredQuality.P720, {}, { false }, { true }, NoOpDownloadBandwidthLimiter,
+        val target = OfflineVideoTransfer(
+            client, storage, video, stream, PreferredQuality.P720, {}, { false }, { true }, NoOpDownloadBandwidthLimiter,
         ) { picture, audio, output, _, _, _ ->
             assertEquals("initabcd", picture.readText())
             assertEquals(null, audio)
             output.writeBytes(ByteArray(MIN_COMPLETED_VIDEO_BYTES.toInt()))
-        }
+        }.download()
         assertEquals(listOf(null, "bytes=0-3", "bytes=4-7", null, "bytes=4-7"), ranges)
         assertEquals(listOf(target), root.walk().filter { it.isFile }.toList())
     }
@@ -336,11 +372,11 @@ class DashDownloadsTest {
             }
         }
         assertFailsWith<IllegalStateException> {
-            interrupted.downloadDashVideo(
-                storage, video, stream, PreferredQuality.Auto,
+            OfflineVideoTransfer(
+                interrupted, storage, video, stream, PreferredQuality.Auto,
                 { if (it.downloadedBytes > 512 * 1024) paused = true },
                 { paused }, { false }, NoOpDownloadBandwidthLimiter,
-            )
+            ).download()
         }
         assertEquals("old-init", root.walk().single { it.extension == "part" }.readText())
         val requested = mutableListOf<String>()
@@ -349,12 +385,12 @@ class DashDownloadsTest {
             requested += name
             if (name == "main.mpd") manifest.replace("a.m4s", "new.m4s") else name
         }
-        val target = changed.downloadDashVideo(
-            storage, video, stream, PreferredQuality.Auto, {}, { false }, { true }, NoOpDownloadBandwidthLimiter,
+        val target = OfflineVideoTransfer(
+            changed, storage, video, stream, PreferredQuality.Auto, {}, { false }, { true }, NoOpDownloadBandwidthLimiter,
         ) { picture, _, output, _, _, _ ->
             assertEquals("init.mp4new.m4sb.m4s", picture.readText())
             output.writeBytes(ByteArray(MIN_COMPLETED_VIDEO_BYTES.toInt()))
-        }
+        }.download()
         assertEquals(listOf("main.mpd", "init.mp4", "new.m4s", "b.m4s", "audio.m4a"), requested)
         assertEquals(listOf(target), root.walk().filter { it.isFile }.toList())
     }
@@ -365,9 +401,9 @@ class DashDownloadsTest {
         File(target.parentFile, target.name + ".mux.part").writeBytes(ByteArray(MIN_COMPLETED_VIDEO_BYTES.toInt()))
         val client = client { request -> if (request.url.toString() == video.url) manifest else "bytes" }
         assertFailsWith<IOException> {
-            client.downloadDashVideo(
-                storage, video, stream, PreferredQuality.Auto, {}, { false }, { true }, NoOpDownloadBandwidthLimiter,
-            ) { _, _, output, _, _, _ -> assertFalse(output.exists()) }
+            OfflineVideoTransfer(
+                client, storage, video, stream, PreferredQuality.Auto, {}, { false }, { true }, NoOpDownloadBandwidthLimiter,
+            ) { _, _, output, _, _, _ -> assertFalse(output.exists()) }.download()
         }
         assertFalse(root.walk().any { it.isFile })
     }

@@ -12,9 +12,10 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import me.yummydroid.app.data.AnimeDetails
+import me.yummydroid.app.data.RelatedAnime
 import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.data.isSameEpisodeAs
-import me.yummydroid.app.data.episodeOrderValue
+import me.yummydroid.app.ui.playerEpisodeOrder
 import me.yummydroid.app.data.matchingEpisodeKey
 import me.yummydroid.app.ui.matchingVoiceKeyForGroup
 import me.yummydroid.app.ui.preferredEpisodeVariant
@@ -61,34 +62,13 @@ data class NextTitleSuggestion(
 )
 
 internal fun VideoVariant.hasFollowingEpisodeIn(allVideos: List<VideoVariant>): Boolean {
-    val sameAnimeVideos = allVideos
+    // A voice can have its own source index. Compare one representative per episode.
+    val episodes = allVideos.asSequence()
         .filter { it.animeId == animeId }
-        .ifEmpty { listOf(this) }
-    val currentOrder = episodeOrderValue()
-    if (currentOrder != null) {
-        return sameAnimeVideos.any { candidate ->
-            val candidateOrder = candidate.episodeOrderValue()
-            candidateOrder != null && candidateOrder > currentOrder
-        }
-    }
-
-    val episodeVideos = sameAnimeVideos
-        .groupBy { it.matchingEpisodeKey }
-        .values
-        .mapNotNull { variants ->
-            variants.minWithOrNull(
-                compareBy<VideoVariant> { it.index }
-                    .thenBy { it.id },
-            )
-        }
-        .sortedWith(
-            compareBy<VideoVariant> { it.index }
-                .thenBy { it.id },
-        )
-    val currentIndex = episodeVideos.indexOfFirst { it.isSameEpisodeAs(this) }
-        .takeIf { it >= 0 }
-        ?: return false
-    return currentIndex < episodeVideos.lastIndex
+        .groupingBy { it.matchingEpisodeKey }
+        .reduce { _, first, candidate -> minOf(first, candidate, playerEpisodeOrder) }
+    val current = episodes[matchingEpisodeKey] ?: this
+    return episodes.values.any { playerEpisodeOrder.compare(it, current) > 0 }
 }
 
 internal class CompletedTitle(
@@ -98,6 +78,24 @@ internal class CompletedTitle(
     val videos: List<VideoVariant>,
     val offline: Boolean,
 )
+
+private fun LoadedAnimeDetails.firstPlayableEpisode(
+    offline: Boolean,
+    hasLocal: (VideoVariant) -> Boolean,
+    acceptsUrl: (String) -> Boolean,
+): VideoVariant? {
+    val localOnly = offline || offlineMode
+    val eligible = videos.filter {
+        it.animeId == details.id && (!localOnly || hasLocal(it))
+    }
+    val earliest = eligible.sortedForPlayer().firstOrNull() ?: return null
+    val preferred = restoredVideoGroup ?: selectedVideoGroup
+    return eligible.filter {
+        it.matchingEpisodeKey == earliest.matchingEpisodeKey &&
+            (restoredVideoGroup == null || it.groupKey == restoredVideoGroup) &&
+            (hasLocal(it) || it.playbackRequest()?.url?.let(acceptsUrl) == true)
+    }.preferredEpisodeVariant(preferred, eligible.matchingVoiceKeyForGroup(preferred))
+}
 
 /** Only an actual end event may suggest the immediate successor. Opening it always takes confirmation. */
 internal class ClientNextTitle(
@@ -180,31 +178,25 @@ internal class ClientNextTitle(
 
     private suspend fun findSuggestion(active: Request) {
         if (!isCurrent(active)) return
-        val initial = active.origin
-        val id = active.video.animeId
-        val details = initial.details?.takeIf { it.id == id }
-            ?: loadAnime(id, initial.offline).details.takeIf { it.id == id }
-            ?: return unavailableIfCurrent(active)
-        val index = details.relatedAnime.indexOfFirst { it.id == id }
-        val next = if (index >= 0) details.relatedAnime.getOrNull(index + 1) else null
-        if (next == null || next.id <= 0L || next.id == id) return unavailableIfCurrent(active)
+        val next = active.immediateSuccessor() ?: return unavailableIfCurrent(active)
         if (!isCurrent(active)) return
-        val loaded = loadAnime(next.id, initial.offline)
+        val loaded = loadAnime(next.id, active.origin.offline)
         if (loaded.details.id != next.id) return unavailableIfCurrent(active)
-        val eligible = loaded.videos.filter {
-            it.animeId == next.id && (!(initial.offline || loaded.offlineMode) || hasLocal(it))
-        }
-        val earliest = eligible.sortedForPlayer().firstOrNull() ?: return unavailableIfCurrent(active)
-        val preferred = loaded.restoredVideoGroup ?: loaded.selectedVideoGroup
-        val first = eligible.filter {
-            it.matchingEpisodeKey == earliest.matchingEpisodeKey &&
-                (loaded.restoredVideoGroup == null || it.groupKey == loaded.restoredVideoGroup) &&
-                (hasLocal(it) || it.playbackRequest()?.url?.let(acceptsUrl) == true)
-        }.preferredEpisodeVariant(preferred, eligible.matchingVoiceKeyForGroup(preferred))
+        val first = loaded.firstPlayableEpisode(active.origin.offline, hasLocal, acceptsUrl)
             ?: return unavailableIfCurrent(active)
         if (!isCurrent(active)) return
         candidate = loaded to first
-        publish(NextTitleSuggestion(active.id, id, next.id, loaded.details.title.ifBlank { next.title }))
+        publish(NextTitleSuggestion(active.id, active.video.animeId, next.id, loaded.details.title.ifBlank { next.title }))
+    }
+
+    private suspend fun Request.immediateSuccessor(): RelatedAnime? {
+        val animeId = video.animeId
+        val details = origin.details?.takeIf { it.id == animeId }
+            ?: loadAnime(animeId, origin.offline).details.takeIf { it.id == animeId }
+            ?: return null
+        val index = details.relatedAnime.indexOfFirst { it.id == animeId }
+        if (index < 0) return null
+        return details.relatedAnime.getOrNull(index + 1)?.takeIf { it.id > 0L && it.id != animeId }
     }
 
     private fun unavailableIfCurrent(active: Request) {

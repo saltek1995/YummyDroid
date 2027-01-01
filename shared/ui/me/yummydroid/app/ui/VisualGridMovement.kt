@@ -6,7 +6,14 @@ internal enum class VisualGridDirection {
     Left,
     Right,
     Up,
-    Down,
+    Down;
+
+    fun logical(rtl: Boolean): VisualGridDirection = when {
+        !rtl -> this
+        this == Left -> Right
+        this == Right -> Left
+        else -> this
+    }
 }
 
 internal fun Key.toVisualGridDirectionOrNull(): VisualGridDirection? {
@@ -58,10 +65,10 @@ internal class VisualGridPage(val itemCount: Int, val columns: Int) {
         targetColumns: Int = columns,
     ): Int? {
         if (sourceIndex !in 0 until itemCount || targetCount <= 0 || columns <= 0 || targetColumns <= 0) return null
-        val column = sourceIndex % columns
+        if (visualGridMoveTarget(sourceIndex, itemCount, columns, direction) != null) return null
         val targetColumn = when (direction) {
-            VisualGridDirection.Left -> if (column == 0) targetColumns - 1 else return null
-            VisualGridDirection.Right -> if (column == columns - 1 || sourceIndex == itemCount - 1) 0 else return null
+            VisualGridDirection.Left -> targetColumns - 1
+            VisualGridDirection.Right -> 0
             else -> return null
         }
         return ((sourceIndex / columns) * targetColumns + targetColumn).coerceAtMost(targetCount - 1)

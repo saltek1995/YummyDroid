@@ -158,26 +158,32 @@ class OpenSubtitlesClient internal constructor(
                     response.isRedirect && request.method == "GET" -> {
                         val next = response.header("Location")?.let { current.url.resolve(it) }
                             ?: fail(OpenSubtitleFailure.Response)
-                        val safe = if (file) next.isDownload() else next.isHttps && next.host == request.url.host &&
-                            next.port == 443 && next.encodedPath == request.url.encodedPath &&
-                            next.username.isEmpty() && next.password.isEmpty()
+                        val safe = if (file) next.isDownload() else next.isApiRedirect(request.url)
                         if (!safe) fail(OpenSubtitleFailure.Response)
                         current = current.newBuilder().url(next).build()
                         null
                     }
                     response.isSuccessful -> response.boundedBytes(file)
-                    response.code == 429 -> throw OpenSubtitleException(
-                        OpenSubtitleFailure.Rate,
-                        response.header("Retry-After")?.toIntOrNull()?.takeIf { it > 0 },
-                    )
-                    response.code == 406 -> fail(OpenSubtitleFailure.Quota)
-                    !file && (response.code == 401 || response.code == 403) -> fail(OpenSubtitleFailure.Key)
-                    else -> fail(if (file) OpenSubtitleFailure.File else OpenSubtitleFailure.Response)
+                    else -> response.failRequest(file)
                 }
             }
             if (bytes != null) return bytes
         }
         fail(OpenSubtitleFailure.Response)
+    }
+
+    private fun HttpUrl.isApiRedirect(original: HttpUrl): Boolean =
+        isHttps && host == original.host && port == 443 && encodedPath == original.encodedPath &&
+            username.isEmpty() && password.isEmpty()
+
+    private fun Response.failRequest(file: Boolean): Nothing = when {
+        code == 429 -> throw OpenSubtitleException(
+            OpenSubtitleFailure.Rate,
+            header("Retry-After")?.toIntOrNull()?.takeIf { it > 0 },
+        )
+        code == 406 -> fail(OpenSubtitleFailure.Quota)
+        !file && (code == 401 || code == 403) -> fail(OpenSubtitleFailure.Key)
+        else -> fail(if (file) OpenSubtitleFailure.File else OpenSubtitleFailure.Response)
     }
 
     private fun Response.boundedBytes(file: Boolean): ByteArray {

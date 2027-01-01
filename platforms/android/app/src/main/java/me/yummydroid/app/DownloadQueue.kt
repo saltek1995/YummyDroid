@@ -118,6 +118,10 @@ internal class DownloadRequestIntentProcessor(
         val state = taskQueue.task(task.id)?.state ?: return
         if (taskQueue.retired || item == null || !state.releasesDownload) return
         val saved = planStorage.record(task.planId, item.slot, state) ?: return
+        refreshPlanSummary(saved)
+    }
+
+    private fun refreshPlanSummary(saved: DownloadPlan) {
         val summary = taskQueue.state.value.tasks.firstOrNull {
             it.isBatchSummary && it.planId == saved.id && it.animeId == saved.animeId && it.isUnfinished
         } ?: return
@@ -285,22 +289,32 @@ internal fun DownloadTaskIdentity.requestedVideos(
 ): List<VideoVariant> {
     val quality = PreferredQuality.fromName(preferredQualityName) ?: return emptyList()
     if (groupKey.isBlank()) return emptyList()
-    val selected = when {
-        planId.isNotBlank() -> listOfNotNull(planItem?.takeIf {
-            it.videoId == videoId && it.qualityName == preferredQualityName
-        }?.resolveVideo(videos.filter { it.animeId == animeId }))
-        videoId == null -> videos.filter { it.animeId == animeId }.selectDownloadAllTargets(groupKey)
-        else -> listOfNotNull(videos.singleOrNull { it.animeId == animeId && it.id == videoId && it.id > 0L })
-    }
+    val selected = ticketCandidates(videos, planItem)
     val savedSource = sourceKey.ifBlank { planItem?.sourceKeys?.singleOrNull().orEmpty() }
     return selected.filter { video ->
-        val sameSource = if (savedSource.isBlank()) video.player.cleanVideoSourceLabel().isNotBlank()
-            else video.downloadSourceKey == savedSource
-        !video.isPlaybackOnlySource && sameSource && video.groupKey == groupKey && (playerId == null || video.playerId == playerId) &&
+        matchesTicketSource(video, savedSource) &&
             (episodeKey.isBlank() || video.downloadEpisodeKey == episodeKey.removePrefix("index:")) &&
             (voiceKey.isBlank() || video.downloadPlanVoiceKey == voiceKey) &&
             (quality != PreferredQuality.Auto || !video.hasTicketQualityChoice())
     }
+}
+
+private fun DownloadTaskIdentity.ticketCandidates(
+    videos: List<VideoVariant>,
+    planItem: DownloadPlanItem?,
+): List<VideoVariant> = when {
+    planId.isNotBlank() -> listOfNotNull(planItem?.takeIf {
+        it.videoId == videoId && it.qualityName == preferredQualityName
+    }?.resolveVideo(videos.filter { it.animeId == animeId }))
+    videoId == null -> videos.filter { it.animeId == animeId }.selectDownloadAllTargets(groupKey)
+    else -> listOfNotNull(videos.singleOrNull { it.animeId == animeId && it.id == videoId && it.id > 0L })
+}
+
+private fun DownloadTaskIdentity.matchesTicketSource(video: VideoVariant, savedSource: String): Boolean {
+    val sameSource = if (savedSource.isBlank()) video.player.cleanVideoSourceLabel().isNotBlank()
+        else video.downloadSourceKey == savedSource
+    return !video.isPlaybackOnlySource && sameSource && video.groupKey == groupKey &&
+        (playerId == null || video.playerId == playerId)
 }
 
 internal fun VideoVariant.completedDownloadFile(preferredQuality: PreferredQuality): OfflineVideoFile? {
@@ -328,20 +342,12 @@ internal fun resolveDownloadTaskInterruption(
 }
 
 internal fun resolveDownloadTaskInterruptionHandling(
-    taskCancelRequested: Boolean,
-    parentCancelRequested: Boolean,
-    taskPauseRequested: Boolean,
-    parentPauseRequested: Boolean,
+    interruption: DownloadTaskInterruption?,
     clearStopRequestOnCancel: Boolean,
     clearStopRequestOnPause: Boolean,
     waitingForUnmetered: Boolean? = null,
 ): DownloadTaskInterruptionHandling? {
-    val interruption = resolveDownloadTaskInterruption(
-        taskCancelRequested = taskCancelRequested,
-        parentCancelRequested = parentCancelRequested,
-        taskPauseRequested = taskPauseRequested,
-        parentPauseRequested = parentPauseRequested,
-    ) ?: return null
+    if (interruption == null) return null
     return DownloadTaskInterruptionHandling(
         interruption = interruption,
         clearStopRequest = when (interruption) {
@@ -507,9 +513,8 @@ internal class DownloadTaskRuntime(
         clearStopRequestOnPause: Boolean,
         waitingForUnmetered: Boolean? = null,
     ): Boolean {
-        val handling = taskInterruptionHandling(
-            taskId = taskId,
-            parentTaskId = parentTaskId,
+        val handling = resolveDownloadTaskInterruptionHandling(
+            interruption = taskInterruption(taskId, parentTaskId),
             clearStopRequestOnCancel = clearStopRequestOnCancel,
             clearStopRequestOnPause = clearStopRequestOnPause,
             waitingForUnmetered = waitingForUnmetered,
@@ -563,24 +568,6 @@ internal class DownloadTaskRuntime(
                 message = message,
                 waitingForUnmetered = waitingForUnmetered,
             ),
-        )
-    }
-
-    private fun taskInterruptionHandling(
-        taskId: Long,
-        parentTaskId: Long?,
-        clearStopRequestOnCancel: Boolean,
-        clearStopRequestOnPause: Boolean,
-        waitingForUnmetered: Boolean?,
-    ): DownloadTaskInterruptionHandling? {
-        return resolveDownloadTaskInterruptionHandling(
-            taskCancelRequested = taskStore.isCancelRequested(taskId),
-            parentCancelRequested = parentTaskId?.let(taskStore::isCancelRequested) == true,
-            taskPauseRequested = taskStore.isPauseRequested(taskId),
-            parentPauseRequested = parentTaskId?.let(taskStore::isPauseRequested) == true,
-            clearStopRequestOnCancel = clearStopRequestOnCancel,
-            clearStopRequestOnPause = clearStopRequestOnPause,
-            waitingForUnmetered = waitingForUnmetered,
         )
     }
 

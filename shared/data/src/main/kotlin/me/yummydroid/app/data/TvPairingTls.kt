@@ -78,6 +78,14 @@ internal fun SSLSocket.checkPairingPeerValidity() {
     peer.checkValidity()
 }
 
+private fun SSLSocket.negotiatePairingTls(tv: Boolean, deadline: PairingDeadline) {
+    useClientMode = !tv
+    if (tv) needClientAuth = true
+    enabledProtocols = supportedProtocols.filter { it == "TLSv1.3" || it == "TLSv1.2" }.toTypedArray()
+    soTimeout = minOf(10_000, deadline.remainingMillis())
+    startHandshake()
+}
+
 internal fun SSLSocket.startPairingHandshake(
     tv: Boolean,
     identity: TvPairingIdentity,
@@ -85,11 +93,7 @@ internal fun SSLSocket.startPairingHandshake(
     deadline: PairingDeadline,
 ): String {
     require(tv == (tvPin == null))
-    useClientMode = !tv
-    if (tv) needClientAuth = true
-    enabledProtocols = supportedProtocols.filter { it == "TLSv1.3" || it == "TLSv1.2" }.toTypedArray()
-    soTimeout = minOf(10_000, deadline.remainingMillis())
-    startHandshake()
+    negotiatePairingTls(tv, deadline)
     val local = session.localCertificates?.singleOrNull() as? X509Certificate ?: throw CertificateException()
     val peer = session.peerCertificates.singleOrNull() as? X509Certificate ?: throw CertificateException()
     if (local != identity.certificate || peer == local) throw CertificateException()

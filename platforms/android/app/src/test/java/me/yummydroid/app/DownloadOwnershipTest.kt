@@ -134,9 +134,9 @@ class DownloadOwnershipTest {
             .edit().putString("tasks", listOf(legacy).encodeAppJson()).apply()
         val oldPlan = DownloadPlan("same", 1, "legacy", onlyMissing = false, items = emptyList())
         DownloadPlanStorage(File(context.filesDir, "download_plans")).save(oldPlan)
-        val owners = listOf(101L, null, 202L)
         val scheduled = mutableListOf<() -> Unit>()
-        owners.forEach { owner ->
+
+        fun scheduleQueueAndSavePlan(owner: Long?) {
             val storage = DownloadQueueStorage(context, owner)
             val plans = DownloadPlanStorage(context, owner)
             assertTrue(storage.read().isEmpty())
@@ -151,13 +151,22 @@ class DownloadOwnershipTest {
             persistence.submit(listOf(task.copy(state = DownloadTaskState.Paused)), progressOnly = false)
             plans.save(oldPlan.copy(animeTitle = title))
         }
-        scheduled.asReversed().forEach { it() }
-        owners.forEach { owner ->
+
+        fun assertReopenedQueueAndPlan(owner: Long?) {
             val task = DownloadQueueStorage(context, owner).read().single()
             assertEquals(owner.toString(), task.title)
             assertEquals(DownloadTaskState.Paused, task.state)
             assertEquals(owner.toString(), DownloadPlanStorage(context, owner).read(oldPlan.id)?.animeTitle)
         }
+
+        scheduleQueueAndSavePlan(101L)
+        scheduleQueueAndSavePlan(null)
+        scheduleQueueAndSavePlan(202L)
+        scheduled.asReversed().forEach { it() }
+        assertReopenedQueueAndPlan(101L)
+        assertReopenedQueueAndPlan(null)
+        assertReopenedQueueAndPlan(202L)
+
         DownloadPlanStorage(context, null).clear()
         assertEquals("101", DownloadPlanStorage(context, 101L).read(oldPlan.id)?.animeTitle)
         assertEquals("202", DownloadPlanStorage(context, 202L).read(oldPlan.id)?.animeTitle)

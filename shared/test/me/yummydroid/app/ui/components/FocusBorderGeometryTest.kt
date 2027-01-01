@@ -11,8 +11,7 @@ class FocusBorderGeometryTest {
     @Test
     fun geometryUsesWidestStrokeAsInsetAndBoundsCornerRadius() {
         val geometry = focusBorderGeometry(
-            widthPx = 100f,
-            heightPx = 40f,
+            size = Size(100f, 40f),
             strokeWidthPx = 4f,
             highlightStrokeWidthPx = 6f,
             cornerRadiusPx = 50f,
@@ -25,7 +24,7 @@ class FocusBorderGeometryTest {
 
     @Test
     fun fractionalStrokesStayInsideThePosterWithoutRounding() {
-        val geometry = focusBorderGeometry(140f, 210f, 2.5f, 2f, 14f)
+        val geometry = focusBorderGeometry(Size(140f, 210f), 2.5f, 2f, 14f)
 
         assertEquals(Offset(1.25f, 1.25f), geometry.origin)
         assertEquals(Size(137.5f, 207.5f), geometry.frame)
@@ -35,7 +34,7 @@ class FocusBorderGeometryTest {
     @Test
     fun canvasSmallerThanTheStrokeHasNoArea() {
         for (height in listOf(-10f, 0f, 2f, 3f)) {
-            val geometry = focusBorderGeometry(100f, height, 2f, 3f, 8f)
+            val geometry = focusBorderGeometry(Size(100f, height), 2f, 3f, 8f)
             assertTrue(geometry.frame.isEmpty())
             assertEquals(CornerRadius.Zero, geometry.radius)
         }

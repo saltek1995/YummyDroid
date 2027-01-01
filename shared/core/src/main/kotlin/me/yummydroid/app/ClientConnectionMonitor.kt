@@ -52,22 +52,26 @@ class ClientConnectionMonitor(
         val available = isNetworkAvailable()
         if (checking) onChecking(true, available)
         try {
-            if (!available) {
-                awaitOfflineConfirmation()
-                currentCoroutineContext().ensureActive()
-                if (!appForeground.value) return
-                if (!isNetworkAvailable()) {
-                    if (!isOffline()) onOffline()
-                    return
-                }
-            }
-            if (!isOffline()) return
-            val baseUrl = reachableSiteBaseUrl() ?: return
-            currentCoroutineContext().ensureActive()
-            if (appForeground.value && isNetworkAvailable() && isOffline()) onReconnect(baseUrl)
+            if (!available && !networkRecovered()) return
+            if (isOffline()) attemptReconnect()
         } finally {
             if (checking) onChecking(false, isNetworkAvailable())
         }
+    }
+
+    private suspend fun networkRecovered(): Boolean {
+        awaitOfflineConfirmation()
+        currentCoroutineContext().ensureActive()
+        if (!appForeground.value) return false
+        if (isNetworkAvailable()) return true
+        if (!isOffline()) onOffline()
+        return false
+    }
+
+    private suspend fun attemptReconnect() {
+        val baseUrl = reachableSiteBaseUrl() ?: return
+        currentCoroutineContext().ensureActive()
+        if (appForeground.value && isNetworkAvailable() && isOffline()) onReconnect(baseUrl)
     }
 
     private suspend fun reachableSiteBaseUrl(): String? = try {

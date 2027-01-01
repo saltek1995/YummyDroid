@@ -1,6 +1,7 @@
 package me.yummydroid.app.data
 
 import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
 import java.io.EOFException
 import java.io.File
 import java.io.FileOutputStream
@@ -60,29 +61,32 @@ internal suspend fun OkHttpClient.resolveHlsDownloadPlan(
 }
 
 // HlsDownloadProgress
-internal fun hlsSegmentDownloadProgress(
-    nextSegmentIndex: Int,
-    segmentCount: Int,
-    downloadedBytes: Long,
-    sessionDownloadedBytes: Long,
-    elapsedMs: Long,
-    qualityTitle: String,
-    voiceTitle: String,
-): DownloadProgressInfo {
-    val speed = (sessionDownloadedBytes * 1000L / elapsedMs.coerceAtLeast(1L)).coerceAtLeast(0L)
-    val fraction = if (segmentCount > 0) {
-        (nextSegmentIndex.toFloat() / segmentCount.toFloat()).coerceIn(0f, 1f)
-    } else {
-        0f
+internal class SegmentDownloadProgress(
+    private val segmentCount: Int,
+    private val qualityTitle: String,
+    private val voiceTitle: String,
+) {
+    fun snapshot(
+        completedSegments: Float,
+        downloadedBytes: Long,
+        sessionDownloadedBytes: Long,
+        elapsedMs: Long,
+    ): DownloadProgressInfo {
+        val speed = (sessionDownloadedBytes * 1000L / elapsedMs.coerceAtLeast(1L)).coerceAtLeast(0L)
+        val fraction = if (segmentCount > 0) {
+            (completedSegments / segmentCount).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        return DownloadProgressInfo(
+            fraction = fraction,
+            downloadedBytes = downloadedBytes,
+            totalBytes = -1L,
+            bytesPerSecond = speed,
+            qualityTitle = qualityTitle,
+            voiceTitle = voiceTitle,
+        )
     }
-    return DownloadProgressInfo(
-        fraction = fraction,
-        downloadedBytes = downloadedBytes,
-        totalBytes = -1L,
-        bytesPerSecond = speed,
-        qualityTitle = qualityTitle,
-        voiceTitle = voiceTitle,
-    )
 }
 
 // HlsDownloadSession
@@ -99,18 +103,31 @@ internal class HlsDownloadSession(
     private val transfer = ClientHlsTransfer(plan)
     private var startBytes = 0L
     val nextSegmentIndex get() = transfer.nextSegmentIndex
+    val committedBytes get() = transfer.committed
 
     private fun savedCheckpoint(): HlsCheckpoint? {
-        if (stateFile.isFile && stateFile.length() in 1..4096 && stateFile.inputStream().use { it.read() } == '{'.code) {
-            return try {
-                Json.decodeFromString<HlsCheckpoint>(stateFile.readText())
-            } catch (_: IllegalArgumentException) {
-                null
+        if (!stateFile.isFile) return null
+        val size = stateFile.length()
+        val legacy = if (size in 1L..4096L) {
+            val bytes = ByteArray(size.toInt())
+            DataInputStream(stateFile.inputStream()).use { input ->
+                input.readFully(bytes)
+                if (input.read() != -1) throw IOException("HLS checkpoint changed during restore")
             }
-        }
-        return stateFile.readHlsResumeState(transfer.signature)?.let {
-            transfer.legacyCheckpoint(it.initWritten, it.nextSegmentIndex, it.committedBytes)
-        }
+            val text = bytes.decodeToString()
+            if (text.startsWith('{')) return text.decodeCheckpoint()
+            text.lines().parseHlsResumeState(transfer.signature)
+        } else {
+            // Legacy signatures can contain the entire playlist and exceed the JSON size limit.
+            stateFile.readHlsResumeState(transfer.signature)
+        } ?: return null
+        return transfer.legacyCheckpoint(legacy.initWritten, legacy.nextSegmentIndex, legacy.committedBytes)
+    }
+
+    private fun String.decodeCheckpoint(): HlsCheckpoint? = try {
+        Json.decodeFromString<HlsCheckpoint>(this)
+    } catch (_: IllegalArgumentException) {
+        null
     }
 
     fun prepareResume() {
@@ -129,7 +146,13 @@ internal class HlsDownloadSession(
 
     private fun prepareFile(resume: Boolean) {
         startBytes = transfer.committed
-        if (temp.exists()) RandomAccessFile(temp, "rw").use { it.setLength(startBytes) }
+        val length = temp.length()
+        if (length < startBytes) throw IOException("HLS partial shrank during restore")
+        if (length > startBytes) RandomAccessFile(temp, "rw").use { file ->
+            // Unlike setLength, truncate cannot pad a file that shrank after verification.
+            file.channel.truncate(startBytes)
+            if (file.length() != startBytes) throw IOException("HLS partial changed during restore")
+        }
         if (!resume) stateFile.delete()
     }
 
@@ -140,6 +163,7 @@ internal class HlsDownloadSession(
         onProgress: (DownloadProgressInfo) -> Unit = {},
         append: suspend (mediaIndex: Int?) -> Int,
     ) {
+        val progress = SegmentDownloadProgress(plan.segments.size, qualityTitle, voiceTitle)
         transfer.writeRemaining(
             append = { _, prefix ->
                 val bytes = append(if (transfer.needsInit) null else nextSegmentIndex)
@@ -152,9 +176,8 @@ internal class HlsDownloadSession(
                 else stateFile.writeHlsResumeState(saved.signature, true, transfer.mediaCount(saved.completed), saved.bytes)
             },
             onCommit = { saved ->
-                if (nextSegmentIndex > 0) onProgress(hlsSegmentDownloadProgress(
-                    nextSegmentIndex, plan.segments.size, saved.bytes, saved.bytes - startBytes,
-                    nowMs() - startedAtMs, qualityTitle, voiceTitle,
+                if (nextSegmentIndex > 0) onProgress(progress.snapshot(
+                    nextSegmentIndex.toFloat(), saved.bytes, saved.bytes - startBytes, nowMs() - startedAtMs,
                 ))
             },
         )
@@ -288,35 +311,19 @@ private suspend fun InputStream.readBytes(
 }
 
 // HlsVideoDownloadEntry
-internal suspend fun OkHttpClient.downloadHlsAsSingleVideoFile(
-    storage: OfflineAnimeStorage,
-    video: VideoVariant,
-    stream: ResolvedVideoStream,
-    preferredQuality: PreferredQuality,
-    onProgress: (DownloadProgressInfo) -> Unit,
-    isCancelled: () -> Boolean,
-    deletePartialOnCancel: () -> Boolean,
-    bandwidthLimiter: DownloadBandwidthLimiter,
-    remux: suspend (File, File?, File, Int, Long?, () -> Boolean) -> Unit = ::remuxDash,
-): File {
-    val resolved = resolveHlsDownloadPlan(stream, preferredQuality)
+internal suspend fun OfflineVideoTransfer.downloadHlsAsSingleVideoFile(): File {
+    val resolved = client.resolveHlsDownloadPlan(stream, preferredQuality)
     val startedAtMs = System.currentTimeMillis()
-    val voiceTitle = video.downloadVoiceTitle()
     val target = storage.targetFile(
         video,
         if (resolved.separateTracks != null) "mp4" else resolved.plan.outputExtension,
         resolved.qualityTitle.ifBlank { "auto" },
     )
     if (target.isCompletedDownloadFile()) {
-        target.deleteDownloadParts()
-        onProgress(target.completedDownloadProgress(target.downloadQualityTitle(), voiceTitle))
-        return target
+        return reuseCompleted(target, target.downloadQualityTitle())
     }
     resolved.separateTracks?.let { tracks ->
-        return downloadSegmentedMp4(
-            target, tracks, stream, resolved.qualityTitle, voiceTitle, onProgress, isCancelled,
-            deletePartialOnCancel, bandwidthLimiter, remux, hls = true,
-        )
+        return downloadSegmentedMp4(client, target, tracks, resolved.qualityTitle, hls = true)
     }
 
     val session = HlsDownloadSession(
@@ -327,8 +334,8 @@ internal suspend fun OkHttpClient.downloadHlsAsSingleVideoFile(
         startedAtMs = startedAtMs,
         temp = target.singleTrackPart(hls = true),
     )
-    session.prepareResume(resolved.renewal, this, stream, bandwidthLimiter)
-    runHlsDownloadSession(
+    session.prepareResume(resolved.renewal, client, stream, bandwidthLimiter)
+    client.runHlsDownloadSession(
         session = session,
         stream = stream,
         onProgress = onProgress,
@@ -410,15 +417,25 @@ internal data class HlsResumeState(
 )
 
 internal fun File.readHlsResumeState(signature: String): HlsResumeState? {
-    if (!exists()) return null
-    val lines = runCatching { readLines() }.getOrNull() ?: return null
-    val stored = lines.firstOrNull() ?: return null
+    val lines = runCatching {
+        bufferedReader().use { reader ->
+            reader.mark(1)
+            if (reader.read() == '{'.code) return null
+            reader.reset()
+            reader.readLines()
+        }
+    }.getOrNull() ?: return null
+    return lines.parseHlsResumeState(signature)
+}
+
+private fun List<String>.parseHlsResumeState(signature: String): HlsResumeState? {
+    val stored = firstOrNull() ?: return null
     // Older checkpoints contain the original (unhashed) playlist signature.
     if (stored != signature && stored.checkpointSignature() != signature) return null
     return HlsResumeState(
-        initWritten = lines.getOrNull(1)?.toBooleanStrictOrNull() ?: return null,
-        nextSegmentIndex = lines.getOrNull(2)?.toIntOrNull()?.takeIf { it >= 0 } ?: return null,
-        committedBytes = lines.getOrNull(3)?.toLongOrNull()?.takeIf { it >= 0L } ?: return null,
+        initWritten = getOrNull(1)?.toBooleanStrictOrNull() ?: return null,
+        nextSegmentIndex = getOrNull(2)?.toIntOrNull()?.takeIf { it >= 0 } ?: return null,
+        committedBytes = getOrNull(3)?.toLongOrNull()?.takeIf { it >= 0L } ?: return null,
     )
 }
 

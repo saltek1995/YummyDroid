@@ -8,6 +8,15 @@ import me.yummydroid.app.R
 import me.yummydroid.app.data.OwnedReview
 import me.yummydroid.app.data.ReviewDraft
 
+private class ReviewValidation(initial: ReviewDraft, current: ReviewDraft, creating: Boolean) {
+    // Unchanged text can be empty or contain server-side formatting.
+    val textChanged = current.text.trim() != initial.text.trim()
+    val changed = textChanged || current.score != initial.score || current.commentable != initial.commentable
+    private val blank = current.text.isBlank() && (creating || textChanged)
+    val valid = changed && !blank && (current.score?.let { it in 0..10 } ?: !creating)
+    val textError = blank && (current.text.isNotEmpty() || !creating)
+}
+
 @Composable
 internal fun ReviewEditorForm(
     original: OwnedReview?,
@@ -20,24 +29,17 @@ internal fun ReviewEditorForm(
     var score by rememberSaveable { mutableStateOf(initial.score) }
     var commentable by rememberSaveable { mutableStateOf(initial.commentable) }
 
-    // Unchanged text can be empty or contain server-side formatting.
-    val textChanged = text.text.trim() != initial.text.trim()
-    val changed = textChanged || score != initial.score || commentable != initial.commentable
-    val blank = text.text.isBlank() && (creating || textChanged)
-    val valid = changed && !blank && (score?.let { it in 0..10 } ?: !creating)
-    val replacesFormatting = original?.formatted == true && textChanged
+    val validation = ReviewValidation(initial, ReviewDraft(text.text, score, commentable), creating)
     ReadingEditorDialog(
-        title = uiText(if (creating) R.string.reading_write else R.string.reading_edit),
-        submit = uiText(if (creating) R.string.reading_submit else R.string.social_save),
-        prompt = uiText(if (creating) R.string.reading_submit_prompt else R.string.reading_edit_prompt),
-        failure = uiText(R.string.reading_save_failed),
-        creating = creating, changed = changed, valid = valid, replacesFormatting = replacesFormatting,
+        kind = ReadingEditorKind.Review,
+        creating = creating, changed = validation.changed, valid = validation.valid,
+        replacesFormatting = original?.formatted == true && validation.textChanged,
         onDismiss = onDismiss,
         save = { onSubmit(ReviewDraft(text.text, score, commentable)) },
     ) { saving ->
         ReadingTextField(
             text, { text = it }, uiText(R.string.reading_review_text), saving,
-            isError = blank && (text.text.isNotEmpty() || !creating),
+            isError = validation.textError,
             modifier = Modifier.navigationEntryFocus(!saving), review = true,
         )
         ReviewScorePicker(uiText(R.string.reading_score), score, enabled = !saving) { score = it }

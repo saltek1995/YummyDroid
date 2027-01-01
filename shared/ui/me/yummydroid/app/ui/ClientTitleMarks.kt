@@ -50,10 +50,7 @@ internal fun ClientTitleStatusDialog(
         options = if (retry == null) listOf(null) + UserAnimeListMark.displayOrder else emptyList(),
         selected = current,
         optionTitle = { it?.localizedTitle() ?: uiText(R.string.ux_no_status) },
-        optionIcon = { item ->
-            if (saving && pending == item) LoadingIndicator(Modifier.size(20.dp))
-            else ClientTitleStatusIcon(item, 20.dp)
-        },
+        optionIcon = { item -> StatusOptionIcon(item, pending, saving) },
         compact = true,
         dismissOnSelection = !waitForSave,
         // Keep the pressed row focusable until its save completes.
@@ -65,14 +62,22 @@ internal fun ClientTitleStatusDialog(
             }
         },
         onDismiss = { if (!saving) dismiss() },
-        header = {
-            if (notice != null) Text(notice, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (retry != null) {
-                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                else DialogMenuRow(Icons.Default.Refresh, uiText(R.string.title_reload_lists), preferred = true, onClick = retry)
-            }
-        },
+        header = { StatusDialogHeader(notice, retry, busy) },
     )
+}
+
+@Composable
+private fun StatusOptionIcon(item: UserAnimeListMark?, pending: UserAnimeListMark?, saving: Boolean) {
+    if (saving && pending == item) LoadingIndicator(Modifier.size(20.dp))
+    else ClientTitleStatusIcon(item, 20.dp)
+}
+
+@Composable
+private fun StatusDialogHeader(notice: String?, retry: (() -> Unit)?, busy: Boolean) {
+    if (notice != null) Text(notice, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (retry == null) return
+    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    else DialogMenuRow(Icons.Default.Refresh, uiText(R.string.title_reload_lists), preferred = true, onClick = retry)
 }
 
 @Composable

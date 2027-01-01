@@ -173,9 +173,11 @@ private fun rememberDetailsFocusLayout(model: DetailsContentModel): DetailsFocus
             detailsExtras = model.detailsExtras,
             forcedOfflineMode = model.forcedOfflineMode,
             relatedExpanded = screenUiState.relatedExpanded,
-            commentsExpanded = discussion?.expanded ?: true,
-            commentCount = discussion?.feed?.rows?.size ?: 0,
-            commentsFailed = commentsFailed,
+            comments = DetailsCommentFocus(
+                expanded = discussion?.expanded ?: true,
+                count = discussion?.feed?.rows?.size ?: 0,
+                failed = commentsFailed,
+            ),
         )
     }
 }
@@ -388,11 +390,12 @@ internal fun DetailsScreenshotsSection(
     focusIndexOffset: Int = 0,
     focusBlockKey: Any? = null,
 ) {
+    val focus = ScreenshotFocusRow(focusGridState, focusIndexOffset, focusBlockKey)
     ClientTitleScreenshots(
         frames = screenshots,
         interactive = interactive,
-        register = { row -> RegisterVirtualFocusRowEntry(row, focusGridState, focusIndexOffset, focusBlockKey) },
-        input = { index -> screenshotInput(index, screenshots.size, focusGridState, focusIndexOffset, focusBlockKey) },
+        register = { row -> focus.Register(row) },
+        input = { index -> focus.screenshotInput(index, screenshots.size) },
     ) { index, dismiss ->
         ScreenshotViewerDialog(
             screenshots = screenshots,
@@ -403,13 +406,18 @@ internal fun DetailsScreenshotsSection(
     }
 }
 
-private fun screenshotInput(
-    index: Int,
-    screenshotCount: Int,
-    focusGridState: VisualFocusGridState?,
-    focusIndexOffset: Int,
-    focusBlockKey: Any?,
-): ScreenshotInput {
+private class ScreenshotFocusRow(
+    val focusGridState: VisualFocusGridState?,
+    val focusIndexOffset: Int,
+    val focusBlockKey: Any?,
+) {
+    @Composable
+    fun Register(row: LazyListState) {
+        RegisterVirtualFocusRowEntry(row, focusGridState, focusIndexOffset, focusBlockKey)
+    }
+}
+
+private fun ScreenshotFocusRow.screenshotInput(index: Int, screenshotCount: Int): ScreenshotInput {
     return ScreenshotInput(
         focus = Modifier.visualFocusGridItemIfPresent(
             state = focusGridState,

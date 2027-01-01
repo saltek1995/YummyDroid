@@ -105,17 +105,32 @@ internal class ClientAccountForm(
         return if (accepted) AccountStage.Sent else null
     }
 
-    suspend fun submit(requests: ClientAccountRequests, captcha: String? = null) {
+    private suspend fun beginSubmission(captcha: String?): Boolean {
         val expected = if (captcha == null) AccountStage.Editing else AccountStage.Captcha
-        if (stage != expected) return
+        if (stage != expected) return false
         currentCoroutineContext().ensureActive()
         failure = null
         showRequired = true
         if (!validInput) {
             stage = AccountStage.Editing
-            return
+            return false
         }
         stage = AccountStage.Sending
+        return true
+    }
+
+    private fun handleChallenge(captcha: String?) {
+        // A challenge belongs to this submission. Never loop on a rejected token.
+        if (canSolveCaptcha && captcha == null) {
+            stage = AccountStage.Captcha
+            captchaNonce++
+        } else {
+            failure = AccountFailure.Captcha
+        }
+    }
+
+    suspend fun submit(requests: ClientAccountRequests, captcha: String? = null) {
+        if (!beginSubmission(captcha)) return
         try {
             val result = send(requests, captcha)
             currentCoroutineContext().ensureActive()
@@ -127,13 +142,7 @@ internal class ClientAccountForm(
             throw cancelled
         } catch (_: CaptchaRequiredException) {
             currentCoroutineContext().ensureActive()
-            // A challenge belongs to this submission. Never loop on a rejected token.
-            if (canSolveCaptcha && captcha == null) {
-                stage = AccountStage.Captcha
-                captchaNonce++
-            } else {
-                failure = AccountFailure.Captcha
-            }
+            handleChallenge(captcha)
         } catch (exception: Exception) {
             currentCoroutineContext().ensureActive()
             failure = when ((exception as? ApiHttpException)?.statusCode) {

@@ -1,5 +1,6 @@
 package me.yummydroid.app.data
 
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -55,16 +56,9 @@ fun Iterable<String>.normalizedSiteBaseUrls(): List<String> {
 
 fun String.urlOrigin(): String? {
     val url = toHttpUrlOrNull() ?: return null
-    val defaultPort = when (url.scheme) {
-        "http" -> 80
-        "https" -> 443
-        else -> -1
-    }
-    val port = url.port
-        .takeIf { it > 0 && it != defaultPort }
-        ?.let { ":$it" }
-        .orEmpty()
-    return "${url.scheme}://${url.host}$port"
+    val host = if (':' in url.host) "[${url.host}]" else url.host
+    val port = if (url.port == HttpUrl.defaultPort(url.scheme)) "" else ":${url.port}"
+    return "${url.scheme}://$host$port"
 }
 
 fun String.resolveUrlAgainst(baseUrl: String): String {

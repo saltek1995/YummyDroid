@@ -118,7 +118,8 @@ internal fun AppLayerContainer(
     val moving = remember { mutableStateOf(true) }
     // Keep the underlying screens mounted for Back. Only a fully opaque, settled
     // detail screen can cover them. Restore drawing as soon as its exit starts.
-    if (opaque && visible && !moving.value && layers != null) {
+    val settled = opaque && visible && !moving.value
+    if (settled && layers != null) {
         DisposableEffect(layers, zIndex) {
             layers[zIndex] = Unit
             onDispose { layers.remove(zIndex) }
@@ -134,16 +135,21 @@ internal fun AppLayerContainer(
             .drawWithContent {
                 if (layers == null || layers.keys.none { it > zIndex }) drawContent()
             }
-            .then(if (foreground) Modifier else Modifier.clearAndSetSemantics { }.pointerInput(Unit) {
-                // Outgoing content can still be above the destination during its fade.
-                awaitPointerEventScope {
-                    while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
-                }
-            })
+            .layerInput(foreground)
             .yummyAppearMotion(visible, scaleFrom, moving, onExit),
     ) {
         CompositionLocalProvider(LocalUiControlEffectsEnabled provides active) {
             content()
+        }
+    }
+}
+
+private fun Modifier.layerInput(foreground: Boolean): Modifier {
+    if (foreground) return this
+    return clearAndSetSemantics { }.pointerInput(Unit) {
+        // Outgoing content can still be above the destination during its fade.
+        awaitPointerEventScope {
+            while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
         }
     }
 }
@@ -253,6 +259,48 @@ internal class ClientDialogs(
 // page against the new stack would turn its outgoing catalog into an empty title.
 private class LayerRoute(var committed: ClientRoute)
 
+private val ClientRoute.opaqueLayer: Boolean
+    get() = when (this) {
+        ClientRoute.Player, is ClientRoute.Title -> true
+        is ClientRoute.Page -> entry.primarySection == null
+        else -> false
+    }
+
+@Composable
+private fun <T> ClientLayers<T>.ScreenStack(
+    navigation: CatalogNavigation,
+    dialogs: ClientDialogs,
+    content: @Composable (ClientScreenLayer<T>, ClientRoute, ClientPageState, Boolean, Boolean) -> Unit,
+) {
+    // Saved state must survive process recreation. Enum identity hashes do not.
+    // Connectivity replaces page data, but must not restart the engine or reset a paused episode.
+    key(context.profileId, context.sessionRevision) {
+        val pages = key(context.offline, context.language.name) {
+            rememberClientPageState(retained, navigation.stack)
+        }
+        // Keep navigation and scroll state mounted. Layer z-indices (including
+        // outgoing screens) must stay inside the content area, below Settings.
+        val covered = dialogs.settings
+        Box(if (covered) Modifier.fillMaxSize().clearAndSetSemantics { }.drawWithContent { }
+            else Modifier.fillMaxSize()) {
+            AppScreenLayers(renderedLayers, exitingLayers) { layer, active, z, visible ->
+                val interactive = active && dialogs.top == null
+                val last = remember { LayerRoute(layer.key.contentRoute(navigation, active)) }
+                val route = if (visible) layer.key.contentRoute(navigation, active) else last.committed
+                SideEffect { last.committed = route }
+                AppLayerContainer(
+                    z, visible, interactive, foreground = active,
+                    onExit = { finishExit(layer.key) },
+                    scaleFrom = if (route == ClientRoute.Player) 1f else .99f,
+                    opaque = route.opaqueLayer,
+                ) {
+                    content(layer, route, pages, active, interactive)
+                }
+            }
+        }
+    }
+}
+
 // System hosts provide the window, native input and access to their data. No
 // host chooses the order in which pages, playback and prompts are mounted.
 @Composable
@@ -282,53 +330,39 @@ internal fun <T> ClientRoot(
     LaunchedEffect(navigation, layers.keys, navigation.visits) { navigation.keepLayers(layers.keys) }
     Box(Modifier.observeNavigationInput().then(modifier).fillMaxSize()) {
         val context = layers.context
-        // Saved state must survive process recreation. Enum identity hashes do not.
-        // Connectivity replaces page data, but must not restart the engine or reset a paused episode.
-        key(context.profileId, context.sessionRevision) {
-            val pages = key(context.offline, context.language.name) {
-                rememberClientPageState(layers.retained, navigation.stack)
-            }
-            // Keep navigation and scroll state mounted. Layer z-indices (including
-            // outgoing screens) must stay inside the content area, below Settings.
-            val covered = dialogs.settings
-            Box(if (covered) Modifier.fillMaxSize().clearAndSetSemantics { }.drawWithContent { }
-                else Modifier.fillMaxSize()) {
-                AppScreenLayers(layers.renderedLayers, layers.exitingLayers) { layer, active, z, visible ->
-                    val interactive = active && dialogs.top == null
-                    val last = remember { LayerRoute(layer.key.contentRoute(navigation, active)) }
-                    val route = if (visible) layer.key.contentRoute(navigation, active) else last.committed
-                    SideEffect { last.committed = route }
-                    AppLayerContainer(
-                        z, visible, interactive, foreground = active,
-                        onExit = { layers.finishExit(layer.key) },
-                        scaleFrom = if (route == ClientRoute.Player) 1f else .99f,
-                        opaque = route == ClientRoute.Player || route is ClientRoute.Title || route is ClientRoute.Page && route.entry.primarySection == null,
-                    ) {
-                        if (route == ClientRoute.Player) {
-                            player(layer, interactive)
-                        } else key(context.offline, context.language.name) {
-                            chrome(layer, active) {
-                                ClientPage(layer.key, route, pages,
-                                    home = { home(layer, interactive) },
-                                    details = { details(layer, interactive) },
-                                    catalog = { catalog(layer, it, interactive) },
-                                )
-                            }
-                        }
-                    }
+        layers.ScreenStack(navigation, dialogs) { layer, route, pages, active, interactive ->
+            if (route == ClientRoute.Player) {
+                player(layer, interactive)
+            } else key(context.offline, context.language.name) {
+                chrome(layer, active) {
+                    ClientPage(layer.key, route, pages,
+                        home = { home(layer, interactive) },
+                        details = { details(layer, interactive) },
+                        catalog = { catalog(layer, it, interactive) },
+                    )
                 }
             }
         }
-        if (!playing) notice()
-        if (!playing || dialogs.top != null) panels()
-        if (dialogs.top == AppModalBackTarget.LocalHistoryMerge) {
-            GuestHistoryDialog(dialogs.viewer, dialogs.history, answerHistory)
-        }
-        if (!playing && dialogs.top == AppModalBackTarget.Content) playbackPrompts()
-        if (dialogs.top == AppModalBackTarget.Update) update()
+        ClientOverlays(playing, dialogs, answerHistory, notice, panels, playbackPrompts, update)
         val blocked = playing || interruptStartup || dialogs.top != null
         chooseViewer(blocked)
         launchFeed(blocked)
         linkedContent()
+    }
+}
+
+@Composable
+private fun BoxScope.ClientOverlays(
+    playing: Boolean, dialogs: ClientDialogs, answerHistory: (LocalWatchHistoryMergePrompt, Boolean) -> Unit,
+    notice: @Composable BoxScope.() -> Unit, panels: @Composable () -> Unit,
+    playbackPrompts: @Composable () -> Unit, update: @Composable () -> Unit,
+) {
+    if (!playing) notice()
+    if (!playing || dialogs.top != null) panels()
+    when (dialogs.top) {
+        AppModalBackTarget.LocalHistoryMerge -> GuestHistoryDialog(dialogs.viewer, dialogs.history, answerHistory)
+        AppModalBackTarget.Content -> if (!playing) playbackPrompts()
+        AppModalBackTarget.Update -> update()
+        else -> Unit
     }
 }

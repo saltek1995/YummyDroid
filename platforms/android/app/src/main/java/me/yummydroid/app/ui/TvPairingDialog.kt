@@ -39,6 +39,7 @@ import com.journeyapps.barcodescanner.ScanOptions
 import java.net.SocketTimeoutException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.ensureActive
@@ -179,15 +180,13 @@ private fun rememberPairingNetworkRequest(onResult: (Boolean) -> Unit): () -> Un
     }
 }
 
-@Composable
-private fun PhonePairingSender(exchange: TvPairingExchange.Sender, onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var page by remember { mutableStateOf<PairingPage>(PairingPage.Preparing) }
-    var attempt by remember { mutableStateOf<Job?>(null) }
-    var deadline by remember { mutableLongStateOf(0L) }
+private class PhonePairingSession {
+    var page by mutableStateOf<PairingPage>(PairingPage.Preparing)
+    private var attempt by mutableStateOf<Job?>(null)
+    var deadline by mutableLongStateOf(0L)
+        private set
 
-    fun start(qr: String) {
+    fun start(qr: String, scope: CoroutineScope, context: Context, exchange: TvPairingExchange.Sender) {
         if (page != PairingPage.Scanning || attempt?.isActive == true) return
         page = PairingPage.Preparing
         val expiresAt = SystemClock.elapsedRealtime() + PAIRING_LIMIT_MS
@@ -196,29 +195,13 @@ private fun PhonePairingSender(exchange: TvPairingExchange.Sender, onDismiss: ()
             try {
                 exchange.send(qr) { code ->
                     ensureActive()
-                    if (SystemClock.elapsedRealtime() >= expiresAt) throw SocketTimeoutException()
-                    val answer = CompletableDeferred<Boolean>()
-                    page = PairingPage.Compare(pairingComparisonCode(code), answer)
-                    try {
-                        answer.await()
-                    } finally {
-                        answer.cancel()
-                    }
+                    awaitComparison(code, expiresAt)
                 }
             } catch (failure: Exception) {
                 ensureActive()
                 if (failure is CancellationException && failure !is TimeoutCancellationException) throw failure
                 if (page is PairingPage.Failure) return@launch
-                page = PairingPage.Failure(
-                    when {
-                        failure is TimeoutCancellationException || failure is SocketTimeoutException ->
-                            R.string.tv_pairing_expired
-                        failure is IllegalArgumentException -> R.string.tv_pairing_invalid
-                        failure is SecurityException || context.needsLocalNetworkPermission() ->
-                            R.string.tv_pairing_network_permission
-                        else -> R.string.tv_pairing_failed
-                    },
-                )
+                page = context.pairingFailure(failure)
                 return@launch
             }
             ensureActive()
@@ -227,22 +210,27 @@ private fun PhonePairingSender(exchange: TvPairingExchange.Sender, onDismiss: ()
         }
     }
 
-    val requestNetwork = rememberPairingNetworkRequest { granted ->
-        page = if (granted) PairingPage.Scanning else PairingPage.Failure(R.string.tv_pairing_network_permission)
+    private suspend fun awaitComparison(code: String, expiresAt: Long): Boolean {
+        if (SystemClock.elapsedRealtime() >= expiresAt) throw SocketTimeoutException()
+        val answer = CompletableDeferred<Boolean>()
+        page = PairingPage.Compare(pairingComparisonCode(code), answer)
+        return try {
+            answer.await()
+        } finally {
+            answer.cancel()
+        }
     }
-    fun begin() {
+
+    fun reset() {
         attempt?.cancel()
         attempt = null
         deadline = 0L
         page = PairingPage.Preparing
-        requestNetwork()
     }
-    LaunchedEffect(Unit) { begin() }
 
-    fun dismiss() {
+    fun cancel() {
         (page as? PairingPage.Compare)?.answer?.complete(false)
         attempt?.cancel()
-        onDismiss()
     }
 
     fun compare(current: PairingPage.Compare, matches: Boolean) {
@@ -256,26 +244,59 @@ private fun PhonePairingSender(exchange: TvPairingExchange.Sender, onDismiss: ()
         current.answer.complete(valid && matches)
     }
 
-    val current = page
-    if (current == PairingPage.Scanning) {
-        val onBrowserOpened = LocalYummyIdBrowserOpened.current
-        val openError = uiText(UiStringKey.CouldNotOpenTheSite)
-        PhoneScanner(
-            onScan = ::start,
-            onAccountCenter = {
-                if (openExternalUrl(context, YUMMY_ID_ACCOUNT_URL, openError)) onBrowserOpened()
-                dismiss()
-            },
-            onError = { page = PairingPage.Failure(it) },
-        )
-    }
-    val countdownEnd = deadline
-    val timed = countdownEnd > 0L && current !is PairingPage.Failure && current != PairingPage.Complete
-    val countdown = if (timed) pairingCountdown(countdownEnd, SystemClock::elapsedRealtime) {
+    fun expire(countdownEnd: Long) {
         if (deadline == countdownEnd && page !is PairingPage.Failure && page != PairingPage.Complete) {
             attempt?.cancel()
             page = PairingPage.Failure(R.string.tv_pairing_expired)
         }
+    }
+}
+
+private fun Context.pairingFailure(failure: Exception) = PairingPage.Failure(
+    when {
+        failure is TimeoutCancellationException || failure is SocketTimeoutException -> R.string.tv_pairing_expired
+        failure is IllegalArgumentException -> R.string.tv_pairing_invalid
+        failure is SecurityException || needsLocalNetworkPermission() -> R.string.tv_pairing_network_permission
+        else -> R.string.tv_pairing_failed
+    },
+)
+
+@Composable
+private fun PhonePairingSender(exchange: TvPairingExchange.Sender, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val session = remember { PhonePairingSession() }
+    val requestNetwork = rememberPairingNetworkRequest { granted ->
+        session.page = if (granted) PairingPage.Scanning else PairingPage.Failure(R.string.tv_pairing_network_permission)
+    }
+    fun begin() {
+        session.reset()
+        requestNetwork()
+    }
+    LaunchedEffect(Unit) { begin() }
+
+    fun dismiss() {
+        session.cancel()
+        onDismiss()
+    }
+
+    val current = session.page
+    if (current == PairingPage.Scanning) {
+        val onBrowserOpened = LocalYummyIdBrowserOpened.current
+        val openError = uiText(UiStringKey.CouldNotOpenTheSite)
+        PhoneScanner(
+            onScan = { qr -> session.start(qr, scope, context, exchange) },
+            onAccountCenter = {
+                if (openExternalUrl(context, YUMMY_ID_ACCOUNT_URL, openError)) onBrowserOpened()
+                dismiss()
+            },
+            onError = { session.page = PairingPage.Failure(it) },
+        )
+    }
+    val countdownEnd = session.deadline
+    val timed = countdownEnd > 0L && current !is PairingPage.Failure && current != PairingPage.Complete
+    val countdown = if (timed) pairingCountdown(countdownEnd, SystemClock::elapsedRealtime) {
+        session.expire(countdownEnd)
     } else null
 
     ShelfDialog(
@@ -283,54 +304,67 @@ private fun PhonePairingSender(exchange: TvPairingExchange.Sender, onDismiss: ()
         onDismissRequest = ::dismiss,
         scrollBody = true,
         paneTitle = uiText(R.string.tv_pairing_send),
-        text = {
-            SecurePairingWindow()
-            Column(verticalArrangement = Arrangement.spacedBy(YummySpacing.md)) {
-                when (current) {
-                    PairingPage.Preparing, PairingPage.Scanning -> Text(uiText(R.string.tv_pairing_preparing))
-                    is PairingPage.Compare -> PairingComparison(uiText(R.string.tv_pairing_compare), current.code)
-                    PairingPage.Waiting -> Text(uiText(R.string.tv_pairing_waiting))
-                    PairingPage.Complete -> Text(uiText(R.string.tv_pairing_success))
-                    is PairingPage.Failure -> InlineErrorMessage(uiText(current.reason))
-                }
-                if (countdown != null) Text(
-                    countdown,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelLarge,
-                )
-            }
-        },
+        text = { PhonePairingStatus(current, countdown) },
         confirmButton = if (current == PairingPage.Complete) null else ({
-            DialogActionGroup {
-                if (current is PairingPage.Compare) {
-                    DialogActionButton(
-                        text = uiText(R.string.tv_pairing_mismatch),
-                        modifier = Modifier.navigationEntryFocus(true, current),
-                        onClick = { compare(current, false) },
-                    )
-                    DialogActionButton(
-                        text = uiText(R.string.tv_pairing_match),
-                        primary = true,
-                        onClick = { compare(current, true) },
-                    )
-                } else {
-                    DialogActionButton(
-                        text = uiText(UiStringKey.Cancel),
-                        modifier = Modifier.navigationEntryFocus(current !is PairingPage.Failure),
-                        onClick = ::dismiss,
-                    )
-                    if (current is PairingPage.Failure) {
-                        DialogActionButton(
-                            text = uiText(UiStringKey.Retry),
-                            modifier = Modifier.navigationEntryFocus(true, current),
-                            primary = true,
-                            onClick = ::begin,
-                        )
-                    }
-                }
-            }
+            PhonePairingActions(current, session::compare, ::dismiss, ::begin)
         }),
     )
+}
+
+@Composable
+private fun PhonePairingStatus(current: PairingPage, countdown: String?) {
+    SecurePairingWindow()
+    Column(verticalArrangement = Arrangement.spacedBy(YummySpacing.md)) {
+        when (current) {
+            PairingPage.Preparing, PairingPage.Scanning -> Text(uiText(R.string.tv_pairing_preparing))
+            is PairingPage.Compare -> PairingComparison(uiText(R.string.tv_pairing_compare), current.code)
+            PairingPage.Waiting -> Text(uiText(R.string.tv_pairing_waiting))
+            PairingPage.Complete -> Text(uiText(R.string.tv_pairing_success))
+            is PairingPage.Failure -> InlineErrorMessage(uiText(current.reason))
+        }
+        if (countdown != null) Text(
+            countdown,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelLarge,
+        )
+    }
+}
+
+@Composable
+private fun PhonePairingActions(
+    current: PairingPage,
+    compare: (PairingPage.Compare, Boolean) -> Unit,
+    dismiss: () -> Unit,
+    begin: () -> Unit,
+) {
+    DialogActionGroup {
+        if (current is PairingPage.Compare) {
+            DialogActionButton(
+                text = uiText(R.string.tv_pairing_mismatch),
+                modifier = Modifier.navigationEntryFocus(true, current),
+                onClick = { compare(current, false) },
+            )
+            DialogActionButton(
+                text = uiText(R.string.tv_pairing_match),
+                primary = true,
+                onClick = { compare(current, true) },
+            )
+        } else {
+            DialogActionButton(
+                text = uiText(UiStringKey.Cancel),
+                modifier = Modifier.navigationEntryFocus(current !is PairingPage.Failure),
+                onClick = dismiss,
+            )
+            if (current is PairingPage.Failure) {
+                DialogActionButton(
+                    text = uiText(UiStringKey.Retry),
+                    modifier = Modifier.navigationEntryFocus(true, current),
+                    primary = true,
+                    onClick = begin,
+                )
+            }
+        }
+    }
 }
 
 private fun Context.hasPairingPermission(permission: String) =

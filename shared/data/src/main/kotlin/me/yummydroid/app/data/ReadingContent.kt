@@ -34,17 +34,80 @@ private val readingSpaces = Regex("""[\t \u00a0\u2000-\u200a\u202f]+""")
 private val readingLineBreak = Regex(""" *(?:\r\n?|\n) *""")
 private val readingParagraphBreak = Regex("""\n{2,}""")
 
-private class HiddenElement(val name: String, val html: Boolean, val start: Int, var depth: Int = 1)
+private class HiddenElement(val name: String, val html: Boolean, val start: Int) {
+    private var depth = 1
 
-internal fun String.readingContent(): ReadingContent {
-    val blocks = mutableListOf<ReadingBlock>()
-    val pending = StringBuilder()
-    var heading = false
-    var bullet = false
-    var formatted = false
-    var images = 0
+    fun endsAt(tag: ReadingTag): Boolean {
+        if (tag.name != name || tag.html != html) return false
+        if (tag.closing) return --depth == 0
+        if (name != "script" && name != "style" && !tag.selfClosing) depth++
+        return false
+    }
+}
 
-    fun flush() {
+private class ReadingTag(val token: MatchResult, val name: String) {
+    val html = token.groups[2] != null
+    val closing = token.groupValues[if (html) 1 else 3] == "/"
+    val selfClosing get() = token.value.endsWith("/>")
+    var hidden = name in hiddenTags || !html && name == "img"
+        private set
+    var src: String? = null
+        private set
+    var alt = ""
+        private set
+
+    fun readAttributes() {
+        if (!html || token.value.length <= name.length + 2) return
+        for (attr in attribute.findAll(token.value, name.length + 1)) {
+            val value = (attr.groups[2] ?: attr.groups[3] ?: attr.groups[4])?.value.orEmpty()
+            when (attr.groupValues[1].lowercase()) {
+                "src" -> src = value
+                "alt" -> alt = value
+                "hidden" -> hidden = true
+                "aria-hidden" -> if (value.equals("true", ignoreCase = true)) hidden = true
+                "style" -> if (hiddenStyle.containsMatchIn(value)) hidden = true
+            }
+        }
+    }
+}
+
+internal fun String.readingContent(): ReadingContent = ReadingParser(this).parse()
+
+private class ReadingParser(private val source: String) {
+    private val blocks = mutableListOf<ReadingBlock>()
+    private val pending = StringBuilder()
+    private var heading = false
+    private var bullet = false
+    private var images = 0
+    private var hidden: HiddenElement? = null
+
+    fun parse(): ReadingContent {
+        var start = 0
+        for (token in markup.findAll(source)) {
+            if (hidden == null) pending.append(source, start, token.range.first)
+            start = token.range.last + 1
+            val name = (token.groups[2] ?: token.groups[4])?.value?.lowercase() ?: continue
+            val tag = ReadingTag(token, name)
+            val element = hidden
+            when {
+                element != null -> consumeHidden(element, tag)
+                tag.closing -> format(tag)
+                else -> open(tag, start)
+            }
+        }
+        if (hidden == null) pending.append(source, start, source.length)
+        flush()
+        val text = blocks.asSequence().mapNotNull {
+            when (it) {
+                is ReadingBlock.Paragraph -> it.text
+                is ReadingBlock.Heading -> it.text
+                is ReadingBlock.Image -> null
+            }
+        }.joinToString("\n")
+        return ReadingContent(text, blocks, formatted = start > 0)
+    }
+
+    private fun flush() {
         if (pending.isEmpty()) return
         val plain = pending.toString().decodeEntities().trim()
             .replace(readingSpaces, " ").replace(readingLineBreak, "\n")
@@ -57,7 +120,7 @@ internal fun String.readingContent(): ReadingContent {
         }
     }
 
-    fun image(src: String?, alt: String = "") {
+    private fun image(src: String?, alt: String = "") {
         if (images >= MAX_INLINE_IMAGES || src == null || src.length > MAX_IMAGE_URL_LENGTH) return
         val url = src.decodeEntities().readingImageUrl() ?: return
         flush()
@@ -65,60 +128,36 @@ internal fun String.readingContent(): ReadingContent {
         blocks += ReadingBlock.Image(url, alt.decodeEntities().trim())
     }
 
-    var start = 0
-    var hidden: HiddenElement? = null
-    for (token in markup.findAll(this)) {
-        if (hidden == null) pending.append(this, start, token.range.first)
-        start = token.range.last + 1
-        formatted = true
-        val html = token.groups[2] != null
-        val name = (token.groups[2] ?: token.groups[4])?.value?.lowercase() ?: continue
-        val closing = token.groupValues[if (html) 1 else 3] == "/"
-        if (hidden != null) {
-            if (name == hidden.name && html == hidden.html) {
-                if (closing) {
-                    if (--hidden.depth == 0) {
-                        if (name == "img" && token.range.first - hidden.start <= MAX_IMAGE_URL_LENGTH) {
-                            image(substring(hidden.start, token.range.first))
-                        }
-                        hidden = null
-                    }
-                } else if (name != "script" && name != "style" && !token.value.endsWith("/>")) hidden.depth++
-            }
-            continue
+    private fun consumeHidden(element: HiddenElement, tag: ReadingTag) {
+        if (!element.endsAt(tag)) return
+        val end = tag.token.range.first
+        if (element.name == "img" && end - element.start <= MAX_IMAGE_URL_LENGTH) {
+            image(source.substring(element.start, end))
         }
-        if (!closing) {
-            var skip = name in hiddenTags || !html && name == "img"
-            var src: String? = null
-            var alt = ""
-            if (html && token.value.length > name.length + 2) {
-                for (attr in attribute.findAll(token.value, name.length + 1)) {
-                    val value = (attr.groups[2] ?: attr.groups[3] ?: attr.groups[4])?.value.orEmpty()
-                    when (attr.groupValues[1].lowercase()) {
-                        "src" -> src = value
-                        "alt" -> alt = value
-                        "hidden" -> skip = true
-                        "aria-hidden" -> if (value.equals("true", ignoreCase = true)) skip = true
-                        "style" -> if (hiddenStyle.containsMatchIn(value)) skip = true
-                    }
-                }
+        hidden = null
+    }
+
+    private fun open(tag: ReadingTag, start: Int) {
+        tag.readAttributes()
+        if (tag.hidden) {
+            if (!tag.html || tag.name !in voidTags && !tag.selfClosing) {
+                hidden = HiddenElement(tag.name, tag.html, start)
             }
-            if (skip) {
-                if (!html || name !in voidTags && !token.value.endsWith("/>")) {
-                    hidden = HiddenElement(name, html, start)
-                }
-                continue
-            }
-            if (name == "img") image(src, alt)
+            return
         }
-        when (name) {
+        if (tag.name == "img") image(tag.src, tag.alt)
+        format(tag)
+    }
+
+    private fun format(tag: ReadingTag) {
+        when (tag.name) {
             "h1", "h2", "h3", "h4", "h5", "h6" -> {
                 flush()
-                heading = !closing
+                heading = !tag.closing
             }
             "li", "*" -> {
                 flush()
-                bullet = !closing
+                bullet = !tag.closing
             }
             "list", "ul", "ol" -> {
                 flush()
@@ -130,16 +169,6 @@ internal fun String.readingContent(): ReadingContent {
             "td", "th" -> pending.append(' ')
         }
     }
-    if (hidden == null) pending.append(this, start, length)
-    flush()
-    val text = blocks.asSequence().mapNotNull {
-        when (it) {
-            is ReadingBlock.Paragraph -> it.text
-            is ReadingBlock.Heading -> it.text
-            is ReadingBlock.Image -> null
-        }
-    }.joinToString("\n")
-    return ReadingContent(text, blocks, formatted)
 }
 
 private val readingImageHosts = KNOWN_YUMMY_SITE_DOMAINS.mapTo(mutableSetOf("static.yani.tv")) { URI(it).host }

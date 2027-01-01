@@ -1,17 +1,10 @@
 import java.awt.Image
 import java.awt.Rectangle
 import java.awt.image.BufferedImage
-import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
-import java.util.zip.ZipOutputStream
 import javax.imageio.ImageIO
 import javax.xml.parsers.DocumentBuilderFactory
-import org.objectweb.asm.ClassReader
-
-buildscript {
-    repositories { mavenCentral() }
-    dependencies { classpath("org.ow2.asm:asm:9.11.1") }
-}
+import me.yummydroid.buildlogic.MaterialIconArchive
 
 plugins {
     id("org.jetbrains.kotlin.jvm")
@@ -44,12 +37,7 @@ abstract class GenerateDesktopStrings : DefaultTask() {
         }
     }
 
-    @TaskAction
-    fun generate() {
-        val reference = Regex("""\bR\.string\.([a-zA-Z_]\w*)""")
-        val keys = uiSources.flatMap { file ->
-            reference.findAll(file.readText()).map { it.groupValues[1] }
-        }.toSortedSet()
+    private fun readTranslations(keys: Set<String>): Map<String, Map<String, String>> {
         val parser = DocumentBuilderFactory.newInstance().apply {
             setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
         }.newDocumentBuilder()
@@ -64,6 +52,16 @@ abstract class GenerateDesktopStrings : DefaultTask() {
                 check(strings.put(name, node.textContent) == null) { "Duplicate R.string.$name in $file" }
             }
         }
+        return translations
+    }
+
+    @TaskAction
+    fun generate() {
+        val reference = Regex("""\bR\.string\.([a-zA-Z_]\w*)""")
+        val keys = uiSources.flatMap { file ->
+            reference.findAll(file.readText()).map { it.groupValues[1] }
+        }.toSortedSet()
+        val translations = readTranslations(keys)
         val defaults = translations["values"].orEmpty()
         val missing = keys - defaults.keys
         check(missing.isEmpty()) { "Missing default strings in shared or Windows resources: ${missing.joinToString()}" }
@@ -127,6 +125,7 @@ val hostSources = layout.projectDirectory.dir("src/${desktopTarget}Main")
 kotlin {
     jvmToolchain(21)
     sourceSets.test {
+        resources.srcDir(rootProject.file("shared/test-resources"))
         kotlin.srcDir("src/${desktopTarget}Test/kotlin")
     }
     sourceSets.main {
@@ -214,46 +213,25 @@ abstract class PackageDesktopIcons : DefaultTask() {
     @get:OutputFile
     abstract val extendedOutputJar: RegularFileProperty
 
-    // Kotlin icon getters compile to static method calls. Read their owner classes
-    // from CONSTANT_Class entries, including subpackages such as automirrored.
-    private fun collectIcons(jar: ZipFile, entry: ZipEntry, pending: ArrayDeque<String>) {
-        val reader = jar.getInputStream(entry).use { ClassReader(it) }
-        val buffer = CharArray(reader.maxStringLength)
-        for (index in 1 until reader.itemCount) {
-            val offset = reader.getItem(index)
-            if (offset == 0 || reader.readByte(offset - 1) != 7) continue
-            val name = reader.readUTF8(offset, buffer)
-            if (name.startsWith("androidx/compose/material/icons/")) pending.add("$name.class")
-        }
-    }
-
-    private fun writeIcons(jar: ZipFile, target: File, selected: Set<String>) {
-        ZipOutputStream(target.outputStream().buffered()).use { output ->
-            for (entry in jar.entries()) {
-                // Retain the manifest, notices and resources, omitting the full Kotlin module index.
-                if (entry.isDirectory || entry.name.endsWith(".kotlin_module")) continue
-                if (entry.name.endsWith(".class") && entry.name !in selected) continue
-                output.putNextEntry(ZipEntry(entry.name).apply { time = 0L })
-                jar.getInputStream(entry).use { it.copyTo(output) }
-                output.closeEntry()
+    private fun referencedIcons(coreJar: File, extendedJar: File): ArrayDeque<String> {
+        val pending = ArrayDeque<String>()
+        for (file in installedJars) {
+            if (file == coreJar || file == extendedJar) continue
+            ZipFile(file).use { jar ->
+                for (entry in jar.entries()) {
+                    if (entry.name.endsWith(".class")) MaterialIconArchive.collectReferences(jar, entry, pending)
+                }
             }
         }
+
+        return pending
     }
 
     @TaskAction
     fun packageIcons() {
         val coreJar = installedJars.single { it.name.startsWith("material-icons-core-desktop-") }
         val extendedJar = installedJars.single { it.name.startsWith("material-icons-extended-desktop-") }
-        val pending = ArrayDeque<String>()
-        for (file in installedJars) {
-            if (file == coreJar || file == extendedJar) continue
-            ZipFile(file).use { jar ->
-                for (entry in jar.entries()) {
-                    if (entry.name.endsWith(".class")) collectIcons(jar, entry, pending)
-                }
-            }
-        }
-
+        val pending = referencedIcons(coreJar, extendedJar)
         // Extended icons can refer to helpers in core. Follow references across both JARs.
         ZipFile(coreJar).use { core ->
             ZipFile(extendedJar).use { extended ->
@@ -263,11 +241,11 @@ abstract class PackageDesktopIcons : DefaultTask() {
                     if (!selected.add(name)) continue
                     val jar = if (core.getEntry(name) != null) core else extended
                     val entry = checkNotNull(jar.getEntry(name)) { "Missing Material icon class: $name" }
-                    collectIcons(jar, entry, pending)
+                    MaterialIconArchive.collectReferences(jar, entry, pending)
                 }
                 check(selected.isNotEmpty()) { "No Material icon references found in installed libraries" }
-                writeIcons(core, coreOutputJar.get().asFile, selected)
-                writeIcons(extended, extendedOutputJar.get().asFile, selected)
+                MaterialIconArchive.writeSelected(core, coreOutputJar.get().asFile, selected)
+                MaterialIconArchive.writeSelected(extended, extendedOutputJar.get().asFile, selected)
                 logger.lifecycle("Packaged ${selected.size} Material icon classes")
             }
         }

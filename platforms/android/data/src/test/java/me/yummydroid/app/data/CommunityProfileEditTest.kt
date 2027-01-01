@@ -8,11 +8,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
 import okhttp3.Request
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 
 class CommunityProfileEditTest {
@@ -115,18 +111,6 @@ class CommunityProfileEditTest {
         assertEquals(replacement, storage.readProfile())
     }
 
-    private fun repository(respond: (Request) -> String): YummyAnimeRepository {
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
-            val request = chain.request()
-            requests += request
-            Response.Builder()
-                .request(request)
-                .protocol(Protocol.HTTP_1_1)
-                .code(200)
-                .message("OK")
-                .body("""{"response":${respond(request)}}""".toResponseBody())
-                .build()
-        }.build()
-        return YummyAnimeRepository(api = YummyAnimeApi(client), authStorage = storage)
-    }
+    private fun repository(respond: (Request) -> String) =
+        recordedApiRepository(requests, storage, respond)
 }

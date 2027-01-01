@@ -118,12 +118,14 @@ class BrowseSearchRemoteInputPolicyTest {
     ): SearchRemoteInputCommand {
         return resolveSearchRemoteInputCommand(
             action = action,
-            focusedHistoryIndex = focusedHistoryIndex,
-            visibleHistoryCount = 3,
+            focus = SearchDialogFocusState().also { state ->
+                state.updateInputFocus(inputFocused)
+                state.updateMicFocus(micFocused)
+                state.updateClearFocus(clearFocused)
+                state.setHistoryFocused(focusedHistoryIndex, true)
+            },
+            visibleHistory = 0 until 3,
             historyFocusRequesterCount = 3,
-            inputFocused = inputFocused,
-            micFocused = micFocused,
-            clearFocused = clearFocused,
             hasQuery = hasQuery,
         )
     }

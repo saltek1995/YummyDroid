@@ -101,42 +101,53 @@ internal suspend fun writeOfflineMp4(
         }
         report(0)
         val mp4 = input.channel.isOfflineMp4()
-        var expectedOutputBytes: Long? = if (mp4) expectedBytes else null
-        val tracks = withLocalExtractor(input.fd, probeVideo = mp4) { extractor, formats ->
+        val expected = withLocalExtractor(input.fd, probeVideo = mp4) { extractor, formats ->
             val signature = formats.trackSignature()
-            if (!mp4) {
-                // Never silently discard a subtitle or voice that MP4 cannot represent.
-                if (formats.any { it.mime() !in remuxCodecs } || formats.count { it.mime().startsWith("video/") } != 1) {
-                    throw ExportFailure(ExportProblem.Unsupported)
-                }
-                val format = MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
-                if (Build.VERSION.SDK_INT >= 26) {
-                    extractor.remuxMp4(formats, MediaMuxer(output.fd, format), report)
-                } else {
-                    expectedOutputBytes = remuxViaCache(cacheDir, expectedBytes, output, report) { file, onMuxed ->
-                        extractor.remuxMp4(formats, MediaMuxer(file.absolutePath, format), onMuxed)
-                    }
-                }
-            }
-            signature
+            val bytes = if (mp4) expectedBytes else extractor.exportTracks(formats, output, cacheDir, expectedBytes, report)
+            ExportExpectation(signature, bytes)
         }
         if (mp4) {
             // A byte-for-byte export also preserves embedded subtitles, chapters and alternate tracks.
             input.channel.position(0)
             copyOfflineVideo(input, output, expectedBytes, report)
         }
+        expected.verify(output)
+        currentCoroutineContext().ensureActive()
+        progress(100)
+    }
+}
+
+private class ExportExpectation(val tracks: List<String>, val bytes: Long?) {
+    suspend fun verify(output: FileOutputStream) {
         currentCoroutineContext().ensureActive()
         output.fd.sync()
         val written = output.channel.size()
-        if (written == 0L || expectedOutputBytes != null && written != expectedOutputBytes) {
-            throw ExportFailure(ExportProblem.Destination)
-        }
+        if (written == 0L || bytes != null && written != bytes) throw ExportFailure(ExportProblem.Destination)
         Os.lseek(output.fd, 0L, OsConstants.SEEK_SET)
         withLocalExtractor(output.fd) { _, formats ->
             if (formats.trackSignature() != tracks) throw ExportFailure(ExportProblem.Unsupported)
         }
-        currentCoroutineContext().ensureActive()
-        progress(100)
+    }
+}
+
+private suspend fun MediaExtractor.exportTracks(
+    formats: List<MediaFormat>,
+    output: FileOutputStream,
+    cacheDir: File?,
+    sourceBytes: Long,
+    report: (Long) -> Unit,
+): Long? {
+    // Never silently discard a subtitle or voice that MP4 cannot represent.
+    if (formats.any { it.mime() !in remuxCodecs } || formats.count { it.mime().startsWith("video/") } != 1) {
+        throw ExportFailure(ExportProblem.Unsupported)
+    }
+    val format = MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
+    if (Build.VERSION.SDK_INT >= 26) {
+        remuxMp4(formats, MediaMuxer(output.fd, format), report)
+        return null
+    }
+    return remuxViaCache(cacheDir, sourceBytes, output, report) { file, onMuxed ->
+        remuxMp4(formats, MediaMuxer(file.absolutePath, format), onMuxed)
     }
 }
 
@@ -190,45 +201,61 @@ internal suspend fun copyOfflineVideo(
 
 /** An extractor may expose a cached first frame even if the final media box is truncated. */
 internal suspend fun FileChannel.isOfflineMp4(): Boolean {
-    val header = ByteBuffer.allocate(16)
-    fun readHeader(offset: Long, length: Int): ByteBuffer {
+    val boxes = Mp4BoxReader(this)
+    if (!boxes.hasMp4Brand()) return false
+    boxes.verifyMovieAndMedia()
+    return true
+}
+
+private class Mp4BoxReader(private val channel: FileChannel) {
+    private val header = ByteBuffer.allocate(16)
+    private val length = channel.size()
+
+    private fun readHeader(offset: Long, length: Int): ByteBuffer {
         header.clear()
         header.limit(length)
         while (header.hasRemaining()) {
-            if (read(header, offset + header.position()) <= 0) throw ExportFailure(ExportProblem.Source)
+            if (channel.read(header, offset + header.position()) <= 0) throw ExportFailure(ExportProblem.Source)
         }
         header.flip()
         return header
     }
-    val length = size()
-    if (length < 16 || readHeader(0, 12).getInt(4) != 0x66747970) return false // ftyp
-    val brand = String(header.array(), 8, 4, Charsets.US_ASCII)
-    if (!brand.startsWith("iso") && brand !in setOf("mp41", "mp42", "M4V ", "avc1", "dash", "cmfc", "cmfs")) {
-        return false
+
+    fun hasMp4Brand(): Boolean {
+        if (length < 16 || readHeader(0, 12).getInt(4) != 0x66747970) return false // ftyp
+        val brand = String(header.array(), 8, 4, Charsets.US_ASCII)
+        return brand.startsWith("iso") || brand in setOf("mp41", "mp42", "M4V ", "avc1", "dash", "cmfc", "cmfs")
     }
-    var offset = 0L
-    var movie = false
-    var media = false
-    val context = currentCoroutineContext()
-    while (offset < length) {
-        context.ensureActive()
-        val shortSize = readHeader(offset, 8).int.toLong() and 0xffffffffL
-        val type = header.int
-        val headerSize = if (shortSize == 1L) 16 else 8
+
+    private fun boxSize(offset: Long, shortSize: Long, headerSize: Int): Long {
         val bytes = when (shortSize) {
             0L -> length - offset
             1L -> readHeader(offset + 8, 8).long
             else -> shortSize
         }
         if (bytes < headerSize || bytes > length - offset) throw ExportFailure(ExportProblem.Source)
-        if (bytes > headerSize) when (type) {
-            0x6d6f6f76 -> movie = true // moov
-            0x6d646174 -> media = true // mdat
-        }
-        offset += bytes
+        return bytes
     }
-    if (!movie || !media) throw ExportFailure(ExportProblem.Source)
-    return true
+
+    suspend fun verifyMovieAndMedia() {
+        var offset = 0L
+        var movie = false
+        var media = false
+        val context = currentCoroutineContext()
+        while (offset < length) {
+            context.ensureActive()
+            val shortSize = readHeader(offset, 8).int.toLong() and 0xffffffffL
+            val type = header.int
+            val headerSize = if (shortSize == 1L) 16 else 8
+            val bytes = boxSize(offset, shortSize, headerSize)
+            if (bytes > headerSize) when (type) {
+                0x6d6f6f76 -> movie = true // moov
+                0x6d646174 -> media = true // mdat
+            }
+            offset += bytes
+        }
+        if (!movie || !media) throw ExportFailure(ExportProblem.Source)
+    }
 }
 
 private suspend fun <T> withLocalExtractor(
@@ -272,13 +299,39 @@ private fun List<MediaFormat>.trackSignature(): List<String> = map { format ->
 private const val MAX_SAMPLE_BYTES = 32 * 1024 * 1024
 private val remuxCodecs = setOf("video/avc", "video/hevc", "video/mp4v-es", "audio/mp4a-latm")
 
+private class SampleBuffer {
+    private val initialSize = if (Build.VERSION.SDK_INT >= 28) 1024 * 1024 else 8 * 1024 * 1024
+    var data: ByteBuffer = ByteBuffer.allocateDirect(initialSize)
+        private set
+
+    fun read(extractor: MediaExtractor): Int {
+        if (Build.VERSION.SDK_INT >= 28) {
+            val size = extractor.sampleSize
+            if (size !in 1..MAX_SAMPLE_BYTES.toLong()) throw ExportFailure(ExportProblem.Unsupported)
+            if (size > data.capacity()) data = ByteBuffer.allocateDirect(size.toInt())
+        }
+        data.clear()
+        val size = extractor.readSampleData(data, 0)
+        if (size <= 0 || size > data.capacity()) throw ExportFailure(ExportProblem.Unsupported)
+        return size
+    }
+}
+
+private fun validateSampleTime(time: Long, last: Long, video: Boolean) {
+    if (time < 0) throw ExportFailure(ExportProblem.Unsupported)
+    if (time >= last) return
+    // Video frames may arrive out of presentation order. Audio must remain monotonic.
+    if (!video || last - time > 2_000_000L) throw ExportFailure(ExportProblem.Unsupported)
+}
+
 private suspend fun MediaExtractor.remuxMp4(
     formats: List<MediaFormat>,
     muxer: MediaMuxer,
     report: (Long) -> Unit,
 ) {
     try {
-        val video = formats.first { it.mime().startsWith("video/") }
+        val videoIndex = formats.indexOfFirst { it.mime().startsWith("video/") }
+        val video = formats[videoIndex]
         val tracks = formats.mapIndexed { index, format ->
             // Select every track before fetching a sample so preroll audio is not skipped.
             selectTrack(index)
@@ -286,42 +339,7 @@ private suspend fun MediaExtractor.remuxMp4(
         }
         muxer.setOrientationHint(video.integer(MediaFormat.KEY_ROTATION))
         muxer.start()
-        val info = MediaCodec.BufferInfo()
-        val initialSize = if (Build.VERSION.SDK_INT >= 28) 1024 * 1024 else 8 * 1024 * 1024
-        var buffer = ByteBuffer.allocateDirect(initialSize)
-        val context = currentCoroutineContext()
-        val origin = sampleTime
-        val last = LongArray(tracks.size) { -1 }
-        val unsupportedFlags = if (Build.VERSION.SDK_INT >= 26) {
-            MediaExtractor.SAMPLE_FLAG_ENCRYPTED or MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME
-        } else MediaExtractor.SAMPLE_FLAG_ENCRYPTED
-        var bytes = 0L
-        while (sampleTrackIndex >= 0) {
-            context.ensureActive()
-            val index = sampleTrackIndex
-            val time = sampleTime - origin
-            val flags = sampleFlags
-            if (flags and unsupportedFlags != 0 ||
-                time < 0 || (time < last[index] && (formats[index] !== video || last[index] - time > 2_000_000L))
-            ) throw ExportFailure(ExportProblem.Unsupported)
-            if (Build.VERSION.SDK_INT >= 28) {
-                val size = sampleSize
-                if (size !in 1..MAX_SAMPLE_BYTES.toLong()) throw ExportFailure(ExportProblem.Unsupported)
-                if (size > buffer.capacity()) buffer = ByteBuffer.allocateDirect(size.toInt())
-            }
-            buffer.clear()
-            val size = readSampleData(buffer, 0)
-            if (size <= 0 || size > buffer.capacity()) throw ExportFailure(ExportProblem.Unsupported)
-            val sync = flags and MediaExtractor.SAMPLE_FLAG_SYNC != 0
-            if (formats[index] === video && last[index] < 0 && !sync) throw ExportFailure(ExportProblem.Unsupported)
-            info.set(0, size, time, if (sync) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
-            muxer.writeSampleData(tracks[index], buffer, info)
-            last[index] = maxOf(last[index], time)
-            bytes += size
-            report(bytes)
-            if (!advance()) break
-        }
-        if (last.any { it < 0 }) throw ExportFailure(ExportProblem.Unsupported)
+        writeSamples(muxer, tracks, videoIndex, report)
         muxer.stop()
     } catch (cancelled: CancellationException) {
         throw cancelled
@@ -330,4 +348,44 @@ private suspend fun MediaExtractor.remuxMp4(
     } finally {
         muxer.release()
     }
+}
+
+private suspend fun MediaExtractor.writeSamples(
+    muxer: MediaMuxer,
+    tracks: List<Int>,
+    videoIndex: Int,
+    report: (Long) -> Unit,
+) {
+    val info = MediaCodec.BufferInfo()
+    val buffer = SampleBuffer()
+    val context = currentCoroutineContext()
+    val origin = sampleTime
+    val last = LongArray(tracks.size) { -1 }
+    val unsupportedFlags = if (Build.VERSION.SDK_INT >= 26) {
+        MediaExtractor.SAMPLE_FLAG_ENCRYPTED or MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME
+    } else MediaExtractor.SAMPLE_FLAG_ENCRYPTED
+    var bytes = 0L
+    while (sampleTrackIndex >= 0) {
+        context.ensureActive()
+        val index = sampleTrackIndex
+        val time = sampleTime - origin
+        val flags = sampleFlags
+        if (flags and unsupportedFlags != 0) throw ExportFailure(ExportProblem.Unsupported)
+        validateSampleTime(time, last[index], index == videoIndex)
+        val size = buffer.read(this)
+        val keyFrame = sampleFrameFlag(flags, index == videoIndex, last[index])
+        info.set(0, size, time, keyFrame)
+        muxer.writeSampleData(tracks[index], buffer.data, info)
+        last[index] = maxOf(last[index], time)
+        bytes += size
+        report(bytes)
+        if (!advance()) break
+    }
+    if (last.any { it < 0 }) throw ExportFailure(ExportProblem.Unsupported)
+}
+
+private fun sampleFrameFlag(flags: Int, video: Boolean, last: Long): Int {
+    val sync = flags and MediaExtractor.SAMPLE_FLAG_SYNC != 0
+    if (video && last < 0 && !sync) throw ExportFailure(ExportProblem.Unsupported)
+    return if (sync) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
 }

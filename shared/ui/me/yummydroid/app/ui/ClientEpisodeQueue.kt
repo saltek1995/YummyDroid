@@ -33,14 +33,14 @@ internal fun VideoVariant.planPlaybackChange(
 ): PlaybackChange? {
     if (choicePending || request.video.animeId != animeId) return null
     if (request.kind == PlaybackChangeKind.Episode && !request.video.hasSameEpisodeProviderAs(this)) return null
-    if (request.video != this && videos.none {
-            it.matchesPlaybackMetadataSource(request.video) ||
-                it.isOfflineAvailable && !request.video.isOfflineAvailable &&
-                it.withoutLocalPlayback().matchesPlaybackMetadataSource(request.video)
-        }) return null
+    if (request.video != this && videos.none { it.offersPlaybackSource(request.video) }) return null
     val change = request.withRecordingQuality(videos, screenHeightPx)
     return PlaybackChange(change, episodeResumeChoiceFor(change.video, change.quality, history))
 }
+
+private fun VideoVariant.offersPlaybackSource(requested: VideoVariant): Boolean =
+    matchesPlaybackMetadataSource(requested) ||
+        isOfflineAvailable && !requested.isOfflineAvailable && withoutLocalPlayback().matchesPlaybackMetadataSource(requested)
 
 internal fun PlayerEpisodeResumeChoice.confirmEpisode(current: VideoVariant, position: Long, playing: Boolean) =
     current.playerSelection(video, 0, preferredQuality, playing).copy(positionMs = position.coerceAtLeast(0L))
@@ -147,22 +147,42 @@ internal fun <T : Any> clientEpisodeQueue(
         val variant = video(it)
         variant.animeId == selected.animeId && (!flexible || !variant.isExternalVideo)
     }
-    if (title.isEmpty() || (!flexible && (selected.animeId <= 0 || current !in title))) return single
-    val source = title.filter {
+    if (title.isEmpty()) return single
+    if (!flexible && (selected.animeId <= 0 || current !in title)) return single
+    val candidates = EpisodeQueueCandidates(
+        current, selected, title, policy, selectedGroup, quality, screenHeightPx, video, playable,
+    )
+    val queue = if (flexible) candidates.activeQueue() else candidates.fixedQueue(title)
+    return queue ?: single
+}
+
+private class EpisodeQueueCandidates<T : Any>(
+    private val current: T,
+    private val selected: VideoVariant,
+    title: List<T>,
+    policy: EpisodeQueuePolicy,
+    selectedGroup: String?,
+    private val quality: PreferredQuality,
+    private val screenHeightPx: Int?,
+    private val video: (T) -> VideoVariant,
+    private val playable: (T) -> Boolean,
+) {
+    private val flexible = policy == EpisodeQueuePolicy.ActiveSource
+    private val source = title.filter {
         val candidate = video(it)
         if (flexible) candidate.hasSameEpisodeProviderAs(selected)
         else candidate.sameQueueSourceAs(selected)
     }
-    val preferred = if (flexible && selectedGroup != null && selectedGroup != selected.groupKey) {
+    private val preferred = if (flexible && selectedGroup != null && selectedGroup != selected.groupKey) {
         source.firstOrNull { video(it).groupKey == selectedGroup }?.let(video) ?: selected
     } else selected
-    val byKey = source.groupBy { video(it).matchingEpisodeKey }
-    val recordingCounts = if (policy == EpisodeQueuePolicy.UniqueRecording) {
+    private val byKey = source.groupBy { video(it).matchingEpisodeKey }
+    private val recordingCounts = if (policy == EpisodeQueuePolicy.UniqueRecording) {
         source.distinctBy { item -> video(item).let { Triple(it.id, it.matchingEpisodeKey, it.episodeOrderValue()) } }
             .groupingBy { video(it).episodeOrderValue() }.eachCount()
     } else null
 
-    fun candidate(variants: List<T>): T? {
+    private fun candidate(variants: List<T>): T? {
         if (recordingCounts != null) {
             val order = video(variants.first()).episodeOrderValue()
             if (recordingCounts[order] != 1 || variants.any { video(it).episodeOrderValue() != order }) return null
@@ -181,35 +201,35 @@ internal fun <T : Any> clientEpisodeQueue(
         return group.first { video(it) == best }
     }
 
-    // A fixed queue retains unavailable positions in picker order so neither direction skips them.
-    val resolved = if (flexible) {
-        byKey.values.mapNotNullTo(ArrayList<T>(byKey.size), ::candidate).apply {
-            sortWith(compareBy(playerEpisodeOrder, video))
-        }
-    } else null
-    val order = resolved?.map(video)
-        ?: EpisodeCatalog(title.map(video)).presentation(selected.groupKey).displayVideos
-    val start = order.episodeIndexForKey(selected.matchingEpisodeKey) ?: return single
-    if (resolved != null) {
+    fun activeQueue(): ClientEpisodeQueue<T>? {
+        val resolved = byKey.values.mapNotNullTo(ArrayList<T>(byKey.size), ::candidate)
+        resolved.sortWith(compareBy(playerEpisodeOrder, video))
+        val start = resolved.map(video).episodeIndexForKey(selected.matchingEpisodeKey) ?: return null
         resolved[start] = current
         return ClientEpisodeQueue(resolved, start)
     }
-    fun at(index: Int): T? = byKey[order.episodeKeyAt(index)]?.let(::candidate)
-    if (recordingCounts != null && at(start) != current) return single
-    val episodes = ArrayDeque<T>()
-    episodes.add(current)
-    for (index in start - 1 downTo 0) {
-        val previous = at(index) ?: break
-        if (!video(previous).immediatelyPrecedes(video(episodes.first()))) break
-        episodes.addFirst(previous)
+
+    // Retain unavailable positions in picker order so neither direction skips them.
+    fun fixedQueue(title: List<T>): ClientEpisodeQueue<T>? {
+        val order = EpisodeCatalog(title.map(video)).presentation(selected.groupKey).displayVideos
+        val start = order.episodeIndexForKey(selected.matchingEpisodeKey) ?: return null
+        fun at(index: Int): T? = byKey[order.episodeKeyAt(index)]?.let(::candidate)
+        if (recordingCounts != null && at(start) != current) return null
+        val episodes = ArrayDeque<T>()
+        episodes.add(current)
+        for (index in start - 1 downTo 0) {
+            val previous = at(index) ?: break
+            if (!video(previous).immediatelyPrecedes(video(episodes.first()))) break
+            episodes.addFirst(previous)
+        }
+        val startIndex = episodes.lastIndex
+        for (index in start + 1 until order.size) {
+            val next = at(index) ?: break
+            if (!video(episodes.last()).immediatelyPrecedes(video(next))) break
+            episodes.addLast(next)
+        }
+        return ClientEpisodeQueue(episodes, startIndex)
     }
-    val startIndex = episodes.lastIndex
-    for (index in start + 1 until order.size) {
-        val next = at(index) ?: break
-        if (!video(episodes.last()).immediatelyPrecedes(video(next))) break
-        episodes.addLast(next)
-    }
-    return ClientEpisodeQueue(episodes, startIndex)
 }
 
 internal fun <T> List<T>.isConsistentFixedQueue(video: (T) -> VideoVariant?): Boolean {

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
@@ -32,6 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -54,6 +56,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import me.yummydroid.app.R
 import me.yummydroid.app.ui.components.dpadClickable
@@ -99,7 +102,7 @@ internal fun SettingsNavigation(
     val current = selection.takeIf { it in sections } ?: sections.first()
     val targets = remember(sections) { sections.associateWith { FocusRequester() } }
     val inputMode = LocalInputModeManager.current
-    var focusTarget by remember { mutableStateOf<SettingsSection?>(null) }
+    val focusTarget = remember { mutableStateOf<SettingsSection?>(null) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
         val wide = maxWidth >= 600.dp * fontScale
@@ -112,7 +115,7 @@ internal fun SettingsNavigation(
         val select: (SettingsSection) -> Unit = { section ->
             selection = section
             scroll.requestScrollToItem(if (wide) 0 else sections.indexOf(section) * 2)
-            if (inputMode.inputMode == InputMode.Keyboard) focusTarget = section
+            if (inputMode.inputMode == InputMode.Keyboard) focusTarget.value = section
         }
         if (navigation.choosingSection) {
             SettingsPickerDialog(
@@ -124,86 +127,121 @@ internal fun SettingsNavigation(
                 onDismiss = { navigation.choosingSection = false },
             )
         }
-        // Several short sections can fit at the bottom. Keep an explicit choice
-        // until the user actually scrolls, including when the window unfolds.
-        LaunchedEffect(scroll, sections) {
-            if (!wide) snapshotFlow {
-                if (scroll.isScrollInProgress) heading else null
-            }.collect { section -> if (section != null) selection = section }
-        }
-        LaunchedEffect(focusTarget, navigation.choosingSection) {
-            val section = focusTarget ?: return@LaunchedEffect
-            if (navigation.choosingSection) return@LaunchedEffect
-            // The picker can own focus for a frame after dismissal.
-            for (attempt in 1..8) {
-                withFrameNanos { }
-                if (targets[section]?.requestFocusSafely() == true) break
-            }
-            focusTarget = null
-        }
+        TrackSettingsScroll(scroll, sections, wide, { heading }) { selection = it }
+        SettingsFocusEffect(focusTarget, navigation, targets)
         val menuWidth = (maxWidth * 0.32f).coerceIn(200.dp, 244.dp * fontScale)
-        val label = uiText(R.string.ux_sections)
         Column(
             Modifier.align(Alignment.TopCenter)
                 .widthIn(max = 1200.dp * fontScale)
                 .navigationEntryFocus(true),
         ) {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = YummySizes.actionSize),
-                horizontalArrangement = Arrangement.spacedBy(YummySpacing.lg),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (wide) {
-                    Text(
-                        label,
-                        Modifier.width(menuWidth).padding(horizontal = YummySpacing.sm).semantics { heading() },
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Box(Modifier.weight(1f)) { SettingsSectionTitle(uiText(heading.title)) }
-                if (!wide) {
-                    Row(
-                        Modifier.heightIn(min = YummySizes.actionSize)
-                            .dpadClickable(YummyRadii.actionShape) { navigation.choosingSection = true }
-                            .padding(horizontal = YummySpacing.sm),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(YummySpacing.xs),
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.FormatListBulleted, label, Modifier.size(18.dp))
-                        Text(label, style = MaterialTheme.typography.labelLarge)
-                    }
-                }
-            }
+            SettingsSectionHeader(wide, menuWidth, heading, navigation)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(YummySpacing.lg)) {
                 if (wide) {
                     Box(Modifier.width(menuWidth)) {
                         SettingsSectionMenu(sections, current, select)
                     }
                 }
-                ClientList(
-                    scroll = scroll,
-                    modifier = Modifier.weight(1f),
-                    indicateOverflow = true,
-                ) {
-                    pages.forEachIndexed { index, section ->
-                        if (index > 0) item(key = "heading-${section.name}") {
-                            // Keep the measured space as this heading scrolls into the fixed title.
-                            // Otherwise clamping to the list end can resurrect the previous group.
-                            val title = if (heading == section) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier
-                            Box(title.padding(top = YummySpacing.sm)) {
-                                SettingsSectionTitle(uiText(section.title))
-                            }
-                        }
-                        item(key = section) {
-                            Box(Modifier.fillMaxWidth().focusRequester(targets.getValue(section))) {
-                                content(section) { dialog ->
-                                    selection = section
-                                    navigation.open(dialog)
-                                }
-                            }
-                        }
+                SettingsSectionList(scroll, pages, { heading }, targets, Modifier.weight(1f)) { section ->
+                    content(section) { dialog ->
+                        selection = section
+                        navigation.open(dialog)
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrackSettingsScroll(
+    scroll: LazyListState,
+    sections: List<SettingsSection>,
+    wide: Boolean,
+    heading: () -> SettingsSection,
+    onScrolled: (SettingsSection) -> Unit,
+) {
+    // Several short sections can fit at the bottom. Keep an explicit choice
+    // until the user actually scrolls, including when the window unfolds.
+    LaunchedEffect(scroll, sections) {
+        if (!wide) snapshotFlow {
+            if (scroll.isScrollInProgress) heading() else null
+        }.collect { section -> if (section != null) onScrolled(section) }
+    }
+}
+
+@Composable
+private fun SettingsFocusEffect(
+    focusTarget: MutableState<SettingsSection?>,
+    navigation: SettingsNavigationState,
+    targets: Map<SettingsSection, FocusRequester>,
+) {
+    LaunchedEffect(focusTarget.value, navigation.choosingSection) {
+        val section = focusTarget.value ?: return@LaunchedEffect
+        if (navigation.choosingSection) return@LaunchedEffect
+        // The picker can own focus for a frame after dismissal.
+        for (attempt in 1..8) {
+            withFrameNanos { }
+            if (targets[section]?.requestFocusSafely() == true) break
+        }
+        focusTarget.value = null
+    }
+}
+
+@Composable
+private fun SettingsSectionHeader(wide: Boolean, menuWidth: Dp, current: SettingsSection, navigation: SettingsNavigationState) {
+    val label = uiText(R.string.ux_sections)
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = YummySizes.actionSize),
+        horizontalArrangement = Arrangement.spacedBy(YummySpacing.lg),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (wide) {
+            Text(
+                label,
+                Modifier.width(menuWidth).padding(horizontal = YummySpacing.sm).semantics { heading() },
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Box(Modifier.weight(1f)) { SettingsSectionTitle(uiText(current.title)) }
+        if (!wide) {
+            Row(
+                Modifier.heightIn(min = YummySizes.actionSize)
+                    .dpadClickable(YummyRadii.actionShape) { navigation.choosingSection = true }
+                    .padding(horizontal = YummySpacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(YummySpacing.xs),
+            ) {
+                Icon(Icons.AutoMirrored.Filled.FormatListBulleted, label, Modifier.size(18.dp))
+                Text(label, style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSectionList(
+    scroll: LazyListState,
+    pages: List<SettingsSection>,
+    heading: () -> SettingsSection,
+    targets: Map<SettingsSection, FocusRequester>,
+    modifier: Modifier,
+    content: @Composable (SettingsSection) -> Unit,
+) {
+    ClientList(scroll = scroll, modifier = modifier, indicateOverflow = true) {
+        pages.forEachIndexed { index, section ->
+            if (index > 0) item(key = "heading-${section.name}") {
+                // Keep the measured space as this heading scrolls into the fixed title.
+                // Otherwise clamping to the list end can resurrect the previous group.
+                val title = if (heading() == section) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier
+                Box(title.padding(top = YummySpacing.sm)) {
+                    SettingsSectionTitle(uiText(section.title))
+                }
+            }
+            item(key = section) {
+                Box(Modifier.fillMaxWidth().focusRequester(targets.getValue(section))) {
+                    content(section)
                 }
             }
         }

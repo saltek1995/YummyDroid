@@ -6,22 +6,13 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.test.junit4.v2.createComposeRule
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import me.yummydroid.app.data.AppAppearance
 import me.yummydroid.app.ui.theme.YummyDroidTheme
-import org.junit.Rule
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = ComposeTestApplication::class)
-class MediaAppearanceThemeTest {
-    @get:Rule val compose = createComposeRule()
-
+class MediaAppearanceThemeTest : RobolectricComposeFixture() {
     @Test
     fun videoKeepsItsOwnDarkSurfaceAndCompositionWhenTheAppThemeChanges() {
         val appearance = mutableStateOf(AppAppearance.Light)

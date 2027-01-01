@@ -28,9 +28,8 @@ class CvhMediaResponseInterceptor(private val mediaHost: String) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         val response = chain.proceed(request)
-        if (request.method != "GET" || !request.url.host.equals(mediaHost, ignoreCase = true) ||
-            !response.request.url.host.equals(mediaHost, ignoreCase = true) || chain.call().isCanceled()
-        ) return response
+        if (request.method != "GET" || !request.url.host.equals(mediaHost, ignoreCase = true)) return response
+        if (!response.request.url.host.equals(mediaHost, ignoreCase = true) || chain.call().isCanceled()) return response
         if (!response.isSuccessful) {
             val reason = runCatching {
                 response.peekBody(65).bytes().takeIf { it.size <= 64 }?.decodeToString()?.trim()

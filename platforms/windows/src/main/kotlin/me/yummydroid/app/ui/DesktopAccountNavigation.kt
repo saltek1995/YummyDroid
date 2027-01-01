@@ -112,7 +112,7 @@ internal fun DesktopAccountContent(
         )
         is ClientAccountPage.SignIn -> DesktopLoginDialog(state, page, navigation::show, close)
         ClientAccountPage.Accounts -> DesktopAccounts(state, close, navigation::show)
-        is ClientAccountPage.PhoneLogin -> DesktopPhoneLogin(state, page, close)
+        is ClientAccountPage.PhoneLogin -> DesktopPhoneLogin(state::phonePairing, page, close)
         ClientAccountPage.Alerts -> if (profile != null && token != null) {
             val inbox = navigation.notifications(api, token, profile.id, revision) { state.notificationsChanged(revision, it) }
             key(inbox) {

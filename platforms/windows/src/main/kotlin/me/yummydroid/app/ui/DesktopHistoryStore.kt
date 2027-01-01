@@ -112,7 +112,9 @@ internal class DesktopHistoryStore(root: File, private val viewer: Long) {
             else -> readBase().record(latest.entry, latest.change)
         }
         val next = prepare(current) ?: return null
-        if (file != null && (latest == null || sameEpisode) && (viewer == 0L || next.change != null)) {
+        val canReplaceCheckpoint = latest == null || sameEpisode
+        val hasRequiredJournalEntry = viewer == 0L || next.change != null
+        if (file != null && canReplaceCheckpoint && hasRequiredJournalEntry) {
             file.writeJson(Checkpoint(latest?.baseStamp ?: baseStamp(), next.entry, next.change))
         } else {
             // A different episode, bulk edit or unusual non-journalled account

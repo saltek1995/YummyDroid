@@ -26,10 +26,15 @@ public inline fun PlaybackProgress.canResume(
     if (!isEpisodeWatched(policy)) return true
     // The last available dub or download is not necessarily the series finale.
     val anime = summary() ?: return true
-    if (anime.id != animeId || anime.status.offlineStatusKey() != "released") return true
-    if (anime.episodeCount > 0 && anime.episodeAired > 0 && anime.episodeCount != anime.episodeAired) return true
-    val finale = maxOf(anime.episodeCount, anime.episodeAired)
-    return finale <= 0 || !episode.matchesProgressEpisode(finale.toString())
+    return anime.id != animeId || !anime.isReleasedFinale(episode)
+}
+
+@PublishedApi
+internal fun Anime.isReleasedFinale(episode: String): Boolean {
+    if (status.offlineStatusKey() != "released") return false
+    if (episodeCount > 0 && episodeAired > 0 && episodeCount != episodeAired) return false
+    val finale = maxOf(episodeCount, episodeAired)
+    return finale > 0 && episode.matchesProgressEpisode(finale.toString())
 }
 
 // Reduce before filtering. A completed finale rules out the entire title,

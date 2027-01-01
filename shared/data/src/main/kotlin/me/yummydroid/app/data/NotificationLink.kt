@@ -1,6 +1,7 @@
 package me.yummydroid.app.data
 
 import java.net.URI
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 enum class NotificationCategory { Episodes, Comments, Messages, News, Other }
@@ -63,46 +64,66 @@ private fun SiteNotification.parseSiteLink(viewerId: Long?): SiteLink? {
     if (clickUrl.isBlank() || clickUrl.length > 4096 || clickUrl.startsWith("//")) return null
     val absolute = if (clickUrl.startsWith('/')) DEFAULT_SITE_BASE_URL.trimEnd('/') + clickUrl else clickUrl
     val uri = runCatching { URI(absolute) }.getOrNull() ?: return null
-    val host = uri.host?.lowercase() ?: return null
-    val port = when (uri.scheme?.lowercase()) {
+    if (!uri.hasSiteAuthority()) return null
+    val route = uri.siteRoute() ?: return null
+    val url = absolute.toHttpUrlOrNull() ?: return null
+    return resolveSiteLink(url, route, viewerId)
+}
+
+private fun URI.hasSiteAuthority(): Boolean {
+    val site = host?.lowercase() ?: return false
+    val defaultPort = when (scheme?.lowercase()) {
         "https" -> 443
         "http" -> 80
-        else -> return null
+        else -> return false
     }
-    if (host !in siteHosts || (!uri.rawAuthority.equals(host, true) && !uri.rawAuthority.equals("$host:$port", true))) {
-        return null
-    }
+    return site in siteHosts && (rawAuthority.equals(site, true) || rawAuthority.equals("$site:$defaultPort", true))
+}
+
+private fun URI.siteRoute(): String? {
     // Validate before HttpUrl canonicalizes dot segments or escaped separators.
-    val path = uri.path ?: return null
-    if (!sitePath.matches(path) || uri.rawPath.contains("%2f", ignoreCase = true) ||
-        "//" in path || path.split('/').any { it == "." || it == ".." }
-    ) return null
-    val url = absolute.toHttpUrlOrNull() ?: return null
-    val comments = url.queryParameterValues("comment")
+    val path = this.path ?: return null
+    if (!sitePath.matches(path) || rawPath.contains("%2f", ignoreCase = true)) return null
+    if ("//" in path || path.split('/').any { it == "." || it == ".." }) return null
+    return path.removeSuffix("/")
+}
+
+private class SiteAnchor(val commentId: Long?, val unknown: Boolean)
+
+private fun HttpUrl.siteAnchor(): SiteAnchor? {
+    val comments = queryParameterValues("comment")
     val queryId = comments.singleOrNull()?.siteId()
     if (comments.isNotEmpty() && queryId == null) return null
-    val fragment = url.fragment.orEmpty()
+    val fragment = this.fragment.orEmpty()
     val anchorId = commentFragment.matchEntire(fragment)?.let { it.groupValues[1].siteId() ?: return null }
     if (anchorId != null && queryId != null && anchorId != queryId) return null
-    val commentId = anchorId ?: queryId
+    return SiteAnchor(anchorId ?: queryId, unknown = fragment.isNotEmpty() && anchorId == null)
+}
 
-    val route = path.removeSuffix("/")
+private fun SiteNotification.resolveSiteLink(url: HttpUrl, route: String, viewerId: Long?): SiteLink? {
+    val anchor = url.siteAnchor() ?: return null
     if (route == "/profile/notifications") {
-        return SiteLink(null, objectLink().takeIf { commentId == null && fragment.isEmpty() })
+        return SiteLink(null, objectLink().takeIf { anchor.commentId == null && !anchor.unknown })
     }
+    val target = routeTarget(route, anchor.commentId) ?: return null
+    if (target is NotificationLink.Message) {
+        if (viewerId == null || viewerId <= 0 || target.peerId == viewerId) return null
+    }
+    val secureUrl = url.newBuilder().scheme("https").port(443).build().toString()
+    return SiteLink(secureUrl, anchor.nativeTarget(target))
+}
+
+// Unknown anchors belong to the website and must not silently open the top of a native page.
+private fun SiteAnchor.nativeTarget(target: NotificationLink): NotificationLink? = when {
+    unknown -> null
+    commentId != null && (target is NotificationLink.User || target is NotificationLink.Message) -> null
+    else -> target
+}
+
+private fun SiteNotification.routeTarget(route: String, commentId: Long?): NotificationLink? {
     val reference = route.substringAfterLast('/')
-    val target = when (route.substringBeforeLast('/')) {
-        "/catalog/item" -> {
-            val id = reference.siteId()
-            when {
-                id != null -> NotificationLink.Anime(id, commentId = commentId)
-                reference.any(Char::isLetter) -> {
-                    val provisional = (objectLink() as? NotificationLink.Anime)?.id ?: 0L
-                    NotificationLink.Anime(provisional, reference, commentId)
-                }
-                else -> return null
-            }
-        }
+    return when (route.substringBeforeLast('/')) {
+        "/catalog/item" -> animeTarget(reference, commentId)
         "/posts" -> NotificationLink.Post(reference.siteId() ?: return null, commentId)
         "/reviews" -> NotificationLink.Review(reference.siteId() ?: return null, commentId)
         "/catalog/collection" -> NotificationLink.Collection(reference.siteId() ?: return null, commentId)
@@ -115,14 +136,14 @@ private fun SiteNotification.parseSiteLink(viewerId: Long?): SiteLink? {
         "/dialogs", "/messages", "/profile/dialogs", "/profile/messages" -> {
             NotificationLink.Message(reference.removePrefix("id").siteId() ?: return null)
         }
-        else -> return null
+        else -> null
     }
-    if (target is NotificationLink.Message && (viewerId == null || viewerId <= 0 || target.peerId == viewerId)) return null
-    // Unknown anchors belong to the website and must not silently open the top of a native page.
-    val native = when {
-        fragment.isNotEmpty() && anchorId == null -> null
-        commentId != null && (target is NotificationLink.User || target is NotificationLink.Message) -> null
-        else -> target
-    }
-    return SiteLink(url.newBuilder().scheme("https").port(443).build().toString(), native)
+}
+
+private fun SiteNotification.animeTarget(reference: String, commentId: Long?): NotificationLink.Anime? {
+    val id = reference.siteId()
+    if (id != null) return NotificationLink.Anime(id, commentId = commentId)
+    if (reference.none(Char::isLetter)) return null
+    val provisional = (objectLink() as? NotificationLink.Anime)?.id ?: 0L
+    return NotificationLink.Anime(provisional, reference, commentId)
 }

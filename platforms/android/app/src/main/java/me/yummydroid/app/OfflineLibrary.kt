@@ -31,17 +31,25 @@ internal fun YummyDroidUiState.readOfflineLibrary(
     return offlineLibrary(section, filters, snapshot, progress, resets) { missing ->
         val found = summaries.readMany(missing).toMutableMap()
         found.putAll(cache.readOtherSections(context, section, missing - found.keys))
-        // An offline change can refer to a recently opened title absent from every list.
-        // Limit detail-cache probes to pending changes, never the entire membership set.
-        val pending = accountEdits.pending.map { it.animeId }.distinct().filter { it in missing && it !in found }
-        if (pending.isNotEmpty()) {
-            val detailsCache = AnimeContentCacheStorage(app)
-            for (id in pending) {
-                val details = detailsCache.readAnimeWithVideos(context.language, context.profileId, id)?.details
-                if (details?.id == id) found[id] = details.toAnimeSummary()
-            }
-        }
+        recoverPendingSummaries(app, context, missing, found)
         found
+    }
+}
+
+// An offline change can refer to a recently opened title absent from every list.
+// Limit detail-cache probes to pending changes, never the entire membership set.
+private fun YummyDroidUiState.recoverPendingSummaries(
+    app: Context,
+    context: ContentContext,
+    missing: Set<Long>,
+    found: MutableMap<Long, Anime>,
+) {
+    val pending = accountEdits.pending.map { it.animeId }.distinct().filter { it in missing && it !in found }
+    if (pending.isEmpty()) return
+    val detailsCache = AnimeContentCacheStorage(app)
+    for (id in pending) {
+        val details = detailsCache.readAnimeWithVideos(context.language, context.profileId, id)?.details
+        if (details?.id == id) found[id] = details.toAnimeSummary()
     }
 }
 

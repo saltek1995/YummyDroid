@@ -56,8 +56,6 @@ internal fun DownloadQueueRow(task: ClientDownloadTask) {
 
 @Composable
 private fun DownloadQueueContent(task: ClientDownloadTask) {
-    val title = task.title.ifBlank { task.caption }
-    val subtitle = if (task.title.isBlank()) "" else task.caption
     val action = task.state.primaryAction
     BoxWithConstraints(Modifier.fillMaxWidth().padding(YummySpacing.md)) {
         val hasActions = action != null
@@ -69,23 +67,30 @@ private fun DownloadQueueContent(task: ClientDownloadTask) {
                 horizontalArrangement = Arrangement.spacedBy(if (wide) YummySpacing.lg else YummySpacing.sm),
                 verticalAlignment = if (hasActions) Alignment.CenterVertically else Alignment.Top,
             ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(YummySpacing.xxs)) {
-                    Text(
-                        title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    )
-                    if (subtitle.isNotBlank()) {
-                        Text(
-                            subtitle, style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
+                DownloadQueueTitle(task, Modifier.weight(1f))
                 if (wide) Column(Modifier.weight(1f)) { DownloadQueueTransfer(task) }
                 if (action != null) DownloadQueueButtons(task, action)
             }
             if (!wide) DownloadQueueTransfer(task)
+        }
+    }
+}
+
+@Composable
+private fun DownloadQueueTitle(task: ClientDownloadTask, modifier: Modifier) {
+    val title = task.title.ifBlank { task.caption }
+    val subtitle = if (task.title.isBlank()) "" else task.caption
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(YummySpacing.xxs)) {
+        Text(
+            title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+            maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
+        if (subtitle.isNotBlank()) {
+            Text(
+                subtitle, style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -135,10 +140,6 @@ private fun ClientDownloadTask.sizeText(): String? {
 private fun DownloadQueueTransfer(task: ClientDownloadTask) {
     val state = task.state
     val percent = task.transfer?.percent
-    val size = task.sizeText()
-    val speed = task.transfer?.bytesPerSecond?.let {
-        "${localizedByteSize(it)}/\u2060${uiText(R.string.ui_s)}".replace(' ', '\u00a0')
-    }
     val colors = MaterialTheme.colorScheme
     val color = when (state) {
         DownloadQueueState.Failed -> colors.error
@@ -173,25 +174,35 @@ private fun DownloadQueueTransfer(task: ClientDownloadTask) {
         } else if (state == DownloadQueueState.Running) {
             LinearProgressIndicator(modifier = track, color = color, trackColor = trackColor)
         }
-        if (size != null || speed != null) {
-            FlowRow(
-                Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(YummySpacing.xxs),
-            ) {
-                if (size != null) {
-                    Text(
-                        size, modifier = Modifier.padding(end = if (speed == null) 0.dp else YummySpacing.sm),
-                        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
-                    )
-                }
-                if (speed != null) Text(speed, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-            }
-        }
+        DownloadQueueMeasurements(task)
         if (task.message != null) {
             Text(
                 task.message, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
                 maxLines = task.messageLines, overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+}
+
+@Composable
+private fun DownloadQueueMeasurements(task: ClientDownloadTask) {
+    val size = task.sizeText()
+    val speed = task.transfer?.bytesPerSecond?.let {
+        "${localizedByteSize(it)}/\u2060${uiText(R.string.ui_s)}".replace(' ', '\u00a0')
+    }
+    val colors = MaterialTheme.colorScheme
+    if (size != null || speed != null) {
+        FlowRow(
+            Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(YummySpacing.xxs),
+        ) {
+            if (size != null) {
+                Text(
+                    size, modifier = Modifier.padding(end = if (speed == null) 0.dp else YummySpacing.sm),
+                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                )
+            }
+            if (speed != null) Text(speed, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
     }
 }

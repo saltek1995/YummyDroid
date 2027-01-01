@@ -217,15 +217,17 @@ class ImageRetryInterceptorTest {
             val card = load(large).bitmap()
             assertTrue(card.width >= 640 && card.height >= 960)
             assertTrue(card.width > first.width && card.height > first.height)
-            val preview = load(viewerImageRequest(context, url, 800, CachePolicy.DISABLED, 0)).bitmap()
+            val preview = load(viewerImageRequest(context, url, Size(800, 800), CachePolicy.DISABLED, 0)).bitmap()
             assertTrue(preview.width <= 800 && preview.height <= 800)
-            val full = load(viewerImageRequest(context, url, 2048, CachePolicy.DISABLED, 0)).bitmap()
+            val full = load(viewerImageRequest(context, url, Size(2048, 2048), CachePolicy.DISABLED, 0)).bitmap()
             assertEquals(1200, full.width)
             assertEquals(1600, full.height)
             val wide = context.cacheDir.resolve("wide-fixture.png")
             try {
                 wide.writeBytes(png(4096, 512))
-                val frame = load(viewerImageRequest(context, wide.toURI().toString(), 1920, CachePolicy.DISABLED, 0)).bitmap()
+                val frame = load(
+                    viewerImageRequest(context, wide.toURI().toString(), Size(1920, 1920), CachePolicy.DISABLED, 0),
+                ).bitmap()
                 assertEquals(1920, frame.width)
                 assertEquals(240, frame.height)
             } finally {

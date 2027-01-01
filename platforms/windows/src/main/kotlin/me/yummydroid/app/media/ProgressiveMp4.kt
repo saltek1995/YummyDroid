@@ -46,20 +46,13 @@ internal class ProgressiveMp4(
 
     override fun configure(format: TrackFormat) {
         check(!finished)
-        val video = format.kind == TrackKind.VIDEO
-        require(format.timescale > 0)
-        if (video) require(format.width in 1..65535 && format.height in 1..65535)
-        val entry = format.entry
-        require(entry.size in (if (video) 94 else 44)..1_048_576)
-        val bytes = ByteBuffer.wrap(entry)
-        require(bytes.int == entry.size && bytes.getShort(14).toInt() == 1)
-        require(String(entry, 4, 4, Charsets.US_ASCII) == if (video) "avc1" else "mp4a")
+        format.validateEntry()
         val old = tracks[format.kind]?.format
         if (old == null) {
-            tracks[format.kind] = IndexedTrack(format.copy(entry = entry.copyOf()), checkActive)
+            tracks[format.kind] = IndexedTrack(format.copy(entry = format.entry.copyOf()), checkActive)
         } else {
             require(old.timescale == format.timescale && old.width == format.width &&
-                old.height == format.height && old.entry.contentEquals(entry)) { "Track format changed" }
+                old.height == format.height && old.entry.contentEquals(format.entry)) { "Track format changed" }
         }
     }
 
@@ -69,7 +62,7 @@ internal class ProgressiveMp4(
         require(data.hasRemaining())
         val track = requireNotNull(tracks[kind])
         val length = data.remaining()
-        track.append(nextOffset, length, dts, pts, duration, sync)
+        track.append(nextOffset, SampleLength(length, sync), SampleTime(dts), SampleTime(pts), duration)
         nextOffset += length
         count++
         if (pending.remaining() < length) flushSamples()
@@ -119,6 +112,38 @@ internal class ProgressiveMp4(
     }
 }
 
+private fun TrackFormat.validateEntry() {
+    val video = kind == TrackKind.VIDEO
+    require(timescale > 0)
+    if (video) require(width in 1..65535 && height in 1..65535)
+    require(entry.size in (if (video) 94 else 44)..1_048_576)
+    val bytes = ByteBuffer.wrap(entry)
+    require(bytes.int == entry.size && bytes.getShort(14).toInt() == 1)
+    require(String(entry, 4, 4, Charsets.US_ASCII) == if (video) "avc1" else "mp4a")
+}
+
+// Length is positive, leaving its sign available for the sync flag.
+@JvmInline
+private value class SampleLength(val encoded: Int) {
+    constructor(length: Int, sync: Boolean) : this(if (sync) length else -length)
+    val bytes get() = abs(encoded)
+    val sync get() = encoded > 0
+}
+
+// Keep timestamp arithmetic within the range that can be rescaled to movie time.
+@JvmInline
+private value class SampleTime(val ticks: Long) {
+    init {
+        require(ticks in -MAX_TIMESTAMP..MAX_TIMESTAMP)
+    }
+
+    fun compositionFrom(dts: SampleTime, video: Boolean): Int {
+        val offset = ticks - dts.ticks
+        require(offset in -Int.MAX_VALUE.toLong()..Int.MAX_VALUE && (video || offset == 0L))
+        return offset.toInt()
+    }
+}
+
 // A 4 h film at 24 fps with 48 kHz AAC already has 1,020,600 entries.
 // Paging avoids per-sample objects and resizing the entire index. The two
 // tracks share a limit of 60 MiB of records, plus at most one spare page.
@@ -134,16 +159,14 @@ private class SampleIndex(private val checkActive: () -> Unit) {
 
     private fun at(index: Int) = (index % PAGE) * STRIDE
 
-    fun append(offset: Long, length: Int, duration: Int, composition: Int, sync: Boolean) {
+    fun append(offset: Long, length: SampleLength, duration: Int, composition: Int) {
         if (size % PAGE == 0) pages.add(ByteBuffer.allocate(PAGE * STRIDE))
-        // Length is positive, leaving its sign available for the sync flag.
-        pages.last().putLong(offset).putInt(if (sync) length else -length).putInt(duration).putInt(composition)
+        pages.last().putLong(offset).putInt(length.encoded).putInt(duration).putInt(composition)
         size++
     }
 
     fun offset(i: Int) = page(i).getLong(at(i))
-    fun length(i: Int) = abs(page(i).getInt(at(i) + 8))
-    fun sync(i: Int) = page(i).getInt(at(i) + 8) > 0
+    fun length(i: Int) = SampleLength(page(i).getInt(at(i) + 8))
     fun duration(i: Int) = page(i).getInt(at(i) + 12)
     fun composition(i: Int) = page(i).getInt(at(i) + 16)
     fun setDuration(i: Int, duration: Int) { page(i).putInt(at(i) + 12, duration) }
@@ -166,27 +189,28 @@ private class IndexedTrack(val format: TrackFormat, checkActive: () -> Unit) {
     var end = 0L
     val span get() = end - start
 
-    fun append(offset: Long, size: Int, dts: Long, pts: Long, duration: Int, sync: Boolean) {
-        require(dts in -MAX_TIMESTAMP..MAX_TIMESTAMP && pts in -MAX_TIMESTAMP..MAX_TIMESTAMP)
+    fun append(offset: Long, length: SampleLength, dts: SampleTime, pts: SampleTime, duration: Int) {
         require(duration > 0 || (video && duration == 0))
-        val composition = pts - dts
-        require(composition in -Int.MAX_VALUE.toLong()..Int.MAX_VALUE && (video || composition == 0L))
-        val previous = samples.size - 1
-        if (previous < 0) {
-            require(!video || sync) { "Video must start at a sync sample" }
-            firstDts = dts
+        val composition = pts.compositionFrom(dts, video)
+        if (samples.size == 0) {
+            require(!video || length.sync) { "Video must start at a sync sample" }
+            firstDts = dts.ticks
         } else {
-            val delta = dts - lastDts
-            require(delta in 1..Int.MAX_VALUE.toLong())
-            // A TS video access unit has no explicit duration. AAC PES anchors
-            // may round to either adjacent tick when converted from 90 kHz.
-            val declared = samples.duration(previous)
-            if (declared == 0) require(delta <= format.timescale)
-            else require(abs(declared - delta) <= if (video) 0L else 1L) { "Discontinuous DTS" }
-            samples.setDuration(previous, delta.toInt())
+            completePreviousSample(dts.ticks - lastDts)
         }
-        lastDts = dts
-        samples.append(offset, size, duration, composition.toInt(), sync)
+        lastDts = dts.ticks
+        samples.append(offset, length, duration, composition)
+    }
+
+    private fun completePreviousSample(delta: Long) {
+        require(delta in 1..Int.MAX_VALUE.toLong())
+        // A TS video access unit has no explicit duration. AAC PES anchors
+        // may round to either adjacent tick when converted from 90 kHz.
+        val previous = samples.size - 1
+        val declared = samples.duration(previous)
+        if (declared == 0) require(delta <= format.timescale)
+        else require(abs(declared - delta) <= if (video) 0L else 1L) { "Discontinuous DTS" }
+        samples.setDuration(previous, delta.toInt())
     }
 
     fun movieTime(ticks: Long): Long =
@@ -284,15 +308,7 @@ private class Mp4Boxes(private val output: FileChannel) :
             writeInt(format.width shl 16)
             writeInt(format.height shl 16)
         }
-        val delay = track.start - origin
-        if (delay > 0 || track.mediaTime > 0) box("edts") {
-            val wide = track.span >= 0xffff_ffffL || track.mediaTime > Int.MAX_VALUE
-            full("elst", if (wide) 1 shl 24 else 0) {
-                writeInt(if (delay > 0) 2 else 1)
-                if (delay > 0) edit(delay, -1, wide)
-                edit(track.span, track.mediaTime, wide)
-            }
-        }
+        editList(track, track.start - origin)
         box("mdia") {
             timing("mdhd", track.decodeDuration, format.timescale) { writeInt(0x55c4 shl 16) } // und
             full("hdlr") {
@@ -311,6 +327,17 @@ private class Mp4Boxes(private val output: FileChannel) :
                     }
                 }
                 sampleTable(track)
+            }
+        }
+    }
+
+    private fun editList(track: IndexedTrack, delay: Long) {
+        if (delay > 0 || track.mediaTime > 0) box("edts") {
+            val wide = track.span >= 0xffff_ffffL || track.mediaTime > Int.MAX_VALUE
+            full("elst", if (wide) 1 shl 24 else 0) {
+                writeInt(if (delay > 0) 2 else 1)
+                if (delay > 0) edit(delay, -1, wide)
+                edit(track.span, track.mediaTime, wide)
             }
         }
     }
@@ -338,15 +365,15 @@ private class Mp4Boxes(private val output: FileChannel) :
             full("ctts") { runs(samples.size) { samples.composition(it) + track.bias } }
         }
         if (track.video) full("stss") {
-            writeInt(indices.count { samples.sync(it) })
-            for (i in indices) if (samples.sync(i)) writeInt(i + 1)
+            writeInt(indices.count { samples.length(it).sync })
+            for (i in indices) if (samples.length(i).sync) writeInt(i + 1)
         }
         // One sample per chunk allows either input interleaving without buffering media.
         full("stsc") { repeat(4) { writeInt(1) } }
         full("stsz") {
             writeInt(0)
             writeInt(samples.size)
-            for (i in indices) writeInt(samples.length(i))
+            for (i in indices) writeInt(samples.length(i).bytes)
         }
         full("co64") {
             writeInt(samples.size)

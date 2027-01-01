@@ -15,7 +15,6 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.isFocused
-import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
@@ -25,17 +24,11 @@ import me.yummydroid.app.data.AppSettings
 import me.yummydroid.app.data.ContentLanguage
 import me.yummydroid.app.data.WatchedPolicy
 import me.yummydroid.app.ui.theme.YummyDroidTheme
-import org.junit.Rule
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = ComposeTestApplication::class, qualifiers = "w960dp-h540dp-land-television-mdpi")
-class WatchedPolicySettingsTest {
-    @get:Rule val compose = createComposeRule()
-
+@Config(qualifiers = "w960dp-h540dp-land-television-mdpi")
+class WatchedPolicySettingsTest : RobolectricComposeFixture() {
     @Test
     fun remoteCanToggleTheModeAdjustAllThreeLimitsAndReturnToTheOldPercentage() {
         val settings = mutableStateOf(AppSettings(watchedThresholdPercent = 87))

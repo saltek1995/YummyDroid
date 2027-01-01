@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import me.yummydroid.app.R
@@ -90,65 +91,28 @@ private fun ReadingFooter(
         HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-            val gap = if (maxWidth < 370.dp && onVote != null) 4.dp else 8.dp
+            val layout = ReadingFooterLayout(maxWidth, scale, votes, onVote, buttons, onDiscuss)
+            val gap = layout.gap
             val icon = YummySizes.actionSize
-            val actionSpace = (icon + gap) * buttons
-            val voteSpace = if (hasVotes) 76.dp * 2 * scale + gap else 0.dp
-            val voteMin = if (onVote != null && votes != null) 44.dp + 44.dp * scale else icon
-            val twoRows = hasVotes && buttons > 0 && maxWidth < actionSpace + voteMin * 2 + gap * 2
-            val textDiscussion = onDiscuss != null &&
-                if (twoRows) maxWidth - (icon + gap) * (buttons - 1) >= 122.dp
-                else maxWidth >= actionSpace + 114.dp * scale + voteSpace
-            val spaceForVotes = if (twoRows) maxWidth else maxWidth - actionSpace - (if (buttons == 0) 0.dp else gap) -
-                if (textDiscussion) 114.dp * scale else 0.dp
-            val voteWidth = ((spaceForVotes - gap) / 2).coerceIn(icon, 100.dp * scale)
             @Composable fun Votes() {
                 if (!hasVotes) return
-                for (direction in listOf(1, -1)) {
-                    val positive = direction == 1
-                    val count = if (positive) votes?.likes else votes?.dislikes
-                    val label = if (positive) likeLabel else dislikeLabel
-                    val description = if (count == null) label else "$label · $count"
-                    val symbol = if (positive) Icons.Default.ThumbUp else Icons.Default.ThumbDown
-                    if (onVote == null) {
-                        Row(
-                            Modifier.widthIn(max = voteWidth).heightIn(min = 32.dp)
-                                .semantics(mergeDescendants = true) { contentDescription = description },
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(symbol, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(
-                                count?.let { localizedViews(it) }.orEmpty(), style = MaterialTheme.typography.labelLarge,
-                                maxLines = 1, autoSize = TextAutoSize.StepBased(10.sp, 14.sp),
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    } else {
-                        ReadingControl(
-                            symbol, description, { onVote(direction) },
-                            text = count?.let { localizedViews(it) }?.takeIf { voteWidth >= 64.dp },
-                            modifier = Modifier.width(if (count == null) icon else voteWidth),
-                            active = choice == direction, loading = pending == direction,
-                            enabled = pending == null || pending == direction,
-                        )
-                    }
-                }
+                VoteOption(1, votes?.likes, likeLabel, layout.voteWidth, choice, pending, onVote)
+                VoteOption(-1, votes?.dislikes, dislikeLabel, layout.voteWidth, choice, pending, onVote)
             }
             @Composable fun RowScope.Actions() {
                 if (onDiscuss != null) ReadingControl(
                     Icons.Default.ChatBubbleOutline, discussionLabel, onDiscuss,
-                    text = discussionLabel.takeIf { textDiscussion },
+                    text = discussionLabel.takeIf { layout.textDiscussion },
                     modifier = when {
-                        textDiscussion && twoRows -> Modifier.weight(1f)
-                        textDiscussion -> Modifier.widthIn(max = icon + 114.dp * scale)
+                        layout.textDiscussion && layout.twoRows -> Modifier.weight(1f)
+                        layout.textDiscussion -> Modifier.widthIn(max = icon + 114.dp * scale)
                         else -> Modifier.width(icon)
                     },
                 )
                 if (onEdit != null) ReadingControl(Icons.Default.Edit, editLabel, onEdit)
                 if (onDelete != null) ReadingControl(Icons.Default.DeleteOutline, deleteLabel, onDelete)
             }
-            if (twoRows) {
+            if (layout.twoRows) {
                 Column(verticalArrangement = Arrangement.spacedBy(gap)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(gap)) { Votes() }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap, Alignment.End)) { Actions() }
@@ -162,6 +126,57 @@ private fun ReadingFooter(
                 }
             }
         }
+    }
+}
+
+private class ReadingFooterLayout(
+    maxWidth: Dp, scale: Float, votes: ReadingVotes?, onVote: ((Int) -> Unit)?,
+    buttons: Int, onDiscuss: (() -> Unit)?,
+) {
+    private val hasVotes = votes != null || onVote != null
+    val gap = if (maxWidth < 370.dp && onVote != null) 4.dp else 8.dp
+    private val icon = YummySizes.actionSize
+    private val actionSpace = (icon + gap) * buttons
+    private val voteSpace = if (hasVotes) 76.dp * 2 * scale + gap else 0.dp
+    private val voteMin = if (onVote != null && votes != null) 44.dp + 44.dp * scale else icon
+    val twoRows = hasVotes && buttons > 0 && maxWidth < actionSpace + voteMin * 2 + gap * 2
+    val textDiscussion = onDiscuss != null &&
+        if (twoRows) maxWidth - (icon + gap) * (buttons - 1) >= 122.dp
+        else maxWidth >= actionSpace + 114.dp * scale + voteSpace
+    private val spaceForVotes = if (twoRows) maxWidth else maxWidth - actionSpace - (if (buttons == 0) 0.dp else gap) -
+        if (textDiscussion) 114.dp * scale else 0.dp
+    val voteWidth = ((spaceForVotes - gap) / 2).coerceIn(icon, 100.dp * scale)
+}
+
+@Composable
+private fun VoteOption(
+    direction: Int, count: Long?, label: String, voteWidth: Dp,
+    choice: Int?, pending: Int?, onVote: ((Int) -> Unit)?,
+) {
+    val description = if (count == null) label else "$label · $count"
+    val symbol = if (direction == 1) Icons.Default.ThumbUp else Icons.Default.ThumbDown
+    if (onVote == null) {
+        Row(
+            Modifier.widthIn(max = voteWidth).heightIn(min = 32.dp)
+                .semantics(mergeDescendants = true) { contentDescription = description },
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(symbol, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                count?.let { localizedViews(it) }.orEmpty(), style = MaterialTheme.typography.labelLarge,
+                maxLines = 1, autoSize = TextAutoSize.StepBased(10.sp, 14.sp),
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    } else {
+        ReadingControl(
+            symbol, description, { onVote(direction) },
+            text = count?.let { localizedViews(it) }?.takeIf { voteWidth >= 64.dp },
+            modifier = Modifier.width(if (count == null) YummySizes.actionSize else voteWidth),
+            active = choice == direction, loading = pending == direction,
+            enabled = pending == null || pending == direction,
+        )
     }
 }
 

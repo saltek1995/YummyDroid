@@ -959,23 +959,7 @@ internal fun rememberBrowseScreenNavigation(
     )
     val focusableContentSections = browseFocusableContentSections(state, environment.isSearching)
     val recoverFocus by rememberUpdatedState {
-        val section = environment.effectiveSection
-        val loadingDownloads = section == BrowseSection.Downloads && state.offlineEntries is LoadState.Loading &&
-            state.downloadQueue.tasks.isEmpty()
-        when {
-            focusRuntime.layerHasFocus -> false
-            environment.usePager && pagerRuntime.pagerState.isScrollInProgress -> true
-            section !in focusableContentSections || loadingDownloads -> {
-                // Loading panes can park focus on the tab. A move from another
-                // grid still owns entry when the first row becomes available.
-                val focused = focusActions.requestSectionTabsFocus(section, false)
-                if (focused && pagerRuntime.gridTabs.entry(environment.pagerSections.indexOf(section)) == null) {
-                    pagerRuntime.suppressedContentFocusSection = section
-                }
-                focused
-            }
-            else -> focusActions.requestCurrentContentFocus()
-        }
+        focusRuntime.recoverFocus(state, environment, pagerRuntime, focusActions, focusableContentSections)
     }
     DisposableEffect(config.onRegisterDpadFocusRecoveryHandler, pagerRuntime) {
         config.onRegisterDpadFocusRecoveryHandler { recoverFocus() }
@@ -1000,6 +984,37 @@ internal fun rememberBrowseScreenNavigation(
         onRequestSectionTabsFocus = focusActions.requestSectionTabsFocus,
     )
     return BrowseScreenNavigation(focusActions, focusFirstRequests, pagerBinding)
+}
+
+private fun BrowseFocusRuntime.recoverFocus(
+    state: YummyDroidUiState,
+    environment: BrowseScreenEnvironment,
+    pagerRuntime: BrowsePagerRuntime,
+    actions: BrowseFocusActions,
+    focusableContentSections: Set<BrowseSection>,
+): Boolean {
+    val section = environment.effectiveSection
+    val loadingDownloads = section == BrowseSection.Downloads && state.offlineEntries is LoadState.Loading &&
+        state.downloadQueue.tasks.isEmpty()
+    return when {
+        layerHasFocus -> false
+        environment.usePager && pagerRuntime.pagerState.isScrollInProgress -> true
+        section !in focusableContentSections || loadingDownloads -> actions.parkFocusOnTab(environment, pagerRuntime)
+        else -> actions.requestCurrentContentFocus()
+    }
+}
+
+private fun BrowseFocusActions.parkFocusOnTab(
+    environment: BrowseScreenEnvironment,
+    pagerRuntime: BrowsePagerRuntime,
+): Boolean {
+    val section = environment.effectiveSection
+    if (!requestSectionTabsFocus(section, false)) return false
+    // A move from another grid still owns entry when the first row becomes available.
+    if (pagerRuntime.gridTabs.entry(environment.pagerSections.indexOf(section)) == null) {
+        pagerRuntime.suppressedContentFocusSection = section
+    }
+    return true
 }
 
 internal fun browseFocusableContentSections(
@@ -1070,6 +1085,17 @@ internal fun BrowseSectionPageContent(
     )
 }
 
+private val YummyDroidUiState.siteHistoryDisabled get() = auth.profile != null && !historyMode.receive
+
+private fun YummyDroidUiState.hasHistoryFilterError(section: BrowseSection): Boolean =
+    section == BrowseSection.History && historyBrowseRequest().filterError(historyBrowseResult) != null
+
+private fun YummyDroidUiState.titlePaging(results: BrowseResults): PagingUiState = when {
+    results.section == BrowseSection.History -> PagingUiState(canLoadMore = false).displayPaging(busy = historyRefreshing)
+    results.searching -> searchPaging.displayPaging()
+    else -> featuredPaging.displayPaging()
+}
+
 // Keep event callbacks stable across tab selections. Each retained grid reads
 // the latest navigation state on input, instead of rebinding all visible cells.
 @Composable
@@ -1089,11 +1115,7 @@ private fun BrowseTitles(
     val results = BrowseResults(
         state.browseState(section), hasHistory = state.historyAnime.readyListOrEmpty().isNotEmpty(),
     )
-    val paging = when {
-        history -> PagingUiState(canLoadMore = false).displayPaging(busy = state.historyRefreshing)
-        results.searching -> state.searchPaging.displayPaging()
-        else -> state.featuredPaging.displayPaging()
-    }
+    val paging = state.titlePaging(results)
     val coordinator = model.browseCoordinator
     val topTabs = !model.forcedOfflineMode && currentWindowSizeDp().let {
         useShelfTopTabs(it.width, it.height, state.settings.interfaceMode)
@@ -1118,8 +1140,8 @@ private fun BrowseTitles(
                 editFilters = { current.catalogDialogRuntime.openFilters() },
                 openCatalog = { current.pagerBinding.onSectionSelected(BrowseSection.Catalog) },
                 refresh = { callbacks.onRefresh() },
-                siteHistoryDisabled = state.auth.profile != null && !state.historyMode.receive,
-                historyFilterFailed = history && state.historyBrowseRequest().filterError(state.historyBrowseResult) != null,
+                siteHistoryDisabled = state.siteHistoryDisabled,
+                historyFilterFailed = state.hasHistoryFilterError(section),
             ),
             onRetry = { callbacks.onRefresh() },
             onLoadMore = { if (!history) callbacks.onLoadMoreAnime() },

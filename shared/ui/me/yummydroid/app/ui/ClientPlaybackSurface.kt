@@ -17,7 +17,6 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
-import me.yummydroid.app.R
 import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.finishPlayback
 import me.yummydroid.app.player.*
@@ -47,26 +46,37 @@ private class Transport(
     }
 
     override var visible by mutableStateOf(true)
+    override var promptFocused = false
     var interaction by mutableIntStateOf(0)
-    override fun show() { visible = true; interaction++ }
-    override fun hide() { visible = false }
-    override fun toggle() {
-        if (engine?.state?.value?.phase != VideoPhase.Ended) {
-            setPlaying(!intentPlaying)
-            return
-        }
-        val current = item.value
-        events.value.episodeAdvance?.cancel()
-        events.value.select(current.video.playerSelection(
-            current.video, 0, current.preferredQuality, intentPlaying, replay = true,
-        ))
+    // Revealing the bar with a shortcut must not turn its repeats into focus traversal.
+    var adjustingWithArrows = false
+    override fun show() {
+        adjustingWithArrows = false
+        visible = true
+        interaction++
     }
+    override fun hide() {
+        adjustingWithArrows = false
+        visible = false
+    }
+    private val ended get() = engine?.state?.value?.phase == VideoPhase.Ended
+
+    override fun toggle() = setPlaying(ended || !intentPlaying)
+
     override fun setPlaying(play: Boolean) {
         if (engine == null && !item.value.loading) return
-        events.value.episodeAdvance?.cancel()
+        val callbacks = events.value
+        callbacks.episodeAdvance?.cancel()
+        if (play && ended) {
+            val current = item.value
+            callbacks.select(current.video.playerSelection(
+                current.video, 0, current.preferredQuality, intentPlaying, replay = true,
+            ))
+            return
+        }
         intentPlaying = play
         if (play) engine?.play() else engine?.pause()
-        events.value.intent(play)
+        callbacks.intent(play)
         show()
     }
     fun skip(range: PlaybackSkipRange) {
@@ -86,7 +96,7 @@ private class Transport(
         }
         events.value.episodeAdvance?.cancel()
         // A seek from EOF selects a paused position, even before the next engine event arrives.
-        if (engine?.state?.value?.phase == VideoPhase.Ended) intentPlaying = false
+        if (ended) intentPlaying = false
         engine?.seekTo(target)
         events.value.seek(target)
         show()
@@ -132,6 +142,17 @@ private suspend fun Transport.monitor(engine: VideoEngine) {
     }
 }
 
+private suspend fun Transport.saveCheckpoints() {
+    val active = engine ?: return
+    while (!leaving) {
+        delay(PLAYBACK_PROGRESS_SAVE_INTERVAL_MS)
+        val snapshot = active.state.value
+        if (!leaving && snapshot.phase == VideoPhase.Playing) {
+            events.value.checkpoint(active.currentPositionMs(), snapshot.durationMs)
+        }
+    }
+}
+
 @Composable
 private fun BindTransport(controls: Transport, events: PlayerEvents, volume: PlayerVolume, item: PlayerItem) {
     val engine = controls.engine
@@ -151,16 +172,7 @@ private fun BindTransport(controls: Transport, events: PlayerEvents, volume: Pla
         controls.intentPlaying = item.playWhenReady
         if (item.playWhenReady) engine?.play() else engine?.pause()
     }
-    LaunchedEffect(engine) {
-        if (engine == null) return@LaunchedEffect
-        while (!controls.leaving) {
-            delay(PLAYBACK_PROGRESS_SAVE_INTERVAL_MS)
-            val snapshot = engine.state.value
-            if (!controls.leaving && snapshot.phase == VideoPhase.Playing) {
-                latest.value.checkpoint(engine.currentPositionMs(), snapshot.durationMs)
-            }
-        }
-    }
+    LaunchedEffect(engine) { controls.saveCheckpoints() }
     LaunchedEffect(engine) {
         if (engine == null) {
             if (item.input != null && !item.retained) latest.value.failed(item.input.startMs)
@@ -174,25 +186,17 @@ private fun BindTransport(controls: Transport, events: PlayerEvents, volume: Pla
 private fun Key.isPromptKey() =
     isHorizontalNavigationKey() || this == Key.Enter || this == Key.NumPadEnter || this == Key.DirectionCenter
 
-private fun Transport.handleKey(
-    key: Key,
-    wasVisible: Boolean,
-    failed: Boolean,
-    state: VideoSnapshot,
-    volume: PlayerVolume,
-    adjacent: Pair<VideoVariant?, VideoVariant?>,
-    select: (VideoVariant) -> Unit,
-    openMenu: (PlaybackMenu) -> Unit,
-): Boolean {
-    val callbacks = events.value
-    show()
+private fun PlaybackFrame.handleKey(key: Key, adjacent: Pair<VideoVariant?, VideoVariant?>): Boolean {
+    val callbacks = controls.events.value
+    val shortcuts = !visible || (controls.adjustingWithArrows && unobstructed && !pinned)
+    controls.show()
     when (key) {
         Key.Escape, Key.Back ->
-            if (!callbacks.fullscreen && wasVisible && state.phase == VideoPhase.Playing && !failed) hide()
+            if (!callbacks.fullscreen && canHideControls) controls.hide()
             else callbacks.back()
-        Key.Spacebar -> toggle()
-        Key.PageDown -> adjacent.second?.let(select)
-        Key.PageUp -> adjacent.first?.let(select)
+        Key.Spacebar, Key.K -> controls.toggle()
+        Key.PageDown -> adjacent.second?.let(::select)
+        Key.PageUp -> adjacent.first?.let(::select)
         Key.F, Key.F11 -> callbacks.fullScreen?.invoke()
         Key.S, Key.C -> if (engine != null && !failed) {
             openMenu(if (key == Key.S) PlaybackMenu.Speed else PlaybackMenu.Subtitles)
@@ -202,16 +206,17 @@ private fun Transport.handleKey(
             volume.toggleMute(engine)
         }
         else -> {
-            if (wasVisible) return false
+            if (!shortcuts) return false
             when (key) {
-                Key.DirectionRight -> seekBy(item.value.seekMs)
-                Key.DirectionLeft -> seekBy(-item.value.seekMs)
+                Key.DirectionRight -> controls.seekBy(controls.item.value.seekMs)
+                Key.DirectionLeft -> controls.seekBy(-controls.item.value.seekMs)
                 Key.DirectionUp, Key.DirectionDown -> {
                     if (!state.canSetVolume) return false
                     volume.step(engine, if (key == Key.DirectionUp) 1 else -1)
                 }
-                else -> Unit // The first unhandled key just reveals the controls.
+                else -> return !visible // Once revealed, Tab and Enter belong to the focused control.
             }
+            controls.adjustingWithArrows = true
         }
     }
     return true
@@ -248,6 +253,23 @@ private class PlayerPanel {
     fun popupAnchor(): ShelfPopupAnchor? =
         if (picker != null && LocalClientInput.current.mouse) remember(picker) { ShelfPopupAnchor() } else null
 
+    private fun dismissUnavailablePicker(enabled: Boolean, failed: Boolean) {
+        val availableOnError = when (picker) {
+            PlaybackMenu.Episodes, PlaybackMenu.Voices, PlaybackMenu.Sources -> true
+            else -> false
+        }
+        if (!enabled || (failed && !availableOnError)) {
+            picker = null
+            returnMenu = null
+        }
+    }
+
+    private fun restoreOpener(visible: Boolean): Boolean {
+        val restore = returnMenu != null
+        returnMenu = null
+        return visible && restore && opener.requestFocusSafely()
+    }
+
     @Composable
     fun ManageFocus(
         enabled: Boolean, visible: Boolean, failed: Boolean,
@@ -255,23 +277,12 @@ private class PlayerPanel {
     ) {
         val input = LocalClientInput.current
         val mode = LocalInputModeManager.current
-        LaunchedEffect(failed, enabled) {
-            val availableOnError = when (picker) {
-                PlaybackMenu.Episodes, PlaybackMenu.Voices, PlaybackMenu.Sources -> true
-                else -> false
-            }
-            if (!enabled || (failed && !availableOnError)) {
-                picker = null
-                returnMenu = null
-            }
-        }
+        LaunchedEffect(failed, enabled) { dismissUnavailablePicker(enabled, failed) }
         LaunchedEffect(visible, menu, failed, enabled, skip) {
             if (menu != null || !enabled) return@LaunchedEffect
             withFrameNanos { }
-            val restore = returnMenu != null
-            returnMenu = null
             when {
-                visible && restore && opener.requestFocusSafely() -> Unit
+                restoreOpener(visible) -> Unit
                 skip != null && promptFocused() -> Unit
                 skip != null && input.showsFocus(mode.inputMode) && !more -> skipFocus.requestFocusSafely()
                 !visible -> surface.requestFocusSafely()
@@ -286,6 +297,7 @@ private fun SkipPrompt(
     item: PlayerItem, skip: PlaybackSkipRange, controls: Transport,
     focus: FocusRequester, running: Boolean, focused: (Boolean) -> Unit, watch: () -> Unit, watched: () -> Boolean,
 ) {
+    DisposableEffect(controls) { onDispose { controls.promptFocused = false } }
     // Starting partway through an opening must still leave time to choose Watch.
     var remaining by remember(skip, item.skipCountdownSeconds) { mutableIntStateOf(item.skipCountdownSeconds) }
     LaunchedEffect(skip, item.autoSkip, item.skipCountdownSeconds, running) {
@@ -298,6 +310,216 @@ private fun SkipPrompt(
     }
     PlayerSkipActions(remaining.takeIf { item.autoSkip }, focus, focused,
         onSkip = { controls.skip(skip) }, onWatch = watch)
+}
+
+// The same snapshot drives the keyboard, gestures, controls and pickers for this composition.
+private class PlaybackFrame(
+    val item: PlayerItem,
+    val events: PlayerEvents,
+    val controls: Transport,
+    val state: VideoSnapshot,
+    val panel: PlayerPanel,
+    val volume: PlayerVolume,
+) {
+    val engine = controls.engine
+    val failed = state.phase == VideoPhase.Failed || item.error != null
+    val playing = state.phase == VideoPhase.Playing
+    val waiting = !failed && when (state.phase) {
+        VideoPhase.Opening, VideoPhase.Buffering -> true
+        VideoPhase.Paused -> item.loading
+        else -> false
+    }
+    val menu = if (events.subtitlePopup != null) PlaybackMenu.Subtitles else panel.picker
+    val pinned = item.error != null || state.phase.pinsPlayerControls
+    val visible = item.showControls && (controls.visible || menu != null || pinned)
+    val canHideControls = visible && playing && !failed
+    val more = panel.more
+    val unobstructed = menu == null && !more
+    val controlsEnabled = item.showControls && !failed
+    val volumeEnabled = controlsEnabled && state.canSetVolume && unobstructed
+    val cursor get() = if (item.showControls && !visible && unobstructed) events.hiddenCursor else PointerIcon.Default
+    val windowDrag get() = if (item.showControls && !events.fullscreen) events.windowDragInput else Modifier
+
+    fun openMenu(selected: PlaybackMenu) {
+        controls.adjustingWithArrows = false
+        panel.open(selected, events)
+    }
+
+    fun select(next: VideoVariant) {
+        if (next.isExternalVideo) {
+            next.playerBrowserTarget(item.offlineOnly)?.let { target -> events.openBrowser?.invoke(target) }
+            return
+        }
+        // Confirming a replacement is a new playback attempt. Cancelling still restores the opener.
+        if (failed) panel.returnMenu = null
+        events.select(item.selection(next, engine?.currentPositionMs() ?: state.positionMs, controls.intentPlaying))
+    }
+
+    fun activeSkip(ranges: List<PlaybackSkipRange>, watched: Set<String>): PlaybackSkipRange? {
+        if (engine == null || !controlsEnabled || !state.seekable) return null
+        return ranges.firstOrNull { range ->
+            range.seekTarget(state.positionMs, state.durationMs) != null && range.keys.none { it in watched }
+        }
+    }
+
+    fun Modifier.playbackKeys(adjacent: Pair<VideoVariant?, VideoVariant?>, promptFocused: () -> Boolean): Modifier {
+        if (!item.showControls || menu != null) return this
+        return onPreviewKeyEvent { e ->
+            if (e.type != KeyEventType.KeyDown || (promptFocused() && e.key.isPromptKey())) false
+            else handleKey(e.key, adjacent)
+        }
+    }
+
+    fun Modifier.playerSurface(gestures: PlaybackGestures, renderedEngine: VideoEngine?, keyboard: Modifier): Modifier {
+        val transparent = events.transparentSurface && renderedEngine != null && !failed && state.embeddedFrameReady
+        return with(gestures) {
+            this@playerSurface.observeNavigationInput().fillMaxSize()
+                .background(if (transparent) Color.Transparent else Color.Black)
+                .then(keyboard)
+                .observe(controls, item.showControls)
+                .volumeWheel(engine, volume, volumeEnabled)
+        }
+    }
+}
+
+private class PlaybackOptions(
+    val adjacent: Pair<VideoVariant?, VideoVariant?>,
+    val queue: ClientEpisodeQueue<VideoVariant>,
+    val choices: PlayerChoices,
+    val ranges: List<PlaybackSkipRange>,
+)
+
+@Composable
+private fun PlaybackFrame.rememberPlaybackOptions(): PlaybackOptions {
+    val adjacent = item.adjacent ?: remember(item.video, item.videos) {
+        findAdjacentPlayerVideos(item.video, item.videos, item.video.groupKey)
+    }
+    val queue = remember(item.video, item.videos, item.offlineOnly) {
+        playerEpisodeQueue(item.video, item.videos, offlineOnly = item.offlineOnly)
+    }
+    val allowExternal = !item.offlineOnly && events.openBrowser != null
+    val choices = remember(item.video, item.videos, item.offlineOnly, allowExternal) {
+        PlayerChoices(item.video, item.videos, item.offlineOnly, allowExternal)
+    }
+    val ranges = remember(item.skipSegments) { item.skipSegments.playbackSkipRanges() }
+    return PlaybackOptions(adjacent, queue, choices, ranges)
+}
+
+@Composable
+private fun PlaybackFrame.AutoHideChrome(gestures: PlaybackGestures, interaction: MutableInteractionSource) {
+    val hovering by interaction.collectIsHoveredAsState()
+    LaunchedEffect(playing, visible, controls.interaction, menu, more, gestures.touching, failed, hovering) {
+        val interacting = gestures.touching || hovering
+        if (canHideControls && unobstructed && !interacting) {
+            delay(4_000)
+            controls.hide()
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.VideoLayer(
+    frame: PlaybackFrame,
+    gestures: PlaybackGestures,
+    renderedEngine: VideoEngine?,
+    surface: @Composable (VideoEngine, Modifier) -> Unit,
+): Unit = with(frame) {
+    if (renderedEngine != null) surface(renderedEngine, Modifier.fillMaxSize().graphicsLayer {
+        scaleX = gestures.zoom
+        scaleY = gestures.zoom
+        translationX = gestures.offset.x
+        translationY = gestures.offset.y
+    })
+    // Keep the drag target behind the controls even as mouse movement reveals them.
+    val surfaceModifier = with(gestures) {
+        Modifier.matchParentSize().focusRequester(panel.surface).focusable()
+            .pointerHoverIcon(cursor)
+            .then(windowDrag)
+            .surface(engine, controls, controlsEnabled, item.seekMs, controls.events)
+    }
+    Box(surfaceModifier)
+    if (waiting) PlayerLoadingIndicator(state.bufferingPercent)
+}
+
+@Composable
+private fun BoxScope.PlaybackChrome(
+    frame: PlaybackFrame,
+    options: PlaybackOptions,
+    interaction: MutableInteractionSource,
+    anchor: ShelfPopupAnchor?,
+    skipButton: (@Composable () -> Unit)?,
+): Unit = with(frame) {
+    if (!visible && skipButton == null) return@with
+    val targetMenu = menu ?: panel.returnMenu
+    val hintsEnabled = LocalUiControlEffectsEnabled.current && unobstructed
+    CompositionLocalProvider(LocalUiControlEffectsEnabled provides hintsEnabled) {
+        PlayerOverlay(
+            item, events, engine, state, controls, failed, panel.entry,
+            options.adjacent, options.choices, options.queue, options.ranges,
+            pick = ::openMenu,
+            select = ::select,
+            skip = skipButton, showChrome = visible, more = more,
+            chromeInteraction = interaction,
+            showMore = { panel.more = it; controls.show() },
+            targetMenu = targetMenu,
+            modifier = if (targetMenu == null) Modifier else Modifier.popupAnchor(anchor).focusRequester(panel.opener),
+        )
+    }
+}
+
+@Composable
+private fun BoxScope.GestureFeedback(label: String) {
+    Surface(
+        Modifier.align(Alignment.Center).offset(y = (-58).dp),
+        color = Color.Black.copy(alpha = .8f), shape = MaterialTheme.shapes.medium,
+    ) {
+        Text(label, Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            color = Color.White, style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+@Composable
+private fun PlaybackFrame.ActivePicker(options: PlaybackOptions, anchor: ShelfPopupAnchor?) {
+    val active = panel.picker ?: return
+    CompositionLocalProvider(LocalShelfPopupAnchor provides anchor) {
+        PlaybackPicker(active, item, state, engine, options.choices, options.queue, events, controls, volume, ::select) {
+            panel.picker = null
+            controls.show()
+        }
+    }
+}
+
+@Composable
+private fun PlaybackFrame.PlayerContent(
+    renderedEngine: VideoEngine?,
+    surface: @Composable (VideoEngine, Modifier) -> Unit,
+) {
+    val options = rememberPlaybackOptions()
+    BindTransport(controls, events, volume, item)
+    var watched by remember(item.video.id) { mutableStateOf(emptySet<String>()) }
+    val skip = activeSkip(options.ranges, watched)
+    val anchor = events.subtitlePopup ?: panel.popupAnchor()
+    panel.ManageFocus(item.showControls, visible, failed, menu, skip) { controls.promptFocused }
+    val gestures = remember(events.touchGestures) { PlaybackGestures(events.touchGestures) }
+    val chromeInteraction = remember { MutableInteractionSource() }
+    AutoHideChrome(gestures, chromeInteraction)
+    val keyboard = Modifier.playbackKeys(options.adjacent) { controls.promptFocused }
+    events.host(renderedEngine) {
+        Box(Modifier.playerSurface(gestures, renderedEngine, keyboard)) {
+            VideoLayer(this@PlayerContent, gestures, renderedEngine, surface)
+            val skipButton: (@Composable () -> Unit)? = if (skip == null) null else ({
+                SkipPrompt(item, skip, controls, panel.skipFocus, playing && unobstructed,
+                    focused = { controls.promptFocused = it },
+                    watch = { watched = watched + skip.keys },
+                    watched = { skip.keys.any { it in watched } },
+                )
+            })
+            PlaybackChrome(this@PlayerContent, options, chromeInteraction, anchor, skipButton)
+            gestures.feedback?.let { GestureFeedback(it) }
+            if (volumeEnabled) PlayerVolumeFeedback(volume)
+            ActivePicker(options, anchor)
+        }
+    }
 }
 
 @Composable
@@ -321,134 +543,6 @@ internal fun ClientPlaybackSurface(
     LaunchedEffect(item.retained) { if (item.retained) renderedEngine?.pause() }
     DisposableEffect(renderedEngine) { onDispose { renderedEngine?.close() } }
     val state = engine?.state?.collectAsState()?.value ?: item.pendingSnapshot()
-    val failed = state.phase == VideoPhase.Failed || item.error != null
-    val playing = state.phase == VideoPhase.Playing
-    val waiting = !failed && when (state.phase) {
-        VideoPhase.Opening, VideoPhase.Buffering -> true
-        VideoPhase.Paused -> item.loading
-        else -> false
-    }
     val panel = remember { PlayerPanel() }
-    val menu = if (events.subtitlePopup != null) PlaybackMenu.Subtitles else panel.picker
-    val visible = item.showControls && (controls.visible || menu != null || failed || state.phase == VideoPhase.Ended)
-    fun openMenu(selected: PlaybackMenu) = panel.open(selected, events)
-    val previousNext = item.adjacent ?: remember(item.video, item.videos) {
-        findAdjacentPlayerVideos(item.video, item.videos, item.video.groupKey)
-    }
-    val queue = remember(item.video, item.videos, item.offlineOnly) {
-        playerEpisodeQueue(item.video, item.videos, offlineOnly = item.offlineOnly)
-    }
-    val allowExternal = !item.offlineOnly && events.openBrowser != null
-    val choices = remember(item.video, item.videos, item.offlineOnly, allowExternal) {
-        PlayerChoices(item.video, item.videos, item.offlineOnly, allowExternal)
-    }
-    fun select(next: VideoVariant) {
-        if (next.isExternalVideo) {
-            next.playerBrowserTarget(item.offlineOnly)?.let { target -> events.openBrowser?.invoke(target) }
-            return
-        }
-        // Confirming a replacement is a new playback attempt. Cancelling still restores the opener.
-        if (failed) panel.returnMenu = null
-        events.select(item.selection(next, engine?.currentPositionMs() ?: state.positionMs, controls.intentPlaying))
-    }
-    BindTransport(controls, events, volume, item)
-    val ranges = remember(item.skipSegments) { item.skipSegments.playbackSkipRanges() }
-    var watched by remember(item.video.id) { mutableStateOf(emptySet<String>()) }
-    val skip = if (engine != null && item.showControls && !failed && state.seekable) ranges.firstOrNull { range ->
-        range.seekTarget(state.positionMs, state.durationMs) != null && range.keys.none { it in watched }
-    } else null
-    val anchor = events.subtitlePopup ?: panel.popupAnchor()
-    var promptFocused by remember(skip) { mutableStateOf(false) }
-    panel.ManageFocus(item.showControls, visible, failed, menu, skip, { promptFocused })
-    val more = panel.more
-    val unobstructed = menu == null && !more
-    val volumeEnabled = item.showControls && !failed && state.canSetVolume && unobstructed
-    val gestures = remember(events.touchGestures) { PlaybackGestures(events.touchGestures) }
-    val chromeInteraction = remember { MutableInteractionSource() }
-    val hovering by chromeInteraction.collectIsHoveredAsState()
-    LaunchedEffect(playing, visible, controls.interaction, menu, more, gestures.touching, failed, hovering) {
-        if (playing && visible && unobstructed && !failed && !gestures.touching && !hovering) {
-            delay(4_000)
-            controls.hide()
-        }
-    }
-    val seekMs = item.seekMs
-    val keyboard = if (item.showControls && menu == null) {
-        Modifier.onPreviewKeyEvent { e ->
-            if (e.type != KeyEventType.KeyDown || (promptFocused && e.key.isPromptKey())) false
-            else controls.handleKey(e.key, visible, failed, state, volume, previousNext, ::select, ::openMenu)
-        }
-    } else Modifier
-    events.host(renderedEngine) {
-        val playerModifier = with(gestures) {
-            Modifier.observeNavigationInput().fillMaxSize()
-                .background(if (events.transparentSurface && renderedEngine != null && !failed && !waiting) Color.Transparent else Color.Black)
-                .then(keyboard)
-                .observe(controls, item.showControls)
-                .volumeWheel(engine, volume, volumeEnabled)
-        }
-        Box(playerModifier) {
-            if (renderedEngine != null) surface(renderedEngine, Modifier.fillMaxSize().graphicsLayer {
-                scaleX = gestures.zoom
-                scaleY = gestures.zoom
-                translationX = gestures.offset.x
-                translationY = gestures.offset.y
-            })
-            // Keep the drag target behind the controls even as mouse movement reveals them.
-            val surfaceModifier = with(gestures) {
-                Modifier.matchParentSize().focusRequester(panel.surface).focusable()
-                    .pointerHoverIcon(
-                        if (item.showControls && !visible && unobstructed) events.hiddenCursor
-                        else PointerIcon.Default,
-                    )
-                    .then(if (item.showControls && !events.fullscreen) events.windowDragInput else Modifier)
-                    .surface(engine, controls, item.showControls && !failed, seekMs, latest)
-            }
-            Box(surfaceModifier)
-            if (waiting) PlayerLoadingIndicator(state.bufferingPercent)
-            val skipButton: (@Composable () -> Unit)? = if (skip == null) null else ({
-                SkipPrompt(item, skip, controls, panel.skipFocus, playing && unobstructed,
-                    focused = { promptFocused = it },
-                    watch = { watched = watched + skip.keys },
-                    watched = { skip.keys.any { it in watched } },
-                )
-            })
-            if (visible || skipButton != null) {
-                val targetMenu = menu ?: panel.returnMenu
-                val hintsEnabled = LocalUiControlEffectsEnabled.current && unobstructed
-                CompositionLocalProvider(LocalUiControlEffectsEnabled provides hintsEnabled) {
-                    PlayerOverlay(
-                        item, events, engine, state, controls, failed, panel.entry, previousNext, choices, queue, ranges,
-                        pick = ::openMenu,
-                        select = ::select,
-                        skip = skipButton, showChrome = visible, more = more,
-                        chromeInteraction = chromeInteraction,
-                        showMore = { panel.more = it; controls.show() },
-                        targetMenu = targetMenu,
-                        modifier = if (targetMenu == null) Modifier else Modifier.popupAnchor(anchor).focusRequester(panel.opener),
-                    )
-                }
-            }
-            gestures.feedback?.let { label ->
-                Surface(
-                    Modifier.align(Alignment.Center).offset(y = (-58).dp),
-                    color = Color.Black.copy(alpha = .8f), shape = MaterialTheme.shapes.medium,
-                ) {
-                    Text(label, Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        color = Color.White, style = MaterialTheme.typography.titleMedium)
-                }
-            }
-            if (volumeEnabled) {
-                PlayerVolumeFeedback(volume)
-            }
-            panel.picker?.let { active ->
-                CompositionLocalProvider(LocalShelfPopupAnchor provides anchor) {
-                    PlaybackPicker(active, item, state, engine, choices, queue, events, controls, volume, ::select) {
-                        panel.picker = null
-                        controls.show()
-                    }
-                }
-            }
-        }
-    }
+    PlaybackFrame(item, events, controls, state, panel, volume).PlayerContent(renderedEngine, surface)
 }

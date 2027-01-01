@@ -57,12 +57,19 @@ class OfflineExportTest {
         source.writeBytes(ByteArray(32))
         assertTrue(registry.completedFilesBySlot(video.animeId).isEmpty())
         assertTrue(source.isFile)
-        for (extension in listOf("mpd", "m3u8", "part", "state")) {
-            val partial = video.offlineTargetFile(root, extension, "720p").apply { writeBytes(ByteArray(64)) }
-            registry.upsert(video, OfflineVideoFile(partial.toURI().toString(), bytes = partial.length()))
-            assertTrue(registry.completedFilesBySlot(video.animeId).isEmpty())
-            assertTrue(partial.isFile)
+
+        // Distinct episodes keep all four invalid records in the same index until validation.
+        fun registerCandidate(episode: Int, extension: String): File {
+            val item = video.copy(id = video.id + episode, episode = episode.toString(), index = episode)
+            val file = item.offlineTargetFile(root, extension, "720p").apply { writeBytes(ByteArray(64)) }
+            registry.upsert(item, OfflineVideoFile(file.toURI().toString(), bytes = file.length()))
+            return file
         }
+
+        val manifests = listOf(registerCandidate(2, "mpd"), registerCandidate(3, "m3u8"))
+        val partials = listOf(registerCandidate(4, "part"), registerCandidate(5, "state"))
+        assertTrue(registry.completedFilesBySlot(video.animeId).isEmpty())
+        assertTrue((manifests + partials).all(File::isFile))
         source.writeBytes(byteArrayOf())
         assertFalse(source.isCompletedOfflineDownloadFile())
     }

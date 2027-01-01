@@ -28,7 +28,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.ceil
+import me.yummydroid.app.R
 import me.yummydroid.app.data.Anime
+import me.yummydroid.app.data.animeReference
 import me.yummydroid.app.data.PlaybackProgress
 import me.yummydroid.app.data.PosterCardSize
 import me.yummydroid.app.data.VideoSubscription
@@ -42,20 +44,8 @@ internal val AnimeCardBadgeHeight = 26.dp
 internal val LocalPosterCardSize = compositionLocalOf { PosterCardSize.Standard }
 internal val LocalAnimeCardRatings = compositionLocalOf<Map<Long, Int?>> { emptyMap() }
 
-internal fun VideoSubscription.profileAnimeCardData(fallbackTitle: String): Anime = Anime(
-    id = animeId,
-    title = title.ifBlank { fallbackTitle },
-    description = "",
-    posterUrl = posterUrl,
-    animeUrl = "",
-    year = null,
-    rating = null,
-    views = 0L,
-    status = "",
-    type = "",
-    genres = emptyList(),
-    blockedIn = emptyList(),
-)
+internal fun VideoSubscription.profileAnimeCardData(fallbackTitle: String): Anime =
+    animeReference(animeId, title.ifBlank { fallbackTitle }, posterUrl)
 
 internal fun animeCardUserRating(anime: Anime, ratings: Map<Long, Int?>): Int? =
     animeCardUserRating(anime.id, anime.userRating, ratings)
@@ -63,11 +53,12 @@ internal fun animeCardUserRating(anime: Anime, ratings: Map<Long, Int?>): Int? =
 internal fun animeCardUserRating(animeId: Long, payloadRating: Int?, ratings: Map<Long, Int?>): Int? =
     if (ratings.containsKey(animeId)) ratings[animeId] else payloadRating
 
-internal fun ratingAccessibilityDescription(ratingText: String?, userRating: Int?): String =
-    listOfNotNull(
-        ratingText?.let { "Общая оценка: $it" },
-        userRating?.let { "Ваша оценка: $it" } ?: "Вы ещё не оценили",
-    ).joinToString(". ")
+@Composable
+internal fun ratingAccessibilityDescription(ratingText: String?, userRating: Int?): String {
+    val personal = if (userRating == null) uiText(R.string.ui_rating_unset)
+        else uiText(R.string.ui_rating_personal, userRating)
+    return if (ratingText == null) personal else uiText(R.string.ui_rating_overall, ratingText) + ". " + personal
+}
 
 internal val LocalHistoryProgress = compositionLocalOf<Map<Long, PlaybackProgress>> { emptyMap() }
 
@@ -88,18 +79,12 @@ private fun compactCardMeta(anime: Anime, meta: String?): String {
     }
 }
 
-internal fun animeCardMetaText(year: Int?, type: String, status: String): String = buildString {
-    if (year != null && year > 0) append(year)
-    if (type.isNotBlank()) {
-        if (isNotEmpty()) append(" • ")
-        append(type)
-    }
+internal fun animeCardMetaText(year: Int?, type: String, status: String): String = buildList {
+    if (year != null && year > 0) add(year.toString())
+    if (type.isNotBlank()) add(type)
     // A standalone status is useful when the server omits the year and type.
-    if (status.isNotBlank() && (isEmpty() || !status.isReleasedStatus())) {
-        if (isNotEmpty()) append(" • ")
-        append(status)
-    }
-}
+    if (status.isNotBlank() && (isEmpty() || !status.isReleasedStatus())) add(status)
+}.joinToString(" • ")
 
 internal val CatalogGridGap = 12.dp
 internal val BrowseGridVerticalGap = 16.dp
@@ -282,27 +267,31 @@ internal fun cardProgressFraction(positionMs: Long, durationMs: Long): Float? =
     if (durationMs <= 0L) null else (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
 
 @Composable
+private fun CardRating(score: String?, rating: Int?) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        Icon(if (rating != null) Icons.Default.Star else Icons.Outlined.StarOutline,
+            null, Modifier.size(14.dp), Color(0xFFFFC465))
+        Text(score ?: rating.toString(), color = Color.White, maxLines = 1,
+            fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
 private fun CardStatistics(anime: Anime, rating: Int?) {
     val score = remember(anime.rating) { anime.rating?.let(::formatRating) }
     val hasViews = anime.views > 0
-    if (score == null && rating == null && !hasViews) return
-    val label = remember(score, rating) { ratingAccessibilityDescription(score, rating) }
+    val hasRating = score != null || rating != null
+    if (!hasRating && !hasViews) return
+    val label = if (hasRating) ratingAccessibilityDescription(score, rating) else null
     // Keep each number with its icon when the marks leave room for only one statistic per line.
     FlowRow(
         Modifier.background(Color(0xDA111217), RoundedCornerShape(8.dp))
-            .semantics { contentDescription = label }
+            .semantics { if (label != null) contentDescription = label }
             .padding(horizontal = 5.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        if (score != null || rating != null) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                Icon(if (rating != null) Icons.Default.Star else Icons.Outlined.StarOutline,
-                    null, Modifier.size(14.dp), Color(0xFFFFC465))
-                Text(score ?: rating.toString(), color = Color.White, maxLines = 1,
-                    fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold)
-            }
-        }
+        if (hasRating) CardRating(score, rating)
         if (hasViews) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 Icon(Icons.Default.Visibility, cardViewsLabel(), Modifier.size(14.dp), Color.White)

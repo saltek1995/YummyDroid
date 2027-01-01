@@ -12,9 +12,12 @@ class PlaybackHistoryIndex(private val replaceTimeTies: Boolean = false) {
             if (row.animeId <= 0L) continue
             val key = row.progressSyncKey()
             val previous = byEpisode[key]
-            if (previous == null || row.updatedAtMs > previous.updatedAtMs ||
-                replaceTimeTies && row.updatedAtMs == previous.updatedAtMs
-            ) byEpisode[key] = row
+            val replace = when {
+                previous == null -> true
+                replaceTimeTies -> row.updatedAtMs >= previous.updatedAtMs
+                else -> row.updatedAtMs > previous.updatedAtMs
+            }
+            if (replace) byEpisode[key] = row
         }
     }
 }
@@ -88,22 +91,28 @@ fun Iterable<PlaybackProgress>.withPendingHistory(
     animeId: Long? = null,
 ): List<PlaybackProgress> {
     if (profileId != null && profileId <= 0L) return emptyList()
-    val owned = changes.filter { change ->
-        change.profileId == profileId && change.animeId > 0L && (animeId == null || change.animeId == animeId) &&
-            (change.progress == null || change.progress.animeId == change.animeId)
-    }
+    val owned = changes.filter { it.belongsToHistory(profileId, animeId) }
     val resets = owned.filter { it.progress == null }.groupBy { it.animeId }
     val visible = buildList {
         for (entry in this@withPendingHistory) {
-            if (entry.animeId <= 0L || animeId != null && entry.animeId != animeId) continue
-            if (resets[entry.animeId].orEmpty().any { reset ->
-                    entry.updatedAtMs <= reset.changedAtMs &&
-                        (reset.targetedVideoIds.isEmpty() || entry.videoId in reset.targetedVideoIds)
-                }) continue
-            add(entry.normalizedForHistory())
+            if (entry.isVisibleInHistory(animeId, resets)) add(entry.normalizedForHistory())
         }
         // A reset retires older writes atomically. Surviving edits can include a same-millisecond rewatch.
         for (change in owned) change.progress?.let { add(it.normalizedForHistory()) }
     }
     return visible.distinctLatestByEpisode()
+}
+
+private fun PendingPlaybackChange.belongsToHistory(viewer: Long?, title: Long?): Boolean =
+    profileId == viewer && animeId > 0L && (title == null || animeId == title) &&
+        (progress == null || progress.animeId == animeId)
+
+private fun PlaybackProgress.isVisibleInHistory(
+    title: Long?, resets: Map<Long, List<PendingPlaybackChange>>,
+): Boolean {
+    if (animeId <= 0L || title != null && animeId != title) return false
+    return resets[animeId].orEmpty().none { reset ->
+        updatedAtMs <= reset.changedAtMs &&
+            (reset.targetedVideoIds.isEmpty() || videoId in reset.targetedVideoIds)
+    }
 }

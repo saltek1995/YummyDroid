@@ -22,14 +22,7 @@ internal fun DesktopScheduleToolbar(
         entry = entry,
         onSelectDay = { if (active()) state.selectScheduleDay(LocalDate.ofEpochDay(it)) },
         layout = ScheduleLayout.Inline(
-            rowInput = Modifier.onKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown || !event.unmodified()) false
-                else when (event.key) {
-                    Key.DirectionUp -> tab.requestFocus()
-                    Key.DirectionDown -> enterCards()
-                    else -> false
-                }
-            },
+            rowInput = Modifier.scheduleRowNavigation(tab, enterCards),
             menuInput = { close -> Modifier.secondaryClickBack(close).desktopDirections() },
             stepSection = { active() && step(it) },
             scopeConfirmed = { state.scheduleScope == it },
@@ -37,4 +30,13 @@ internal fun DesktopScheduleToolbar(
             refresh = { if (active()) state.reload() },
         ),
     )
+}
+
+private fun Modifier.scheduleRowNavigation(tab: FocusRequester, enterCards: () -> Boolean) = onKeyEvent { event ->
+    if (event.type != KeyEventType.KeyDown || !event.unmodified()) false
+    else when (event.key) {
+        Key.DirectionUp -> tab.requestFocus()
+        Key.DirectionDown -> enterCards()
+        else -> false
+    }
 }

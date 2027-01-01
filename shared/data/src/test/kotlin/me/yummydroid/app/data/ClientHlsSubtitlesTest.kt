@@ -1,10 +1,12 @@
 package me.yummydroid.app.data
 
+import java.io.IOException
 import java.net.InetAddress
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
@@ -153,6 +155,42 @@ class ClientHlsSubtitlesTest {
             }
         })
         assertEquals(cue.trim(), body.text.trim())
+    }
+
+    @Test
+    fun fourSubtitleRedirectsMayResolveButAFifthCannotFetchTheTarget() = runBlocking {
+        val paths = mutableListOf<String>()
+        suspend fun load(redirects: Int) = source.loadRemoteSubtitle(client { request ->
+            paths += request.url.encodedPath
+            if (paths.size <= redirects) request.redirect("hop-" + paths.size) else request.reply(cue)
+        })
+
+        assertEquals(cue.trim(), load(4).text.trim())
+        val permitted = listOf("/subs/playlist.m3u8", "/subs/hop-1", "/subs/hop-2", "/subs/hop-3", "/subs/hop-4")
+        assertEquals(permitted, paths)
+        paths.clear()
+        val failure = assertFailsWith<IllegalArgumentException> { load(5) }
+        assertEquals("Too many subtitle redirects", failure.message)
+        assertEquals(permitted, paths)
+    }
+
+    @Test
+    fun subtitlePreparationCachesOptionalFailuresButPropagatesCancellation() = runBlocking {
+        val requested = mutableListOf<String>()
+        val next = "https://cdn.test/subs/next.vtt"
+        val preparation = SubtitlePreparation(this) { uri, _ ->
+            requested += uri
+            if (uri == source.uri) throw IOException("Subtitle unavailable")
+            throw CancellationException("Switched track")
+        }
+        withSubtitlePreparation(preparation) {
+            assertNull(preparation.response(source.uri, source.headers))
+            assertNull(preparation.response(source.uri, source.headers))
+            val cancelled = assertFailsWith<CancellationException> { preparation.response(next, emptyMap()) }
+            assertEquals("Switched track", cancelled.message)
+        }
+        assertEquals(listOf(source.uri, next), requested)
+        assertFalse(preparation.contains(source.uri, source.headers))
     }
 
     @Test

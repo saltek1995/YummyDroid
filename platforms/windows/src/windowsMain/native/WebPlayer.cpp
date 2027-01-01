@@ -11,6 +11,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -29,15 +30,45 @@ bool https(const wchar_t* uri) {
     return uri && _wcsnicmp(uri, L"https://", 8) == 0 && uri[8];
 }
 
-// Only this mailbox crosses threads. The caller can release its JNA callback
-// immediately after ydClose, even during asynchronous WebView2 startup.
+bool hasText(const wchar_t* value) {
+    return value && *value;
+}
+
+std::wstring copyString(const wchar_t* value) {
+    return value ? value : L"";
+}
+
+using WebString = std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)>;
+
 struct ResourceReply {
     long long id;
     int status;
     std::wstring reason, headers;
     std::vector<BYTE> body;
+
+    const wchar_t* cookieValue() const {
+        if (headers.compare(0, 8, L"Cookie: ") || headers.find_first_of(L"\r\n") != std::wstring::npos)
+            return nullptr;
+        return headers.c_str() + 8;
+    }
 };
 
+struct ReplyBody {
+    const BYTE* bytes;
+    int length;
+
+    bool valid() const {
+        return length >= 0 && (length == 0 || bytes);
+    }
+
+    std::vector<BYTE> copy() const {
+        if (!length) return {};
+        return std::vector<BYTE>(bytes, bytes + length);
+    }
+};
+
+// Only this mailbox crosses threads. The caller can release its JNA callback
+// immediately after ydClose, even during asynchronous WebView2 startup.
 struct Mailbox {
     std::recursive_mutex delivery;
     Listener listener;
@@ -45,7 +76,15 @@ struct Mailbox {
     std::mutex queue;
     HWND window = nullptr;
     bool closed = false, resized = false;
-    struct Bounds { int x, y, width, height; } bounds{};
+    struct Bounds {
+        int x, y, width, height;
+        bool visible() const { return width > 0 && height > 0; }
+
+        void place(HWND window) const {
+            SetWindowPos(window, HWND_TOP, x, y, width, height,
+                SWP_NOACTIVATE | (visible() ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
+        }
+    } bounds{};
     std::vector<std::wstring> scripts;
     std::vector<ResourceReply> responses;
     int mute = -1;
@@ -76,6 +115,17 @@ std::shared_ptr<Mailbox> lookup(void* handle) {
     return it == players.end() ? nullptr : it->second;
 }
 
+// Copy caller-owned buffers while enqueuing. Allocation failures must not cross JNA.
+template<class Append>
+void enqueue(void* handle, Append append) {
+    auto box = lookup(handle);
+    if (!box) return;
+    std::lock_guard guard(box->queue);
+    if (box->closed) return;
+    try { append(*box); }
+    catch (...) { return; }
+}
+
 struct Browser : std::enable_shared_from_this<Browser> {
     std::shared_ptr<Mailbox> box;
     std::wstring url, html, init, customAgent;
@@ -83,6 +133,14 @@ struct Browser : std::enable_shared_from_this<Browser> {
     struct Pending {
         ComPtr<ICoreWebView2WebResourceRequestedEventArgs> args;
         ComPtr<ICoreWebView2Deferral> deferral;
+
+        void setCookie(const wchar_t* value) {
+            ComPtr<ICoreWebView2WebResourceRequest> resource;
+            check(args->get_Request(&resource));
+            ComPtr<ICoreWebView2HttpRequestHeaders> headers;
+            check(resource->get_Headers(&headers));
+            check(headers->SetHeader(L"Cookie", value));
+        }
     };
     long long requestId = 0;
     std::unordered_map<long long, Pending> pending;
@@ -100,14 +158,19 @@ struct Browser : std::enable_shared_from_this<Browser> {
         PostQuitMessage(0);
     }
 
+    template<class Action>
+    void dispatch(Action action) {
+        if (stopped) return;
+        try { action(); }
+        catch (...) { fail(); }
+    }
+
     // Neither pending completions nor frame event handlers own the browser.
     template<class Handler, class Action>
     auto on(Action action) {
         return Callback<Handler>([weak = weak_from_this(), action](auto sender, auto args) -> HRESULT {
-            if (auto self = weak.lock(); self && !self->stopped) {
-                try { action(*self, sender, args); }
-                catch (...) { self->fail(); }
-            }
+            if (auto self = weak.lock())
+                self->dispatch([&] { action(*self, sender, args); });
             return S_OK;
         });
     }
@@ -116,10 +179,7 @@ struct Browser : std::enable_shared_from_this<Browser> {
     static LRESULT CALLBACK childProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR data) {
         auto& self = *reinterpret_cast<Browser*>(data);
         if (msg == update) {
-            if (!self.stopped) {
-                try { self.drain(); }
-                catch (...) { self.fail(); }
-            }
+            self.dispatch([&] { self.drain(); });
             return 0;
         }
         if (msg == WM_NCDESTROY) {
@@ -133,75 +193,96 @@ struct Browser : std::enable_shared_from_this<Browser> {
         return DefSubclassProc(hwnd, msg, w, l);
     }
 
+    ComPtr<ICoreWebView2WebResourceResponse> makeResponse(const ResourceReply& reply) {
+        ComPtr<IStream> stream;
+        if (!reply.body.empty()) {
+            stream.Attach(SHCreateMemStream(reply.body.data(), static_cast<UINT>(reply.body.size())));
+            if (!stream) throw E_OUTOFMEMORY;
+        }
+        ComPtr<ICoreWebView2WebResourceResponse> response;
+        check(environment->CreateWebResourceResponse(stream.Get(), reply.status,
+            reply.reason.c_str(), reply.headers.c_str(), &response));
+        return response;
+    }
+
     void complete(const ResourceReply& reply) {
         auto slot = pending.extract(reply.id);
         if (!slot) return;
         auto& request = slot.mapped();
-        if (reply.status) {
-            ComPtr<IStream> stream;
-            if (!reply.body.empty()) stream.Attach(SHCreateMemStream(reply.body.data(), static_cast<UINT>(reply.body.size())));
-            ComPtr<ICoreWebView2WebResourceResponse> response;
-            check(environment->CreateWebResourceResponse(stream.Get(), reply.status,
-                reply.reason.c_str(), reply.headers.c_str(), &response));
-            check(request.args->put_Response(response.Get()));
-        } else if (reply.headers.compare(0, 8, L"Cookie: ") == 0 && reply.headers.find_first_of(L"\r\n") == std::wstring::npos) {
-            ComPtr<ICoreWebView2WebResourceRequest> resource;
-            check(request.args->get_Request(&resource));
-            ComPtr<ICoreWebView2HttpRequestHeaders> headers;
-            check(resource->get_Headers(&headers));
-            check(headers->SetHeader(L"Cookie", reply.headers.c_str() + 8));
+        try {
+            if (reply.status) {
+                check(request.args->put_Response(makeResponse(reply).Get()));
+            } else if (const auto* cookie = reply.cookieValue()) request.setCookie(cookie);
+        } catch (...) {
+            // The slot no longer belongs to pending. Release it here and keep the original error.
+            request.deferral->Complete();
+            throw;
         }
         check(request.deferral->Complete());
     }
 
-    void drain() {
+    struct Updates {
         std::vector<std::wstring> scripts;
         std::vector<ResourceReply> replies;
-        int mute;
+        int mute = -1;
         Mailbox::Bounds size;
         bool resize;
-        {
-            std::lock_guard guard(box->queue);
-            if (box->closed) {
-                stopped = true;
-                PostQuitMessage(0);
-                return;
-            }
-            replies.swap(box->responses);
-            mute = box->mute;
-            if (view) box->mute = -1;
-            size = box->bounds;
-            resize = box->resized;
-            box->resized = false;
-            if (ready) scripts.swap(box->scripts);
+    };
+
+    bool takeUpdates(Updates& updates) {
+        std::lock_guard guard(box->queue);
+        if (box->closed) {
+            stopped = true;
+            PostQuitMessage(0);
+            return false;
         }
-        if (view && mute >= 0) check(view->put_IsMuted(mute != 0));
-        for (const auto& reply : replies) complete(reply);
-        if (resize && IsWindow(window) && !discovery) {
-            const bool show = size.width > 0 && size.height > 0;
-            SetWindowPos(window, HWND_TOP, size.x, size.y, size.width, size.height,
-                SWP_NOACTIVATE | (show ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
-            if (controller) {
-                check(controller->put_Bounds({0, 0, size.width, size.height}));
-                check(controller->put_IsVisible(show));
-                controller->NotifyParentWindowPositionChanged();
-            }
+        updates.replies.swap(box->responses);
+        if (view) updates.mute = std::exchange(box->mute, -1);
+        updates.size = box->bounds;
+        updates.resize = box->resized;
+        box->resized = false;
+        if (ready) updates.scripts.swap(box->scripts);
+        return true;
+    }
+
+    void resizeWindow(const Mailbox::Bounds& size) {
+        if (!IsWindow(window) || discovery) return;
+        size.place(window);
+        if (controller) {
+            check(controller->put_Bounds({0, 0, size.width, size.height}));
+            check(controller->put_IsVisible(size.visible()));
+            controller->NotifyParentWindowPositionChanged();
         }
-        for (const auto& script : scripts) {
+    }
+
+    void applyUpdates(const Updates& updates) {
+        if (updates.mute >= 0) check(view->put_IsMuted(updates.mute != 0));
+        for (const auto& reply : updates.replies) complete(reply);
+        if (updates.resize) resizeWindow(updates.size);
+    }
+
+    void drain() {
+        Updates updates{};
+        if (!takeUpdates(updates)) return;
+        applyUpdates(updates);
+        for (const auto& script : updates.scripts) {
             check(view->ExecuteScript(script.c_str(), nullptr));
             for (auto& frame : frames) frame.second->ExecuteScript(script.c_str(), nullptr);
         }
     }
 
+    void forwardMessage(const wchar_t* text) {
+        const size_t limit = discovery ? 4194304 : 65536;
+        if (wcsnlen(text, limit + 1) > limit) return;
+        if (discovery) box->send((std::wstring(L"@message\n") + text).c_str());
+        else box->send(text);
+    }
+
     static void message(Browser& self, IUnknown*, ICoreWebView2WebMessageReceivedEventArgs* args) {
         LPWSTR text = nullptr;
-        if (SUCCEEDED(args->TryGetWebMessageAsString(&text)) && text) {
-            if (self.discovery) {
-                if (wcsnlen(text, 4194305) <= 4194304)
-                    self.box->send((std::wstring(L"@message\n") + text).c_str());
-            } else if (wcsnlen(text, 65537) <= 65536) self.box->send(text);
-            CoTaskMemFree(text);
-        }
+        if (FAILED(args->TryGetWebMessageAsString(&text)) || !text) return;
+        WebString owned(text, CoTaskMemFree);
+        self.forwardMessage(text);
     }
 
     static void attachFrame(Browser& self, IUnknown*, ICoreWebView2FrameCreatedEventArgs* args) {
@@ -222,6 +303,45 @@ struct Browser : std::enable_shared_from_this<Browser> {
         self.frames.emplace(frame.Get(), std::move(child));
     }
 
+    bool allowsNavigation(const wchar_t* uri) const {
+        return !ready && https(uri) && (html.empty() || url == uri);
+    }
+
+    static bool allowsFrame(const wchar_t* uri) {
+        return https(uri) || !wcscmp(uri, L"about:blank") || !wcscmp(uri, L"about:srcdoc");
+    }
+
+    static void navigationStarting(Browser& self, IUnknown*, ICoreWebView2NavigationStartingEventArgs* args) {
+        LPWSTR uri = nullptr;
+        check(args->get_Uri(&uri));
+        WebString owned(uri, CoTaskMemFree);
+        if (!self.allowsNavigation(uri)) check(args->put_Cancel(TRUE));
+    }
+
+    static void frameNavigationStarting(Browser&, IUnknown*, ICoreWebView2NavigationStartingEventArgs* args) {
+        LPWSTR uri = nullptr;
+        check(args->get_Uri(&uri));
+        WebString owned(uri, CoTaskMemFree);
+        if (!uri || !allowsFrame(uri)) check(args->put_Cancel(TRUE));
+    }
+
+    static constexpr auto cancel = [](Browser&, ICoreWebView2*, auto* args) {
+        check(args->put_Cancel(TRUE));
+    };
+    static constexpr auto handled = [](Browser&, ICoreWebView2*, auto* args) {
+        check(args->put_Handled(TRUE));
+    };
+
+    static void denyClientCertificate(Browser& self, ICoreWebView2* sender,
+                                      ICoreWebView2ClientCertificateRequestedEventArgs* args) {
+        cancel(self, sender, args);
+        handled(self, sender, args);
+    }
+
+    static void denyPermission(Browser&, ICoreWebView2*, ICoreWebView2PermissionRequestedEventArgs* args) {
+        check(args->put_State(COREWEBVIEW2_PERMISSION_STATE_DENY));
+    }
+
     void restrictBrowser() {
         ComPtr<ICoreWebView2Settings> base;
         ComPtr<ICoreWebView2Settings4> settings;
@@ -240,44 +360,25 @@ struct Browser : std::enable_shared_from_this<Browser> {
         check(controller->put_AllowExternalDrop(FALSE));
 
         EventRegistrationToken token{};
-        check(view->add_NewWindowRequested(on<ICoreWebView2NewWindowRequestedEventHandler>(
-            [](Browser&, auto*, auto* args) { check(args->put_Handled(TRUE)); }).Get(), &token));
-        check(view->add_PermissionRequested(on<ICoreWebView2PermissionRequestedEventHandler>(
-            [](Browser&, auto*, auto* args) { check(args->put_State(COREWEBVIEW2_PERMISSION_STATE_DENY)); }
-        ).Get(), &token));
-        auto cancel = [](Browser&, auto*, auto* args) { check(args->put_Cancel(TRUE)); };
+        check(view->add_NewWindowRequested(on<ICoreWebView2NewWindowRequestedEventHandler>(handled).Get(), &token));
+        check(view->add_PermissionRequested(
+            on<ICoreWebView2PermissionRequestedEventHandler>(denyPermission).Get(), &token));
         check(view->add_DownloadStarting(on<ICoreWebView2DownloadStartingEventHandler>(cancel).Get(), &token));
         check(view->add_BasicAuthenticationRequested(
             on<ICoreWebView2BasicAuthenticationRequestedEventHandler>(cancel).Get(), &token));
         check(view->add_ClientCertificateRequested(on<ICoreWebView2ClientCertificateRequestedEventHandler>(
-            [](Browser&, auto*, auto* args) {
-                check(args->put_Cancel(TRUE));
-                check(args->put_Handled(TRUE));
-            }).Get(), &token));
+            denyClientCertificate).Get(), &token));
         check(view->add_LaunchingExternalUriScheme(
             on<ICoreWebView2LaunchingExternalUriSchemeEventHandler>(cancel).Get(), &token));
         check(view->add_NavigationStarting(on<ICoreWebView2NavigationStartingEventHandler>(
-            [](Browser& self, auto*, auto* args) {
-                LPWSTR uri = nullptr;
-                check(args->get_Uri(&uri));
-                const bool allowed = !self.ready && https(uri) && (self.html.empty() || self.url == uri);
-                CoTaskMemFree(uri);
-                if (!allowed) check(args->put_Cancel(TRUE));
-            }).Get(), &token));
+            navigationStarting).Get(), &token));
         check(view->add_FrameNavigationStarting(on<ICoreWebView2NavigationStartingEventHandler>(
-            [](Browser&, auto*, auto* args) {
-                LPWSTR uri = nullptr;
-                check(args->get_Uri(&uri));
-                const bool allowed = https(uri) || !wcscmp(uri, L"about:blank") || !wcscmp(uri, L"about:srcdoc");
-                CoTaskMemFree(uri);
-                if (!allowed) check(args->put_Cancel(TRUE));
-            }).Get(), &token));
+            frameNavigationStarting).Get(), &token));
     }
 
     static std::wstring take(LPWSTR value) {
-        std::wstring result = value ? value : L"";
-        CoTaskMemFree(value);
-        return result;
+        WebString owned(value, CoTaskMemFree);
+        return copyString(value);
     }
 
     void intercept(ICoreWebView2WebResourceRequestedEventArgs* args,
@@ -305,6 +406,23 @@ struct Browser : std::enable_shared_from_this<Browser> {
         box->send(request.c_str());
     }
 
+    static int responseStatus(ICoreWebView2WebResourceResponseReceivedEventArgs* args) {
+        ComPtr<ICoreWebView2WebResourceResponseView> response;
+        if (FAILED(args->get_Response(&response)) || !response) return 0;
+        int status = 0;
+        return SUCCEEDED(response->get_StatusCode(&status)) ? status : 0;
+    }
+
+    static void responseReceived(Browser& self, IUnknown*, ICoreWebView2WebResourceResponseReceivedEventArgs* args) {
+        const int status = responseStatus(args);
+        if (status < 400) return;
+        ComPtr<ICoreWebView2WebResourceRequest> request;
+        check(args->get_Request(&request));
+        LPWSTR uri = nullptr;
+        check(request->get_Uri(&uri));
+        self.box->send((L"@error\n" + std::to_wstring(status) + L"\n" + take(uri)).c_str());
+    }
+
     void prepareDiscovery() {
         check(controller->put_Bounds({0, 0, 1280, 720}));
         check(controller->put_IsVisible(TRUE));
@@ -320,22 +438,10 @@ struct Browser : std::enable_shared_from_this<Browser> {
         box->send((L"@agent\n" + take(version) + L"\n" + take(agent)).c_str());
         EventRegistrationToken token{};
         check(view->add_WebResourceResponseReceived(on<ICoreWebView2WebResourceResponseReceivedEventHandler>(
-            [](Browser& self, auto*, auto* args) {
-                ComPtr<ICoreWebView2WebResourceResponseView> response;
-                if (FAILED(args->get_Response(&response)) || !response) return;
-                int status = 0;
-                if (FAILED(response->get_StatusCode(&status)) || status < 400) return;
-                ComPtr<ICoreWebView2WebResourceRequest> request;
-                check(args->get_Request(&request));
-                LPWSTR uri = nullptr;
-                check(request->get_Uri(&uri));
-                self.box->send((L"@error\n" + std::to_wstring(status) + L"\n" + take(uri)).c_str());
-            }).Get(), &token));
+            responseReceived).Get(), &token));
     }
 
-    // Discovery needs the asynchronous interceptor. Active playback only checks the URL,
-    // leaving allowed requests, including their cookies and range headers, to WebView2.
-    void serveWrapper() {
+    ComPtr<ICoreWebView2WebResourceResponse> wrapperResponse() {
         const int length = WideCharToMultiByte(CP_UTF8, 0, html.c_str(), -1, nullptr, 0, nullptr, nullptr);
         if (length <= 1) throw E_INVALIDARG;
         std::vector<BYTE> bytes(length);
@@ -347,6 +453,34 @@ struct Browser : std::enable_shared_from_this<Browser> {
         ComPtr<ICoreWebView2WebResourceResponse> response;
         check(environment->CreateWebResourceResponse(stream.Get(), 200, L"OK",
             L"Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store", &response));
+        return response;
+    }
+
+    void serveRequest(ICoreWebView2WebResourceRequestedEventArgs* args,
+                      ICoreWebView2WebResourceResponse* wrapper) {
+        ComPtr<ICoreWebView2WebResourceRequest> request;
+        check(args->get_Request(&request));
+        LPWSTR raw = nullptr;
+        check(request->get_Uri(&raw));
+        WebString uri(raw, CoTaskMemFree);
+        if (!raw) throw E_INVALIDARG;
+        if (url == raw) check(args->put_Response(wrapper));
+        else if (discovery) intercept(args, request.Get(), raw);
+        else servePlaybackRequest(args, raw);
+    }
+
+    void servePlaybackRequest(ICoreWebView2WebResourceRequestedEventArgs* args, const wchar_t* uri) {
+        if (!box->blocked(uri)) return;
+        ComPtr<ICoreWebView2WebResourceResponse> blocked;
+        check(environment->CreateWebResourceResponse(nullptr, 410, L"Gone",
+            L"Content-Type: text/plain; charset=utf-8\r\nCache-Control: no-store", &blocked));
+        check(args->put_Response(blocked.Get()));
+    }
+
+    // Discovery needs the asynchronous interceptor. Active playback only checks the URL,
+    // leaving allowed requests, including their cookies and range headers, to WebView2.
+    void serveWrapper() {
+        auto response = wrapperResponse();
         EventRegistrationToken token{};
         // The original filter only covers requests from the main document.
         // Provider frames also load their own scripts, manifests and subtitles.
@@ -359,23 +493,29 @@ struct Browser : std::enable_shared_from_this<Browser> {
                 COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL));
         }
         check(view->add_WebResourceRequested(on<ICoreWebView2WebResourceRequestedEventHandler>(
-            [response](Browser& self, auto*, auto* args) {
-                ComPtr<ICoreWebView2WebResourceRequest> request;
-                check(args->get_Request(&request));
-                LPWSTR raw = nullptr;
-                check(request->get_Uri(&raw));
-                std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> uri(raw, CoTaskMemFree);
-                if (!raw) throw E_INVALIDARG;
-                if (self.url == raw) check(args->put_Response(response.Get()));
-                else if (self.discovery) self.intercept(args, request.Get(), raw);
-                else if (self.box->blocked(raw)) {
-                    ComPtr<ICoreWebView2WebResourceResponse> blocked;
-                    check(self.environment->CreateWebResourceResponse(nullptr, 410, L"Gone",
-                        L"Content-Type: text/plain; charset=utf-8\r\nCache-Control: no-store", &blocked));
-                    check(args->put_Response(blocked.Get()));
-                }
-            }
+            [response](Browser& self, auto*, auto* args) { self.serveRequest(args, response.Get()); }
         ).Get(), &token));
+    }
+
+    static void navigationCompleted(Browser& self, IUnknown*, ICoreWebView2NavigationCompletedEventArgs* args) {
+        if (self.ready) return;
+        BOOL ok = FALSE;
+        check(args->get_IsSuccess(&ok));
+        ComPtr<ICoreWebView2NavigationCompletedEventArgs2> details;
+        check(args->QueryInterface(IID_PPV_ARGS(&details)));
+        int status = 0;
+        check(details->get_HttpStatusCode(&status));
+        if (!ok || status >= 400) return self.fail();
+        self.ready = true;
+        self.box->send(LR"({"type":"host-ready"})");
+        self.drain();
+    }
+
+    static void processFailed(Browser& self, IUnknown*, ICoreWebView2ProcessFailedEventArgs* args) {
+        COREWEBVIEW2_PROCESS_FAILED_KIND kind;
+        check(args->get_ProcessFailedKind(&kind));
+        if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED ||
+            kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED) self.fail();
     }
 
     void configure(ICoreWebView2Controller* created) {
@@ -392,32 +532,23 @@ struct Browser : std::enable_shared_from_this<Browser> {
         }
         drain();
         if (stopped) return;
+        attachEvents();
+        navigate();
+    }
+
+    void attachEvents() {
         EventRegistrationToken token{};
         check(view->add_WebMessageReceived(on<ICoreWebView2WebMessageReceivedEventHandler>(message).Get(), &token));
         if (frameMessages)
             check(view->add_FrameCreated(on<ICoreWebView2FrameCreatedEventHandler>(attachFrame).Get(), &token));
         if (!html.empty()) serveWrapper();
         check(view->add_ProcessFailed(on<ICoreWebView2ProcessFailedEventHandler>(
-            [](Browser& self, auto*, auto* args) {
-                COREWEBVIEW2_PROCESS_FAILED_KIND kind;
-                check(args->get_ProcessFailedKind(&kind));
-                if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED ||
-                    kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED) self.fail();
-            }).Get(), &token));
+            processFailed).Get(), &token));
         check(view->add_NavigationCompleted(on<ICoreWebView2NavigationCompletedEventHandler>(
-            [](Browser& self, auto*, auto* args) {
-                if (self.ready) return;
-                BOOL ok = FALSE;
-                check(args->get_IsSuccess(&ok));
-                ComPtr<ICoreWebView2NavigationCompletedEventArgs2> details;
-                check(args->QueryInterface(IID_PPV_ARGS(&details)));
-                int status = 0;
-                check(details->get_HttpStatusCode(&status));
-                if (!ok || status >= 400) return self.fail();
-                self.ready = true;
-                self.box->send(LR"({"type":"host-ready"})");
-                self.drain();
-            }).Get(), &token));
+            navigationCompleted).Get(), &token));
+    }
+
+    void navigate() {
         if (init.empty()) {
             check(view->Navigate(url.c_str()));
         } else {
@@ -430,37 +561,44 @@ struct Browser : std::enable_shared_from_this<Browser> {
         }
     }
 
-    void run(HWND parent, const std::wstring& directory) {
+    void validateWindow(HWND parent) const {
         DWORD owner = 0;
         GetWindowThreadProcessId(parent, &owner);
         if ((!discovery && owner != GetCurrentProcessId()) || !https(url.c_str())) throw E_INVALIDARG;
+    }
+
+    void createWindow(HWND parent) {
+        validateWindow(parent);
         window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_NOPARENTNOTIFY, L"STATIC", nullptr,
             (discovery ? WS_POPUP : WS_CHILD) | WS_DISABLED | WS_CLIPSIBLINGS | WS_CLIPCHILDREN | SS_BLACKRECT,
             0, 0, 1, 1, parent, nullptr, nullptr, nullptr);
         if (!window || !SetWindowSubclass(window, childProc, 1, reinterpret_cast<DWORD_PTR>(this))) throw E_FAIL;
-        {
-            std::lock_guard guard(box->queue);
-            box->window = window;
-        }
+        std::lock_guard guard(box->queue);
+        box->window = window;
+    }
+
+    static void environmentCreated(Browser& self, HRESULT result, ICoreWebView2Environment* env) {
+        check(result);
+        if (!env) throw E_FAIL;
+        check(env->QueryInterface(IID_PPV_ARGS(&self.environment)));
+        ComPtr<ICoreWebView2ControllerOptions> options;
+        check(self.environment->CreateCoreWebView2ControllerOptions(&options));
+        check(options->put_IsInPrivateModeEnabled(TRUE));
+        check(self.environment->CreateCoreWebView2ControllerWithOptions(self.window, options.Get(),
+            self.on<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
+                [](Browser& host, HRESULT status, ICoreWebView2Controller* created) {
+                    check(status);
+                    if (!created) throw E_FAIL;
+                    host.configure(created);
+                }).Get()));
+    }
+
+    void run(HWND parent, const std::wstring& directory) {
+        createWindow(parent);
         drain();
         if (stopped) return;
         check(CreateCoreWebView2EnvironmentWithOptions(nullptr, directory.c_str(), nullptr,
-            on<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
-                [](Browser& self, HRESULT result, ICoreWebView2Environment* env) {
-                    check(result);
-                    if (!env) throw E_FAIL;
-                    check(env->QueryInterface(IID_PPV_ARGS(&self.environment)));
-                    ComPtr<ICoreWebView2ControllerOptions> options;
-                    check(self.environment->CreateCoreWebView2ControllerOptions(&options));
-                    check(options->put_IsInPrivateModeEnabled(TRUE));
-                    check(self.environment->CreateCoreWebView2ControllerWithOptions(self.window, options.Get(),
-                        self.on<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
-                            [](Browser& host, HRESULT status, ICoreWebView2Controller* created) {
-                                check(status);
-                                if (!created) throw E_FAIL;
-                                host.configure(created);
-                            }).Get()));
-                }).Get()));
+            on<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(environmentCreated).Get()));
         MSG msg{};
         while (!stopped && GetMessageW(&msg, nullptr, 0, 0) > 0) {
             TranslateMessage(&msg);
@@ -468,39 +606,44 @@ struct Browser : std::enable_shared_from_this<Browser> {
         }
     }
 
+    void finishPending() {
+        for (auto& pair : pending) if (pair.second.deferral) pair.second.deferral->Complete();
+    }
+
     ~Browser() {
         {
             std::lock_guard guard(box->queue);
             box->window = nullptr;
         }
-        for (auto& pair : pending) if (pair.second.deferral) pair.second.deferral->Complete();
+        finishPending();
         if (controller) controller->Close();
         if (window) DestroyWindow(window);
     }
 };
-} // namespace
 
-extern "C" __declspec(dllexport) void* __cdecl ydCreateWithFilter(void* parent, const wchar_t* directory,
-        const wchar_t* url, const wchar_t* html, const wchar_t* init, int frameMessages, const wchar_t* userAgent,
-        Listener listener, RequestFilter filter) {
-    if (frameMessages != 2 && (!parent || !filter)) return nullptr;
-    if (!directory || !*directory || !url || !listener) return nullptr;
-    // The JNA library reference can disappear while an STA is winding down.
-    HMODULE module = nullptr;
-    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
-                            reinterpret_cast<LPCWSTR>(&ydCreateWithFilter), &module)) return nullptr;
-    void* handle = nullptr;
-    try {
-        auto box = std::make_shared<Mailbox>();
-        box->listener = listener;
-        box->filter = filter;
-        {
-            std::lock_guard guard(handles);
-            handle = reinterpret_cast<void*>(++serial);
-            players.emplace(handle, box);
-        }
-        std::thread([box, parent, frameMessages, agent = std::wstring(userAgent ? userAgent : L""), dir = std::wstring(directory), source = std::wstring(url),
-                     wrapper = std::wstring(html ? html : L""), script = std::wstring(init ? init : L"")] {
+// JNA owns these strings only until ydCreateWithFilter returns.
+struct BrowserRequest {
+    HWND parent;
+    const wchar_t* directory;
+    const wchar_t* url;
+    const wchar_t* html;
+    const wchar_t* init;
+    int frameMessages;
+    const wchar_t* userAgent;
+
+    bool validHost(RequestFilter filter) const {
+        return frameMessages == 2 || (parent && filter);
+    }
+
+    bool valid(Listener listener, RequestFilter filter) const {
+        return validHost(filter) && hasText(directory) && url && listener;
+    }
+
+    void start(const std::shared_ptr<Mailbox>& box) const {
+        std::thread([box, parent = parent, frameMessages = frameMessages,
+                     agent = copyString(userAgent),
+                     dir = std::wstring(directory), source = std::wstring(url),
+                     wrapper = copyString(html), script = copyString(init)] {
             if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return box->send(errorMessage);
             try {
                 auto host = std::make_shared<Browser>();
@@ -511,16 +654,46 @@ extern "C" __declspec(dllexport) void* __cdecl ydCreateWithFilter(void* parent, 
                 host->frameMessages = frameMessages != 0;
                 host->discovery = frameMessages == 2;
                 host->customAgent = agent;
-                host->run(static_cast<HWND>(parent), dir);
+                host->run(parent, dir);
             } catch (...) { box->send(errorMessage); }
             CoUninitialize();
         }).detach();
+    }
+};
+// Register before launch so callbacks can see the mailbox even during startup.
+// No handle may escape the JNA boundary if creating the worker fails.
+template<class Start>
+void* registerPlayer(Listener listener, RequestFilter filter, Start start) {
+    void* handle = nullptr;
+    try {
+        auto box = std::make_shared<Mailbox>();
+        box->listener = listener;
+        box->filter = filter;
+        {
+            std::lock_guard guard(handles);
+            handle = reinterpret_cast<void*>(++serial);
+            players.emplace(handle, box);
+        }
+        start(box);
         return handle;
     } catch (...) {
         std::lock_guard guard(handles);
         players.erase(handle);
         return nullptr;
     }
+}
+} // namespace
+
+extern "C" __declspec(dllexport) void* __cdecl ydCreateWithFilter(void* parent, const wchar_t* directory,
+        const wchar_t* url, const wchar_t* html, const wchar_t* init, int frameMessages, const wchar_t* userAgent,
+        Listener listener, RequestFilter filter) {
+    const BrowserRequest request{static_cast<HWND>(parent), directory, url, html, init, frameMessages, userAgent};
+    if (!request.valid(listener, filter)) return nullptr;
+    // The JNA library reference can disappear while an STA is winding down.
+    HMODULE module = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                            reinterpret_cast<LPCWSTR>(&ydCreateWithFilter), &module)) return nullptr;
+    return registerPlayer(listener, filter, [&](const auto& box) { request.start(box); });
 }
 
 extern "C" __declspec(dllexport) void __cdecl ydBounds(void* handle, int x, int y, int width, int height) {
@@ -533,14 +706,12 @@ extern "C" __declspec(dllexport) void __cdecl ydBounds(void* handle, int x, int 
 }
 
 extern "C" __declspec(dllexport) void __cdecl ydEval(void* handle, const wchar_t* script) {
-    if (!script || !*script) return;
-    if (auto box = lookup(handle)) {
-        std::lock_guard guard(box->queue);
-        if (box->closed || box->scripts.size() >= 128) return;
-        try { box->scripts.emplace_back(script); }
-        catch (...) { return; }
-        box->wake();
-    }
+    if (!hasText(script)) return;
+    enqueue(handle, [&](Mailbox& box) {
+        if (box.scripts.size() >= 128) return;
+        box.scripts.emplace_back(script);
+        box.wake();
+    });
 }
 
 extern "C" __declspec(dllexport) void __cdecl ydClose(void* handle) {
@@ -570,15 +741,10 @@ extern "C" __declspec(dllexport) void __cdecl ydAd(void* handle, int active) {
 
 extern "C" __declspec(dllexport) void __cdecl ydRespond(void* handle, long long id, int status,
         const wchar_t* reason, const wchar_t* headers, const BYTE* bytes, int length) {
-    if (length < 0 || (length && !bytes) || !reason || !headers) return;
-    if (auto box = lookup(handle)) {
-        std::lock_guard guard(box->queue);
-        if (box->closed) return;
-        try {
-            ResourceReply response{id, status, reason, headers, {}};
-            if (length) response.body.assign(bytes, bytes + length);
-            box->responses.push_back(std::move(response));
-            box->wake();
-        } catch (...) { return; }
-    }
+    const ReplyBody body{bytes, length};
+    if (!body.valid() || !reason || !headers) return;
+    enqueue(handle, [&](Mailbox& box) {
+        box.responses.push_back({id, status, reason, headers, body.copy()});
+        box.wake();
+    });
 }

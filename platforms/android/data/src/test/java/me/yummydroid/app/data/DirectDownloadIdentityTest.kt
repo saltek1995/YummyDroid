@@ -11,6 +11,10 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okio.Buffer
@@ -28,6 +32,43 @@ class DirectDownloadIdentityTest {
     private val replacement = mp4.copyOf().apply { this[lastIndex] = 9 }
     private val tail = byteArrayOf(0, 0, 0, 8) + "free".encodeToByteArray()
 
+    @Test fun truncatedIdentityRestartsDirectTransferAndCompletedVideoIsReusedOffline() = runBlocking {
+        val video = VideoVariant(
+            id = 12, animeId = 23, player = "test", dubbing = "Studio", episode = "1",
+            url = "https://cdn.example/video.mp4", index = 0, durationSeconds = 12, views = 0,
+        )
+        val source = ResolvedVideoStream(video.url, "video/mp4", emptyMap(), selectedVideoHeight = 720)
+        val storage = OfflineAnimeStorage(folder.newFolder())
+        val target = storage.targetFile(video, "mp4", "720p")
+        val previous = DirectDownloadSession(target, "720p", "Studio")
+        previous.temp.writeBytes(mp4)
+        identity(previous).writeText("request\netag")
+        val requests = mutableListOf<Request>()
+        val offline = client.newBuilder().addInterceptor { chain ->
+            val request = chain.request()
+            requests += request
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(replacement.toResponseBody()).build()
+        }.build()
+        val progress = mutableListOf<DownloadProgressInfo>()
+        val transfer = OfflineVideoTransfer(
+            offline, storage, video, source, PreferredQuality.P720, { progress += it }, { false }, { false }, limiter,
+        )
+        val bytes = replacement.size.toLong()
+        val completed = DownloadProgressInfo(1f, bytes, bytes, 0L, "720p", "Studio")
+        assertEquals(target, transfer.download())
+        assertNull(requests.single().header("Range"))
+        assertContentEquals(replacement, target.readBytes())
+        assertEquals(completed, progress.last())
+        assertFalse(identity(previous).exists())
+        assertFalse(previous.temp.exists())
+
+        progress.clear()
+        assertEquals(target, transfer.download())
+        assertEquals(1, requests.size)
+        assertEquals(listOf(completed), progress)
+    }
+
     @Test fun directRuntimeDoesNotRetryInsideTheQueuePermit() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setResponseCode(503))
@@ -41,6 +82,26 @@ class DirectDownloadIdentityTest {
             assertEquals(1, server.requestCount)
             assertFalse(target.exists())
         }
+    }
+
+    @Test fun pauseKeepsTheDirectCheckpointAndRemovalDiscardsBothFilesBeforeAnyRequest() = runBlocking {
+        val session = session()
+        val source = ResolvedVideoStream("https://cdn.example/video.mp4", "video/mp4", emptyMap())
+        session.temp.writeBytes(mp4)
+        identity(session).writeText("request\netag\nresource\n32")
+        val offline = OkHttpClient.Builder().addInterceptor { error("Cancelled transfer requested media") }.build()
+        suspend fun cancel(discard: Boolean) {
+            assertFailsWith<IllegalStateException> {
+                offline.downloadDirectVideoRuntime(session.target, source, "", "", {}, { true }, { discard }, limiter)
+            }
+        }
+        cancel(discard = false)
+        assertContentEquals(mp4, session.temp.readBytes())
+        assertTrue(identity(session).isFile)
+        cancel(discard = true)
+        assertFalse(session.temp.exists())
+        assertFalse(identity(session).exists())
+        assertFalse(session.target.exists())
     }
 
     @Test fun largeHtmlIsNeverPublishedEvenWhenServedAsVideo() = runBlocking {

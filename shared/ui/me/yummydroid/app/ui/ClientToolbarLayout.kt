@@ -286,11 +286,25 @@ internal fun TopCutout.splitToolbar(
     width: Dp, gutter: Dp, tools: Int, sections: Int = 0,
     withCaption: Boolean = sections > 0, pitch: Dp = toolbarPitch(width - gutter * 2),
 ): ToolbarSplit? {
-    val gap = CameraClearance
-    val slot = YummySizes.actionSize + gap
-    val leading = (left - gutter - gap).coerceAtLeast(0.dp)
-    val trailing = (width - right - gutter - gap).coerceAtLeast(0.dp)
-    if (withCaption) {
+    val row = ToolbarCutoutRow(this, width, gutter, tools, sections)
+    return if (withCaption) row.withCaption(pitch) else row.toolsOnly()
+}
+
+private class ToolbarCutoutRow(
+    cutout: TopCutout,
+    private val width: Dp,
+    private val gutter: Dp,
+    private val tools: Int,
+    private val sections: Int,
+) {
+    private val left = cutout.left
+    private val right = cutout.right
+    private val gap = CameraClearance
+    private val slot = YummySizes.actionSize + gap
+    private val leading = (left - gutter - gap).coerceAtLeast(0.dp)
+    private val trailing = (width - right - gutter - gap).coerceAtLeast(0.dp)
+
+    fun withCaption(pitch: Dp): ToolbarSplit? {
         // Keep both groups at their normal edges. Give up caption space first.
         val buttonInset = (pitch - YummySizes.actionSize) / 2
         val after = ((trailing + buttonInset) / pitch).toInt().coerceIn(0, tools)
@@ -309,39 +323,51 @@ internal fun TopCutout.splitToolbar(
                 toolGap = width - gutter - pitch * after - left + gap,
             )
         }
-        // The camera can also be inside the navigation group. Keep all four touch
-        // targets and insert a gap between the two neighbours of the cutout.
         if (after == tools && sections > 1) {
-            val afterTabs = ((trailing - pitch * tools - ToolbarGroupGap) / pitch).toInt().coerceAtLeast(0)
-            val minBefore = (sections - afterTabs).coerceAtLeast(1)
-            val maxBefore = ((leading + buttonInset) / pitch).toInt().coerceAtMost(sections - 1)
-            if (maxBefore >= minBefore) {
-                val space = right + gap - gutter - pitch * maxBefore
-                return ToolbarSplit(sectionGap = SectionGap(maxBefore, space))
-            }
+            splitSections(pitch, buttonInset)?.let { return it }
         }
+        return fitWholeRow(pitch)
+    }
+
+    // The camera can also be inside the navigation group. Keep all four touch
+    // targets and insert a gap between the two neighbours of the cutout.
+    private fun splitSections(pitch: Dp, buttonInset: Dp): ToolbarSplit? {
+        val afterTabs = ((trailing - pitch * tools - ToolbarGroupGap) / pitch).toInt().coerceAtLeast(0)
+        val minBefore = (sections - afterTabs).coerceAtLeast(1)
+        val maxBefore = ((leading + buttonInset) / pitch).toInt().coerceAtMost(sections - 1)
+        if (maxBefore >= minBefore) {
+            val space = right + gap - gutter - pitch * maxBefore
+            return ToolbarSplit(sectionGap = SectionGap(maxBefore, space))
+        }
+        return null
+    }
+
+    private fun fitWholeRow(pitch: Dp): ToolbarSplit? {
         val needed = pitch * (sections + tools) + ToolbarGroupGap
         return when {
             trailing >= needed -> ToolbarSplit(start = (right + gap - gutter).coerceAtLeast(0.dp))
             leading >= needed -> ToolbarSplit(end = (width - left + gap - gutter).coerceAtLeast(0.dp))
             pitch > YummySizes.actionSize -> {
                 val smaller = if (pitch > slot) slot else YummySizes.actionSize
-                splitToolbar(width, gutter, tools, sections, withCaption, smaller)?.let {
+                withCaption(smaller)?.let {
                     it.copy(compactPitch = it.compactPitch ?: smaller)
                 }
             }
             else -> null
         }
     }
-    val needed = slot * tools - gap
-    if (leading < YummySizes.actionSize && trailing >= needed) {
-        return ToolbarSplit(start = (right + gap - gutter).coerceAtLeast(0.dp))
+
+    fun toolsOnly(): ToolbarSplit? {
+        val needed = slot * tools - gap
+        if (leading < YummySizes.actionSize && trailing >= needed) {
+            return ToolbarSplit(start = (right + gap - gutter).coerceAtLeast(0.dp))
+        }
+        if (trailing < YummySizes.actionSize && leading >= needed) {
+            return ToolbarSplit(end = (width - left + gap - gutter).coerceAtLeast(0.dp))
+        }
+        val after = ((trailing + gap) / slot).toInt().coerceIn(0, tools)
+        val before = tools - after
+        if (slot * before - gap > leading) return null
+        return ToolbarSplit(beforeCamera = before)
     }
-    if (trailing < YummySizes.actionSize && leading >= needed) {
-        return ToolbarSplit(end = (width - left + gap - gutter).coerceAtLeast(0.dp))
-    }
-    val after = ((trailing + gap) / slot).toInt().coerceIn(0, tools)
-    val before = tools - after
-    if (slot * before - gap > leading) return null
-    return ToolbarSplit(beforeCamera = before)
 }

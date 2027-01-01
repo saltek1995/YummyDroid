@@ -61,50 +61,13 @@ internal fun Modifier.horizontalScrollEdgeContentFade(
         }
     }.drawWithContent {
         drawContent()
-        val resolvedEdgeWidth = edgeWidthPx.coerceIn(0f, size.width)
-        if (resolvedEdgeWidth <= 0f) return@drawWithContent
+        val width = edgeWidthPx.coerceIn(0f, size.width)
+        if (width <= 0f) return@drawWithContent
         if (backwardProgress > 0.001f) {
-            val resolvedBackwardInset = backwardEdgeInsetPx.coerceIn(0f, size.width)
-            if (resolvedBackwardInset > 0f) {
-                drawRect(
-                    color = Color.Transparent,
-                    topLeft = Offset.Zero,
-                    size = Size(resolvedBackwardInset, size.height),
-                    blendMode = BlendMode.DstIn,
-                )
-            }
-            val resolvedBackwardEdgeWidth = resolvedEdgeWidth.coerceAtMost(size.width - resolvedBackwardInset)
-            if (resolvedBackwardEdgeWidth > 0f) {
-                drawRect(
-                    brush = Brush.horizontalGradient(
-                        colorStops = edgeFadeColorStops(
-                            visibilityFraction = backwardProgress,
-                            fadeFromStart = true,
-                        ),
-                        startX = resolvedBackwardInset,
-                        endX = resolvedBackwardInset + resolvedBackwardEdgeWidth,
-                    ),
-                    topLeft = Offset(resolvedBackwardInset, 0f),
-                    size = Size(resolvedBackwardEdgeWidth, size.height),
-                    blendMode = BlendMode.DstIn,
-                )
-            }
+            val inset = backwardEdgeInsetPx.coerceIn(0f, size.width)
+            drawLeftEdgeFade(inset, width, backwardProgress)
         }
-        if (forwardProgress > 0.001f) {
-            drawRect(
-                brush = Brush.horizontalGradient(
-                    colorStops = edgeFadeColorStops(
-                        visibilityFraction = forwardProgress,
-                        fadeFromStart = false,
-                    ),
-                    startX = size.width - resolvedEdgeWidth,
-                    endX = size.width,
-                ),
-                topLeft = Offset(size.width - resolvedEdgeWidth, 0f),
-                size = Size(resolvedEdgeWidth, size.height),
-                blendMode = BlendMode.DstIn,
-            )
-        }
+        if (forwardProgress > 0.001f) drawRightEdgeFade(size.width, width, forwardProgress)
     }
 }
 
@@ -186,17 +149,19 @@ internal fun rememberHorizontalScrollEdgeVisibility(
         derivedStateOf {
             val layoutInfo = state.layoutInfo
             val visibleItems = layoutInfo.visibleItemsInfo
+            val first = visibleItems.firstOrNull()
+            val last = visibleItems.lastOrNull()
             resolveHorizontalScrollEdgeVisibility(
                 canScrollBackward = state.canScrollBackward,
                 canScrollForward = state.canScrollForward,
-                totalItemsCount = layoutInfo.totalItemsCount,
-                firstVisibleIndex = visibleItems.firstOrNull()?.index,
-                firstVisibleOffset = visibleItems.firstOrNull()?.offset,
-                lastVisibleIndex = visibleItems.lastOrNull()?.index,
-                lastVisibleEndOffset = visibleItems.lastOrNull()?.let { item ->
-                    item.offset + item.size
-                },
-                viewportEndOffset = layoutInfo.viewportSize.width,
+                viewport = HorizontalScrollViewport(
+                    totalItemsCount = layoutInfo.totalItemsCount,
+                    firstVisibleIndex = first?.index,
+                    firstVisibleOffset = first?.offset,
+                    lastVisibleIndex = last?.index,
+                    lastVisibleEndOffset = last?.let { it.offset + it.size },
+                    viewportEndOffset = layoutInfo.viewportSize.width,
+                ),
                 edgeWidthPx = edgeWidthPx,
                 backwardEdgeInsetPx = backwardEdgeInsetPx,
             )
@@ -212,24 +177,28 @@ internal data class HorizontalScrollEdgeVisibility(
     val forwardFraction: Float = if (forward) 1f else 0f,
 )
 
+internal data class HorizontalScrollViewport(
+    val totalItemsCount: Int,
+    val firstVisibleIndex: Int?,
+    val firstVisibleOffset: Int?,
+    val lastVisibleIndex: Int?,
+    val lastVisibleEndOffset: Int?,
+    val viewportEndOffset: Int,
+)
+
 internal fun resolveHorizontalScrollEdgeVisibility(
     canScrollBackward: Boolean,
     canScrollForward: Boolean,
-    totalItemsCount: Int,
-    firstVisibleIndex: Int?,
-    firstVisibleOffset: Int?,
-    lastVisibleIndex: Int?,
-    lastVisibleEndOffset: Int?,
-    viewportEndOffset: Int,
+    viewport: HorizontalScrollViewport,
     edgeWidthPx: Float = 0f,
     backwardEdgeInsetPx: Float = 0f,
 ): HorizontalScrollEdgeVisibility {
-    val resolvedFirstOffset = firstVisibleOffset
-    val resolvedLastEndOffset = lastVisibleEndOffset
-    val hasVisibleItems = totalItemsCount > 0 &&
-        firstVisibleIndex != null &&
+    val resolvedFirstOffset = viewport.firstVisibleOffset
+    val resolvedLastEndOffset = viewport.lastVisibleEndOffset
+    val hasVisibleItems = viewport.totalItemsCount > 0 &&
+        viewport.firstVisibleIndex != null &&
         resolvedFirstOffset != null &&
-        lastVisibleIndex != null &&
+        viewport.lastVisibleIndex != null &&
         resolvedLastEndOffset != null
     if (!hasVisibleItems) return HorizontalScrollEdgeVisibility(backward = false, forward = false)
 
@@ -244,7 +213,7 @@ internal fun resolveHorizontalScrollEdgeVisibility(
     }
     val forwardFraction = if (canScrollForward) {
         edgeFadeProgress(
-            distanceToEdgePx = viewportEndOffset - resolvedLastEndOffset.toFloat(),
+            distanceToEdgePx = viewport.viewportEndOffset - resolvedLastEndOffset.toFloat(),
             fadeWidthPx = resolvedEdgeWidth,
         )
     } else {
@@ -266,106 +235,55 @@ internal fun Modifier.physicalEdgeContentFade(
     fadeBeforeLeftEdge: Boolean = true,
     fadeBeforeRightEdge: Boolean = true,
 ): Modifier {
-    val fade = resolvePhysicalEdgeFade(
-        offsetPx = offsetPx,
+    val left = PhysicalEdgeFade(
+        distanceToEdgePx = offsetPx,
         itemWidthPx = itemWidthPx,
-        viewportEndPx = viewportEndPx,
         fadeWidthPx = fadeWidthPx,
-        fadeBeforeLeftEdge = fadeBeforeLeftEdge,
-        fadeBeforeRightEdge = fadeBeforeRightEdge,
+        fadeBeforeEdge = fadeBeforeLeftEdge,
     )
-    if (!fade.hasVisibleFade) return this
+    val right = PhysicalEdgeFade(
+        distanceToEdgePx = viewportEndPx - (offsetPx + itemWidthPx),
+        itemWidthPx = itemWidthPx,
+        fadeWidthPx = fadeWidthPx,
+        fadeBeforeEdge = fadeBeforeRightEdge,
+    )
+    if (!left.visible && !right.visible) return this
     return graphicsLayer {
         compositingStrategy = CompositingStrategy.Offscreen
     }.drawWithContent {
         drawContent()
-        drawPhysicalEdgeFade(fade)
+        drawPhysicalEdgeFade(left, right, fadeWidthPx)
     }
 }
 
-private data class PhysicalEdgeFade(
-    val leftHiddenPx: Float,
-    val rightHiddenPx: Float,
-    val leftFraction: Float,
-    val rightFraction: Float,
-    val fadeWidthPx: Float,
-) {
-    val hasVisibleFade: Boolean = leftFraction > 0.001f || rightFraction > 0.001f
-}
-
-private fun resolvePhysicalEdgeFade(
-    offsetPx: Float,
-    itemWidthPx: Float,
-    viewportEndPx: Float,
-    fadeWidthPx: Float,
-    fadeBeforeLeftEdge: Boolean,
-    fadeBeforeRightEdge: Boolean,
-): PhysicalEdgeFade {
-    val leftHiddenPx = (-offsetPx).coerceIn(0f, itemWidthPx)
-    val rightHiddenPx = (offsetPx + itemWidthPx - viewportEndPx).coerceIn(0f, itemWidthPx)
-    return PhysicalEdgeFade(
-        leftHiddenPx = leftHiddenPx,
-        rightHiddenPx = rightHiddenPx,
-        leftFraction = physicalEdgeFadeFraction(
-            fadeBeforeEdge = fadeBeforeLeftEdge,
-            distanceToEdgePx = offsetPx,
-            hiddenPx = leftHiddenPx,
-            fadeWidthPx = fadeWidthPx,
-        ),
-        rightFraction = physicalEdgeFadeFraction(
-            fadeBeforeEdge = fadeBeforeRightEdge,
-            distanceToEdgePx = viewportEndPx - (offsetPx + itemWidthPx),
-            hiddenPx = rightHiddenPx,
-            fadeWidthPx = fadeWidthPx,
-        ),
-        fadeWidthPx = fadeWidthPx,
-    )
-}
-
-private fun physicalEdgeFadeFraction(
-    fadeBeforeEdge: Boolean,
+private class PhysicalEdgeFade(
     distanceToEdgePx: Float,
-    hiddenPx: Float,
+    itemWidthPx: Float,
     fadeWidthPx: Float,
-): Float {
-    if (fadeBeforeEdge) {
-        return edgeFadeProgress(
-            distanceToEdgePx = distanceToEdgePx,
-            fadeWidthPx = fadeWidthPx,
-        )
+    fadeBeforeEdge: Boolean,
+) {
+    val hiddenPx = (-distanceToEdgePx).coerceIn(0f, itemWidthPx)
+    val fraction = if (fadeBeforeEdge) {
+        edgeFadeProgress(distanceToEdgePx, fadeWidthPx)
+    } else {
+        (hiddenPx / fadeWidthPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
     }
-    return (hiddenPx / fadeWidthPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+    val visible = fraction > 0.001f
 }
 
-private fun DrawScope.drawPhysicalEdgeFade(fade: PhysicalEdgeFade) {
+private fun DrawScope.drawPhysicalEdgeFade(left: PhysicalEdgeFade, right: PhysicalEdgeFade, fadeWidthPx: Float) {
     val width = size.width
-    val resolvedFadeWidth = fade.fadeWidthPx.coerceIn(1f, width)
-    val leftHidden = fade.leftHiddenPx.coerceIn(0f, width)
-    if (leftHidden > 0f) drawHiddenLeftEdge(leftHidden)
-    if (leftHidden < width && fade.leftFraction > 0.001f) {
-        drawLeftEdgeFade(
-            leftHidden = leftHidden,
-            fadeWidth = resolvedFadeWidth,
-            visibilityFraction = fade.leftFraction,
-        )
-    }
-    val rightVisibleEnd = (width - fade.rightHiddenPx).coerceIn(0f, width)
-    if (fade.rightFraction > 0.001f && rightVisibleEnd > 0f) {
+    val resolvedFadeWidth = fadeWidthPx.coerceIn(1f, width)
+    val leftHidden = left.hiddenPx.coerceIn(0f, width)
+    drawLeftEdgeFade(leftHidden, resolvedFadeWidth, left.fraction)
+    val rightVisibleEnd = (width - right.hiddenPx).coerceIn(0f, width)
+    if (right.visible && rightVisibleEnd > 0f) {
         drawRightEdgeFade(
             rightVisibleEnd = rightVisibleEnd,
             fadeWidth = resolvedFadeWidth,
-            visibilityFraction = fade.rightFraction,
+            visibilityFraction = right.fraction,
         )
     }
-}
-
-private fun DrawScope.drawHiddenLeftEdge(leftHidden: Float) {
-    drawRect(
-        color = Color.Transparent,
-        topLeft = Offset.Zero,
-        size = Size(leftHidden, size.height),
-        blendMode = BlendMode.DstIn,
-    )
 }
 
 private fun DrawScope.drawLeftEdgeFade(
@@ -373,6 +291,15 @@ private fun DrawScope.drawLeftEdgeFade(
     fadeWidth: Float,
     visibilityFraction: Float,
 ) {
+    if (leftHidden > 0f) {
+        drawRect(
+            color = Color.Transparent,
+            topLeft = Offset.Zero,
+            size = Size(leftHidden, size.height),
+            blendMode = BlendMode.DstIn,
+        )
+    }
+    if (!(leftHidden < size.width && visibilityFraction > 0.001f)) return
     val fadeEnd = (leftHidden + fadeWidth).coerceAtMost(size.width)
     drawRect(
         brush = Brush.horizontalGradient(

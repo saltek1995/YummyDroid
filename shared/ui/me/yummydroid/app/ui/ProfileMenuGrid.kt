@@ -46,22 +46,17 @@ internal fun ProfileMenuGrid(layout: ProfileMenuLayout = ProfileMenuLayout.Accou
             Layout(content = content, modifier = Modifier.fillMaxWidth()) { items, constraints ->
                 val width = constraints.maxWidth
                 val gap = if (tight) 4.dp.roundToPx() else 8.dp.roundToPx()
+                val grid = ProfileGridGeometry(items.size, paired, shortcuts)
                 val cell = if (paired) (width - gap).coerceAtLeast(0) / 2 else width
-                val rows = if (paired) (items.size + 1) / 2 else items.size
-                val heights = IntArray(rows)
-                fun row(index: Int) = when {
-                    !paired -> index
-                    shortcuts -> index % rows
-                    else -> index / 2
-                }
+                val heights = IntArray(grid.rows)
                 // The focus bounds of both cells must share their top and bottom even when only
                 // one label wraps. Otherwise a vertical key can jump diagonally to the taller cell.
                 if (paired) items.forEachIndexed { index, item ->
-                    val line = row(index)
+                    val line = grid.row(index)
                     heights[line] = maxOf(heights[line], item.minIntrinsicHeight(cell))
                 }
                 val entries = items.mapIndexed { index, item ->
-                    val line = row(index)
+                    val line = grid.row(index)
                     val entry = item.measure(Constraints.fixedWidth(cell).copy(minHeight = heights[line]))
                     heights[line] = maxOf(heights[line], entry.height)
                     entry
@@ -69,13 +64,24 @@ internal fun ProfileMenuGrid(layout: ProfileMenuLayout = ProfileMenuLayout.Accou
                 val offsets = heights.runningFold(0, Int::plus)
                 layout(width, offsets.last()) {
                     entries.forEachIndexed { index, entry ->
-                        val second = paired && (if (shortcuts) index >= rows else index % 2 == 1)
-                        val line = row(index)
-                        entry.placeRelative(if (second) width - cell else 0,
+                        val line = grid.row(index)
+                        entry.placeRelative(if (grid.secondColumn(index)) width - cell else 0,
                             offsets[line] + (heights[line] - entry.height) / 2)
                     }
                 }
             }
         }
     }
+}
+
+private class ProfileGridGeometry(count: Int, private val paired: Boolean, private val shortcuts: Boolean) {
+    val rows = if (paired) (count + 1) / 2 else count
+
+    fun row(index: Int) = when {
+        !paired -> index
+        shortcuts -> index % rows
+        else -> index / 2
+    }
+
+    fun secondColumn(index: Int) = paired && (if (shortcuts) index >= rows else index % 2 == 1)
 }

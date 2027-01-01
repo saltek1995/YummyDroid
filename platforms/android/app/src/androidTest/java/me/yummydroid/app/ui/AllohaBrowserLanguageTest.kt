@@ -88,7 +88,7 @@ class AllohaBrowserLanguageTest {
 
     private fun productionAcceptLanguage(languages: List<String>, webViewVersion: String?): String {
         val helper = Class.forName("me.yummydroid.app.data.AllohaBrowserHeadersKt")
-            .getMethod("allohaBrowserAcceptLanguage", java.util.List::class.java, String::class.java)
+            .getMethod("allohaBrowserAcceptLanguage", List::class.java, String::class.java)
         return helper.invoke(null, languages, webViewVersion) as String
     }
 
@@ -97,12 +97,6 @@ class AllohaBrowserLanguageTest {
         val info = compat.getMethod("getCurrentWebViewPackage", Context::class.java).invoke(null, context)
         (info as? android.content.pm.PackageInfo)?.versionName
     }.getOrNull()
-
-    private fun <T> onMain(block: () -> T): T {
-        var result: Result<T>? = null
-        InstrumentationRegistry.getInstrumentation().runOnMainSync { result = runCatching(block) }
-        return requireNotNull(result).getOrThrow()
-    }
 
     private class Bridge {
         val languages = LinkedBlockingQueue<List<String>>()

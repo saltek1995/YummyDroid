@@ -19,15 +19,23 @@ fun automaticPlaybackMark(
     online: Boolean,
     edits: AccountEditState,
 ): MarkIntent.ListMark? {
-    if (!authenticated || !online || video.animeId <= 0L || edits.loading || edits.syncing) return null
-    if (edits.pending.any { it is OfflineAccountAction.ListMark && it.animeId == video.animeId }) return null
+    if (!authenticated || !online) return null
+    if (video.animeId <= 0L || edits.blocksAutomaticMark(video.animeId)) return null
     if (!completed) {
         if (!settings.autoMarkWatchingOnPlayback) return null
         // The controller also checks this intent after loading an unknown mark.
         return MarkIntent.ListMark(UserAnimeListMark.Watching, preserveWatched = true)
     }
-    if (!settings.autoMarkWatchedOnCompletedFinalEpisode || details == null ||
-        !details.isFullyReleased() || !video.isFinalEpisodeFor(details, videos)
-    ) return null
+    return settings.completedMark(video, details, videos)
+}
+
+private fun AccountEditState.blocksAutomaticMark(animeId: Long): Boolean =
+    loading || syncing || pending.any { it is OfflineAccountAction.ListMark && it.animeId == animeId }
+
+private fun AppSettings.completedMark(
+    video: VideoVariant, details: AnimeDetails?, videos: List<VideoVariant>,
+): MarkIntent.ListMark? {
+    if (!autoMarkWatchedOnCompletedFinalEpisode || details == null) return null
+    if (!details.isFullyReleased() || !video.isFinalEpisodeFor(details, videos)) return null
     return MarkIntent.ListMark(UserAnimeListMark.Watched)
 }

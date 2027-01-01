@@ -69,6 +69,55 @@ internal class TitleMaterialBindings(
 
 private enum class TitleMaterialExtra { Rating, Collection }
 
+private class MaterialOptions(
+    private val bindings: TitleMaterialBindings,
+    viewerId: Long?,
+) {
+    val signedIn = viewerId != null && viewerId > 0 && viewerId == bindings.ownerId
+    // The score in the header is the rating entry point whenever it exists.
+    val showRating = signedIn && bindings.score == null && bindings.rating != null
+    val canAdd = signedIn && bindings.addToCollection != null
+
+    fun preferred(area: TitleCommunityArea, extra: TitleMaterialExtra?): TitleCommunityArea? = when (extra) {
+        TitleMaterialExtra.Rating -> area.takeUnless { showRating }
+        TitleMaterialExtra.Collection -> area.takeUnless { canAdd }
+        null -> area
+    }
+
+    fun dialog(area: TitleCommunityArea, extra: TitleMaterialExtra?): TitleMaterial.Dialog? = when (extra) {
+        TitleMaterialExtra.Rating -> bindings.rating?.takeIf { signedIn }
+        TitleMaterialExtra.Collection -> bindings.addToCollection?.takeIf { canAdd }
+        null -> bindings.destination(area) as? TitleMaterial.Dialog
+    }
+
+    @Composable
+    fun ExtraRows(
+        animeId: Long,
+        extra: TitleMaterialExtra?,
+        dismiss: () -> Unit,
+        select: (TitleMaterialExtra) -> Unit,
+    ) {
+        DialogMenuDivider()
+        if (showRating) {
+            DialogMenuRow(Icons.Default.Star, uiText(R.string.ui_rate_anime), preferred = extra == TitleMaterialExtra.Rating) {
+                select(TitleMaterialExtra.Rating)
+            }
+        }
+        if (canAdd) {
+            DialogMenuRow(
+                Icons.Default.CollectionsBookmark, uiText(R.string.title_add_to_collection),
+                preferred = extra == TitleMaterialExtra.Collection,
+            ) {
+                select(TitleMaterialExtra.Collection)
+            }
+        }
+        if (animeId > 0) DialogMenuRow(Icons.AutoMirrored.Filled.OpenInNew, uiText(R.string.title_open_on_site)) {
+            dismiss()
+            bindings.onSite(animePageLink(animeId))
+        }
+    }
+}
+
 /** Pages are pushed by the navigator. A dialog replaces the directory in this composition
  * while its scroll position and preferred row remain attached to the parent title. */
 @Composable
@@ -79,7 +128,8 @@ internal fun TitleMaterialBindings.clientTitleMaterials(
     onOpenAnime: (Long) -> Unit,
     onDismiss: () -> Unit,
 ): () -> Unit {
-    val signedIn = viewerId != null && viewerId > 0 && viewerId == ownerId
+    val options = MaterialOptions(this, viewerId)
+    val signedIn = options.signedIn
     var selected by rememberSaveable(animeId, viewerId, signedIn) { mutableStateOf<TitleCommunityArea?>(null) }
     var extra by rememberSaveable(animeId, viewerId, signedIn) { mutableStateOf<TitleMaterialExtra?>(null) }
     var sectionOpen by rememberSaveable(animeId, viewerId, signedIn) { mutableStateOf(false) }
@@ -92,19 +142,7 @@ internal fun TitleMaterialBindings.clientTitleMaterials(
     val scroll = rememberScrollState()
     if (!interactive || !visible) return show
 
-    // The score in the header is the rating entry point whenever it exists.
-    val showRating = signedIn && score == null && rating != null
-    val canAdd = signedIn && addToCollection != null
-    val preferExtra = when (extra) {
-        TitleMaterialExtra.Rating -> showRating
-        TitleMaterialExtra.Collection -> canAdd
-        null -> false
-    }
-    val dialog = when (extra) {
-        TitleMaterialExtra.Rating -> rating?.takeIf { signedIn }
-        TitleMaterialExtra.Collection -> addToCollection?.takeIf { canAdd }
-        null -> destination(area) as? TitleMaterial.Dialog
-    }
+    val dialog = options.dialog(area, extra)
     if (sectionOpen && dialog != null) {
         dialog.content({ sectionOpen = false }) { id ->
             sectionOpen = false
@@ -117,7 +155,7 @@ internal fun TitleMaterialBindings.clientTitleMaterials(
             onDismiss()
         }
         TitleMaterialsDialog(
-            preferred = area.takeUnless { preferExtra },
+            preferred = options.preferred(area, extra),
             scroll = scroll,
             onDismiss = dismiss,
             onSelect = { item ->
@@ -126,25 +164,9 @@ internal fun TitleMaterialBindings.clientTitleMaterials(
                 destination(item).open(animeId) { sectionOpen = true }
             },
         ) {
-            DialogMenuDivider()
-            if (showRating) {
-                DialogMenuRow(Icons.Default.Star, uiText(R.string.ui_rate_anime), preferred = extra == TitleMaterialExtra.Rating) {
-                    extra = TitleMaterialExtra.Rating
-                    sectionOpen = true
-                }
-            }
-            if (canAdd) {
-                DialogMenuRow(
-                    Icons.Default.CollectionsBookmark, uiText(R.string.title_add_to_collection),
-                    preferred = extra == TitleMaterialExtra.Collection,
-                ) {
-                    extra = TitleMaterialExtra.Collection
-                    sectionOpen = true
-                }
-            }
-            if (animeId > 0) DialogMenuRow(Icons.AutoMirrored.Filled.OpenInNew, uiText(R.string.title_open_on_site)) {
-                dismiss()
-                onSite(animePageLink(animeId))
+            options.ExtraRows(animeId, extra, dismiss) {
+                extra = it
+                sectionOpen = true
             }
         }
     }

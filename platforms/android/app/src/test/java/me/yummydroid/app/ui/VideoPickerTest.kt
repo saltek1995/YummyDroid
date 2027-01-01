@@ -483,6 +483,18 @@ class VideoPickerTest {
     }
 
     @Test
+    fun aRemovedSourceOffersEachRemainingPlayerOnceForTheChosenVoice() {
+        val previous = video(1, "Kodik", "North", "1")
+        val first = video(2, "Alloha", "South", "1")
+        val next = video(3, "Alloha", "South", "2")
+        val alternate = video(4, "CVH", "South", "1")
+        val catalog = EpisodeCatalog(listOf(first, next, alternate, video(5, "CVH", "North", "1")))
+        val choices = catalog.sourceChoicesForVoice(first.downloadPlanVoiceKey, previous.groupKey)
+        assertEquals(listOf(first, alternate), choices)
+        assertEquals(listOf(first, next), catalog.presentation(choices.first().groupKey).displayVideos)
+    }
+
+    @Test
     fun changingVoiceKeepsAnAvailableSourceAndRequiresAChoiceWhenItIsMissing() {
         val current = video(1, "Kodik", "North", "1")
         val alternate = video(2, "Alloha", "South", "1")

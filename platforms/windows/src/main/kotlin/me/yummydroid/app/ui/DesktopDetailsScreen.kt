@@ -27,6 +27,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import me.yummydroid.app.R
 import me.yummydroid.app.data.PlaybackProgress
@@ -68,6 +69,141 @@ internal fun DesktopDetailsScreen(
     val site = rememberDesktopTitleMarks(
         api, token, info, onLibraryChanged, onRatingChanged, accountEdits, details.offlineMode,
     )
+    val hero = rememberDesktopTitleHero(details, episodeHistory, site, viewerId, preferences, onPlay)
+    val scope = rememberCoroutineScope()
+    val active = rememberUpdatedState(LocalUiControlEffectsEnabled.current)
+    val controls = remember { DesktopTitleControls(scope, active) }
+    var sharing by remember(info.id) { mutableStateOf(false) }
+    val relatedExpanded = rememberSaveable { mutableStateOf(false) }
+    val backdrop = rememberDetailsBackdrop(info, preferences.current.showBackdrop)
+    DesktopTitleViewport(scroll) { reading, windowSize, toolbar ->
+        DesktopTitleSections(
+            hero, controls, preferences, windowSize.width, api, token, relatedLinks, relatedExpanded,
+            commentsOpen, onRelated, onSite, onComments, onMaterialPage,
+        ) { links ->
+            DesktopTitleWindow(reading, windowSize, backdrop, toolbar, frame) { geometry, caption ->
+                DesktopTitleHeader(
+                    hero, controls, frame, headingFocus, geometry, caption, heroFilters, reading, scroll,
+                ) { fullWidth ->
+                    DesktopTitleActions(
+                        hero, controls, links, fullWidth, headingFocus, enterAtTop,
+                        onShare = { sharing = true }, onReset = onReset,
+                    ) { video, dismiss ->
+                        DesktopTitleDownload(hero, downloads, preferences, video, dismiss, onDownload)
+                    }
+                }
+            }
+        }
+    }
+    if (controls.active && sharing) DesktopTitleShare(info.id, info.title, onDismiss = {
+        sharing = false
+        controls.restoreFocus(DetailsHeroFocusIndex.ShareAction)
+    })
+}
+
+@Composable
+private fun DesktopTitleSections(
+    hero: DesktopTitleHero, controls: DesktopTitleControls, preferences: DesktopPreferences, windowWidth: Dp,
+    api: YummyAnimeApi, token: String?, relatedLinks: TitleLinks, relatedExpanded: MutableState<Boolean>,
+    commentsOpen: Boolean, onRelated: (Long) -> Unit, onSite: (String) -> Unit, onComments: () -> Unit,
+    onMaterialPage: (ClientAccountPage) -> Unit, header: @Composable (ClientTitleLinks) -> Unit,
+) {
+    val info = hero.details.info
+    ClientTitle(
+        details = info,
+        interactive = controls.active,
+        offline = hero.details.offlineMode,
+        viewerId = hero.viewerId,
+        signedIn = hero.site != null,
+        videos = hero.details.videos,
+        order = preferences.current.detailsSectionOrder(hero.viewerId, usePhoneLayout()),
+        windowWidth = windowWidth,
+        relatedExpanded = relatedExpanded.value,
+        onRelatedExpandedChange = { relatedExpanded.value = it },
+        onOpenAnime = { id, _ -> relatedLinks.open(id) },
+        relatedFocus = RelatedTitlesFocus { index, _ ->
+            Modifier.navigationEntryFocus(relatedLinks.returning == info.relatedAnime[index].id)
+        },
+        restoreFocus = controls::requestFocus,
+        episodes = hero.episodes,
+        subscriptions = { dismiss ->
+            if (token != null) BindVoiceSubscriptions(api, token, info.id, dismiss)
+        },
+        materials = {
+            desktopTitleMaterials(
+                info, api, hero.viewerId, token, hero.site,
+                visible = !commentsOpen,
+                onSite = onSite,
+                onPage = onMaterialPage,
+                onComments = onComments,
+            )
+        },
+        header = header,
+        notices = {
+            if (hero.sources.catalog.videos.isEmpty()) {
+                Text(uiText(R.string.ui_no_videos_for_this_anime_yet), Modifier.padding(YummySpacing.lg))
+            }
+        },
+        screenshots = { frames ->
+            ClientTitleScreenshots(
+                frames, interactive = controls.active,
+                thumbnailWidthPx = with(LocalDensity.current) { TitleScreenshotWidth.roundToPx() },
+            ) { index, dismiss -> DesktopTitleArtwork(frames, index, dismiss) }
+        },
+        similar = { DesktopSimilarTitles(api, info, token, onRelated) },
+        comments = {
+            DesktopInlineComments(api, info.id, info.commentsCount, token, hero.viewerId, commentsOpen)
+        },
+    )
+}
+
+@Composable
+private fun DesktopTitleViewport(
+    scroll: ScrollState,
+    content: @Composable (DesktopReading, DpSize, Dp) -> Unit,
+) {
+    val toolbar = LocalShelfOverlayInsets.current.calculateTopPadding()
+    val toolbarPx = with(LocalDensity.current) { toolbar.roundToPx() }
+    val reading = remember(scroll, toolbarPx) { DesktopReading(scroll, toolbarPx) }
+    val windowSize = currentWindowSizeDp()
+    ShelfScrollViewport(topShadeAlpha = {
+        (scroll.value.toFloat() / toolbarPx.coerceAtLeast(1)).coerceIn(0f, 1f)
+    }) { insets ->
+        Column(
+            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+                .verticalScroll(scroll)
+                .padding(bottom = insets.calculateBottomPadding()),
+        ) {
+            content(reading, windowSize, toolbar)
+            Spacer(Modifier.height(YummySpacing.lg))
+        }
+    }
+}
+
+private class DesktopTitleHero(
+    val details: LoadedAnimeDetails,
+    val viewerId: Long?,
+    val site: DesktopTitleMarks?,
+    val sources: DesktopEpisodeSources,
+    val playback: ClientTitlePlayback,
+    val episodes: ClientTitleEpisodes,
+) {
+    val policy = resolveDetailsHeroActionPolicy(
+        playback.watchVideo, playback.resume, !details.offlineMode && sources.downloads.isNotEmpty(), playback.hasProgress,
+        downloadVideo = sources.downloads.firstOrNull(),
+    )
+}
+
+@Composable
+private fun rememberDesktopTitleHero(
+    details: LoadedAnimeDetails,
+    episodeHistory: List<PlaybackProgress>,
+    site: DesktopTitleMarks?,
+    viewerId: Long?,
+    preferences: DesktopPreferences,
+    onPlay: (VideoVariant, Long) -> Unit,
+): DesktopTitleHero {
+    val info = details.info
     val sources = remember(details.videos) { DesktopEpisodeSources(info.id, details.videos) }
     val catalog = sources.catalog
     val history = remember(episodeHistory) { episodeHistory.maxByOrNull { it.updatedAtMs } }
@@ -79,201 +215,183 @@ internal fun DesktopDetailsScreen(
         mutableStateOf(sources.initialGroup(history, savedChoice, details.offlineMode))
     }
     val playback = rememberClientTitlePlayback(info, catalog, selected, history, episodeHistory, offline = details.offlineMode)
-    val policy = resolveDetailsHeroActionPolicy(
-        playback.watchVideo, playback.resume, !details.offlineMode && sources.downloads.isNotEmpty(), playback.hasProgress,
-        downloadVideo = sources.downloads.firstOrNull(),
+    val episodes = ClientTitleEpisodes(
+        catalog, selected, playback.resume, episodeHistory,
+        onPlay = onPlay,
+        onSelect = { group ->
+            selected = group
+            catalog.videos.firstOrNull { it.groupKey == group }?.let {
+                preferences.playbackSelections.rememberSource(viewerId, it)
+            }
+        },
     )
-    val toolbar = LocalShelfOverlayInsets.current.calculateTopPadding()
-    val toolbarPx = with(LocalDensity.current) { toolbar.roundToPx() }
-    val reading = remember(scroll, toolbarPx) { DesktopReading(scroll, toolbarPx) }
-    val scope = rememberCoroutineScope()
-    val active by rememberUpdatedState(LocalUiControlEffectsEnabled.current)
-    val targets = remember {
-        listOf(
-            DetailsHeroFocusIndex.PrimaryAction, DetailsHeroFocusIndex.EpisodesAction,
-            DetailsHeroFocusIndex.MaterialsAction, DetailsHeroFocusIndex.ShareAction,
-            DetailsHeroFocusIndex.SubscriptionsAction, DetailsHeroFocusIndex.ResetAction,
-        ).associateWith { FocusRequester() }
+    return DesktopTitleHero(details, viewerId, site, sources, playback, episodes)
+}
+
+private class DesktopTitleControls(val scope: CoroutineScope, enabled: State<Boolean>) {
+    val active by enabled
+    val targets = listOf(
+        DetailsHeroFocusIndex.PrimaryAction, DetailsHeroFocusIndex.EpisodesAction,
+        DetailsHeroFocusIndex.MaterialsAction, DetailsHeroFocusIndex.ShareAction,
+        DetailsHeroFocusIndex.SubscriptionsAction, DetailsHeroFocusIndex.ResetAction,
+    ).associateWith { FocusRequester() }
+
+    fun requestFocus(index: Int) {
+        if (active) targets[index]?.requestFocusSafely()
     }
-    var sharing by remember(info.id) { mutableStateOf(false) }
+
     fun restoreFocus(index: Int) {
         scope.launch {
             withFrameNanos { }
-            if (active) targets[index]?.requestFocusSafely()
+            requestFocus(index)
         }
     }
-    var relatedExpanded by rememberSaveable { mutableStateOf(false) }
-    val backdrop = rememberDetailsBackdrop(info, preferences.current.showBackdrop)
-    val windowSize = currentWindowSizeDp()
-    ShelfScrollViewport(topShadeAlpha = {
-        (scroll.value.toFloat() / toolbarPx.coerceAtLeast(1)).coerceIn(0f, 1f)
-    }) { insets ->
-        Column(
-            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
-                .verticalScroll(scroll)
-                .padding(bottom = insets.calculateBottomPadding()),
-        ) {
-            ClientTitle(
-                details = info,
-                interactive = active,
-                offline = details.offlineMode,
-                viewerId = viewerId,
-                signedIn = site != null,
-                videos = details.videos,
-                order = preferences.current.detailsSectionOrder(viewerId, usePhoneLayout()),
-                windowWidth = windowSize.width,
-                relatedExpanded = relatedExpanded,
-                onRelatedExpandedChange = { relatedExpanded = it },
-                onOpenAnime = { id, _ -> relatedLinks.open(id) },
-                relatedFocus = RelatedTitlesFocus { index, _ ->
-                    Modifier.navigationEntryFocus(relatedLinks.returning == info.relatedAnime[index].id)
+}
+
+@Composable
+private fun DesktopTitleHeader(
+    hero: DesktopTitleHero,
+    controls: DesktopTitleControls,
+    frame: DesktopFrame,
+    headingFocus: FocusRequester,
+    geometry: DetailsHeroLayoutGeometry,
+    caption: ClientTitleCaption,
+    filters: DetailsHeroFilters?,
+    reading: DesktopReading,
+    scroll: ScrollState,
+    actions: @Composable (Boolean) -> Unit,
+) {
+    val info = hero.details.info
+    val site = hero.site
+    ClientTitleHeader(
+        details = info,
+        online = !hero.details.offlineMode,
+        interactive = controls.active,
+        geometry = geometry,
+        caption = caption,
+        filters = filters,
+        episodeSummary = hero.playback.episodeSummary,
+        episodeAvailabilitySummary = hero.playback.availability,
+        headingModifier = { frame.titleDrag.focusRequester(headingFocus).pointerHoverIcon(PointerIcon.Hand) },
+        onCollapse = { controls.scope.launch { if (controls.active) scroll.scrollTo(0) } },
+        readingModifier = reading.modifier(),
+        rating = {
+            ClientTitleRating(
+                animeId = info.id,
+                interactive = controls.active,
+                viewerId = hero.viewerId,
+                score = if (site == null) info.rating else site.average,
+                canRate = site != null,
+                badge = { score, enabled, show ->
+                    DetailsRatingBadge(score, enabled, show, userRating = site?.rating)
                 },
-                restoreFocus = { index -> if (active) targets[index]?.requestFocusSafely() },
-                episodes = ClientTitleEpisodes(
-                    catalog, selected, playback.resume, episodeHistory,
-                    onPlay = onPlay,
-                    onSelect = { group ->
-                        selected = group
-                        catalog.videos.firstOrNull { it.groupKey == group }?.let {
-                            preferences.playbackSelections.rememberSource(viewerId, it)
-                        }
-                    },
-                ),
-                subscriptions = { dismiss ->
-                    if (token != null) BindVoiceSubscriptions(api, token, info.id, dismiss)
-                },
-                materials = {
-                    desktopTitleMaterials(
-                        info, api, viewerId, token, site,
-                        visible = !commentsOpen,
-                        onSite = onSite,
-                        onPage = onMaterialPage,
-                        onComments = onComments,
-                    )
-                },
-                header = { links ->
-                    DesktopTitleWindow(reading, windowSize, backdrop, toolbar, frame) { geometry, caption ->
-                        ClientTitleHeader(
-                            details = info,
-                            online = !details.offlineMode,
-                            interactive = active,
-                            geometry = geometry,
-                            caption = caption,
-                            filters = heroFilters,
-                            episodeSummary = playback.episodeSummary,
-                            episodeAvailabilitySummary = playback.availability,
-                            headingModifier = { frame.titleDrag.focusRequester(headingFocus).pointerHoverIcon(PointerIcon.Hand) },
-                            onCollapse = { scope.launch { if (active) scroll.scrollTo(0) } },
-                            readingModifier = reading.modifier(),
-                            rating = {
-                                ClientTitleRating(
-                                    animeId = info.id,
-                                    interactive = active,
-                                    viewerId = viewerId,
-                                    score = if (site == null) info.rating else site.average,
-                                    canRate = site != null,
-                                    badge = { score, enabled, show ->
-                                        DetailsRatingBadge(score, enabled, show, userRating = site?.rating)
-                                    },
-                                ) { dismiss -> if (site != null) DesktopRatingDialog(site, dismiss) }
-                            },
-                            posterModifier = { playbackBeside ->
-                                Modifier.focusProperties {
-                                    if (playbackBeside && policy.primaryVideo != null) {
-                                        left = targets.getValue(DetailsHeroFocusIndex.PrimaryAction)
-                                    }
-                                }
-                            },
-                            posterViewer = { url, dismiss ->
-                                DesktopTitleArtwork(listOf(url), 0, dismiss, posterTitle = info.title)
-                            },
-                            actions = { fullWidth ->
-                                ClientTitleActions(
-                                    animeId = info.id,
-                                    interactive = active,
-                                    viewerId = viewerId,
-                                    fullWidth = fullWidth,
-                                    policy = policy,
-                                    signedIn = site != null,
-                                    mark = site?.mark,
-                                    status = { dismiss -> if (site != null) DesktopStatusDialog(site, dismiss) },
-                                    onFavorite = {
-                                        if (active && site != null) scope.launch { site.toggleFavorite() }
-                                    },
-                                    favoriteEnabled = site?.mark != null,
-                                    onSubscriptions = links.subscriptions,
-                                    onPlay = { video, position -> onPlay(video, position ?: 0L) },
-                                    onEpisodes = links.episodes,
-                                    download = { selectedVideo, dismiss ->
-                                        val catalog = remember(sources, downloads.savedTitles) {
-                                            downloads.downloadCatalog(info.id, sources.downloads)
-                                        }
-                                        DownloadPlanDialog(
-                                            animeId = info.id,
-                                            animeTitle = info.title,
-                                            videos = catalog,
-                                            selectedVideo = selectedVideo,
-                                            selected = preferences.downloadQuality,
-                                            downloaded = downloads.downloaded(info.id, withoutTicket = true),
-                                            queued = downloads.queued(info.id, catalog),
-                                            onResolveSampledQualities = downloads::resolveQualities,
-                                            onConfirm = { plan ->
-                                                dismiss()
-                                                onDownload(plan, sources.downloads)
-                                            },
-                                            onDismiss = dismiss,
-                                        )
-                                    },
-                                    onMaterials = links.materials,
-                                    onShare = { sharing = true },
-                                    onReset = {
-                                        onReset()
-                                        restoreFocus(policy.primaryFocusIndex)
-                                    },
-                                    onCancelReset = { restoreFocus(DetailsHeroFocusIndex.ResetAction) },
-                                    target = { index, initial ->
-                                        val target = targets[index]
-                                        val focus = if (target == null) Modifier else Modifier.focusRequester(target)
-                                        if (initial) focus.navigationEntryFocus(enterAtTop, info.id, headingFocus) else focus
-                                    },
-                                    busy = site?.busy == true,
-                                ) {
-                                    val notice = site?.notice
-                                    if (site != null && notice != null && !site.busy) {
-                                        if (site.mark == null) {
-                                            DialogMenuRow(Icons.Default.Refresh, uiText(R.string.title_reload_lists), subtitle = notice) {
-                                                scope.launch { site.load() }
-                                            }
-                                        } else Text(notice, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
-                            },
-                        )
-                    }
-                },
-                notices = {
-                    if (catalog.videos.isEmpty()) {
-                        Text(uiText(R.string.ui_no_videos_for_this_anime_yet), Modifier.padding(YummySpacing.lg))
-                    }
-                },
-                screenshots = { frames ->
-                    ClientTitleScreenshots(
-                        frames, interactive = active,
-                        thumbnailWidthPx = with(LocalDensity.current) { TitleScreenshotWidth.roundToPx() },
-                    ) { index, dismiss -> DesktopTitleArtwork(frames, index, dismiss) }
-                },
-                similar = { DesktopSimilarTitles(api, info, token, onRelated) },
-                comments = {
-                    DesktopInlineComments(api, info.id, info.commentsCount, token, viewerId, commentsOpen)
-                },
-            )
-            Spacer(Modifier.height(YummySpacing.lg))
-        }
+            ) { dismiss -> if (site != null) DesktopRatingDialog(site, dismiss) }
+        },
+        posterModifier = { playbackBeside ->
+            Modifier.focusProperties {
+                if (playbackBeside && hero.policy.primaryVideo != null) {
+                    left = controls.targets.getValue(DetailsHeroFocusIndex.PrimaryAction)
+                }
+            }
+        },
+        posterViewer = { url, dismiss ->
+            DesktopTitleArtwork(listOf(url), 0, dismiss, posterTitle = info.title)
+        },
+        actions = actions,
+    )
+}
+
+@Composable
+private fun DesktopTitleActions(
+    hero: DesktopTitleHero,
+    controls: DesktopTitleControls,
+    links: ClientTitleLinks,
+    fullWidth: Boolean,
+    headingFocus: FocusRequester,
+    enterAtTop: Boolean,
+    onShare: () -> Unit,
+    onReset: () -> Unit,
+    download: @Composable (VideoVariant, () -> Unit) -> Unit,
+) {
+    val info = hero.details.info
+    val site = hero.site
+    ClientTitleActions(
+        animeId = info.id,
+        interactive = controls.active,
+        viewerId = hero.viewerId,
+        fullWidth = fullWidth,
+        policy = hero.policy,
+        signedIn = site != null,
+        mark = site?.mark,
+        status = { dismiss -> if (site != null) DesktopStatusDialog(site, dismiss) },
+        onFavorite = {
+            if (controls.active && site != null) controls.scope.launch { site.toggleFavorite() }
+        },
+        favoriteEnabled = site?.mark != null,
+        onSubscriptions = links.subscriptions,
+        onPlay = { video, position -> hero.episodes.onPlay(video, position ?: 0L) },
+        onEpisodes = links.episodes,
+        download = download,
+        onMaterials = links.materials,
+        onShare = onShare,
+        onReset = {
+            onReset()
+            controls.restoreFocus(hero.policy.primaryFocusIndex)
+        },
+        onCancelReset = { controls.restoreFocus(DetailsHeroFocusIndex.ResetAction) },
+        target = { index, initial ->
+            val target = controls.targets[index]
+            val focus = if (target == null) Modifier else Modifier.focusRequester(target)
+            if (initial) focus.navigationEntryFocus(enterAtTop, info.id, headingFocus) else focus
+        },
+        busy = site?.busy == true,
+    ) {
+        if (site != null) DesktopTitleNotice(site, controls.scope)
     }
-    if (active && sharing) DesktopTitleShare(info.id, info.title, onDismiss = {
-        sharing = false
-        restoreFocus(DetailsHeroFocusIndex.ShareAction)
-    })
+}
+
+@Composable
+private fun DesktopTitleNotice(site: DesktopTitleMarks, scope: CoroutineScope) {
+    val notice = site.notice ?: return
+    if (site.busy) return
+    if (site.mark == null) {
+        DialogMenuRow(Icons.Default.Refresh, uiText(R.string.title_reload_lists), subtitle = notice) {
+            scope.launch { site.load() }
+        }
+    } else {
+        Text(notice, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun DesktopTitleDownload(
+    hero: DesktopTitleHero,
+    downloads: DesktopDownloads,
+    preferences: DesktopPreferences,
+    selectedVideo: VideoVariant,
+    dismiss: () -> Unit,
+    onDownload: (DownloadPlan, List<VideoVariant>) -> Unit,
+) {
+    val info = hero.details.info
+    val sources = hero.sources
+    val catalog = remember(sources, downloads.savedTitles) {
+        downloads.downloadCatalog(info.id, sources.downloads)
+    }
+    DownloadPlanDialog(
+        animeId = info.id,
+        animeTitle = info.title,
+        videos = catalog,
+        selectedVideo = selectedVideo,
+        selected = preferences.downloadQuality,
+        downloaded = downloads.downloaded(info.id, withoutTicket = true),
+        queued = downloads.queued(info.id, catalog),
+        onResolveSampledQualities = downloads::resolveQualities,
+        onConfirm = { plan ->
+            dismiss()
+            onDownload(plan, sources.downloads)
+        },
+        onDismiss = dismiss,
+    )
 }
 
 @Composable

@@ -73,16 +73,8 @@ internal fun LoginDialog(
     },
 ) {
     val context = LocalContext.current
-    val activity = context.findActivity()
-    val passkey = remember(activity) {
-        if (activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) PasskeyLogin(activity) else null
-    }
     val repository = LocalCommunity.current?.repository
-    val canCheck = onPasskeyLogin != null && passkey != null && auth.profile == null
-    var linked by remember(passkey, repository, canCheck) { mutableStateOf(false) }
-    LaunchedEffect(passkey, repository, canCheck) {
-        if (canCheck) linked = verifyPasskey(passkey, repository)
-    }
+    val passkey = rememberLinkedPasskey(auth, repository, onPasskeyLogin, verifyPasskey)
     LaunchedEffect(auth.profile) {
         if (auth.profile != null) onDismiss()
     }
@@ -97,7 +89,7 @@ internal fun LoginDialog(
             rememberLabel = uiText(R.string.saved_accounts_remember),
             loginModifier = Modifier.accountInput(ContentType.Username + ContentType.EmailAddress),
             passwordModifier = Modifier.accountInput(ContentType.Password),
-            onPasskey = if (linked && onPasskeyLogin != null && passkey != null) ({ onPasskeyLogin(passkey) }) else null,
+            onPasskey = if (onPasskeyLogin != null && passkey != null) ({ onPasskeyLogin(passkey) }) else null,
             onOpenSite = { path -> context.openUrl(sitePageUrl(siteBaseUrl, path)) },
             emailDialog = if (repository == null) null else ({ request, email, onBack ->
                 AndroidAccountDialog(repository, request.mode, siteBaseUrl, initialEmail = email, onDismiss = onBack)
@@ -105,6 +97,25 @@ internal fun LoginDialog(
             showError = { InlineErrorMessage(message = it) },
         ),
     )
+}
+
+@Composable
+private fun rememberLinkedPasskey(
+    auth: AuthUiState,
+    repository: YummyAnimeRepository?,
+    onPasskeyLogin: ((PasskeyLogin) -> Unit)?,
+    verifyPasskey: suspend (PasskeyLogin, YummyAnimeRepository?) -> Boolean,
+): PasskeyLogin? {
+    val activity = LocalContext.current.findActivity()
+    val passkey = remember(activity) {
+        if (activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) PasskeyLogin(activity) else null
+    }
+    val canCheck = onPasskeyLogin != null && passkey != null && auth.profile == null
+    var linked by remember(passkey, repository, canCheck) { mutableStateOf(false) }
+    LaunchedEffect(passkey, repository, canCheck) {
+        if (canCheck) linked = verifyPasskey(passkey, repository)
+    }
+    return if (linked) passkey else null
 }
 
 internal fun Modifier.accountInput(type: ContentType, enabled: Boolean = true): Modifier =

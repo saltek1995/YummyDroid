@@ -44,7 +44,11 @@ data class CollectionDraft(
         // A field already saved with the same value no longer needs a local edit.
         val changes = patch(original).keys.intersect(patch(latest).keys)
         if (!keepLocalConflicts && original.conflictsWith(latest, changes)) return null
-        return latest.copy(
+        return applyChangesTo(latest, changes)
+    }
+
+    private fun applyChangesTo(latest: CollectionDraft, changes: Set<String>): CollectionDraft =
+        latest.copy(
             title = if ("title" in changes) title else latest.title,
             description = if ("description" in changes) description else latest.description,
             isPublic = if ("public" in changes) isPublic else latest.isPublic,
@@ -52,16 +56,19 @@ data class CollectionDraft(
             unknownLanguage = if ("language" in changes) null else latest.unknownLanguage,
             entries = if ("anime_ids" in changes) entries else latest.entries,
         )
-    }
 
     private val languageCode: String? get() = language?.apiCode ?: unknownLanguage
 
-    internal fun conflictsWith(latest: CollectionDraft, changes: Set<String>): Boolean =
-        ("title" in changes && title.trim() != latest.title.trim()) ||
-            ("description" in changes && description != latest.description) ||
-            ("public" in changes && isPublic != latest.isPublic) ||
-            ("language" in changes && languageCode != latest.languageCode) ||
-            ("anime_ids" in changes && entries.map(CollectionEntry::id) != latest.entries.map(CollectionEntry::id))
+    internal fun conflictsWith(latest: CollectionDraft, changes: Set<String>): Boolean = changes.any { field ->
+        when (field) {
+            "title" -> title.trim() != latest.title.trim()
+            "description" -> description != latest.description
+            "public" -> isPublic != latest.isPublic
+            "language" -> languageCode != latest.languageCode
+            "anime_ids" -> entries.map(CollectionEntry::id) != latest.entries.map(CollectionEntry::id)
+            else -> false
+        }
+    }
 
     internal fun changesFrom(original: CollectionDraft?): JsonObject {
         require(title.isNotBlank())
@@ -107,9 +114,9 @@ suspend fun YummyAnimeApi.ownerCollections(
     ownerId: Long,
     viewerId: Long?,
     token: String?,
-    offset: Int,
-    limit: Int,
+    page: PageWindow,
 ): RepositoryContent<List<AnimeCollectionSummary>> = withContext(Dispatchers.IO) {
+    val (offset, limit) = page
     require(ownerId > 0 && offset in 0..100_000_000 && limit in 1..100)
     val authenticated = viewerId == ownerId
     require(!authenticated || !token.isNullOrBlank())
@@ -131,12 +138,16 @@ suspend fun YummyAnimeApi.readCollection(
 ): ViewedCollection = withContext(Dispatchers.IO) {
     require(id > 0 && (viewerId == null || (viewerId > 0 && !token.isNullOrBlank())))
     val dto = getCollectionDto(id, if (viewerId != null) token else null)
-    val owner = viewerId != null && viewerId == dto.owner?.id
-    check(dto.id == id && (owner || dto.isPublic != false))
-    val summary = dto.toAnimeCollectionSummary()
-    if (viewerId == null) return@withContext ViewedCollection(summary)
-    val draft = if (owner) dto.toDraft(summary) else null
-    ViewedCollection(summary, viewerId, dto.likes?.vote ?: 0, draft)
+    dto.viewedBy(id, viewerId)
+}
+
+private fun CollectionDto.viewedBy(requestedId: Long, viewerId: Long?): ViewedCollection {
+    val isOwner = viewerId != null && viewerId == owner?.id
+    check(id == requestedId && (isOwner || isPublic != false))
+    val summary = toAnimeCollectionSummary()
+    if (viewerId == null) return ViewedCollection(summary)
+    val draft = if (isOwner) toDraft(summary) else null
+    return ViewedCollection(summary, viewerId, likes?.vote ?: 0, draft)
 }
 
 private fun CollectionDto.toDraft(summary: AnimeCollectionSummary): CollectionDraft? {

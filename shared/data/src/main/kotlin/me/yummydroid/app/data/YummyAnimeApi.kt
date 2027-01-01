@@ -310,45 +310,21 @@ class YummyAnimeApi(
     initialContentLanguage: ContentLanguage = ContentLanguage.Russian,
 ) : YummyAnimeApiRuntime(client, initialContentLanguage)
 
+// Endpoints validate or clamp these values according to their own paging contracts.
+data class PageWindow(val offset: Int, val limit: Int)
+
 // YummyAnimeCatalogApi
 internal class YummyAnimeCatalogApi(
     private val transport: YummyAnimeApiTransport,
 ) {
-    suspend fun featuredAnime(
-        limit: Int,
-        offset: Int,
+    suspend fun catalogPage(
+        query: String?,
+        page: PageWindow,
         filters: BrowseFilters,
         authToken: String?,
         ids: Set<Long>,
     ): List<Anime> {
-        return loadAnime(
-            filters.toAnimeQueryParams(
-                query = null,
-                limit = limit,
-                offset = offset,
-                ids = ids,
-            ),
-            authToken,
-        )
-    }
-
-    suspend fun search(
-        query: String,
-        limit: Int,
-        offset: Int,
-        filters: BrowseFilters,
-        authToken: String?,
-        ids: Set<Long>,
-    ): List<Anime> {
-        return loadAnime(
-            filters.toAnimeQueryParams(
-                query = query,
-                limit = limit,
-                offset = offset,
-                ids = ids,
-            ),
-            authToken,
-        )
+        return loadAnime(filters.toAnimeQueryParams(query, page.limit, page.offset, ids), authToken)
     }
 
     suspend fun searchAll(query: String, filters: BrowseFilters, authToken: String?, ids: Set<Long>): List<Anime> {
@@ -412,7 +388,16 @@ internal class YummyAnimeCatalogApi(
         ) return variants
 
         // Some responses only flag the title. Resolve its voices once, never once per episode.
-        val subscriptions = try {
+        val subscriptions = loadVideoSubscriptions(animeId, token) ?: return variants
+        val active = mutableMapOf<Pair<String, String>, Boolean>()
+        return variants.map { video ->
+            val subscribed = active.getOrPut(video.subscriptionSourceKey) { subscriptions.any { it.matchesVideo(video) } }
+            if (subscribed) video.copy(subscribed = true) else video
+        }
+    }
+
+    private suspend fun loadVideoSubscriptions(animeId: Long, token: String): List<VideoSubscription>? =
+        try {
             val entries = transport.get<List<SubscriptionDataDto>>(
                 path = "/anime/$animeId/subscriptions",
                 authToken = token,
@@ -422,14 +407,8 @@ internal class YummyAnimeCatalogApi(
             failure.throwIfCancellation()
             if (failure.isUnauthorizedApiError() || failure is CaptchaRequiredException) throw failure
             // A failed optional lookup must not block opening the title.
-            return variants
+            null
         }
-        val active = mutableMapOf<Pair<String, String>, Boolean>()
-        return variants.map { video ->
-            val subscribed = active.getOrPut(video.subscriptionSourceKey) { subscriptions.any { it.matchesVideo(video) } }
-            if (subscribed) video.copy(subscribed = true) else video
-        }
-    }
 
     suspend fun getSchedule(): List<ScheduleAnime> {
         return transport.get<List<ScheduleAnimeDto>>(path = "/anime/schedule")
@@ -477,40 +456,46 @@ internal class YummyAnimeCommunityApi(
         val first = page(0)
         check(first.id == id && (token != null || first.isPublic != false))
         val firstEntries = first.animes ?: return first.copy(entriesComplete = false)
-        val items = firstEntries.associateByTo(linkedMapOf(), AnimeDto::animeId)
-        val total = first.count?.takeIf { it >= 0 }
-        var offset = firstEntries.size
-        var received = firstEntries.size
-        var complete = true
-        var conflictingTotals = false
-        while (received > 0 && (if (total != null && total > 0) items.size < total else received >= pageSize)) {
+        val pages = CollectionPages(first, firstEntries)
+        while (pages.hasMore(pageSize)) {
             currentCoroutineContext().ensureActive()
-            val next = page(offset)
-            check(next.id == id && (next.owner == null || next.owner.id == first.owner?.id))
+            if (!pages.append(page(pages.offset))) return pages.result(complete = false)
+        }
+        return pages.result(complete = true)
+    }
+
+    private class CollectionPages(private val first: CollectionDto, firstEntries: List<AnimeDto>) {
+        private val items = firstEntries.associateByTo(linkedMapOf(), AnimeDto::animeId)
+        private val total = first.count?.takeIf { it >= 0 }
+        private var conflictingTotals = false
+        private var received = firstEntries.size
+        var offset = firstEntries.size
+            private set
+
+        fun hasMore(pageSize: Int): Boolean =
+            received > 0 && (if (total != null && total > 0) items.size < total else received >= pageSize)
+
+        fun append(next: CollectionDto): Boolean {
+            check(next.id == first.id && (next.owner == null || next.owner.id == first.owner?.id))
             check(next.isPublic != false || first.isPublic == false)
             if (next.count != null && next.count != total) conflictingTotals = true
-            val entries = next.animes
-            if (entries == null) {
-                complete = false
-                break
-            }
+            val entries = next.animes ?: return false
             received = entries.size
-            if (received == 0) break
+            offset += received
             val before = items.size
             entries.associateByTo(items, AnimeDto::animeId)
-            if (items.size == before) {
-                // A server ignoring offset can repeat a full page even when it omits the total.
-                complete = false
-                break
-            }
-            offset += received
+            // A server ignoring offset can repeat a full page even when it omits the total.
+            return received == 0 || items.size > before
         }
-        val entriesComplete = complete && !conflictingTotals && (total == null || total == items.size)
-        return first.copy(
-            animes = items.values.toList(),
-            count = if (entriesComplete) items.size else total.takeUnless { conflictingTotals },
-            entriesComplete = entriesComplete,
-        )
+
+        fun result(complete: Boolean): CollectionDto {
+            val entriesComplete = complete && !conflictingTotals && (total == null || total == items.size)
+            return first.copy(
+                animes = items.values.toList(),
+                count = if (entriesComplete) items.size else total.takeUnless { conflictingTotals },
+                entriesComplete = entriesComplete,
+            )
+        }
     }
 
     suspend fun getAnimeCollections(animeId: Long, offset: Int, limit: Int): List<AnimeCollectionSummary> {
@@ -522,14 +507,14 @@ internal class YummyAnimeCommunityApi(
     }
 
     suspend fun getAnimeComments(
-        animeId: Long, offset: Int, limit: Int, token: String?, sort: CommentSort,
+        animeId: Long, page: PageWindow, token: String?, sort: CommentSort,
     ): List<AnimeComment> {
         return transport.get<CommentsResponseDto>(
             path = "/comments/anime/$animeId",
             authToken = token,
             params = listOf(
-                "limit" to limit.coerceIn(1, 50).toString(),
-                "skip" to offset.coerceAtLeast(0).toString(),
+                "limit" to page.limit.coerceIn(1, 50).toString(),
+                "skip" to page.offset.coerceAtLeast(0).toString(),
                 "sort" to sort.value,
             ),
         ).comments.map { it.toAnimeComment() }
@@ -643,24 +628,15 @@ internal class YummyAnimeNotificationApi(
         }
     }
 
-    suspend fun getProfileNotifications(
-        token: String,
-        types: List<String>,
-        subTypes: List<String>,
-        offset: Int,
-        limit: Int,
-    ): List<SiteNotification> = getProfileNotificationPage(token, types, subTypes, offset, limit).notifications
-
     suspend fun getProfileNotificationPage(
         token: String,
+        page: PageWindow,
         types: List<String>,
         subTypes: List<String>,
-        offset: Int,
-        limit: Int,
     ): ProfileNotificationPage {
         val rows = transport.get<List<NotificationDto>>(
             path = "/profile/notifications",
-            params = notificationParams(types, subTypes, offset, limit),
+            params = notificationParams(types, subTypes, page),
             authToken = token,
         )
         return ProfileNotificationPage(rows.mapNotNull { it.toSiteNotification() }, rows.size)
@@ -702,12 +678,11 @@ internal class YummyAnimeNotificationApi(
     private fun notificationParams(
         types: List<String>,
         subTypes: List<String>,
-        offset: Int,
-        limit: Int,
+        page: PageWindow,
     ): List<Pair<String, String>> = buildList {
         types.forEach { add("type" to it) }
         subTypes.forEach { add("sub_type" to it) }
-        add("offset" to offset.coerceAtLeast(0).toString())
-        add("limit" to limit.coerceIn(1, 100).toString())
+        add("offset" to page.offset.coerceAtLeast(0).toString())
+        add("limit" to page.limit.coerceIn(1, 100).toString())
     }
 }

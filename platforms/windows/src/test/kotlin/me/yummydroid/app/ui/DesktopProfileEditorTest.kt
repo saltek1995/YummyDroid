@@ -228,8 +228,9 @@ class DesktopProfileEditorTest {
 
     @Test
     fun picturesAreCroppedReencodedAndBoundedBeforeUpload() {
+        val source = markedPicture()
         for (kind in ProfileImageKind.entries) {
-            val png = picture(kind)
+            val png = prepareDesktopProfileImage(source, kind)
             val preview = ImageIO.read(png.inputStream())
             assertEquals(kind.width, preview.width)
             assertEquals(kind.height, preview.height)
@@ -252,7 +253,9 @@ class DesktopProfileEditorTest {
         assertFailsWith<IllegalArgumentException> { prepareDesktopProfileImage(invalid, ProfileImageKind.Avatar) }
     }
 
-    private fun picture(kind: ProfileImageKind): ByteArray {
+    private fun picture(kind: ProfileImageKind): ByteArray = prepareDesktopProfileImage(markedPicture(), kind)
+
+    private fun markedPicture(): java.io.File {
         val file = temporary.newFile()
         val source = BufferedImage(80, 40, BufferedImage.TYPE_INT_RGB)
         val graphics = source.createGraphics()
@@ -264,6 +267,6 @@ class DesktopProfileEditorTest {
         }
         ImageIO.write(source, "png", file)
         file.appendText("private marker")
-        return prepareDesktopProfileImage(file, kind)
+        return file
     }
 }

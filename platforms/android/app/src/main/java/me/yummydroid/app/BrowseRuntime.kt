@@ -123,14 +123,7 @@ internal class BrowseContentCoordinator(
             ready = ready,
             current = { currentState().contentContext() == context },
             canReceive = { currentState().canReceiveSiteHistory },
-            onStart = { showCache ->
-                if (force || showCache) updateState { current ->
-                    if (current.contentContext() != context) current else current.copy(
-                        historyBrowseRevision = if (force) current.historyBrowseRevision + 1L else current.historyBrowseRevision,
-                        historyAnime = if (showCache) LoadState.Loading else current.historyAnime,
-                    )
-                }
-            },
+            onStart = { showCache -> startHistoryRefresh(context, force, showCache) },
         ) { visit ->
             val lease = visit.lease
             val resolution = watchHistoryCoordinator.load(
@@ -147,6 +140,16 @@ internal class BrowseContentCoordinator(
                 onPlaybackHistoryUpdated = { if (lease.isCurrent) onPlaybackHistoryUpdated() },
             ) ?: return@request
             updateHistoryIfCurrent(lease, context) { it.withHistoryResolution(resolution, historyUnavailableMessage) }
+        }
+    }
+
+    private fun startHistoryRefresh(context: ContentContext, force: Boolean, showCache: Boolean) {
+        if (!force && !showCache) return
+        updateState { current ->
+            if (current.contentContext() != context) current else current.copy(
+                historyBrowseRevision = if (force) current.historyBrowseRevision + 1L else current.historyBrowseRevision,
+                historyAnime = if (showCache) LoadState.Loading else current.historyAnime,
+            )
         }
     }
 

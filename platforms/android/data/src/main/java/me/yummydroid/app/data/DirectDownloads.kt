@@ -51,26 +51,14 @@ internal fun File.isCompletedDownloadFile(): Boolean {
     return isFile && isCompletedVideoSize(length()) && !extension.equals("m3u8", ignoreCase = true)
 }
 
-internal suspend fun OkHttpClient.downloadDirectVideo(
-    storage: OfflineAnimeStorage,
-    video: VideoVariant,
-    stream: ResolvedVideoStream,
-    preferredQuality: PreferredQuality,
-    onProgress: (DownloadProgressInfo) -> Unit,
-    isCancelled: () -> Boolean,
-    deletePartialOnCancel: () -> Boolean,
-    bandwidthLimiter: DownloadBandwidthLimiter,
-): File {
+internal suspend fun OfflineVideoTransfer.downloadDirectVideo(): File {
     stream.downloadQualityInfo().requireExact(preferredQuality)
     val qualityTitle = stream.qualityTitle()
     val target = storage.targetFile(video, stream.directDownloadExtension(), qualityTitle.ifBlank { "auto" })
-    val voiceTitle = video.downloadVoiceTitle()
     if (target.isCompletedDownloadFile() && target.hasDirectHeader(target.extension, target.length())) {
-        target.deleteDownloadParts()
-        onProgress(target.completedDownloadProgress(target.downloadQualityTitle(), voiceTitle))
-        return target
+        return reuseCompleted(target, target.downloadQualityTitle())
     }
-    return downloadDirectVideoRuntime(
+    return client.downloadDirectVideoRuntime(
         target = target,
         stream = stream,
         qualityTitle = qualityTitle,
@@ -146,7 +134,7 @@ internal suspend fun OkHttpClient.downloadDirectVideoRuntime(
     val shouldReportCompletion = try {
         downloadDirectVideoAttempt(session, stream, onProgress, isCancelled, bandwidthLimiter)
     } catch (failure: Exception) {
-        if (isDirectDownloadCancelled(failure, isCancelled) && deletePartialOnCancel()) {
+        if (shouldDiscardPartial(failure, isCancelled, deletePartialOnCancel)) {
             session.discardDirectDownloadPartial()
         }
         throw failure
@@ -161,9 +149,12 @@ private fun DirectDownloadSession.directDownloadIdentityFile() = File(temp.paren
 
 private fun DirectDownloadSession.discardDirectDownloadPartial() {
     // Invalidate first: failed deletion must never leave reusable metadata for old bytes.
-    val metadata = directDownloadIdentityFile()
-    if (metadata.exists() && !metadata.delete()) throw IOException("Cannot remove download identity")
-    if (temp.exists() && !temp.delete()) throw IOException("Cannot remove partial download")
+    directDownloadIdentityFile().deleteIfPresent("Cannot remove download identity")
+    temp.deleteIfPresent("Cannot remove partial download")
+}
+
+internal fun File.deleteIfPresent(message: String) {
+    if (exists() && !delete()) throw IOException(message)
 }
 
 private fun DirectDownloadSession.readDirectDownloadIdentity(): DirectTransferCheckpoint? {
@@ -172,23 +163,26 @@ private fun DirectDownloadSession.readDirectDownloadIdentity(): DirectTransferCh
     } catch (_: IOException) {
         return null
     }
-    // Older identities contain the two fingerprints and the ETag, without an expected size.
-    val total = when (lines.size) {
-        3 -> -1L
-        4 -> lines[3].toLongOrNull() ?: return null
-        else -> return null
-    }
+    val total = lines.directDownloadTotal() ?: return null
     if (!temp.isFile || !temp.hasDirectHeader(target.extension, total)) return null
     return DirectTransferCheckpoint(1, lines[0], lines[2], lines[1], total, temp.length())
+}
+
+// Older identities contain the two fingerprints and the ETag, without an expected size.
+private fun List<String>.directDownloadTotal(): Long? = when (size) {
+    3 -> -1L
+    4 -> this[3].toLongOrNull()
+    else -> null
 }
 
 private fun File.hasDirectHeader(extension: String, total: Long): Boolean =
     inputStream().use { hasDirectVideoHeader(it.directVideoHeader(), total, extension) }
 
-private fun isDirectDownloadCancelled(
+private fun shouldDiscardPartial(
     throwable: Throwable,
     isCancelled: () -> Boolean,
-): Boolean = isCancelled() || throwable.message.equals("Download cancelled", ignoreCase = true)
+    deletePartialOnCancel: () -> Boolean,
+): Boolean = (isCancelled() || throwable.message.equals("Download cancelled", ignoreCase = true)) && deletePartialOnCancel()
 
 // DirectVideoResponseWriter
 private suspend fun Response.writeDirectDownloadBody(

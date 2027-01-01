@@ -18,6 +18,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 
 data class EpisodeLabels(val fillers: Set<Int> = emptySet(), val recaps: Set<Int> = emptySet())
 
@@ -47,30 +48,38 @@ internal class TenraiEpisodeSource(
         if (myAnimeListId <= 0L) return@withLock EpisodeLabels()
         cache[myAnimeListId]?.takeIf { it.expiresAt > nowMs() }?.let { return@withLock it.labels }
         if (nowMs() < retryAfter) return@withLock EpisodeLabels()
-        val fillers = mutableSetOf<Int>()
-        val recaps = mutableSetOf<Int>()
-        val complete = try {
-            withTimeoutOrNull(12_000L) {
-                // Ask for marked episodes only, even when the title has thousands of episodes.
-                for (filter in listOf("filler", "recap")) {
-                    for (page in 1..3) {
-                        if (!readPage(myAnimeListId, filter, page, fillers, recaps)) break
-                    }
-                }
-                true
-            } == true
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            false
-        }
+        val marked = MarkedEpisodes()
+        val complete = loadMarkedEpisodes(myAnimeListId, marked)
         currentCoroutineContext().ensureActive()
-        // Keep verified rows on partial failure, but allow another attempt sooner.
-        val labels = EpisodeLabels(fillers, recaps)
+        val labels = EpisodeLabels(marked.fillers, marked.recaps)
+        cacheLabels(myAnimeListId, labels, complete)
+        labels
+    }
+
+    // Keep verified rows on partial failure, but allow another attempt sooner.
+    private fun cacheLabels(myAnimeListId: Long, labels: EpisodeLabels, complete: Boolean) {
         val ttl = if (complete) TimeUnit.HOURS.toMillis(12) else TimeUnit.MINUTES.toMillis(5)
         cache[myAnimeListId] = Cached(labels, nowMs() + ttl)
         if (cache.size > 64) cache.remove(cache.keys.first())
-        labels
+    }
+
+    private suspend fun loadMarkedEpisodes(malId: Long, marked: MarkedEpisodes): Boolean = try {
+        withTimeoutOrNull(12_000L) {
+            // Ask for marked episodes only, even when the title has thousands of episodes.
+            readPages(malId, "filler", marked)
+            readPages(malId, "recap", marked)
+            true
+        } == true
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        false
+    }
+
+    private suspend fun readPages(malId: Long, filter: String, marked: MarkedEpisodes) {
+        for (page in 1..3) {
+            if (!readPage(malId, filter, page, marked)) break
+        }
     }
 
     // https://api.tenrai.org/documentation/endpoints/anime-id-episodes
@@ -79,8 +88,7 @@ internal class TenraiEpisodeSource(
         malId: Long,
         filter: String,
         page: Int,
-        fillers: MutableSet<Int>,
-        recaps: MutableSet<Int>,
+        marked: MarkedEpisodes,
     ): Boolean {
         val request = Request.Builder()
             .url("https://api.tenrai.org/v1/anime/$malId/episodes?$filter=true&page=$page")
@@ -90,14 +98,26 @@ internal class TenraiEpisodeSource(
         if (nextRequestAt > now) delay(nextRequestAt - now)
         nextRequestAt = nowMs() + 550L
         return client.withCancellableResponse(request) { response ->
-            if (response.code == 429 || response.code == 503) {
-                val seconds = response.header("Retry-After")?.toLongOrNull()?.coerceIn(1L, 86_400L) ?: 60L
-                retryAfter = nowMs() + seconds * 1_000L
-            }
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+            response.checkPageStatus()
             val source = response.body.source()
             if (source.request(1_048_577L)) throw IOException("Episode metadata too large")
-            val result = Json.parseToJsonElement(source.readUtf8()).jsonObject
+            marked.addPage(Json.parseToJsonElement(source.readUtf8()).jsonObject)
+        }
+    }
+
+    private fun Response.checkPageStatus() {
+        if (code == 429 || code == 503) {
+            val seconds = header("Retry-After")?.toLongOrNull()?.coerceIn(1L, 86_400L) ?: 60L
+            retryAfter = nowMs() + seconds * 1_000L
+        }
+        if (!isSuccessful) throw IOException("HTTP $code")
+    }
+
+    private class MarkedEpisodes {
+        val fillers = mutableSetOf<Int>()
+        val recaps = mutableSetOf<Int>()
+
+        fun addPage(result: JsonObject): Boolean {
             val marked = JsonPrimitive(true)
             for (item in result.getValue("data").jsonArray) {
                 val row = item as? JsonObject ?: continue
@@ -106,7 +126,7 @@ internal class TenraiEpisodeSource(
                 if (row["filler"] == marked) fillers += number
                 if (row["recap"] == marked) recaps += number
             }
-            result["pagination"]?.jsonObject?.get("has_next_page") == marked
+            return result["pagination"]?.jsonObject?.get("has_next_page") == marked
         }
     }
 }

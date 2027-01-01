@@ -76,23 +76,29 @@ internal class PlaybackLoadErrorHandlingPolicy(
         } else loadErrorInfo.errorCount
         if (details?.statusCode == 429) return C.TIME_UNSET
         val deadline = details?.retryAtEpochMs
-        if (deadline != null && deadline > now) {
-            // Compare before subtracting: untrusted absolute deadlines may span the Long range.
-            if (loadErrorInfo.errorCount !in 1..2 ||
-                (now <= Long.MAX_VALUE - 30_000L && deadline > now + 30_000L)) return C.TIME_UNSET
-            return maxOf(deadline - now, super.getRetryDelayMsFor(loadErrorInfo))
-        }
+        if (deadline != null && deadline > now) return retryAfterDelay(loadErrorInfo, now, deadline)
         if (details?.statusCode == 403 && provider != PlaybackProvider.Unknown) {
-            // Queued samples can hide a rejected load while Media3 keeps retrying for
-            // minutes. Alloha's own HLS player bounds each fragment's retries to four.
-            if (provider == PlaybackProvider.Alloha && forbiddenCount > 4) return C.TIME_UNSET
-            // TIME_UNSET permanently stops the loader even while playable samples remain.
-            // Let Media3 propagate persistent failures when those samples run out instead.
-            // Preserve its non-retryable errors and avoid immediate repeated CDN requests.
-            val delay = super.getRetryDelayMsFor(loadErrorInfo)
-            return if (delay == C.TIME_UNSET) C.TIME_UNSET else maxOf(2_000L, delay)
+            return forbiddenDelay(loadErrorInfo, forbiddenCount)
         }
         return super.getRetryDelayMsFor(loadErrorInfo)
+    }
+
+    private fun retryAfterDelay(info: LoadErrorInfo, now: Long, deadline: Long): Long {
+        // Compare before subtracting: untrusted absolute deadlines may span the Long range.
+        if (info.errorCount !in 1..2 ||
+            (now <= Long.MAX_VALUE - 30_000L && deadline > now + 30_000L)) return C.TIME_UNSET
+        return maxOf(deadline - now, super.getRetryDelayMsFor(info))
+    }
+
+    private fun forbiddenDelay(info: LoadErrorInfo, forbiddenCount: Int): Long {
+        // Queued samples can hide a rejected load while Media3 keeps retrying for
+        // minutes. Alloha's own HLS player bounds each fragment's retries to four.
+        if (provider == PlaybackProvider.Alloha && forbiddenCount > 4) return C.TIME_UNSET
+        // TIME_UNSET permanently stops the loader even while playable samples remain.
+        // Let Media3 propagate persistent failures when those samples run out instead.
+        // Preserve its non-retryable errors and avoid immediate repeated CDN requests.
+        val delay = super.getRetryDelayMsFor(info)
+        return if (delay == C.TIME_UNSET) C.TIME_UNSET else maxOf(2_000L, delay)
     }
 
     // Media3 may otherwise switch locations independently of the shared recovery policy.

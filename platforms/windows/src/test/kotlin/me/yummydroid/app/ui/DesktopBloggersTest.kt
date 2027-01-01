@@ -10,6 +10,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
+import me.yummydroid.app.data.BloggerVideo
 import me.yummydroid.app.data.ReadingVotes
 import me.yummydroid.app.data.getAnimeBloggerVideos
 import me.yummydroid.app.data.getBloggerVideos
@@ -152,15 +153,14 @@ class DesktopBloggersTest {
         state.watch { throw IOException() }
         assertNotNull(state.failure)
         assertFalse(state.busy)
-        for (tampered in listOf(
-            video.copy(watchUrl = "file:///C:/Windows/"),
-            video.copy(watchUrl = "https://vkvideo.ru@invalid.example/video-123_7"),
-            video.copy(watchUrl = "https://vkvideo.ru:8888/video-123_7"),
-            video.copy(service = "YouTube"),
-        )) {
+        suspend fun assertRejected(tampered: BloggerVideo) {
             videos.upsert(tampered)
-            state.watch { throw AssertionError("Unexpected launch") }
+            state.watch { throw AssertionError("Unexpected launch of $tampered") }
         }
+        assertRejected(video.copy(watchUrl = "file:///C:/Windows/"))
+        assertRejected(video.copy(watchUrl = "https://vkvideo.ru@invalid.example/video-123_7"))
+        assertRejected(video.copy(watchUrl = "https://vkvideo.ru:8888/video-123_7"))
+        assertRejected(video.copy(service = "YouTube"))
         state.back { error("Should return to title videos") }
         var closed = false
         state.back { closed = true }

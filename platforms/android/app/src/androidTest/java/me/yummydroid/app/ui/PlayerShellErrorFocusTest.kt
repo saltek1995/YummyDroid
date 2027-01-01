@@ -37,13 +37,14 @@ abstract class ClientPlayerDeviceFixture {
     protected val primary = video(1, "Primary")
     protected val mirror = video(2, "Mirror")
     protected val message = mutableStateOf<String?>(null)
-    protected lateinit var retry: String
-    protected lateinit var episodes: String
-    protected lateinit var source: String
-    protected lateinit var voice: String
-    protected lateinit var more: String
-    protected lateinit var playPause: String
-    protected lateinit var speed: String
+    private lateinit var labels: Map<Int, String>
+    protected val retry get() = labels.getValue(R.string.ui_retry)
+    protected val episodes get() = labels.getValue(R.string.ui_episodes)
+    protected val source get() = labels.getValue(R.string.player_source)
+    protected val voice get() = labels.getValue(R.string.player_voice)
+    protected val more get() = labels.getValue(R.string.player_more)
+    protected val playPause get() = labels.getValue(R.string.player_play_pause)
+    protected val speed get() = labels.getValue(R.string.player_speed)
     internal var controls: PlayerRemote? = null
 
     internal fun showPlayer(
@@ -65,13 +66,9 @@ abstract class ClientPlayerDeviceFixture {
             LaunchedEffect(mode) { mode.requestInputMode(InputMode.Keyboard) }
             CompositionLocalProvider(LocalAppNavigationController provides remember { AppNavigationController() }) {
                 YummyDroidTheme {
-                    retry = uiText(R.string.ui_retry)
-                    episodes = uiText(R.string.ui_episodes)
-                    source = uiText(R.string.player_source)
-                    voice = uiText(R.string.player_voice)
-                    more = uiText(R.string.player_more)
-                    playPause = uiText(R.string.player_play_pause)
-                    speed = uiText(R.string.player_speed)
+                    labels = buildMap {
+                        for (id in controlLabels) put(id, uiText(id))
+                    }
                     ClientVideoPlayer(
                         item = PlayerItem(
                             title = "Focus test", video = video, videos = videos,
@@ -107,6 +104,10 @@ abstract class ClientPlayerDeviceFixture {
     }
 
     protected companion object {
+        private val controlLabels = listOf(
+            R.string.ui_retry, R.string.ui_episodes, R.string.player_source, R.string.player_voice,
+            R.string.player_more, R.string.player_play_pause, R.string.player_speed,
+        )
         const val RESUME_MS = 30_000L
         fun video(id: Long, player: String) = VideoVariant(
             id = id, animeId = 1L, player = player, dubbing = "Dub", episode = "1",

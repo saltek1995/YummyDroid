@@ -40,17 +40,25 @@ internal fun List<CvhItemDto>.selectCvhItem(
     }.selectCvhItemForVoice(priorityVoices)
 }
 
+private fun List<CvhItemDto>.matchingTranslationType(priorityVoices: List<String>): List<CvhItemDto> {
+    if (priorityVoices.isEmpty()) return this
+    val subtitles = priorityVoices.any { it.isSubtitleCvhVoice() }
+    return filter { item ->
+        val isSubtitle = item.voiceType.orEmpty().isSubtitleCvhVoice() ||
+            item.voiceStudio.orEmpty().isSubtitleCvhVoice()
+        subtitles == isSubtitle
+    }
+}
+
+private fun List<CvhItemDto>.uniqueEpisode(): CvhItemDto? =
+    filter { it.episode != null }.ifEmpty { this }.singleOrNull()
+
 private fun List<CvhItemDto>.selectCvhItemForVoice(
     priorityVoices: List<String>,
 ): CvhItemDto? {
-    val subtitles = priorityVoices.any { it.isSubtitleCvhVoice() }
-    val candidates = filter { item ->
-        val isSubtitle = item.voiceType.orEmpty().isSubtitleCvhVoice() ||
-            item.voiceStudio.orEmpty().isSubtitleCvhVoice()
-        subtitles == isSubtitle || priorityVoices.isEmpty()
-    }
+    val candidates = matchingTranslationType(priorityVoices)
     val requested = priorityVoices.map { it.cvhVoiceIdentity() }.filter { it.isNotEmpty() }.distinct()
-    if (requested.isEmpty()) return candidates.singleOrNull()
+    if (requested.isEmpty()) return candidates.uniqueEpisode()
 
     // Compare whole studio names. A shared type or a prefix cannot identify a translation.
     fun byStudio(name: String) = candidates.filter { item ->
@@ -59,7 +67,7 @@ private fun List<CvhItemDto>.selectCvhItemForVoice(
     }
     for (name in requested) {
         val matches = byStudio(name)
-        if (matches.isNotEmpty()) return matches.singleOrNull()
+        if (matches.isNotEmpty()) return matches.uniqueEpisode()
     }
     return null
 }

@@ -77,9 +77,8 @@ class ClientTitleMarkController<Owner : Any>(
             visible: LoadState<UserAnimeMark?> = projected,
         ) {
             if (!current) return
-            val retry: (suspend () -> Unit)? = if (phase == ClientTitleMarkPhase.Settled &&
-                failure != null && edit != null && !edit.automatic
-            ) {
+            val failedWrite = phase == ClientTitleMarkPhase.Settled && failure != null
+            val retry: (suspend () -> Unit)? = if (failedWrite && edit != null && !edit.automatic) {
                 { change(edit.intent) }
             } else null
             publish(ClientTitleMarkUpdate(viewer, id, phase, visible, confirmed, failure, edit?.automatic == true, retry))
@@ -114,10 +113,6 @@ class ClientTitleMarkController<Owner : Any>(
         }
 
         private suspend fun perform(edit: Edit) {
-            val intent = edit.intent
-            fun superseded() = !edit.automatic && pending.any {
-                it !== edit && !it.automatic && it.intent::class == intent::class
-            }
             var failure: Throwable? = null
             val connected = online()
             val committed = try {
@@ -132,18 +127,57 @@ class ClientTitleMarkController<Owner : Any>(
             if (!current) return
             val phase = if (committed != null) {
                 confirmed = LoadState.Ready(committed.value)
-                if (!superseded()) failure = committed.refreshFailure
+                if (!superseded(edit)) failure = committed.refreshFailure
                 ClientTitleMarkPhase.Committed
             } else {
-                if ((!connected || failure != null) && !edit.automatic &&
-                    (superseded() || defer(viewer, id, intent, failure))
-                ) failure = null
-                if (failure != null && confirmed is LoadState.Loading) confirmed = LoadState.Error(errorMessage(failure))
+                failure = settleFailure(edit, connected, failure)
                 ClientTitleMarkPhase.Settled
             }
             pending.remove(edit)
             invalidate(id)
             emit(phase, failure, edit)
+        }
+
+        private fun superseded(edit: Edit) = !edit.automatic && pending.any {
+            it !== edit && !it.automatic && it.intent::class == edit.intent::class
+        }
+
+        private fun settleFailure(edit: Edit, connected: Boolean, failure: Throwable?): Throwable? {
+            val manualFailure = !edit.automatic && (!connected || failure != null)
+            if (manualFailure && (superseded(edit) || defer(viewer, id, edit.intent, failure))) return null
+            if (failure != null && confirmed is LoadState.Loading) confirmed = LoadState.Error(errorMessage(failure))
+            return failure
+        }
+
+        fun reconcile(marks: Map<Long, UserAnimeMark>) {
+            if (pending.isNotEmpty() || !current) return
+            val next = LoadState.Ready(marks[id] ?: UserAnimeMark())
+            if (confirmed == next) return
+            if (read?.id == id) cancelLoad()
+            invalidate(id)
+            confirmed = next
+            emit(ClientTitleMarkPhase.Reconciled)
+        }
+
+        suspend fun load(request: Read) {
+            fun accepts() = read === request && current && online()
+            if (!accepts()) return
+            var failure: Throwable? = null
+            val result = try {
+                LoadState.Ready(actions.load(id))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (cause: Exception) {
+                currentCoroutineContext().ensureActive()
+                if (!accepts()) return
+                failure = cause
+                LoadState.Error(errorMessage(cause))
+            }
+            currentCoroutineContext().ensureActive()
+            if (accepts()) {
+                if (failure == null || confirmed !is LoadState.Ready) confirmed = result
+                emit(ClientTitleMarkPhase.Loaded, failure, visible = result)
+            }
         }
 
         private suspend fun commit(edit: Edit): TitleCommit<UserAnimeMark>? {
@@ -204,13 +238,7 @@ class ClientTitleMarkController<Owner : Any>(
     fun reconcileIndex(viewer: Owner, marks: Map<Long, UserAnimeMark>, newer: Set<Long>) {
         if (owner != viewer || currentOwner() != viewer) return
         for (title in titles.values.toList()) {
-            if (title.id in newer || title.pending.isNotEmpty() || !title.current) continue
-            val next = LoadState.Ready(marks[title.id] ?: UserAnimeMark())
-            if (title.confirmed == next) continue
-            if (read?.id == title.id) cancelLoad()
-            invalidate(title.id)
-            title.confirmed = next
-            title.emit(ClientTitleMarkPhase.Reconciled)
+            if (title.id !in newer) title.reconcile(marks)
         }
     }
 
@@ -220,28 +248,9 @@ class ClientTitleMarkController<Owner : Any>(
         coroutineScope {
             val request = Read(animeId, coroutineContext.job)
             read = request
-            fun accepts() = read === request && title.current && online()
             title.emit(ClientTitleMarkPhase.Loading)
             try {
-                operations.withLock {
-                    if (!accepts()) return@withLock
-                    var failure: Throwable? = null
-                    val result = try {
-                        LoadState.Ready(actions.load(animeId))
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (cause: Exception) {
-                        ensureActive()
-                        if (!accepts()) return@withLock
-                        failure = cause
-                        LoadState.Error(errorMessage(cause))
-                    }
-                    ensureActive()
-                    if (accepts()) {
-                        if (failure == null || title.confirmed !is LoadState.Ready) title.confirmed = result
-                        title.emit(ClientTitleMarkPhase.Loaded, failure, visible = result)
-                    }
-                }
+                operations.withLock { title.load(request) }
             } finally {
                 if (read === request) read = null
             }

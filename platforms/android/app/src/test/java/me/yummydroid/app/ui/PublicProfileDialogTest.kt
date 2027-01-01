@@ -1,29 +1,15 @@
 package me.yummydroid.app.ui
 
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.remember
-import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import java.util.concurrent.CopyOnWriteArrayList
-import me.yummydroid.app.data.ContentLanguage
 import me.yummydroid.app.data.YummyAnimeRepository
 import me.yummydroid.app.formatNotificationTimestamp
-import me.yummydroid.app.ui.theme.YummyDroidTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Rule
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = ComposeTestApplication::class)
-class PublicProfileDialogTest {
-    @get:Rule val compose = createComposeRule()
-
+class PublicProfileDialogTest : RobolectricComposeFixture() {
     @Test
     fun guestSeesPublicStatisticsAndFriendsWithoutALocalSaveAction() {
         val calls = CopyOnWriteArrayList<String>()
@@ -36,16 +22,7 @@ class PublicProfileDialogTest {
                            "history":[{"ep_count":3},{"ep_count":5}]}}"""
         }
         val repository = YummyAnimeRepository(api = api)
-        compose.setContent {
-            CompositionLocalProvider(
-                LocalAppNavigationController provides remember { AppNavigationController() },
-                LocalUiLanguage provides ContentLanguage.English,
-            ) {
-                YummyDroidTheme {
-                    CommunityPeople(repository, null, 7L, friends = false) { error("Unexpected dismissal") }
-                }
-            }
-        }
+        showGuestProfile(repository)
         awaitText("Public description")
         compose.onNodeWithText("Save for offline reading").assertDoesNotExist()
         compose.onNodeWithText("Friends").assertExists()
@@ -66,23 +43,14 @@ class PublicProfileDialogTest {
             check(request.header("Authorization") == null)
             """{"id":7,"nickname":"Alice","banned":true,"days_online":123}"""
         })
-        compose.setContent {
-            CompositionLocalProvider(
-                LocalAppNavigationController provides remember { AppNavigationController() },
-                LocalUiLanguage provides ContentLanguage.English,
-            ) {
-                YummyDroidTheme {
-                    CommunityPeople(repository, null, 7L, friends = false) { error("Unexpected dismissal") }
-                }
-            }
-        }
+        showGuestProfile(repository)
         awaitText("The account is blocked on the site.")
         compose.onNodeWithText("Save for offline reading").assertDoesNotExist()
     }
 
-    private fun awaitText(text: String) {
-        compose.waitUntil(5_000) {
-            compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+    private fun showGuestProfile(repository: YummyAnimeRepository) {
+        setEnglishContent {
+            CommunityPeople(repository, null, 7L, friends = false) { error("Unexpected dismissal") }
         }
     }
 }

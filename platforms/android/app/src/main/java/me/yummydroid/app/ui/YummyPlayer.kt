@@ -8,6 +8,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.annotation.OptIn
@@ -43,7 +44,7 @@ import okhttp3.HttpUrl
 /** The site player owns decoding and track selection. Media3 owns the application controls. */
 @OptIn(UnstableApi::class)
 internal class YummyPlayer(
-    private val url: String,
+    private var url: String,
     videoId: Long,
     startMs: Long,
     durationSeconds: Int?,
@@ -51,15 +52,16 @@ internal class YummyPlayer(
     quality: PreferredQuality,
     speed: Float,
     siteBaseUrl: String = DEFAULT_SITE_BASE_URL,
+    private val resourceResponse: (String) -> WebResourceResponse? = PlayerWebPolicy::blockedResponse,
 ) : SimpleBasePlayer(Looper.getMainLooper()) {
     constructor(binding: NativeVideoPlayerRuntimeBinding) : this(
         binding.stream.url, binding.currentVideo.id, binding.startPositionMs,
-        binding.currentVideo.durationSeconds, binding.playWhenReady,
+        binding.currentVideo.durationSeconds, binding.shouldPlayOnLoad(),
         binding.playbackPreferredQuality, binding.settings.playerSpeed.value,
         binding.stream.headers["Referer"] ?: DEFAULT_SITE_BASE_URL,
     )
 
-    private val item = MediaItem.Builder().setMediaId("video:$videoId").build()
+    private var item = MediaItem.Builder().setMediaId("video:$videoId").build()
     private var frame: WebView? = null
     val videoView: View? get() = frame
     private val session = YummyFrameSession(
@@ -72,6 +74,7 @@ internal class YummyPlayer(
     private var metadata by mutableStateOf(session.frameMetadata.value)
     val audioLabel get() = metadata.audioLabel
     val currentHeight get() = metadata.currentHeight
+    val preferredQuality get() = metadata.preferredQuality
     private var released = false
     private var error: PlaybackException? = null
     private var pitch = 1f
@@ -85,7 +88,7 @@ internal class YummyPlayer(
             VideoPhase.Failed -> STATE_IDLE
             VideoPhase.Ended -> STATE_ENDED
             VideoPhase.Opening, VideoPhase.Buffering -> STATE_BUFFERING
-            VideoPhase.Playing, VideoPhase.Paused -> STATE_READY
+            VideoPhase.Playing, VideoPhase.Paused, VideoPhase.Suppressed -> STATE_READY
         }
         return State.Builder()
             .setAvailableCommands(COMMANDS)
@@ -121,6 +124,17 @@ internal class YummyPlayer(
         return Futures.immediateVoidFuture()
     }
 
+    val hasEnded get() = playbackState == STATE_ENDED
+
+    val canSelectAudio get() = !released && error == null && frame != null && session.canSelectAudio
+
+    fun selectAudio(video: VideoVariant, studio: String) {
+        if (!session.selectAudio(studio)) return fail()
+        url = video.url
+        item = MediaItem.Builder().setMediaId("video:${video.id}").build()
+        invalidateState()
+    }
+
     fun selectQuality(quality: PreferredQuality) {
         session.selectQuality(quality)
         metadata = session.frameMetadata.value
@@ -147,57 +161,60 @@ internal class YummyPlayer(
         )
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
     fun attach(view: PlayerView) {
         if (released || error != null) return
         val host = view.overlayFrameLayout ?: return fail()
-        val web = frame ?: try {
-            WebView(view.context).apply {
-                setBackgroundColor(Color.BLACK)
-                isFocusable = false
-                isFocusableInTouchMode = false
-                settings.javaScriptEnabled = true
-                settings.domStorageEnabled = true
-                PlayerWebPolicy.configure(this)
-                settings.mediaPlaybackRequiresUserGesture = false
-                webViewClient = object : WebViewClient() {
-                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
-                        PlayerWebPolicy.blockNavigation(request) || request.url.scheme != "https" ||
-                            request.url.host != "yummyplayer.me" || request.url.port !in listOf(-1, 443)
-
-                    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) =
-                        PlayerWebPolicy.blockedResponse(request.url.toString())
-
-                    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                        (view.parent as? ViewGroup)?.removeView(view)
-                        if (frame === view) {
-                            frame = null
-                            fail()
-                        }
-                        return true
-                    }
-                }
-            }.also { webView ->
-                if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
-                    frame = webView
-                    WebViewCompat.addWebMessageListener(webView, "YummyEvents", setOf(session.siteOrigin)) {
-                            _, message, _, mainFrame, _ ->
-                        if (mainFrame && frame === webView) message.data?.let(::receive)
-                    }
-                } else {
-                    webView.destroy()
-                    view.post { fail() }
-                    return
-                }
-                webView.loadDataWithBaseURL(session.siteBaseUrl, YummyFrameProtocol.frameHtml(frameUrl()), "text/html", "UTF-8", null)
-            }
-        } catch (_: RuntimeException) {
-            view.post { fail() }
-            return
-        }
+        val web = frame ?: openFrame(view) ?: return
         if (web.parent !== host) {
             (web.parent as? ViewGroup)?.removeView(web)
             host.addView(web, 0, ViewGroup.LayoutParams(-1, -1))
+        }
+    }
+
+    private fun openFrame(view: PlayerView): WebView? {
+        try {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                val web = WebView(view.context)
+                frame = web
+                web.configurePlayer()
+                WebViewCompat.addWebMessageListener(web, "YummyEvents", setOf(session.siteOrigin)) {
+                        source, message, _, mainFrame, _ ->
+                    if (mainFrame && source === web && frame === web) message.data?.let(::receive)
+                }
+                web.loadDataWithBaseURL(session.siteBaseUrl, YummyFrameProtocol.frameHtml(frameUrl()), "text/html", "UTF-8", null)
+                return web
+            }
+        } catch (_: RuntimeException) {
+            frame?.let { destroyFrame(it, rendererGone = false) }
+        }
+        view.post { fail() }
+        return null
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun WebView.configurePlayer() {
+        setBackgroundColor(Color.BLACK)
+        isFocusable = false
+        isFocusableInTouchMode = false
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        PlayerWebPolicy.configure(this)
+        settings.mediaPlaybackRequiresUserGesture = false
+        webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
+                PlayerWebPolicy.blockNavigation(request) || request.url.scheme != "https" ||
+                    request.url.host != "yummyplayer.me" || request.url.port !in listOf(-1, 443)
+
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) =
+                resourceResponse(request.url.toString())
+
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail?): Boolean {
+                if (frame === view) {
+                    destroyFrame(view, rendererGone = true)
+                    fail()
+                }
+                return true
+            }
         }
     }
 
@@ -228,14 +245,16 @@ internal class YummyPlayer(
         invalidateState()
     }
 
+    private fun destroyFrame(view: WebView, rendererGone: Boolean) {
+        frame = null
+        (view.parent as? ViewGroup)?.removeView(view)
+        if (!rendererGone) view.stopLoading()
+        view.destroy()
+    }
+
     override fun handleRelease(): ListenableFuture<*> {
         released = true
-        frame?.let {
-            (it.parent as? ViewGroup)?.removeView(it)
-            it.stopLoading()
-            it.destroy()
-        }
-        frame = null
+        frame?.let { destroyFrame(it, rendererGone = false) }
         return Futures.immediateVoidFuture()
     }
 

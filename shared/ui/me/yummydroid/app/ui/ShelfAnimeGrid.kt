@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridItemInfo
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -20,7 +21,6 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
@@ -119,16 +119,23 @@ private class GridResizeAnchor {
         val visible = state.layoutInfo.visibleItemsInfo
         val first = visible.firstOrNull { it.index == state.firstVisibleItemIndex } ?: return
         val offset = state.firstVisibleItemScrollOffset
+        val index = anchorIndex(visible, first, offset, oldPitch)
+        // Full-width headers have their own height, unrelated to the poster pitch.
+        if (first.span > 1) return
+        lastOffset = (fraction * newPitch).roundToInt().coerceIn(0, newPitch - 1)
+        if (index != first.index || offset != lastOffset) state.requestScrollToItem(index, lastOffset)
+    }
+
+    private fun anchorIndex(
+        visible: List<LazyGridItemInfo>, first: LazyGridItemInfo, offset: Int, oldPitch: Int,
+    ): Int {
         val retained = visible.firstOrNull { it.key == key && it.row == first.row }
         if (retained == null || lastOffset != offset) {
             key = first.key
             fraction = offset.toFloat() / oldPitch
+            return first.index
         }
-        // Full-width headers have their own height, unrelated to the poster pitch.
-        if (first.span > 1) return
-        lastOffset = (fraction * newPitch).roundToInt().coerceIn(0, newPitch - 1)
-        val index = if (key == first.key) first.index else retained?.index ?: first.index
-        if (index != first.index || offset != lastOffset) state.requestScrollToItem(index, lastOffset)
+        return retained.index
     }
 }
 
@@ -201,11 +208,8 @@ internal fun ShelfAnimeGrid(
                 }
                 .navigationKeyPolicy { event ->
                     if (event.type != KeyEventType.KeyDown) return@navigationKeyPolicy false
-                    val direction = when (event.key) {
-                        Key.DirectionLeft -> if (rtl) VisualGridDirection.Right else VisualGridDirection.Left
-                        Key.DirectionRight -> if (rtl) VisualGridDirection.Left else VisualGridDirection.Right
-                        else -> event.key.toVisualGridDirectionOrNull() ?: return@navigationKeyPolicy false
-                    }
+                    val direction = event.key.toVisualGridDirectionOrNull()?.logical(rtl)
+                        ?: return@navigationKeyPolicy false
                     focus.clearPending()
                     val next = visualGridMoveTarget(index, animes.size, layout.columns, direction)
                     when {

@@ -3,9 +3,7 @@ package me.yummydroid.app
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
-import me.yummydroid.app.data.AnimeDetails
 import me.yummydroid.app.data.BrowseFilters
-import me.yummydroid.app.data.RatingDetails
 
 class DetailsFilterNavigationTest {
     @Test
@@ -40,7 +38,7 @@ class DetailsFilterNavigationTest {
         val state = YummyDroidUiState(
             route = AppRoute.Home,
             navigationBackStack = listOf(home),
-            details = LoadState.Ready(minimalDetails(77L)),
+            details = LoadState.Ready(hostAnimeDetails(77L).copy(year = null)),
             selectedVideoGroup = "AniLibria",
         )
         val link = requireNotNull(state.navigationEntry().enterTitleCatalog(42, BrowseFilters(), state.contentContext()))
@@ -66,36 +64,4 @@ class DetailsFilterNavigationTest {
         assertNull(entry.enterTitleCatalog(77, BrowseFilters(), ContentContext()))
         assertNull(entry.enterTitleCatalog(42, BrowseFilters(), ContentContext(offline = true)))
     }
-
-    private fun minimalDetails(id: Long) = AnimeDetails(
-        id = id,
-        title = "Anime $id",
-        otherTitles = emptyList(),
-        description = "",
-        posterUrl = "",
-        backdropUrl = null,
-        year = null,
-        rating = null,
-        views = 0L,
-        status = "",
-        type = "",
-        minAge = "",
-        genreTags = emptyList(),
-        genres = emptyList(),
-        episodeSummary = "",
-        episodeAired = 0,
-        episodeCount = 0,
-        nextEpisodeText = "",
-        durationSeconds = 0,
-        ratingDetails = RatingDetails(),
-        studios = emptyList(),
-        creators = emptyList(),
-        original = "",
-        commentsCount = 0L,
-        listsCount = 0L,
-        translations = emptyList(),
-        relatedAnime = emptyList(),
-        screenshots = emptyList(),
-        blockedIn = emptyList(),
-    )
 }

@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import java.util.Locale
@@ -46,24 +47,28 @@ class ScheduleInitialPositionTest {
 
     @Test
     fun distantSelectionIncludesMonthSlotsAndTheWiderTodayTileAtFractionalDensities() {
-        for (density in listOf(Density(1f), Density(1.375f, 1.4f), Density(2f))) with(density) {
+        for (density in listOf(Density(1f), Density(1.375f, 1.4f), Density(2f))) {
             for (width in listOf(320.dp, 528.dp, 928.dp)) {
-                val widths = scheduleDayWidths(width, density, true)
-                for (day in listOf(39, 40, 41)) {
-                    val seed = initialCalendarPosition(calendar, groups[day].epochDay, today, widths, width, density)
-                    val target = calendar.dayEntryIndices[day]
-                    assertTrue(seed.index in 1 until target)
-                    val end = (seed.index..target).sumOf { index ->
-                        val entry = calendar.entries[index]
-                        when {
-                            entry.type == ScheduleCalendarEntryType.Month -> ScheduleMonthInlineLabelWidth
-                            groups[entry.dayIndex].date == today -> widths.today
-                            else -> widths.day
-                        }.roundToPx()
-                    } + (target - seed.index) * 6.dp.roundToPx() - seed.offset
-                    assertEquals(width.roundToPx() - ScheduleCalendarEdgeFadeWidth.roundToPx(), end)
-                }
+                assertSelectedDaysAlignWithEdge(width, density)
             }
+        }
+    }
+
+    private fun assertSelectedDaysAlignWithEdge(width: Dp, density: Density) = with(density) {
+        val widths = scheduleDayWidths(width, density, true)
+        for (day in listOf(39, 40, 41)) {
+            val seed = initialCalendarPosition(calendar, groups[day].epochDay, today, widths, width, density)
+            val target = calendar.dayEntryIndices[day]
+            assertTrue(seed.index in 1 until target)
+            val end = (seed.index..target).sumOf { index ->
+                val entry = calendar.entries[index]
+                when {
+                    entry.type == ScheduleCalendarEntryType.Month -> ScheduleMonthInlineLabelWidth
+                    groups[entry.dayIndex].date == today -> widths.today
+                    else -> widths.day
+                }.roundToPx()
+            } + (target - seed.index) * 6.dp.roundToPx() - seed.offset
+            assertEquals(width.roundToPx() - ScheduleCalendarEdgeFadeWidth.roundToPx(), end)
         }
     }
 

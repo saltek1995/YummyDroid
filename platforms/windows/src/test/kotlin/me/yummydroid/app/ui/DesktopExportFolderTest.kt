@@ -1,7 +1,6 @@
 package me.yummydroid.app.ui
 
 import java.io.IOException
-import java.util.prefs.AbstractPreferences
 import kotlin.test.assertFailsWith
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -22,7 +21,7 @@ class DesktopExportFolderTest {
 
     @Test
     fun guestAndViewerRestoreOnlyTheirOwnSelection() = runBlocking {
-        val store = MemoryPreferences()
+        val store = DesktopTestPreferences()
         val guest = temporary.newFolder("guest")
         val viewer = temporary.newFolder("viewer")
         DesktopExportFolder(store, null).select(guest)
@@ -92,19 +91,5 @@ class DesktopExportFolderTest {
         assertTrue(job.isCancelled)
         assertTrue(target.listFiles()!!.isEmpty())
         assertEquals(600_000L, source.length())
-    }
-
-    private class MemoryPreferences : AbstractPreferences(null, "") {
-        private val values = mutableMapOf<String, String>()
-
-        override fun getSpi(key: String) = values[key]
-        override fun putSpi(key: String, value: String) { values[key] = value }
-        override fun removeSpi(key: String) { values.remove(key) }
-        override fun keysSpi() = values.keys.toTypedArray()
-        override fun childrenNamesSpi() = emptyArray<String>()
-        override fun childSpi(name: String): AbstractPreferences = error("Unexpected child $name")
-        override fun removeNodeSpi() = values.clear()
-        override fun syncSpi() = Unit
-        override fun flushSpi() = Unit
     }
 }

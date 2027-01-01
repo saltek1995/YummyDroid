@@ -21,9 +21,19 @@ class PlaybackWatchdogTest {
         remote: Boolean = false,
         suppressedUntilMs: Long? = null,
     ) = observe(
-        nowMs, wait, PlayerBufferPreset.Standard, enabled, positionMs, bufferedMs, durationMs,
-        bytes, percent, loading, remote, suppressedUntilMs,
+        nowMs, wait, PlayerBufferPreset.Standard, enabled,
+        PlaybackSample(positionMs, bufferedMs, durationMs, bytes, percent, loading, remote), suppressedUntilMs,
     )
+
+    @Test
+    fun theDefaultObservationStartsImmediatelyOnTheFirstNonzeroClockReading() {
+        val sample = PlaybackSample(60_000L, 60_000L)
+        fun observe(now: Long) =
+            watchdog.observe(now, PlaybackWait.Rebuffer, PlayerBufferPreset.Standard, enabled = true, sample = sample)
+        assertNull(observe(900_000L))
+        assertNull(observe(902_999L))
+        assertEquals(PlaybackStall(PlaybackWait.Rebuffer, 3_000L, 3_000L), observe(903_000L))
+    }
 
     @Test
     fun startupTimesOutOnceAndAReplacementHasItsOwnWindow() {

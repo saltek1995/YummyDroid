@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import me.yummydroid.app.ui.components.dpadClickable
 import me.yummydroid.app.ui.theme.YummyRadii
@@ -82,23 +83,29 @@ internal fun DetailsRatingScale(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(YummySpacing.xxs, Alignment.CenterVertically),
                     ) {
-                        Icon(
-                            imageVector = if (active) Icons.Default.Star else Icons.Outlined.StarOutline,
-                            contentDescription = null,
-                            modifier = Modifier.size(starSize),
-                            tint = if (active) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = value.toString(),
-                            modifier = Modifier.clearAndSetSemantics { },
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (value == selected || value == focusedRating) FontWeight.Bold else FontWeight.Medium,
-                            color = if (active) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                        )
+                        RatingStar(value, starSize, active, accent, value == selected || value == focusedRating)
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun RatingStar(value: Int, size: Dp, active: Boolean, accent: Color, emphasized: Boolean) {
+    val color = if (active) accent else MaterialTheme.colorScheme.onSurfaceVariant
+    Icon(
+        imageVector = if (active) Icons.Default.Star else Icons.Outlined.StarOutline,
+        contentDescription = null,
+        modifier = Modifier.size(size),
+        tint = color,
+    )
+    Text(
+        text = value.toString(),
+        modifier = Modifier.clearAndSetSemantics { },
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = if (emphasized) FontWeight.Bold else FontWeight.Medium,
+        color = color,
+        maxLines = 1,
+    )
 }

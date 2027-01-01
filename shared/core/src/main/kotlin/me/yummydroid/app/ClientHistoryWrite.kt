@@ -20,6 +20,13 @@ fun resetVideoIds(
     addAll(stored)
 }.filter { it > 0L }
 
+private fun PendingPlaybackChange.unsentResetIds(): List<Long> {
+    if (sent || progress != null || targetedVideoIds.isNotEmpty()) return emptyList()
+    if (profileId <= 0L || animeId <= 0L) return emptyList()
+    val acknowledged = acknowledgedResetIds
+    return videoIds.filter { it > 0L && it !in acknowledged }.distinct()
+}
+
 /** Send the journal's complete title reset. The store marks only that exact record as sent. */
 suspend fun sendHistoryReset(
     reset: PendingPlaybackChange,
@@ -27,10 +34,7 @@ suspend fun sendHistoryReset(
     delete: suspend (Long, List<Long>) -> Boolean,
     markSent: suspend (PendingPlaybackChange) -> Unit,
 ): Boolean {
-    if (reset.sent || reset.progress != null || reset.targetedVideoIds.isNotEmpty()) return false
-    if (reset.profileId <= 0L || reset.animeId <= 0L) return false
-    val acknowledged = reset.acknowledgedResetIds
-    val ids = reset.videoIds.filter { it > 0L && it !in acknowledged }.distinct()
+    val ids = reset.unsentResetIds()
     // A later refresh can discover targets missing from local history.
     if (ids.isEmpty() || !current()) return false
     currentCoroutineContext().ensureActive()
@@ -54,6 +58,20 @@ fun PlaybackProgress.sitePositions(video: VideoVariant, available: List<VideoVar
 
 enum class PositionDelivery { Skipped, Failed, Sent }
 
+private fun PendingPlaybackChange.validPosition(): PlaybackProgress? {
+    val sample = progress ?: return null
+    if (profileId <= 0L || animeId <= 0L || animeId != sample.animeId) return null
+    if (sample.videoId <= 0L || sample.durationMs <= 0L) return null
+    return sample
+}
+
+private fun PendingPlaybackChange.hasAutomaticTargets(): Boolean =
+    !sent && targetedVideoIds.isEmpty() && videoIds.isNotEmpty() && videoIds.all { it > 0L }
+
+private fun PendingPlaybackChange.blocksPosition(change: PendingPlaybackChange): Boolean =
+    profileId == change.profileId && animeId == change.animeId && progress == null && !sent &&
+        (targetedVideoIds.isEmpty() || targetedVideoIds.any { it in change.videoIds })
+
 /**
  * Use only mirrors authorized when this position was saved. Look up the exact
  * record and any conflicting reset again after each network call. The store
@@ -66,22 +84,16 @@ suspend fun sendPendingPosition(
     send: suspend (PlaybackProgress) -> Boolean,
     markSent: suspend (PendingPlaybackChange) -> Boolean,
 ): PositionDelivery {
-    val sample = change.progress ?: return PositionDelivery.Skipped
+    val sample = change.validPosition() ?: return PositionDelivery.Skipped
     val owner = change.profileId
-    if (owner <= 0L || change.animeId <= 0L || change.animeId != sample.animeId ||
-        sample.videoId <= 0L || sample.durationMs <= 0L || change.sent || change.targetedVideoIds.isNotEmpty() ||
-        change.videoIds.isEmpty() || change.videoIds.any { it <= 0L }
-    ) return PositionDelivery.Skipped
+    if (!change.hasAutomaticTargets()) return PositionDelivery.Skipped
 
     suspend fun stillPending(): Boolean {
         currentCoroutineContext().ensureActive()
         if (!current(owner)) return false
         val journal = pending()
         currentCoroutineContext().ensureActive()
-        return current(owner) && change in journal && journal.none { reset ->
-            reset.profileId == owner && reset.animeId == sample.animeId && reset.progress == null && !reset.sent &&
-                (reset.targetedVideoIds.isEmpty() || reset.targetedVideoIds.any { it in change.videoIds })
-        }
+        return current(owner) && change in journal && journal.none { it.blocksPosition(change) }
     }
 
     for (id in change.videoIds.distinct()) {

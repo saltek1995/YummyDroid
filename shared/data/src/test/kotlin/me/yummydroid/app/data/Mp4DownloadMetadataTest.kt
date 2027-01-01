@@ -114,11 +114,24 @@ class Mp4DownloadMetadataTest {
     }
 
     @Test
+    fun unknownTrackHeaderVersionCannotReuseVersionZeroDimensions() = runBlocking {
+        suspend fun probe(version: Int): Int? {
+            val movie = fileType + box("moov", track("vide", 640, 360, version = version))
+            return stream.withDownloadFileHeight(video, client { response(it, movie) }).selectedVideoHeight
+        }
+
+        assertEquals(360, probe(0))
+        for (unsupported in listOf(2, 255)) {
+            assertFailsWith<InvalidDirectTransfer> { probe(unsupported) }
+        }
+    }
+
+    @Test
     fun multipleVideoTracksInvalidLengthsAndAudioOnlyFilesCannotSetQuality() = runBlocking {
         val track = track("vide", 640, 360)
         val bad = listOf(
             box("moov", track + track), box("moov", track("soun")), box("mdat", track),
-            box("moov", track("vide", 640, 360, version = 2)), box("moov", track("vide", 1, 0)),
+            box("moov", track("vide", 1, 0)),
             box("moov", track).dropLast(1).toByteArray(),
             ByteBuffer.allocate(16).putInt(1).put("moov".encodeToByteArray()).putLong(Long.MAX_VALUE).array(),
             box("moov", ByteArray(4)), box("free", ByteArray(0)).apply { this[3] = 4 },

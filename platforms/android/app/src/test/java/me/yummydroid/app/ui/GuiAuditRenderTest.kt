@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -131,6 +132,15 @@ class GuiAuditRenderTest {
         val state = signedInCatalog(titles, withHistory = false)
         val name = "catalog-${width}x$height"
         auditScenes(listOf(Scene(name, state, width, height, setOf(titles.first().title), fontScale)))
+        checkCatalogActions(name, width, height)
+        val cards = titles.take(2).map {
+            compose.onNodeWithText(it.title).assertIsDisplayed().assertHasClickAction().getUnclippedBoundsInRoot()
+        }
+        assertTrue("$name first row: $cards", cards[0].right <= cards[1].left && cards[0].top == cards[1].top)
+        assertTrue("$name clipped grid: $cards", cards.first().left >= 0.dp && cards.last().right <= width.dp)
+    }
+
+    private fun checkCatalogActions(name: String, width: Int, height: Int) {
         val actions = listOf("Поиск", "Профиль", "Каталог", "История", "Загрузки").map { label ->
             compose.onNodeWithContentDescription(label).assertIsDisplayed()
                 .assertHasClickAction().getUnclippedBoundsInRoot()
@@ -142,11 +152,6 @@ class GuiAuditRenderTest {
                 it.right > rect.left && it.left < rect.right && it.bottom > rect.top && it.top < rect.bottom
             })
         }
-        val cards = titles.take(2).map {
-            compose.onNodeWithText(it.title).assertIsDisplayed().assertHasClickAction().getUnclippedBoundsInRoot()
-        }
-        assertTrue("$name first row: $cards", cards[0].right <= cards[1].left && cards[0].top == cards[1].top)
-        assertTrue("$name clipped grid: $cards", cards.first().left >= 0.dp && cards.last().right <= width.dp)
     }
 
     @Test fun phone_catalog_signed_in() {
@@ -292,6 +297,30 @@ class GuiAuditRenderTest {
         val name = if (largeText) "phone-details-signed-in-large-font" else "phone-details-signed-in"
         val titles = catalogTitles()
         val anime = titles.first()
+        val series = phoneSeriesDetails(anime, largeText)
+        val videos = (1..12).map { video(it).copy(
+            dubbing = "Морской бриз", player = "HD", views = 13_420L - it * 307, durationSeconds = 1_392 + it,
+        ) }
+        val state = signedInSeriesState(titles.drop(1), anime.id, series, videos, InterfaceMode.Phone)
+        val expected = setOf(series.title, series.studios.single().title, series.description)
+        auditScenes(listOf(Scene(name, state, 360, 800, expected, fontScale = if (largeText) 1.4f else 1f)))
+        val title = series.title
+        val heading = compose.onNodeWithText(title).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val poster = compose.onNodeWithContentDescription(title).assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertHeaderColumns(poster, heading)
+        if (largeText) checkPhoneTitleExpansion(title, heading, poster)
+        assertPostersPainted(name, listOf(poster))
+        val play = compose.onNodeWithText("Смотреть").assertHasClickAction().assertIsDisplayed().getUnclippedBoundsInRoot()
+        checkSeriesMetadata(largeText, heading, poster, play)
+        val episodes = compose.onNodeWithContentDescription("Серии").getUnclippedBoundsInRoot()
+        // The large play label can add an odd pixel to its button. The row centres both controls.
+        assertEquals((play.top.value + play.bottom.value) / 2, (episodes.top.value + episodes.bottom.value) / 2, 0.6f)
+        assertTrue(episodes.left > play.right && episodes.right == 360.dp - poster.left)
+        checkSeriesOverview(series, poster, play, episodes)
+        auditEpisodeGrid("$name-episodes", 360, 800, "Морской бриз")
+    }
+
+    private fun phoneSeriesDetails(anime: Anime, largeText: Boolean): AnimeDetails {
         val title = if (largeText) {
             "Ветер над заливом. Как мы собрали команду из пяти новичков и впервые за десять лет выиграли летнюю регату"
         } else anime.title
@@ -299,7 +328,7 @@ class GuiAuditRenderTest {
         val synopsis = "Юки возвращается в родной город и узнаёт, что яхт-клуб закрывают. " +
             "Чтобы его спасти, ей нужно собрать команду и выйти на старт летней регаты."
         val genres = listOf("Спорт", "Драма", "Повседневность")
-        val series = details().copy(
+        return details().copy(
             title = title, description = synopsis, posterUrl = anime.posterUrl, backdropUrl = poster(1, wide = true),
             year = anime.year, rating = anime.rating, views = anime.views, type = anime.type, status = anime.status,
             genres = genres, genreTags = genres.mapIndexed { i, label -> FilterOption(label, (i + 1).toString()) },
@@ -307,40 +336,44 @@ class GuiAuditRenderTest {
             minAge = "12+", episodeAired = 12, episodeSummary = "12 / 12", listsCount = 8_530, commentsCount = 246,
             ratingDetails = RatingDetails(shikimori = 8.3, myAnimeList = 8.5),
         )
-        val videos = (1..12).map { video(it).copy(
-            dubbing = "Морской бриз", player = "HD", views = 13_420L - it * 307, durationSeconds = 1_392 + it,
-        ) }
-        val account = signedInCatalog(titles.drop(1), withHistory = false)
-        val state = account.copy(
-            settings = account.settings.copy(interfaceMode = me.yummydroid.app.data.InterfaceMode.Phone),
-            route = AppRoute.Details(anime.id), details = LoadState.Ready(series),
+    }
+
+    private fun signedInSeriesState(
+        titles: List<Anime>,
+        animeId: Long,
+        series: AnimeDetails,
+        videos: List<VideoVariant>,
+        mode: InterfaceMode,
+    ): YummyDroidUiState {
+        val account = signedInCatalog(titles, withHistory = false)
+        return account.copy(
+            settings = account.settings.copy(interfaceMode = mode),
+            route = AppRoute.Details(animeId), details = LoadState.Ready(series),
             animeMark = LoadState.Ready(UserAnimeMark(UserAnimeListMark.Watching, isFavorite = true)),
             videos = LoadState.Ready(videos), selectedVideoGroup = videos.first().groupKey,
         )
-        auditScenes(listOf(Scene(name, state, 360, 800, setOf(title, studio, synopsis), fontScale = if (largeText) 1.4f else 1f)))
-        val heading = compose.onNodeWithText(title).assertIsDisplayed().getUnclippedBoundsInRoot()
-        val poster = compose.onNodeWithContentDescription(title).assertIsDisplayed().getUnclippedBoundsInRoot()
-        assertHeaderColumns(poster, heading)
-        if (largeText) {
-            assertCollapsedTitle(title, "Полное название", lines = 4)
-            compose.onNodeWithText(title).performClick()
-            compose.mainClock.advanceTimeBy(300)
-            val expanded = compose.onNodeWithText(title).assertContentDescriptionEquals("Свернуть названия")
-                .getUnclippedBoundsInRoot()
-            val moved = compose.onNodeWithContentDescription(title).getUnclippedBoundsInRoot()
-            assertEquals(poster.left, expanded.left)
-            assertEquals(heading.right, expanded.right)
-            assertEquals(heading.top, expanded.top)
-            assertTrue(moved.top >= expanded.bottom && moved.left == poster.left && moved.right == poster.right)
-            assertTrue(!textLayout(title).hasVisualOverflow)
-            compose.onNodeWithText(title).performClick()
-            compose.mainClock.advanceTimeBy(300)
-            assertEquals(heading, compose.onNodeWithText(title).getUnclippedBoundsInRoot())
-            assertEquals(poster, compose.onNodeWithContentDescription(title).getUnclippedBoundsInRoot())
-            assertCollapsedTitle(title, "Полное название", lines = 4)
-        }
-        assertPostersPainted(name, listOf(poster))
-        val play = compose.onNodeWithText("Смотреть").assertHasClickAction().assertIsDisplayed().getUnclippedBoundsInRoot()
+    }
+
+    private fun checkPhoneTitleExpansion(title: String, heading: DpRect, poster: DpRect) {
+        assertCollapsedTitle(title, "Полное название", lines = 4)
+        compose.onNodeWithText(title).performClick()
+        compose.mainClock.advanceTimeBy(300)
+        val expanded = compose.onNodeWithText(title).assertContentDescriptionEquals("Свернуть названия")
+            .getUnclippedBoundsInRoot()
+        val moved = compose.onNodeWithContentDescription(title).getUnclippedBoundsInRoot()
+        assertEquals(poster.left, expanded.left)
+        assertEquals(heading.right, expanded.right)
+        assertEquals(heading.top, expanded.top)
+        assertTrue(moved.top >= expanded.bottom && moved.left == poster.left && moved.right == poster.right)
+        assertTrue(!textLayout(title).hasVisualOverflow)
+        compose.onNodeWithText(title).performClick()
+        compose.mainClock.advanceTimeBy(300)
+        assertEquals(heading, compose.onNodeWithText(title).getUnclippedBoundsInRoot())
+        assertEquals(poster, compose.onNodeWithContentDescription(title).getUnclippedBoundsInRoot())
+        assertCollapsedTitle(title, "Полное название", lines = 4)
+    }
+
+    private fun checkSeriesMetadata(largeText: Boolean, heading: DpRect, poster: DpRect, play: DpRect) {
         val duration = compose.onNodeWithContentDescription("Длительность 23:20").getUnclippedBoundsInRoot()
         val release = compose.onNodeWithText("Вышло 12 из 12").getUnclippedBoundsInRoot()
         val year = compose.onNodeWithText("2025").getUnclippedBoundsInRoot()
@@ -352,24 +385,22 @@ class GuiAuditRenderTest {
         }
         assertTrue(duration.bottom <= play.top)
         assertTrue(play.top >= poster.bottom && play.left == poster.left)
-        val episodes = compose.onNodeWithContentDescription("Серии").getUnclippedBoundsInRoot()
-        // The large play label can add an odd pixel to its button. The row centres both controls.
-        assertEquals((play.top.value + play.bottom.value) / 2, (episodes.top.value + episodes.bottom.value) / 2, 0.6f)
-        assertTrue(episodes.left > play.right && episodes.right == 360.dp - poster.left)
+    }
+
+    private fun checkSeriesOverview(series: AnimeDetails, poster: DpRect, play: DpRect, episodes: DpRect) {
         val overview = compose.onNodeWithText("Об аниме").getUnclippedBoundsInRoot()
         val views = compose.onNodeWithText("152 тыс").getUnclippedBoundsInRoot()
         val lists = compose.onNodeWithText("8.5 тыс").getUnclippedBoundsInRoot()
         assertTrue(overview.top >= play.bottom && overview.left == poster.left)
         assertTrue(views.left >= overview.right && lists.left > views.right && lists.right <= episodes.right)
         assertTrue(views.top < overview.bottom && views.bottom > overview.top && lists.top == views.top)
-        val chips = genres.map { compose.onNodeWithText(it).assertHasClickAction().getUnclippedBoundsInRoot() }
+        val chips = series.genres.map { compose.onNodeWithText(it).assertHasClickAction().getUnclippedBoundsInRoot() }
         val credits = (series.studios + series.creators).map {
             compose.onNodeWithText(it.title).assertHasClickAction().getUnclippedBoundsInRoot()
         }
-        val summary = compose.onNodeWithText(synopsis).getUnclippedBoundsInRoot()
+        val summary = compose.onNodeWithText(series.description).getUnclippedBoundsInRoot()
         assertTrue(credits.minOf { it.top } >= maxOf(overview.bottom, views.bottom, lists.bottom))
         assertTrue(chips.first().top >= credits.maxOf { it.bottom } && summary.top >= chips.last().bottom)
-        auditEpisodeGrid("$name-episodes", 360, 800, "Морской бриз")
     }
 
     @Test @Config(qualifiers = "w320dp-h640dp-port-mdpi")
@@ -438,10 +469,9 @@ class GuiAuditRenderTest {
         assertEquals(initial, play.assertIsDisplayed().getUnclippedBoundsInRoot())
     }
 
-    private fun denseDetails(phone: Boolean) {
-        val name = if (phone) "phone-dense" else "wide-dense"
-        val width = if (phone) 320 else 960
-        val height = if (phone) 640 else 540
+    private fun denseDetails(phone: Boolean) = DenseDetailsAudit(phone).run()
+
+    private fun denseSeries(): AnimeDetails {
         val title = "Ветер над заливом. Как мы собрали команду из пяти новичков и впервые за десять лет выиграли " +
             "летнюю регату, хотя до старта оставалась всего неделя"
         val other = listOf("A Summer Race Across the Bay", "The Five Sailors of the Old Lighthouse",
@@ -460,24 +490,42 @@ class GuiAuditRenderTest {
             "Свет", "Горизонт", "Седьмая волна"))
         val creators = options(listOf("Мио Аоки и творческое объединение художников приморского города",
             "Рэн Ито", "Май Сато", "Аки Оно", "Юки Като", "Юта Нака", "Кэй Нода", "Хару Мори"))
-        val series = details().copy(
+        return details().copy(
             title = title, otherTitles = other, description = body, posterUrl = poster(1), backdropUrl = poster(1, wide = true),
             status = "Вышел", type = "Сериал", genres = genres, genreTags = options(genres), studios = studios, creators = creators,
             rating = 8.7, ratingDetails = RatingDetails(shikimori = 8.3, myAnimeList = 8.5),
             episodeCount = 1280, episodeAired = 1280, episodeSummary = "1280 / 1280", views = 12_345_678, listsCount = 234_567,
         )
-        val account = signedInCatalog(catalogTitles().drop(1), withHistory = false)
-        val mode = if (phone) me.yummydroid.app.data.InterfaceMode.Phone else me.yummydroid.app.data.InterfaceMode.Television
-        val episodesList = (1..12).map { video(it).copy(dubbing = "Морской бриз", player = "HD") }
-        val state = account.copy(
-            settings = account.settings.copy(interfaceMode = mode),
-            route = AppRoute.Details(1), details = LoadState.Ready(series),
-            animeMark = LoadState.Ready(UserAnimeMark(UserAnimeListMark.Watching, isFavorite = true)),
-            videos = LoadState.Ready(episodesList), selectedVideoGroup = episodesList.first().groupKey,
-        )
-        auditScenes(listOf(Scene(name, state, width, height, setOf(title), fontScale = if (phone) 1.4f else 1f)))
-        fun settle() = compose.mainClock.advanceTimeBy(600)
-        fun verifyWidth(text: String): DpRect {
+    }
+
+    private inner class DenseDetailsAudit(private val phone: Boolean) {
+        private val name = if (phone) "phone-dense" else "wide-dense"
+        private val width = if (phone) 320 else 960
+        private val height = if (phone) 640 else 540
+        private val series = denseSeries()
+        private val title = series.title
+        private val genres = series.genres
+
+        fun run() {
+            val titles = catalogTitles().drop(1)
+            val mode = if (phone) InterfaceMode.Phone else InterfaceMode.Television
+            val episodesList = (1..12).map { video(it).copy(dubbing = "Морской бриз", player = "HD") }
+            val state = signedInSeriesState(titles, 1, series, episodesList, mode)
+            auditScenes(listOf(Scene(name, state, width, height, setOf(title), fontScale = if (phone) 1.4f else 1f)))
+            val play = compose.onNodeWithText("Смотреть").assertIsDisplayed().getUnclippedBoundsInRoot()
+            val episodes = compose.onNodeWithContentDescription("Серии").assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue(play.right < episodes.left && episodes.right <= (width - 12).dp)
+            val collapsedCover = if (phone) null else checkWideCover()
+            checkNames(collapsedCover, play)
+            checkGenres(collapsedCover)
+            val synopsis = checkSynopsis()
+            checkCredits(synopsis)
+            auditEpisodeGrid("$name-episodes", width, height, "Морской бриз")
+        }
+
+        private fun settle() = compose.mainClock.advanceTimeBy(600)
+
+        private fun verifyWidth(text: String): DpRect {
             val bounds = compose.onNodeWithText(text, useUnmergedTree = true).getUnclippedBoundsInRoot()
             assertTrue("Out of bounds: $bounds for $text", bounds.left >= 12.dp && bounds.right <= (width - 12).dp)
             val layout = textLayout(text)
@@ -491,14 +539,13 @@ class GuiAuditRenderTest {
                 })
             return bounds
         }
-        fun disclose(label: String) {
+
+        private fun disclose(label: String) {
             compose.onNodeWithText(label).assertHasClickAction().performScrollTo().assertIsDisplayed().performClick()
             settle()
         }
-        val play = compose.onNodeWithText("Смотреть").assertIsDisplayed().getUnclippedBoundsInRoot()
-        val episodes = compose.onNodeWithContentDescription("Серии").assertIsDisplayed().getUnclippedBoundsInRoot()
-        assertTrue(play.right < episodes.left && episodes.right <= (width - 12).dp)
-        fun checkWideCover(): DpRect {
+
+        private fun checkWideCover(): DpRect {
             val cover = compose.onNodeWithContentDescription(title).getUnclippedBoundsInRoot()
             val heading = compose.onNodeWithText(title).getUnclippedBoundsInRoot()
             val last = compose.onNodeWithContentDescription("Поделиться").getUnclippedBoundsInRoot()
@@ -508,74 +555,87 @@ class GuiAuditRenderTest {
             assertEquals((cover.right - cover.left).value * 1.5f, (cover.bottom - cover.top).value, 1f)
             return cover
         }
-        val collapsedCover = if (phone) null else checkWideCover()
-        assertCollapsedTitle(title, "Все названия", if (phone) 4 else 2)
-        compose.onNodeWithText(title).performClick()
-        settle()
-        val names = other.joinToString("  ·  ")
-        val mainTitle = verifyWidth(title)
-        val alternates = verifyWidth(names)
-        assertTrue(mainTitle.bottom <= alternates.top)
-        val art = compose.onNodeWithContentDescription(title).getUnclippedBoundsInRoot()
-        if (phone) assertTrue(art.left == mainTitle.left && art.top >= alternates.bottom)
-        else {
-            assertEquals(art, checkWideCover())
-            assertTrue(art.left < checkNotNull(collapsedCover).left)
-        }
-        capture("$name-names", width, height, setOf(names))
-        compose.onNodeWithText(title).performClick()
-        settle()
-        assertEquals(play, compose.onNodeWithText("Смотреть").getUnclippedBoundsInRoot())
-        compose.onNodeWithText(genres.last()).assertDoesNotExist()
-        val more = if (phone) "+12" else "+8"
-        disclose(more)
-        val chips = genres.map {
-            compose.onNodeWithText(it).assertHasClickAction()
-            verifyWidth(it)
-        }
-        assertTrue(chips.zipWithNext().all { (prev, next) -> next.left >= prev.right || next.top >= prev.bottom })
-        compose.onNodeWithText(genres.last()).performScrollTo().assertIsDisplayed()
-        if (!phone) {
-            val original = checkNotNull(collapsedCover)
-            val scrolled = checkWideCover()
-            assertEquals(original.left, scrolled.left)
-            assertEquals(original.bottom - original.top, scrolled.bottom - scrolled.top)
-        }
-        capture("$name-genres", width, height)
-        compose.onNodeWithContentDescription("Свернуть · Жанры").performScrollTo().assertIsDisplayed().performClick()
-        settle()
-        compose.onNodeWithText(genres.last()).assertDoesNotExist()
-        assertTrue(textLayout(body).isLineEllipsized(if (phone) 2 else 1))
-        disclose("Читать полностью")
-        val expanded = verifyWidth(body)
-        assertTrue("Expected several pages of synopsis, got $expanded", expanded.bottom - expanded.top > height.dp * 2)
-        val synopsis = compose.onNodeWithText(body)
-        if (!phone) {
-            synopsis.performSemanticsAction(SemanticsActions.RequestFocus)
+
+        private fun checkNames(collapsedCover: DpRect?, play: DpRect) {
+            assertCollapsedTitle(title, "Все названия", if (phone) 4 else 2)
+            compose.onNodeWithText(title).performClick()
             settle()
-            val start = synopsis.assertIsFocused().getUnclippedBoundsInRoot().top
-            synopsis.performKeyInput { pressKey(Key.DirectionDown) }
+            val names = series.otherTitles.joinToString("  ·  ")
+            val mainTitle = verifyWidth(title)
+            val alternates = verifyWidth(names)
+            assertTrue(mainTitle.bottom <= alternates.top)
+            val art = compose.onNodeWithContentDescription(title).getUnclippedBoundsInRoot()
+            if (phone) assertTrue(art.left == mainTitle.left && art.top >= alternates.bottom)
+            else {
+                assertEquals(art, checkWideCover())
+                assertTrue(art.left < checkNotNull(collapsedCover).left)
+            }
+            capture("$name-names", width, height, setOf(names))
+            compose.onNodeWithText(title).performClick()
             settle()
-            val page = synopsis.assertIsFocused().getUnclippedBoundsInRoot().top
-            assertTrue("Down should page through the text: $start to $page", page < start && start - page < height.dp)
-            synopsis.performKeyInput { pressKey(Key.DirectionUp) }
+            assertEquals(play, compose.onNodeWithText("Смотреть").getUnclippedBoundsInRoot())
+        }
+
+        private fun checkGenres(collapsedCover: DpRect?) {
+            compose.onNodeWithText(genres.last()).assertDoesNotExist()
+            val more = if (phone) "+12" else "+8"
+            disclose(more)
+            checkClickableLabels(genres)
+            compose.onNodeWithText(genres.last()).performScrollTo().assertIsDisplayed()
+            if (!phone) {
+                val original = checkNotNull(collapsedCover)
+                val scrolled = checkWideCover()
+                assertEquals(original.left, scrolled.left)
+                assertEquals(original.bottom - original.top, scrolled.bottom - scrolled.top)
+            }
+            capture("$name-genres", width, height)
+            compose.onNodeWithContentDescription("Свернуть · Жанры").performScrollTo().assertIsDisplayed().performClick()
             settle()
-            assertTrue(synopsis.assertIsFocused().getUnclippedBoundsInRoot().top > page)
+            compose.onNodeWithText(genres.last()).assertDoesNotExist()
         }
-        capture("$name-body", width, height)
-        disclose("+6")
-        disclose("+7")
-        val credits = (studios + creators).map {
-            compose.onNodeWithText(it.title).assertHasClickAction()
-            verifyWidth(it.title)
+
+        private fun checkClickableLabels(labels: List<String>): List<DpRect> {
+            val chips = labels.map {
+                compose.onNodeWithText(it).assertHasClickAction()
+                verifyWidth(it)
+            }
+            assertTrue(chips.zipWithNext().all { (prev, next) -> next.left >= prev.right || next.top >= prev.bottom })
+            return chips
         }
-        assertTrue(credits.zipWithNext().all { (prev, next) -> next.left >= prev.right || next.top >= prev.bottom })
-        val firstGenre = compose.onNodeWithText(genres.first()).getUnclippedBoundsInRoot()
-        assertTrue(credits.maxOf { it.bottom } <= firstGenre.top)
-        assertTrue(firstGenre.bottom <= synopsis.getUnclippedBoundsInRoot().top)
-        compose.onNodeWithText(creators.last().title).performScrollTo().assertIsDisplayed()
-        capture("$name-credits", width, height)
-        auditEpisodeGrid("$name-episodes", width, height, "Морской бриз")
+
+        private fun checkSynopsis(): SemanticsNodeInteraction {
+            val body = series.description
+            assertTrue(textLayout(body).isLineEllipsized(if (phone) 2 else 1))
+            disclose("Читать полностью")
+            val expanded = verifyWidth(body)
+            assertTrue("Expected several pages of synopsis, got $expanded", expanded.bottom - expanded.top > height.dp * 2)
+            val synopsis = compose.onNodeWithText(body)
+            if (!phone) {
+                synopsis.performSemanticsAction(SemanticsActions.RequestFocus)
+                settle()
+                val start = synopsis.assertIsFocused().getUnclippedBoundsInRoot().top
+                synopsis.performKeyInput { pressKey(Key.DirectionDown) }
+                settle()
+                val page = synopsis.assertIsFocused().getUnclippedBoundsInRoot().top
+                assertTrue("Down should page through the text: $start to $page", page < start && start - page < height.dp)
+                synopsis.performKeyInput { pressKey(Key.DirectionUp) }
+                settle()
+                assertTrue(synopsis.assertIsFocused().getUnclippedBoundsInRoot().top > page)
+            }
+            capture("$name-body", width, height)
+            return synopsis
+        }
+
+        private fun checkCredits(synopsis: SemanticsNodeInteraction) {
+            disclose("+6")
+            disclose("+7")
+            val credits = checkClickableLabels((series.studios + series.creators).map { it.title })
+            val firstGenre = compose.onNodeWithText(genres.first()).getUnclippedBoundsInRoot()
+            assertTrue(credits.maxOf { it.bottom } <= firstGenre.top)
+            assertTrue(firstGenre.bottom <= synopsis.getUnclippedBoundsInRoot().top)
+            compose.onNodeWithText(series.creators.last().title).performScrollTo().assertIsDisplayed()
+            capture("$name-credits", width, height)
+        }
     }
 
     private fun pressDialogBack() {
@@ -762,19 +822,8 @@ class GuiAuditRenderTest {
 
     @Test @Config(qualifiers = "w476dp-h900dp-port-420dpi")
     fun phoneTitleExpandsAcrossBothColumnsAndKeepsRatingsBesideTheCover() {
-        val title = "Забота об одарённой девушке: В престижной школе, полной высококлассных учеников, " +
-            "я буду тайно заботиться о самой красивой девушке (не имеющей никаких жизненных навыков)"
-        val names = listOf(
-            "Rich Girl Caretaker: I'm Secretly the Caregiver of the Most Popular Girl in This Rich Kid School",
-            "Saijo no Osewa: Takane no Hana darake na Meimonkou de, Gakuin Ichi no Ojousama " +
-                "(Seikatsu Nouryoku Kaimu) wo Kagenagara Osewa suru Koto ni Narimashita",
-        )
-        val anime = details().copy(
-            posterUrl = poster(1),
-            title = title, otherTitles = names, rating = 7.3, views = 2_500_000L, listsCount = 19_700,
-            ratingDetails = RatingDetails(shikimori = 6.7, myAnimeList = 6.9),
-            episodeCount = 12, episodeAired = 12, episodeSummary = "12 / 12",
-        )
+        val anime = longPhoneTitle()
+        val title = anime.title
         val state = mutableStateOf(catalog().copy(
             route = AppRoute.Details(1), details = LoadState.Ready(anime),
             settings = me.yummydroid.app.data.AppSettings(interfaceMode = me.yummydroid.app.data.InterfaceMode.Phone),
@@ -795,7 +844,7 @@ class GuiAuditRenderTest {
             }
         }
         compose.mainClock.advanceTimeBy(600)
-        val alternate = names.joinToString("  ·  ")
+        val alternate = anime.otherTitles.joinToString("  ·  ")
         capture("phone-long-title-ratings", 1250, 2363, setOf(title, "Все названия"))
         compose.onNodeWithText(alternate).assertDoesNotExist()
         assertCollapsedTitle(title, "Все названия", lines = 3)
@@ -809,6 +858,34 @@ class GuiAuditRenderTest {
         assertTrue(marks.top >= play.bottom && marks.top <= play.bottom + 16.dp)
         val duration = compose.onNodeWithContentDescription("Длительность 23:20").getUnclippedBoundsInRoot()
         assertTrue(duration.left > cover.right && play.top >= duration.bottom)
+        val expandedTitle = checkExpandedTitleAndRatings(title, alternate, cover, collapsedTitle)
+        try {
+            checkPhoneTitleWithCamera(window, state, anime, expandedTitle)
+        } finally {
+            setTopCamera(window, null)
+        }
+        checkShortTitleAlternates(state, anime, cover)
+    }
+
+    private fun longPhoneTitle(): AnimeDetails {
+        val title = "Забота об одарённой девушке: В престижной школе, полной высококлассных учеников, " +
+            "я буду тайно заботиться о самой красивой девушке (не имеющей никаких жизненных навыков)"
+        val names = listOf(
+            "Rich Girl Caretaker: I'm Secretly the Caregiver of the Most Popular Girl in This Rich Kid School",
+            "Saijo no Osewa: Takane no Hana darake na Meimonkou de, Gakuin Ichi no Ojousama " +
+                "(Seikatsu Nouryoku Kaimu) wo Kagenagara Osewa suru Koto ni Narimashita",
+        )
+        return details().copy(
+            posterUrl = poster(1),
+            title = title, otherTitles = names, rating = 7.3, views = 2_500_000L, listsCount = 19_700,
+            ratingDetails = RatingDetails(shikimori = 6.7, myAnimeList = 6.9),
+            episodeCount = 12, episodeAired = 12, episodeSummary = "12 / 12",
+        )
+    }
+
+    private fun checkExpandedTitleAndRatings(
+        title: String, alternate: String, cover: DpRect, collapsedTitle: DpRect,
+    ): DpRect {
         compose.onNodeWithText(title).performClick()
         compose.mainClock.advanceTimeBy(300)
         capture("phone-long-title-expanded", 1250, 2363, setOf(title, alternate))
@@ -825,33 +902,41 @@ class GuiAuditRenderTest {
         }
         assertTrue(ratings.all { it.left > cover.right && it.top >= expandedNames.bottom })
         assertTrue("Ratings $ratings", ratings.maxOf { it.top } < ratings.minOf { it.bottom })
-        try {
-            val camera = Rect(589, 0, 659, 104)
-            setTopCamera(window, camera)
-            capture("phone-long-title-camera", 1250, 2363, setOf(title, alternate))
-            val insetCover = compose.onNodeWithContentDescription(title).getUnclippedBoundsInRoot()
-            val insetHeading = compose.onNodeWithText(title, useUnmergedTree = true).getUnclippedBoundsInRoot()
-            assertTrue(insetCover.top >= compose.onNodeWithText(title).getUnclippedBoundsInRoot().bottom)
-            assertEquals(with(compose.density) { camera.bottom.toDp().value } + 4f, insetHeading.top.value, 0.6f)
-            assertEquals(expandedTitle.left, insetHeading.left)
-            assertEquals(expandedTitle.right, insetHeading.right)
-            val longer = "$title $title"
-            compose.runOnIdle {
-                state.value = state.value.copy(details = LoadState.Ready(anime.copy(title = longer, otherTitles = emptyList())))
-            }
-            compose.mainClock.advanceTimeBy(300)
-            compose.onNodeWithText(longer).assertContentDescriptionEquals("Полное название").performClick()
-            compose.mainClock.advanceTimeBy(300)
-            val fullTitle = compose.onNodeWithText(longer).getUnclippedBoundsInRoot()
-            assertEquals(insetCover.left, fullTitle.left)
-            assertTrue(compose.onNodeWithContentDescription(longer).getUnclippedBoundsInRoot().top >= fullTitle.bottom)
-            assertTrue(fullTitle.bottom > insetHeading.bottom && !textLayout(longer).hasVisualOverflow)
-        } finally {
-            setTopCamera(window, null)
+        return expandedTitle
+    }
+
+    private fun checkPhoneTitleWithCamera(
+        window: View, state: MutableState<YummyDroidUiState>, anime: AnimeDetails, expandedTitle: DpRect,
+    ) {
+        val title = anime.title
+        val alternate = anime.otherTitles.joinToString("  ·  ")
+        val camera = Rect(589, 0, 659, 104)
+        setTopCamera(window, camera)
+        capture("phone-long-title-camera", 1250, 2363, setOf(title, alternate))
+        val insetCover = compose.onNodeWithContentDescription(title).getUnclippedBoundsInRoot()
+        val insetHeading = compose.onNodeWithText(title, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue(insetCover.top >= compose.onNodeWithText(title).getUnclippedBoundsInRoot().bottom)
+        assertEquals(with(compose.density) { camera.bottom.toDp().value } + 4f, insetHeading.top.value, 0.6f)
+        assertEquals(expandedTitle.left, insetHeading.left)
+        assertEquals(expandedTitle.right, insetHeading.right)
+        val longer = "$title $title"
+        compose.runOnIdle {
+            state.value = state.value.copy(details = LoadState.Ready(anime.copy(title = longer, otherTitles = emptyList())))
         }
+        compose.mainClock.advanceTimeBy(300)
+        compose.onNodeWithText(longer).assertContentDescriptionEquals("Полное название").performClick()
+        compose.mainClock.advanceTimeBy(300)
+        val fullTitle = compose.onNodeWithText(longer).getUnclippedBoundsInRoot()
+        assertEquals(insetCover.left, fullTitle.left)
+        assertTrue(compose.onNodeWithContentDescription(longer).getUnclippedBoundsInRoot().top >= fullTitle.bottom)
+        assertTrue(fullTitle.bottom > insetHeading.bottom && !textLayout(longer).hasVisualOverflow)
+    }
+
+    private fun checkShortTitleAlternates(state: MutableState<YummyDroidUiState>, anime: AnimeDetails, cover: DpRect) {
+        val title = anime.title
         // Even a short primary title must expose all names at the full reading width.
         val shorter = title.substringBefore(":")
-        val extendedNames = names + title.substringAfter(": ")
+        val extendedNames = anime.otherTitles + title.substringAfter(": ")
         val extendedAlternate = extendedNames.joinToString("  ·  ")
         compose.runOnIdle {
             state.value = state.value.copy(details = LoadState.Ready(anime.copy(title = shorter, otherTitles = extendedNames)))

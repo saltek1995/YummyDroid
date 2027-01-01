@@ -9,23 +9,14 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.test.junit4.v2.createComposeRule
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import me.yummydroid.app.data.AppAppearance
 import me.yummydroid.app.ui.theme.YummyDroidTheme
-import org.junit.Rule
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = ComposeTestApplication::class)
-class AppearanceSettingsTest {
-    @get:Rule val compose = createComposeRule()
-
+class AppearanceSettingsTest : RobolectricComposeFixture() {
     @Test fun systemThemeUpdatesInPlaceAndOnlyLightOverridesTheOuterTextColor() {
         val selected = mutableStateOf(AppAppearance.System)
         val night = mutableIntStateOf(Configuration.UI_MODE_NIGHT_NO)

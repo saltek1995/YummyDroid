@@ -1,9 +1,12 @@
 package me.yummydroid.app
 
 import android.app.Application
+import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.junit.runner.RunWith
@@ -13,6 +16,35 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class MainActivityInputRouterTest {
+    @Test
+    fun joystickDispatchesAPairedDirectionAndThrottlesOnlyRecognizedMotion() {
+        var now = 1_000L
+        val router = MainActivityInputRouter(uptimeMillis = { now })
+        val keys = mutableListOf<Pair<Int, Int>>()
+        fun dispatch(key: KeyEvent): Boolean {
+            keys += key.action to key.keyCode
+            return key.action == KeyEvent.ACTION_DOWN
+        }
+        val move = MotionEvent.obtain(now, now, MotionEvent.ACTION_MOVE, 1f, 0f, 0)
+        try {
+            move.source = InputDevice.SOURCE_TOUCHSCREEN
+            assertFalse(router.consumeGenericMotionEvent(move, ::dispatch))
+            move.source = InputDevice.SOURCE_JOYSTICK
+            assertTrue(router.consumeGenericMotionEvent(move, ::dispatch))
+            now += 179L
+            assertFalse(router.consumeGenericMotionEvent(move, ::dispatch))
+            now++
+            assertTrue(router.consumeGenericMotionEvent(move, ::dispatch))
+            val right = listOf(
+                KeyEvent.ACTION_DOWN to KeyEvent.KEYCODE_DPAD_RIGHT,
+                KeyEvent.ACTION_UP to KeyEvent.KEYCODE_DPAD_RIGHT,
+            )
+            assertEquals(right + right, keys)
+        } finally {
+            move.recycle()
+        }
+    }
+
     @Test
     fun heldDirectionRepeatsUntilBackAndCannotUndoIt() {
         val events = mutableListOf<InputAction>()
@@ -49,6 +81,21 @@ class MainActivityInputRouterTest {
                 assertEquals(count + 1, actions)
             }
         }
+    }
+
+    @Test
+    fun spaceTogglesOnlyOnceInThePlayerAndRemainsConfirmOutsideIt() {
+        val actions = mutableListOf<InputAction>()
+        val router = MainActivityInputRouter()
+        router.setHandler { actions.add(it.action) }
+        val down = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SPACE)
+        val up = KeyEvent.changeAction(down, KeyEvent.ACTION_UP)
+        assertEquals(true, router.interceptKeyEvent(down, playerActive = true))
+        assertEquals(true, router.interceptKeyEvent(KeyEvent.changeTimeRepeat(down, 20L, 1), playerActive = true))
+        assertEquals(true, router.interceptKeyEvent(up, playerActive = true))
+        assertEquals(true, router.interceptKeyEvent(down))
+        assertEquals(true, router.interceptKeyEvent(up))
+        assertEquals(listOf(InputAction.PlayPause, InputAction.Confirm), actions)
     }
 
     @Test

@@ -98,6 +98,23 @@ class ClientNotificationInboxTest {
     }
 
     @Test
+    fun cancelledRefreshRestoresTheCursorWithoutRevertingAnUnreadUpdate() = runBlocking {
+        val original = NotificationInboxSnapshot(listOf(notification(1)), 4, PagingUiState(nextOffset = 80))
+        var state = original
+        val controller = NotificationInboxController(
+            coordinator = coordinator(fetchNotifications = {
+                assertTrue(state.loading)
+                state = state.copy(unread = 3)
+                throw CancellationException("screen closed")
+            }),
+            activeViewer = { 42L }, current = { state }, publish = { state = it },
+            loadError = { _, _ -> error("Cancellation is not a load error") },
+        )
+        coroutineScope { controller.submit(this, NotificationInboxCommand.Refresh) }
+        assertEquals(original.copy(unread = 3), state)
+    }
+
+    @Test
     fun failedRefreshAndAppendKeepRowsAndExposeDifferentRetryActions() = runBlocking {
         val original = NotificationInboxSnapshot(listOf(notification(1)), 93, PagingUiState(nextOffset = 80))
         var state = original

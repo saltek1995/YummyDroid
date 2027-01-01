@@ -42,7 +42,9 @@ suspend fun remuxDash(
     durationUs: Long?,
     isCancelled: () -> Boolean,
 ) {
-    require(output.canonicalFile != video.canonicalFile && output.canonicalFile != audio?.canonicalFile)
+    val destination = output.canonicalFile
+    require(destination != video.canonicalFile)
+    require(destination != audio?.canonicalFile)
     val picture = MediaExtractor()
     val sound = MediaExtractor()
     try {
@@ -55,50 +57,7 @@ suspend fun remuxDash(
             val videoTrack = muxer.addTrack(videoFormat)
             val audioTrack = muxer.addTrack(audioFormat)
             muxer.start()
-            val info = MediaCodec.BufferInfo()
-            var buffer = ByteBuffer.allocateDirect(if (Build.VERSION.SDK_INT >= 28) 512 * 1024 else MAX_SAMPLE_BYTES)
-            val context = currentCoroutineContext()
-            val origin = minOf(picture.sampleTime, sound.sampleTime)
-            var lastVideo = -1L
-            var lastAudio = -1L
-            var hasVideo = true
-            var hasAudio = true
-            val unsupportedFlags = if (Build.VERSION.SDK_INT >= 26) {
-                MediaExtractor.SAMPLE_FLAG_ENCRYPTED or MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME
-            } else MediaExtractor.SAMPLE_FLAG_ENCRYPTED
-            while (hasVideo || hasAudio) {
-                context.ensureActive()
-                check(!isCancelled()) { "Download cancelled" }
-                val isVideo = !hasAudio || (hasVideo && picture.sampleTime <= sound.sampleTime)
-                val source = if (isVideo) picture else sound
-                val time = source.sampleTime - origin
-                val flags = source.sampleFlags
-                validTrack(time >= 0 && flags and unsupportedFlags == 0)
-                if (Build.VERSION.SDK_INT >= 28) {
-                    val size = source.sampleSize
-                    validTrack(size in 1L..MAX_SAMPLE_BYTES.toLong())
-                    if (size > buffer.capacity()) buffer = ByteBuffer.allocateDirect(size.toInt())
-                }
-                buffer.clear()
-                val size = source.readSampleData(buffer, 0)
-                validTrack(size in 1..buffer.capacity())
-                val sync = flags and MediaExtractor.SAMPLE_FLAG_SYNC != 0
-                info.set(0, size, time, if (sync) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
-                muxer.writeSampleData(if (isVideo) videoTrack else audioTrack, buffer, info)
-                if (isVideo) {
-                    lastVideo = maxOf(time, lastVideo)
-                    hasVideo = picture.advance()
-                } else {
-                    lastAudio = maxOf(time, lastAudio)
-                    hasAudio = sound.advance()
-                }
-            }
-            validTrack(lastVideo >= 0 && lastAudio >= 0 && kotlin.math.abs(lastVideo - lastAudio) <= DURATION_TOLERANCE_US)
-            durationUs?.let { expected ->
-                val tolerance = minOf(DURATION_TOLERANCE_US, expected / 10 + 100_000)
-                validTrack(kotlin.math.abs(lastVideo - expected) <= tolerance)
-                validTrack(kotlin.math.abs(lastAudio - expected) <= tolerance)
-            }
+            muxer.interleaveSamples(picture, sound, videoTrack, audioTrack, durationUs, isCancelled)
             muxer.stop()
         } finally {
             muxer.release()
@@ -111,5 +70,81 @@ suspend fun remuxDash(
     } finally {
         sound.release()
         picture.release()
+    }
+}
+
+private suspend fun MediaMuxer.interleaveSamples(
+    picture: MediaExtractor,
+    sound: MediaExtractor,
+    videoTrack: Int,
+    audioTrack: Int,
+    durationUs: Long?,
+    isCancelled: () -> Boolean,
+) {
+    val samples = DashSampleBuffer()
+    val context = currentCoroutineContext()
+    val origin = minOf(picture.sampleTime, sound.sampleTime)
+    val video = DashRemuxTrack(picture, videoTrack)
+    val audio = DashRemuxTrack(sound, audioTrack)
+    while (video.pending || audio.pending) {
+        context.ensureActive()
+        check(!isCancelled()) { "Download cancelled" }
+        val next = if (video.precedes(audio)) video else audio
+        next.writeNext(this, samples, origin)
+    }
+    validateDashDurations(video.lastTime, audio.lastTime, durationUs)
+}
+
+private class DashRemuxTrack(private val source: MediaExtractor, private val index: Int) {
+    var pending = true
+        private set
+    var lastTime = -1L
+        private set
+
+    fun precedes(other: DashRemuxTrack): Boolean =
+        !other.pending || (pending && source.sampleTime <= other.source.sampleTime)
+
+    fun writeNext(muxer: MediaMuxer, samples: DashSampleBuffer, origin: Long) {
+        val time = source.sampleTime - origin
+        samples.writeTo(muxer, source, index, time)
+        lastTime = maxOf(time, lastTime)
+        pending = source.advance()
+    }
+}
+
+private class DashSampleBuffer {
+    private val info = MediaCodec.BufferInfo()
+    private var buffer = ByteBuffer.allocateDirect(if (Build.VERSION.SDK_INT >= 28) 512 * 1024 else MAX_SAMPLE_BYTES)
+    private val unsupportedFlags = if (Build.VERSION.SDK_INT >= 26) {
+        MediaExtractor.SAMPLE_FLAG_ENCRYPTED or MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME
+    } else MediaExtractor.SAMPLE_FLAG_ENCRYPTED
+
+    private fun prepareBuffer(source: MediaExtractor) {
+        if (Build.VERSION.SDK_INT >= 28) {
+            val size = source.sampleSize
+            validTrack(size in 1L..MAX_SAMPLE_BYTES.toLong())
+            if (size > buffer.capacity()) buffer = ByteBuffer.allocateDirect(size.toInt())
+        }
+        buffer.clear()
+    }
+
+    fun writeTo(muxer: MediaMuxer, source: MediaExtractor, track: Int, time: Long) {
+        val flags = source.sampleFlags
+        validTrack(time >= 0 && flags and unsupportedFlags == 0)
+        prepareBuffer(source)
+        val size = source.readSampleData(buffer, 0)
+        validTrack(size in 1..buffer.capacity())
+        val sync = flags and MediaExtractor.SAMPLE_FLAG_SYNC != 0
+        info.set(0, size, time, if (sync) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+        muxer.writeSampleData(track, buffer, info)
+    }
+}
+
+private fun validateDashDurations(lastVideo: Long, lastAudio: Long, durationUs: Long?) {
+    validTrack(lastVideo >= 0 && lastAudio >= 0 && kotlin.math.abs(lastVideo - lastAudio) <= DURATION_TOLERANCE_US)
+    durationUs?.let { expected ->
+        val tolerance = minOf(DURATION_TOLERANCE_US, expected / 10 + 100_000)
+        validTrack(kotlin.math.abs(lastVideo - expected) <= tolerance)
+        validTrack(kotlin.math.abs(lastAudio - expected) <= tolerance)
     }
 }

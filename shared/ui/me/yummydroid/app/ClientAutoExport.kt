@@ -31,13 +31,15 @@ internal suspend fun <T : Any> exportCompletedDownload(
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: ExportFailure) {
-        when (failure.problem) {
-            ExportProblem.Incomplete -> R.string.export_incomplete
-            ExportProblem.Unsupported -> R.string.export_format_error
-            ExportProblem.Source -> R.string.export_source_error
-            else -> R.string.auto_export_failed
-        }
+        failure.problem.autoExportMessage()
     } catch (_: Exception) {
         R.string.auto_export_failed
     }
+}
+
+private fun ExportProblem.autoExportMessage() = when (this) {
+    ExportProblem.Incomplete -> R.string.export_incomplete
+    ExportProblem.Unsupported -> R.string.export_format_error
+    ExportProblem.Source -> R.string.export_source_error
+    else -> R.string.auto_export_failed
 }

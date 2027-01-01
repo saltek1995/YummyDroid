@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -156,26 +157,27 @@ internal fun ShelfActionSurface(
     )
     val colors = MaterialTheme.colorScheme
     val focused = interaction.focusVisible
-    // A selected vote or filter must remain distinguishable while it owns keyboard focus.
-    val base = when {
-        primary && enabled -> colors.primary
-        focused -> colors.onSurface
-        else -> colors.secondaryContainer
-    }
-    val foreground = if (focused || primary && enabled) colors.onPrimary else colors.onSurface
+    val selected = primary && enabled
     Surface(
         modifier = modifier.then(interaction.modifier),
         shape = shape,
-        color = lerp(base, foreground, interaction.highlight),
+        color = colors.actionBackground(selected, focused, interaction.highlight),
         contentColor = when {
-            focused || primary && enabled -> colors.onPrimary
+            focused || selected -> colors.onPrimary
             enabled -> colors.onSurface
             else -> disabledActionText(0.45f)
         },
-        border = if (focused) BorderStroke(3.dp, if (primary && enabled) colors.onSurface else colors.primary) else null,
+        border = if (focused) BorderStroke(3.dp, if (selected) colors.onSurface else colors.primary) else null,
     ) {
         content(availability, focused)
     }
+}
+
+// A selected vote or filter must remain distinguishable while it owns keyboard focus.
+private fun ColorScheme.actionBackground(selected: Boolean, focused: Boolean, highlight: Float) = when {
+    selected -> lerp(primary, onPrimary, highlight)
+    focused -> lerp(onSurface, onPrimary, highlight)
+    else -> lerp(secondaryContainer, onSurface, highlight)
 }
 
 private data class DialogActionInteraction(

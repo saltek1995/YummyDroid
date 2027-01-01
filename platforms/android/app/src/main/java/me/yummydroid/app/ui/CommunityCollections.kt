@@ -72,20 +72,23 @@ private fun AndroidCollectionBrowser(
             buildList {
                 add(state.mine)
                 for (list in listOfNotNull(state.publicCollections, state.personalCollections)) {
-                    add(list.query.takeIf { list.searchField.visible })
-                    add(list.loadedPages)
-                    add(list.scroll.firstVisibleItemIndex)
-                    add(list.scroll.firstVisibleItemScrollOffset)
-                    add(list.lastOpened)
-                    add(list.selected?.id)
+                    val saved = list.snapshot()
+                    add(saved.query)
+                    add(saved.loadedPages)
+                    add(saved.index)
+                    add(saved.offset)
+                    add(saved.lastOpened)
+                    add(saved.selection)
                 }
             }
         },
         restore = { fields ->
             val values = fields.iterator()
             fun ClientCollectionListState.restorePage() = restore(
-                values.next() as String?, values.next() as Int, values.next() as Int, values.next() as Int,
-                values.next() as Long?, values.next() as Long?,
+                CollectionListSnapshot(
+                    values.next() as String?, values.next() as Int, values.next() as Int, values.next() as Int,
+                    values.next() as Long?, values.next() as Long?,
+                ),
             )
             val mine = values.next() as Boolean
             ClientCollectionsState(animeId, ownerId).apply {
@@ -139,9 +142,10 @@ private fun androidCollectionSource(
     return ClientCollectionSource(
         viewer = viewer,
         feed = { owner, anime ->
+            val scope = CollectionFeedScope(owner, anime)
             ClientCollectionFeed { offset, limit ->
                 loadCollectionsPage(
-                    owner, anime, offset, limit,
+                    scope, offset, limit,
                     byOwner = { id, start, size -> repository.getOwnerCollectionsPage(id, viewer, start, size) },
                     byAnime = repository::getAnimeCollections, all = repository::getCollections,
                 )

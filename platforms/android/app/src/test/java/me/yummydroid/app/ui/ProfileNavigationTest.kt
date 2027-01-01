@@ -69,32 +69,55 @@ class ProfileNavigationTest {
 
     @Test
     fun readerCanInspectTheAuthorAndReturnToTheSameDiscussion() {
-        val api = profileNavigationApi { request ->
-            check(request.method == "GET" && request.header("Authorization") == null)
-            when (request.url.encodedPath) {
-                "/comments/9/children" -> """{"comments":[
-                    {"id":10,"user_id":0,"name":"Сора","text":"[spoiler]О развязке[/spoiler]","likes":2}
-                ]}"""
-                "/users/id7" -> """{"id":7,"nickname":"Мика","about":"Люблю старую анимацию и истории о космосе."}"""
-                "/users/7/friends/friends" -> """[{"id":8,"nickname":"Юки"}]"""
-                "/users/id8" -> """{"id":8,"nickname":"Юки","about":"Смотрю аниме с друзьями."}"""
-                "/users/7/stats/genres" -> """[
-                    {"title":"Приключения","count":44},{"title":"Фантастика","count":35},
-                    {"title":"Драма","count":21},{"title":"Музыка","count":12}
-                ]"""
-                "/users/7/reviews" -> "[]"
-                "/posts" -> {
-                    check(request.url.queryParameter("user_id") == "7")
-                    "[]"
-                }
-                "/collection" -> {
-                    check(request.url.queryParameter("owner_id") == "7")
-                    """[{"id":5,"title":"За пределами Земли","owner":{"id":7,"nickname":"Мика"},"public":true}]"""
-                }
-                else -> throw IOException("Unexpected path")
-            }
+        val root = openGuestDiscussion()
+        awaitText("Сора")
+        compose.onNodeWithText("О развязке").assertDoesNotExist()
+        captureProfile("phone-comment-thread")
+        compose.onNodeWithContentDescription(label(R.string.social_author) + " · Мика").performClick()
+        awaitText("Люблю старую анимацию и истории о космосе.")
+        captureProfile("phone-public-profile")
+        node(R.string.people_friends).performClick()
+        awaitText("Юки")
+        compose.onNodeWithContentDescription(label(R.string.ui_back)).assertDoesNotExist()
+        compose.onNodeWithText("Юки").performClick()
+        awaitText("Смотрю аниме с друзьями.")
+        compose.onNodeWithContentDescription(label(R.string.ui_back)).assertDoesNotExist()
+        back()
+        awaitText("Друзья · Мика")
+        compose.onNodeWithText("Юки").assertHasClickAction()
+        back()
+        awaitText("Люблю старую анимацию и истории о космосе.")
+        node(R.string.people_stats).performClick()
+        awaitText("Фантастика")
+        captureProfile("phone-watch-stats")
+        back()
+        node(R.string.community_collections).performClick()
+        awaitText("За пределами Земли")
+        val collections = compose.assertCatalogPage("${label(R.string.community_collections)} · Мика")
+        pressPageBack()
+        collections.assertDoesNotExist()
+        awaitText("Люблю старую анимацию и истории о космосе.")
+        for ((title, empty) in listOf(
+            R.string.reading_reviews to R.string.reading_user_empty,
+            R.string.profile_posts to R.string.reading_empty_posts,
+        )) {
+            tapProfileAction(title)
+            awaitText(label(empty))
+            assertSectionPage(title)
+            pressPageBack()
+            node(empty).assertDoesNotExist()
+            awaitText("Люблю старую анимацию и истории о космосе.")
         }
-        val guest = CommunityContext(YummyAnimeRepository(api = api), null) { _, _ -> error("Guest write") }
+        back()
+        awaitText("Сора")
+        compose.onNodeWithText(root.text).assertIsDisplayed()
+        compose.onNodeWithText("О развязке").assertDoesNotExist()
+        node(R.string.social_spoiler).performClick()
+        compose.onNodeWithText("О развязке").assertIsDisplayed()
+    }
+
+    private fun openGuestDiscussion(): AnimeComment {
+        val guest = CommunityContext(YummyAnimeRepository(api = discussionApi()), null) { _, _ -> error("Guest write") }
         val root = AnimeComment(9, 7, "Мика", "", "Заметили, как меняется звёздное небо в заставке?", 0, 18, 1, 1)
         compose.setContent {
             val pages = remember { CatalogNavigation(YummyDroidAppModalState()).apply { owner = AppScreenKey.Home } }
@@ -130,50 +153,33 @@ class ProfileNavigationTest {
                 }
             }
         }
-        awaitText("Сора")
-        compose.onNodeWithText("О развязке").assertDoesNotExist()
-        captureProfile("phone-comment-thread")
-        compose.onNodeWithContentDescription(label(R.string.social_author) + " · Мика").performClick()
-        awaitText("Люблю старую анимацию и истории о космосе.")
-        captureProfile("phone-public-profile")
-        node(R.string.people_friends).performClick()
-        awaitText("Юки")
-        compose.onNodeWithContentDescription(label(R.string.ui_back)).assertDoesNotExist()
-        compose.onNodeWithText("Юки").performClick()
-        awaitText("Смотрю аниме с друзьями.")
-        compose.onNodeWithContentDescription(label(R.string.ui_back)).assertDoesNotExist()
-        back()
-        awaitText("Друзья · Мика")
-        compose.onNodeWithText("Юки").assertHasClickAction()
-        back()
-        awaitText("Люблю старую анимацию и истории о космосе.")
-        node(R.string.people_stats).performClick()
-        awaitText("Фантастика")
-        captureProfile("phone-watch-stats")
-        back()
-        node(R.string.community_collections).performClick()
-        awaitText("За пределами Земли")
-        val collections = compose.assertCatalogPage("${label(R.string.community_collections)} · Мика")
-        pressPageBack()
-        collections.assertDoesNotExist()
-        awaitText("Люблю старую анимацию и истории о космосе.")
-        for ((title, empty) in listOf(
-            R.string.reading_reviews to R.string.reading_user_empty,
-            R.string.profile_posts to R.string.reading_empty_posts,
-        )) {
-            open(title)
-            awaitText(label(empty))
-            assertSectionPage(title)
-            pressPageBack()
-            node(empty).assertDoesNotExist()
-            awaitText("Люблю старую анимацию и истории о космосе.")
+        return root
+    }
+
+    private fun discussionApi() = profileNavigationApi { request ->
+        check(request.method == "GET" && request.header("Authorization") == null)
+        when (request.url.encodedPath) {
+            "/comments/9/children" -> """{"comments":[
+                {"id":10,"user_id":0,"name":"Сора","text":"[spoiler]О развязке[/spoiler]","likes":2}
+            ]}"""
+            "/users/id7" -> """{"id":7,"nickname":"Мика","about":"Люблю старую анимацию и истории о космосе."}"""
+            "/users/7/friends/friends" -> """[{"id":8,"nickname":"Юки"}]"""
+            "/users/id8" -> """{"id":8,"nickname":"Юки","about":"Смотрю аниме с друзьями."}"""
+            "/users/7/stats/genres" -> """[
+                {"title":"Приключения","count":44},{"title":"Фантастика","count":35},
+                {"title":"Драма","count":21},{"title":"Музыка","count":12}
+            ]"""
+            "/users/7/reviews" -> "[]"
+            "/posts" -> {
+                check(request.url.queryParameter("user_id") == "7")
+                "[]"
+            }
+            "/collection" -> {
+                check(request.url.queryParameter("owner_id") == "7")
+                """[{"id":5,"title":"За пределами Земли","owner":{"id":7,"nickname":"Мика"},"public":true}]"""
+            }
+            else -> throw IOException("Unexpected path")
         }
-        back()
-        awaitText("Сора")
-        compose.onNodeWithText(root.text).assertIsDisplayed()
-        compose.onNodeWithText("О развязке").assertDoesNotExist()
-        node(R.string.social_spoiler).performClick()
-        compose.onNodeWithText("О развязке").assertIsDisplayed()
     }
 
     @Test
@@ -354,10 +360,10 @@ class ProfileNavigationTest {
         node(R.string.profile_password_login).assertDoesNotExist()
         captureProfile("phone-profile-offline")
         visit(R.string.ui_notifications, R.string.notification_cache_missing)
-        open(R.string.ui_library)
+        tapProfileAction(R.string.ui_library)
         backFromPage(R.string.ui_library)
         pane(R.string.ui_available_offline).assertIsDisplayed()
-        open(R.string.ui_sign_out)
+        tapProfileAction(R.string.ui_sign_out)
         pane(R.string.sign_out_confirm_title).assertIsDisplayed()
         val question = label(R.string.sign_out_confirm_title)
         compose.onNodeWithText("$question ${label(R.string.sign_out_confirm_message)}").assertIsDisplayed()
@@ -401,12 +407,12 @@ class ProfileNavigationTest {
     @Test
     fun guestAndAdditionalLoginGoBackToTheirOwnEntryPoint() {
         openProfile(null)
-        open(R.string.profile_password_login)
+        tapProfileAction(R.string.profile_password_login)
         awaitText(label(R.string.saved_accounts_login))
         back()
         node(R.string.saved_accounts_login).assertDoesNotExist()
-        open(R.string.saved_accounts_title)
-        open(R.string.ui_sign_in)
+        tapProfileAction(R.string.saved_accounts_title)
+        tapProfileAction(R.string.ui_sign_in)
         awaitText(label(R.string.saved_accounts_login))
         back()
         node(R.string.saved_accounts_login).assertDoesNotExist()
@@ -434,12 +440,12 @@ class ProfileNavigationTest {
         compose.onNodeWithText(text).assertIsDisplayed()
     }
 
-    private fun open(action: Int) {
+    private fun tapProfileAction(action: Int) {
         node(action).performScrollTo().assertIsDisplayed().performClick()
     }
 
     private fun visit(action: Int, expected: Int) {
-        open(action)
+        tapProfileAction(action)
         awaitText(label(expected))
         back()
         node(expected).assertDoesNotExist()

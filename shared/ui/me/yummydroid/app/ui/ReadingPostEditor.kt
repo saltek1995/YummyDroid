@@ -43,6 +43,44 @@ internal fun ReadingPostEditor(
     PostEditorForm(lookup, loadCategories, initial, original == null, original?.formatted == true, onDismiss, save)
 }
 
+private class PostValidation(
+    initial: PostDraft, current: PostDraft, categories: List<PostCategory>?, creating: Boolean,
+) {
+    // Match PostSession's PATCH semantics. A renamed anime is still the same link.
+    val textChanged = current.text.trim() != initial.text.trim()
+    val changed = current.title.trim() != initial.title.trim() || textChanged ||
+        current.categoryId != initial.categoryId || current.anime.map { it.id } != initial.anime.map { it.id }
+    private val blankTitle = current.title.isBlank()
+    private val blankText = current.text.isBlank() && (creating || textChanged)
+    private val validCategory = !creating && current.categoryId == initial.categoryId ||
+        categories.orEmpty().any { it.id == current.categoryId }
+    val valid = changed && !blankTitle && !blankText && validCategory
+    val titleError = blankTitle && (current.title.isNotEmpty() || !creating)
+    val textError = blankText && (current.text.isNotEmpty() || !creating)
+}
+
+private class PostCategoryCatalog {
+    var categories by mutableStateOf<List<PostCategory>?>(null)
+    var attempt by mutableIntStateOf(0)
+}
+
+// Load once per draft, including while a confirmation or anime lookup owns the dialog.
+@Composable
+private fun rememberPostCategories(loadCategories: suspend () -> List<PostCategory>): PostCategoryCatalog {
+    val catalog = remember { PostCategoryCatalog() }
+    LaunchedEffect(catalog.attempt) {
+        catalog.categories = null
+        catalog.categories = try {
+            loadCategories()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+    return catalog
+}
+
 @Composable
 internal fun PostEditorForm(
     lookup: CollectionLookup, loadCategories: suspend () -> List<PostCategory>,
@@ -56,34 +94,12 @@ internal fun PostEditorForm(
     var searching by rememberSaveable { mutableStateOf(false) }
     var lastFocus by remember { mutableStateOf(PostFocus.Title) }
 
-    // Load once per draft, including while a confirmation or anime lookup owns the dialog.
-    var categories by remember { mutableStateOf<List<PostCategory>?>(null) }
-    var attempt by remember { mutableIntStateOf(0) }
-    LaunchedEffect(attempt) {
-        categories = null
-        categories = try {
-            loadCategories()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            emptyList()
-        }
-    }
-
-    // Match PostSession's PATCH semantics. A renamed anime is still the same link.
-    val textChanged = text.text.trim() != initial.text.trim()
-    val changed = title.text.trim() != initial.title.trim() || textChanged ||
-        category != initial.categoryId || linked.map { it.id } != initial.anime.map { it.id }
-    val blankTitle = title.text.isBlank()
-    val blankText = text.text.isBlank() && (creating || textChanged)
-    val validCategory = !creating && category == initial.categoryId || categories.orEmpty().any { it.id == category }
+    val catalog = rememberPostCategories(loadCategories)
+    val validation = PostValidation(initial, PostDraft(title.text, text.text, category, linked), catalog.categories, creating)
     ReadingEditorDialog(
-        title = uiText(if (creating) R.string.reading_write_post else R.string.reading_edit_post),
-        submit = uiText(if (creating) R.string.reading_submit_post else R.string.social_save),
-        prompt = uiText(if (creating) R.string.reading_submit_post_prompt else R.string.reading_edit_post_prompt),
-        failure = uiText(R.string.reading_post_failed),
-        creating = creating, changed = changed, valid = changed && !blankTitle && !blankText && validCategory,
-        replacesFormatting = formatted && textChanged, onDismiss = onDismiss, searching = searching,
+        kind = ReadingEditorKind.Post,
+        creating = creating, changed = validation.changed, valid = validation.valid,
+        replacesFormatting = formatted && validation.textChanged, onDismiss = onDismiss, searching = searching,
         save = { save(PostDraft(title.text, text.text, category, linked)) },
     ) { saving ->
         val entry = remember { lastFocus }
@@ -91,17 +107,17 @@ internal fun PostEditorForm(
             .onFocusChanged { if (it.isFocused) lastFocus = field }
         ReadingTextField(
             title, { title = it }, uiText(R.string.reading_post_title), saving,
-            isError = blankTitle && (title.text.isNotEmpty() || !creating),
+            isError = validation.titleError,
             modifier = Modifier.focus(PostFocus.Title), singleLine = true,
         )
         ReadingTextField(
             text, { text = it }, uiText(R.string.reading_post_text), saving,
-            isError = blankText && (text.text.isNotEmpty() || !creating),
+            isError = validation.textError,
             modifier = Modifier.focus(PostFocus.Body),
         )
         PostCategories(
-            categories, category, initial.categoryId, creating, saving,
-            onSelect = { category = it }, onRetry = { attempt++ },
+            catalog.categories, category, initial.categoryId, creating, saving,
+            onSelect = { category = it }, onRetry = { catalog.attempt++ },
         )
         val keyboard = LocalSoftwareKeyboardController.current
         PostLinks(
@@ -127,6 +143,21 @@ internal fun PostEditorForm(
     }
 }
 
+// An existing post can keep its category even when that category is absent from the choices.
+private fun List<PostCategory>?.needsOriginalCategory(initialId: Int?, compact: Boolean) =
+    orEmpty().none { it.id == initialId } && (compact || !isNullOrEmpty())
+
+@Composable
+private fun CategoryLoadStatus(categories: List<PostCategory>?, compact: Boolean, onRetry: () -> Unit) {
+    when {
+        categories == null -> ReadingProgress()
+        categories.isEmpty() -> if (compact) ReadingRetry(false, onRetry) else {
+            ReadingError(uiText(R.string.reading_category_failed))
+            DialogActionButton(uiText(R.string.ui_retry), onRetry, compact = true)
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PostCategories(
@@ -143,13 +174,7 @@ private fun PostCategories(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (!compact) Text(label, style = MaterialTheme.typography.titleSmall)
-        when {
-            categories == null -> ReadingProgress()
-            categories.isEmpty() -> if (compact) ReadingRetry(false, onRetry) else {
-                ReadingError(uiText(R.string.reading_category_failed))
-                DialogActionButton(uiText(R.string.ui_retry), onRetry, compact = true)
-            }
-        }
+        CategoryLoadStatus(categories, compact, onRetry)
         @Composable fun Choice(title: String, id: Int?) {
             val chosen = selectedId == id
             DialogActionButton(
@@ -157,7 +182,7 @@ private fun PostCategories(
                 primary = chosen, enabled = !saving, compact = compact,
             )
         }
-        if (!creating && categories.orEmpty().none { it.id == initialId } && (compact || !categories.isNullOrEmpty())) {
+        if (!creating && categories.needsOriginalCategory(initialId, compact)) {
             Choice(uiText(R.string.reading_keep_category), initialId)
         }
         for (choice in categories.orEmpty()) Choice(choice.title, choice.id)

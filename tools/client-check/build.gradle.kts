@@ -8,20 +8,24 @@ dependencies {
 }
 
 tasks.test {
-    fun source(name: String, directory: File) {
-        inputs.dir(directory).withPathSensitivity(PathSensitivity.RELATIVE)
-        systemProperty(name, directory.absolutePath)
+    val ui = rootProject.file("shared/ui")
+    inputs.dir(ui).withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("ui", ui.absolutePath)
+
+    // Read the same runtime bytecode shipped to each host in one archive per module.
+    fun binary(module: String, task: String, path: String) {
+        dependsOn(":$module:$task")
+        val archive = project(":$module").layout.buildDirectory.file(path).get().asFile
+        inputs.file(archive).withPropertyName(module).withPathSensitivity(PathSensitivity.NONE)
+        systemProperty(module, archive.absolutePath)
     }
 
-    source("ui", rootProject.file("shared/ui"))
-    for (module in listOf("app", "data")) {
-        dependsOn(":${module}:compileDebugKotlin")
-        source(module, project(":$module").layout.buildDirectory
-            .dir("intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes").get().asFile)
-    }
+    binary("app", "bundleDebugClassesToRuntimeJar",
+        "intermediates/runtime_app_classes_jar/debug/bundleDebugClassesToRuntimeJar/classes.jar")
+    binary("data", "bundleLibRuntimeToJarDebug",
+        "intermediates/runtime_library_classes_jar/debug/bundleLibRuntimeToJarDebug/classes.jar")
     for (module in listOf("desktop", "client-core", "client-data", "client-player")) {
-        dependsOn(":${module}:compileKotlin")
-        source(module, project(":$module").layout.buildDirectory.dir("classes/kotlin/main").get().asFile)
+        binary(module, "jar", "libs/$module.jar")
     }
     testLogging.showStandardStreams = true
 }

@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.StateFlow
 import me.yummydroid.app.data.PlaybackProvider
 import me.yummydroid.app.data.PlayerBufferPreset
 import me.yummydroid.app.data.ResolvedSubtitleTrack
+import me.yummydroid.app.data.SourceQuality
 import me.yummydroid.app.data.SubtitleAppearance
 
 /** One engine instance owns one playback attempt. Never log resolved URLs or headers. */
@@ -42,7 +43,7 @@ fun mergePlaybackRequestHeaders(
     return result
 }
 
-enum class VideoPhase { Opening, Playing, Paused, Buffering, Ended, Failed }
+enum class VideoPhase { Opening, Playing, Paused, Suppressed, Buffering, Ended, Failed }
 
 data class VideoTrack(val id: Int, val label: String)
 
@@ -64,6 +65,12 @@ data class VideoSnapshot(
     val receivedBytes: Long = 0L,
     /** End of contiguous media delivered to the decoder, independent of its retained cache. */
     val receivedThroughMs: Long? = null,
+    /** Native frame height before display scaling. No value until this output has delivered a picture. */
+    val videoHeight: Int? = null,
+    /** Video renditions actually advertised by the active master, when inspected by the transport. */
+    val videoQualities: List<SourceQuality> = emptyList(),
+    /** The embedded episode has a picture to retain through pause and rebuffering. */
+    val embeddedFrameReady: Boolean = false,
 )
 
 /** Platform bindings implement transport and rendering only. The client owns the queue and UI. */

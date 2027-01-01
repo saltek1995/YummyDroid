@@ -14,10 +14,38 @@ import kotlin.math.abs
 // Some devices expose their panel outline only in the system display configuration.
 // These optional overlays are not an SDK contract. Never assume a resource exists or
 // choose a panel by array index (a logical display ID need not be a physical one).
-@SuppressLint("DiscouragedApi")
 internal fun Resources.configuredCutout(
     display: Display, panel: Rect, previous: List<Rect>, previousNativeSize: IntSize?,
 ): List<Rect> {
+    val definitions = cutoutDefinitions()
+    if (definitions.isEmpty()) return emptyList()
+    val transform = display.cutoutTransform(panel) ?: return emptyList()
+    val camera = definitions.udc?.let { spec ->
+        parseCutoutSpec(spec, transform).filter {
+            it.left > 0 && it.top > 0 && it.right < panel.width() && it.bottom < panel.height()
+        }
+    }
+    if (!camera.isNullOrEmpty()) return camera
+    // A masked panel has already been cropped by the system.
+    if (definitions.isMasked()) return emptyList()
+    return selectPanelOutline(
+        definitions.paths, definitions.main, { parseCutoutSpec(it, transform) },
+        previousNativeSize, previous, transform.rotation, transform.dpScale,
+    )
+}
+
+private class CutoutDefinitions(
+    val udc: String?,
+    val paths: List<String>,
+    val main: String?,
+    val isMasked: () -> Boolean,
+) {
+    // On pre-DisplayCutout devices a notch feature flag alone gives no usable coordinates.
+    fun isEmpty() = paths.isEmpty() && main == null && udc == null
+}
+
+@SuppressLint("DiscouragedApi")
+private fun Resources.cutoutDefinitions(): CutoutDefinitions {
     fun spec(name: String): String? {
         val id = getIdentifier(name, "string", "android")
         return if (id == 0) null else runCatching { getString(id) }.getOrNull()?.takeIf { it.isNotBlank() }
@@ -33,33 +61,30 @@ internal fun Resources.configuredCutout(
     val paths = specs("config_displayCutoutPathArray")
     val approximations = specs("config_displayCutoutApproximationRectArray")
     val main = spec("config_mainBuiltInDisplayCutout") ?: spec("config_mainBuiltInDisplayCutoutRectApproximation")
-    // On pre-DisplayCutout devices a notch feature flag alone gives no usable coordinates.
-    if (paths.isEmpty() && approximations.isEmpty() && main == null && udc == null) return emptyList()
-    val rotation = display.rotation
-    val landscape = rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270
-    val width = if (landscape) panel.height() else panel.width()
-    val height = if (landscape) panel.width() else panel.height()
-    if (width <= 0 || height <= 0) return emptyList()
-    // Some devices provide the current mode but an empty list of alternatives.
-    val mode = (display.supportedModes.asSequence() + display.mode).filter {
-        abs(it.physicalWidth.toFloat() / width - it.physicalHeight.toFloat() / height) < 0.01f
-    }.maxByOrNull { it.physicalWidth } ?: return emptyList()
-    val dpScale = DisplayMetrics.DENSITY_DEVICE_STABLE / 160f
-    fun outline(path: String) = parseCutoutSpec(path, width, height, rotation,
-        width.toFloat() / mode.physicalWidth, dpScale)
-    if (udc != null) {
-        val camera = outline(udc).filter {
-            it.left > 0 && it.top > 0 && it.right < panel.width() && it.bottom < panel.height()
-        }
-        if (camera.isNotEmpty()) return camera
-    }
-    // A masked panel has already been cropped by the system.
-    val mask = getIdentifier("config_maskMainBuiltInDisplayCutout", "bool", "android")
-    if (mask != 0 && runCatching { getBoolean(mask) }.getOrDefault(false)) return emptyList()
     val definitions = List(maxOf(paths.size, approximations.size)) { i ->
         paths.getOrNull(i)?.takeIf { it.isNotBlank() } ?: approximations.getOrNull(i).orEmpty()
     }
-    return selectPanelOutline(definitions, main, ::outline, previousNativeSize, previous, rotation, dpScale)
+    return CutoutDefinitions(udc, definitions, main) {
+        val mask = getIdentifier("config_maskMainBuiltInDisplayCutout", "bool", "android")
+        mask != 0 && runCatching { getBoolean(mask) }.getOrDefault(false)
+    }
+}
+
+internal data class CutoutTransform(val size: IntSize, val rotation: Int, val scale: Float, val dpScale: Float)
+
+private fun Display.cutoutTransform(panel: Rect): CutoutTransform? {
+    val rotation = this.rotation
+    val landscape = rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270
+    val width = if (landscape) panel.height() else panel.width()
+    val height = if (landscape) panel.width() else panel.height()
+    if (width <= 0 || height <= 0) return null
+    // Some devices provide the current mode but an empty list of alternatives.
+    val largest = (supportedModes.asSequence() + mode).filter {
+        abs(it.physicalWidth.toFloat() / width - it.physicalHeight.toFloat() / height) < 0.01f
+    }.maxByOrNull { it.physicalWidth } ?: return null
+    return CutoutTransform(
+        IntSize(width, height), rotation, width.toFloat() / largest.physicalWidth, DisplayMetrics.DENSITY_DEVICE_STABLE / 160f,
+    )
 }
 
 private fun Rect.rotated(width: Int, height: Int, rotation: Int) = when (rotation) {
@@ -80,40 +105,43 @@ internal fun selectPanelOutline(
     // A centred path otherwise moves with the new width and looks like a new hole.
     val candidates = paths.ifEmpty { listOfNotNull(main) }.distinct()
     val remaining = if (previousSize == null || previous.isEmpty()) candidates else candidates.filterNot {
-        parseCutoutSpec(it, previousSize.width, previousSize.height, rotation, 1f, dpScale) == previous
+        parseCutoutSpec(it, CutoutTransform(previousSize, rotation, 1f, dpScale)) == previous
     }
     // A blank entry can be the current panel without a notch. Dropping it
     // would silently assign another panel's camera to this one.
     return remaining.map(outline).distinct().singleOrNull().orEmpty()
 }
 
-internal fun parseCutoutSpec(
-    spec: String, width: Int, height: Int, rotation: Int, scale: Float, dpScale: Float,
-): List<Rect> {
+internal fun parseCutoutSpec(spec: String, transform: CutoutTransform): List<Rect> {
+    val (size, rotation, scale, dpScale) = transform
     val units = if ("@dp" in spec) scale * dpScale else scale
-    val panel = Rect(0, 0, width, height)
+    val panel = Rect(0, 0, size.width, size.height)
     return spec.removeSuffix("@dp").split(pieceBoundary).flatMap { part ->
-        val x = when {
-            "@left" in part -> 0f
-            "@right" in part -> width.toFloat()
-            else -> width / 2f
-        }
-        val y = when {
-            "@bottom" in part -> height.toFloat()
-            "@center_vertical" in part -> height / 2f
-            else -> 0f
-        }
         val data = part.replace(markers, "").trim()
         if (data.isEmpty() || '@' in data) return@flatMap emptyList()
         val path = runCatching { PathParser.createPathFromPathData(data) }.getOrNull() ?: return@flatMap emptyList()
-        path.transform(Matrix().apply {
-            setScale(units, units)
-            postTranslate(x, y)
-        })
+        path.transform(size.cutoutMatrix(part, units))
         path.cameraBounds().mapNotNull { r ->
-            if (!r.intersect(panel) || r.width() >= width || r.height() >= height) return@mapNotNull null
-            r.rotated(width, height, rotation)
+            if (!r.intersect(panel) || r.width() >= size.width || r.height() >= size.height) return@mapNotNull null
+            r.rotated(size.width, size.height, rotation)
         }
+    }
+}
+
+private fun IntSize.cutoutMatrix(part: String, units: Float): Matrix {
+    val x = when {
+        "@left" in part -> 0f
+        "@right" in part -> width.toFloat()
+        else -> width / 2f
+    }
+    val y = when {
+        "@bottom" in part -> height.toFloat()
+        "@center_vertical" in part -> height / 2f
+        else -> 0f
+    }
+    return Matrix().apply {
+        setScale(units, units)
+        postTranslate(x, y)
     }
 }
 

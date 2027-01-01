@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -72,7 +73,6 @@ internal fun PersonalFeedScreen(
 ) {
     val viewer = source.viewer
     var preferences by remember(storage, viewer) { mutableStateOf(storage.load(viewer)) }
-    val grid = session.grid
     val visible = preferences.visible
     val content = personalFeedContent(session, source, cachedSchedule, history, progress, loadHistory)
     // Keep the grid anchored while refreshing an already visible section.
@@ -82,65 +82,34 @@ internal fun PersonalFeedScreen(
     val date = remember(locale) { DateTimeFormatter.ofPattern("EEE, d MMM · HH:mm", locale) }
     fun cardsFor(section: FeedSection) = content[section]?.readyDataOrNull() ?: session.retained[section].orEmpty()
     val restore = session.opened?.takeIf { (section, id) -> cardsFor(section).any { it.id == id } }
-    with(session) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            val layout = adaptiveGrid(maxWidth)
-            val density = LocalDensity.current
-            val posterWidth = layout.posterWidthPx()
-            ShelfScrollViewport(Modifier.fillMaxSize()) { insets ->
-                // A heading behind the controls must not start a request for an unseen section.
-                LaunchedEffect(grid, visible, insets, density) {
-                    val top = with(density) { insets.calculateTopPadding().roundToPx() }
-                    val bottom = with(density) { insets.calculateBottomPadding().roundToPx() }
-                    snapshotFlow {
-                        val info = grid.layoutInfo
-                        info.visibleItemsInfo.mapNotNull { item ->
-                            val section = item.key as? FeedSection ?: return@mapNotNull null
-                            section.takeIf {
-                                item.offset.y < info.viewportEndOffset - bottom &&
-                                    item.offset.y + item.size.height > info.viewportStartOffset + top
-                            }
+    PersonalFeedGrid(session, visible) { posterWidth ->
+        for (section in visible) {
+            val page = content[section]
+            item(key = section, span = { GridItemSpan(maxLineSpan) }) {
+                FeedHeading(
+                    section, page, viewer == null, restore = session.openedSection == section,
+                    onOpen = {
+                        session.opened = null
+                        session.openedSection = section
+                        onOpenSection(section)
+                    },
+                    onRetry = session::refresh,
+                )
+            }
+            items(cardsFor(section), key = { "$section:${it.id}" }) { card ->
+                FeedItem(
+                    card, session.counts, date, posterWidth,
+                    modifier = Modifier.padding(bottom = BrowseGridVerticalGap)
+                        .navigationEntryFocus(restore?.first == section && restore.second == card.id),
+                    onClick = {
+                        session.openedSection = null
+                        session.opened = section to card.id
+                        when (card) {
+                            is FeedCard.Title -> onOpenAnime(card.id)
+                            is FeedCard.Collection -> onOpenCollection(card.summary)
                         }
-                    }.collect { rows -> requested = requested + rows.filter { it in visible } }
-                }
-                ClientGridLayout(
-                    state = grid,
-                    grid = layout,
-                    // Posters carry the normal row gap below them. A heading sits directly above its cards.
-                    rowGap = 0.dp,
-                    padding = insets.shelfGridPadding(layout.padding, top = 0.dp,
-                        bottom = BrowseFocusedCardBottomGap - BrowseGridVerticalGap),
-                ) {
-                    for (section in visible) {
-                        val page = content[section]
-                        item(key = section, span = { GridItemSpan(maxLineSpan) }) {
-                            FeedHeading(
-                                section, page, viewer == null, restore = openedSection == section,
-                                onOpen = {
-                                    opened = null
-                                    openedSection = section
-                                    onOpenSection(section)
-                                },
-                                onRetry = session::refresh,
-                            )
-                        }
-                        items(cardsFor(section), key = { "$section:${it.id}" }) { card ->
-                            FeedItem(
-                                card, counts, date, posterWidth,
-                                modifier = Modifier.padding(bottom = BrowseGridVerticalGap)
-                                    .navigationEntryFocus(restore?.first == section && restore.second == card.id),
-                                onClick = {
-                                    openedSection = null
-                                    opened = section to card.id
-                                    when (card) {
-                                        is FeedCard.Title -> onOpenAnime(card.id)
-                                        is FeedCard.Collection -> onOpenCollection(card.summary)
-                                    }
-                                },
-                            )
-                        }
-                    }
-                }
+                    },
+                )
             }
         }
     }
@@ -148,11 +117,7 @@ internal fun PersonalFeedScreen(
         preferences,
         onApply = {
             if (preferences.visible != it.visible) {
-                session.opened = null
-                session.openedSection = null
-                session.requested = emptySet()
-                session.retained.clear()
-                grid.requestScrollToItem(0)
+                session.resetFeedPosition()
             }
             storage.save(viewer, it)
             preferences = it
@@ -160,6 +125,52 @@ internal fun PersonalFeedScreen(
         },
         onDismiss = { session.editing = false },
     )
+}
+
+private fun PersonalFeedSession.resetFeedPosition() {
+    opened = null
+    openedSection = null
+    requested = emptySet()
+    retained.clear()
+    grid.requestScrollToItem(0)
+}
+
+@Composable
+private fun PersonalFeedGrid(
+    session: PersonalFeedSession, visible: List<FeedSection>,
+    content: LazyGridScope.(Int) -> Unit,
+) {
+    val grid = session.grid
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val layout = adaptiveGrid(maxWidth)
+        val density = LocalDensity.current
+        val posterWidth = layout.posterWidthPx()
+        ShelfScrollViewport(Modifier.fillMaxSize()) { insets ->
+            // A heading behind the controls must not start a request for an unseen section.
+            LaunchedEffect(grid, visible, insets, density) {
+                val top = with(density) { insets.calculateTopPadding().roundToPx() }
+                val bottom = with(density) { insets.calculateBottomPadding().roundToPx() }
+                snapshotFlow {
+                    val info = grid.layoutInfo
+                    info.visibleItemsInfo.mapNotNull { item ->
+                        val section = item.key as? FeedSection ?: return@mapNotNull null
+                        section.takeIf {
+                            item.offset.y < info.viewportEndOffset - bottom &&
+                                item.offset.y + item.size.height > info.viewportStartOffset + top
+                        }
+                    }
+                }.collect { rows -> session.requested = session.requested + rows.filter { it in visible } }
+            }
+            ClientGridLayout(
+                state = grid,
+                grid = layout,
+                // Posters carry the normal row gap below them. A heading sits directly above its cards.
+                rowGap = 0.dp,
+                padding = insets.shelfGridPadding(layout.padding, top = 0.dp,
+                    bottom = BrowseFocusedCardBottomGap - BrowseGridVerticalGap),
+            ) { content(posterWidth) }
+        }
+    }
 }
 
 @Composable
@@ -207,20 +218,25 @@ private fun FeedHeading(
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp), tint = ink)
             }
         }
-        if (!signIn) when (page) {
-            null, LoadState.Loading -> Box(Modifier.fillMaxWidth().height(96.dp), contentAlignment = Alignment.Center) {
-                LoadingIndicator()
-            }
-            is LoadState.Error -> DialogMenuRow(
-                Icons.Default.Refresh, uiText(R.string.ui_retry),
-                subtitle = uiText(R.string.personal_feed_failed), onClick = onRetry,
+        if (!signIn) FeedSectionStatus(section, page, onRetry)
+    }
+}
+
+@Composable
+private fun FeedSectionStatus(section: FeedSection, page: LoadState<List<FeedCard>>?, onRetry: () -> Unit) {
+    when (page) {
+        null, LoadState.Loading -> Box(Modifier.fillMaxWidth().height(96.dp), contentAlignment = Alignment.Center) {
+            LoadingIndicator()
+        }
+        is LoadState.Error -> DialogMenuRow(
+            Icons.Default.Refresh, uiText(R.string.ui_retry),
+            subtitle = uiText(R.string.personal_feed_failed), onClick = onRetry,
+        )
+        is LoadState.Ready -> if (page.data.isEmpty()) {
+            Text(
+                section.emptyFeedText(), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            is LoadState.Ready -> if (page.data.isEmpty()) {
-                Text(
-                    section.emptyFeedText(), style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
         }
     }
 }

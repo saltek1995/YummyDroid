@@ -8,17 +8,13 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import okhttp3.Request
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
-import okio.Buffer
 
 class PostSessionTest {
+    private val server = AnimeApiStub()
+
     @Test
     fun publicCategoriesAndFilteredPagesUseApprovedValuesAndRawPagination() = runBlocking<Unit> {
-        val api = api { request ->
+        val api = server.api { request ->
             when (request.url.encodedPath) {
                 "/posts/categories" -> """[
                     {"id":1,"title":"Anime &amp; news","uri":"anime_news"},
@@ -55,8 +51,8 @@ class PostSessionTest {
 
     @Test
     fun ownerSessionRequiresConsistentAuthorWhileTokenOnlyNeverOwnsPosts() = runBlocking {
-        val token = Token("reader-token")
-        val api = api { request ->
+        val token = StubSessionToken("reader-token")
+        val api = server.api { request ->
             assertEquals("Bearer reader-token", request.header("Authorization"))
             when (request.url.encodedPath) {
                 "/posts/7" -> """{"id":7,"user":{"id":33},"user_id":44,"content":"Mine"}"""
@@ -76,15 +72,13 @@ class PostSessionTest {
 
     @Test
     fun missingAndChangedTokensFailBeforeAndAfterSessionRequests() = runBlocking {
-        var requests = 0
-        val missing = PostSession(api { requests++; "{}" }, 33, Token(null))
+        val missing = PostSession(server.api { "{}" }, 33, StubSessionToken(null))
         assertFailsWith<IllegalStateException> { missing.getNewsArticle(7) }
         assertFailsWith<IllegalStateException> { missing.savePost(PostDraft("Title", "Text", 1)) }
-        assertEquals(0, requests)
+        assertEquals(0, server.requests.size)
 
-        val token = Token("reader-token")
-        val session = PostSession(api { request ->
-            requests++
+        val token = StubSessionToken("reader-token")
+        val session = PostSession(server.api { request ->
             when (request.url.encodedPath) {
                 "/posts/7" -> {
                     token.value = "replacement"
@@ -100,13 +94,13 @@ class PostSessionTest {
         assertFailsWith<IllegalStateException> { session.getNewsArticle(7) }
         token.value = "reader-token"
         assertFailsWith<IllegalStateException> { session.savePost(PostDraft("Title", "Text", 1)) }
-        assertEquals(2, requests)
+        assertEquals(2, server.requests.size)
     }
 
     @Test
     fun writesEscapeNewHtmlAndPatchOnlyMetadataOrClearedLinks() = runBlocking {
         val writes = mutableListOf<String>()
-        val session = PostSession(api { request ->
+        val session = PostSession(server.api { request ->
             when ("${request.method} ${request.url.encodedPath}") {
                 "POST /posts" -> {
                     writes += request.bodyText()
@@ -118,7 +112,7 @@ class PostSessionTest {
                 }
                 else -> error("Unexpected request ${request.method} ${request.url}")
             }
-        }, 33, Token("reader-token"))
+        }, 33, StubSessionToken("reader-token"))
         val original = PostDraft("Old", "Rendered text", 2, listOf(ReadingAnime(8, "First")))
         val owned = OwnedPost(7, 33, original, formatted = true)
 
@@ -137,39 +131,22 @@ class PostSessionTest {
 
     @Test
     fun rejectsForeignPostsAndFalseWriteAcknowledgements() = runBlocking {
-        var requests = 0
-        val session = PostSession(api { request ->
-            requests++
+        val session = PostSession(server.api { request ->
             when (request.method) {
                 "POST" -> """{"post_id":0}"""
                 "PATCH", "DELETE" -> "false"
                 else -> error("Unexpected request ${request.url}")
             }
-        }, 33, Token("reader-token"))
+        }, 33, StubSessionToken("reader-token"))
         val owned = OwnedPost(7, 33, PostDraft("Old", "Text", 1), false)
         val foreign = OwnedPost(8, 21, PostDraft("Other", "Text", 1), false)
 
         assertFailsWith<IllegalArgumentException> { session.savePost(foreign.original, foreign) }
         assertFailsWith<IllegalArgumentException> { session.deletePost(foreign) }
-        assertEquals(0, requests)
+        assertEquals(0, server.requests.size)
         assertFailsWith<IllegalStateException> { session.savePost(PostDraft("New", "Text", 1)) }
         assertFailsWith<IllegalStateException> { session.savePost(owned.original.copy(title = "New"), owned) }
         assertFailsWith<IllegalStateException> { session.deletePost(owned) }
-        assertEquals(3, requests)
+        assertEquals(3, server.requests.size)
     }
-
-    private class Token(var value: String?) : () -> String? {
-        override fun invoke(): String? = value
-    }
-
-    private fun api(response: (Request) -> String): YummyAnimeApi {
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
-            val request = chain.request()
-            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
-                .body("""{"response":${response(request)}}""".toResponseBody()).build()
-        }.build()
-        return YummyAnimeApi(client)
-    }
-
-    private fun Request.bodyText(): String = Buffer().also { body?.writeTo(it) }.readUtf8()
 }

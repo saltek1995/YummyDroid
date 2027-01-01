@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import me.yummydroid.app.PersonalFeedStorage
 import me.yummydroid.app.FullscreenBackHandler
+import me.yummydroid.app.data.YummyAnimeRepository
 import me.yummydroid.app.data.getSiteCatalogPage
 import me.yummydroid.app.data.publicTitleLists
 import me.yummydroid.app.R
@@ -66,14 +67,9 @@ private val LocalCatalogFrame = compositionLocalOf<CatalogFrame?> { null }
 internal fun hasCatalogFrame(): Boolean = LocalCatalogFrame.current != null
 
 @Composable
-internal fun CatalogPage(
-    title: String, onBack: () -> Unit, pageTools: ShelfPageTools? = null,
-    content: @Composable (Dp) -> Unit,
-) {
-    val frame = LocalCatalogFrame.current
+private fun CatalogBackHandler(navigation: CatalogNavigation?, onBack: () -> Unit) {
     val active = LocalUiControlEffectsEnabled.current
     val currentBack by rememberUpdatedState(onBack)
-    val navigation = frame?.navigation
     if (active && navigation != null) {
         DisposableEffect(navigation) {
             val handler: () -> Unit = { currentBack() }
@@ -81,7 +77,16 @@ internal fun CatalogPage(
             onDispose { if (navigation.backHandler === handler) navigation.backHandler = null }
         }
     }
-    if (frame == null) FullscreenBackHandler(LocalActivity.current?.window, enabled = active) { currentBack() }
+    if (navigation == null) FullscreenBackHandler(LocalActivity.current?.window, enabled = active) { currentBack() }
+}
+
+@Composable
+internal fun CatalogPage(
+    title: String, onBack: () -> Unit, pageTools: ShelfPageTools? = null,
+    content: @Composable (Dp) -> Unit,
+) {
+    val frame = LocalCatalogFrame.current
+    CatalogBackHandler(frame?.navigation, onBack)
     Box(Modifier.fillMaxSize().semantics { paneTitle = title }) {
         if (frame == null) {
             Column(Modifier.fillMaxSize()) {
@@ -121,7 +126,6 @@ internal fun CatalogDestination(
     val repository = LocalCommunity.current?.repository
     val actions = runtime.actions
     val viewer = state.auth.profile?.id
-    val context = LocalContext.current
     val returnToMenu = LocalSiteMenuReturn.current
     val open: (Long) -> Unit = { id ->
         if (nav.isCurrent(entry) && !nav.showOwner(entry, id)) actions.onOpenAnime(id)
@@ -140,84 +144,119 @@ internal fun CatalogDestination(
         showMenu?.let { show -> { show(entry.menu ?: SiteMenuAction.Home) } },
     )
     CompositionLocalProvider(LocalCatalogFrame provides frame, LocalOpenCommunityAnime provides open) {
-        ClientCatalog(
-            entry = entry, context = state.contentContext(), repositoryAvailable = repository != null, back = back,
-            library = { profile ->
-                LibraryDialog(
-                    state = state, onOpenAnime = open, onDismiss = back,
-                    initialSection = entry.initialLibrarySection,
-                    onOpenCatalog = {
-                        nav.reset()
-                        actions.onBrowseSectionChange(BrowseSection.Catalog)
-                    },
-                    loadPage = if (repository == null || state.forcedOfflineMode) null else { filters, offset, limit ->
-                        repository.getLibraryPage(profile, filters, offset, limit)
-                    },
-                    onLibraryIndex = actions.onLibraryIndex,
-                    onLibraryMarkChanged = actions.onLibraryMarkChanged,
-                )
-            },
-            subscriptions = {
-                ProfileSubscriptionsDialog(
-                    state.globalSubscriptions, open, actions.onUnsubscribeVideoSubscription,
-                    actions.onRefreshVideoSubscriptions, back,
-                )
-            },
-            feed = {
-                PersonalFeedDialog(
-                    state, checkNotNull(repository), remember(context) { PersonalFeedStorage(context) },
-                    actions.onLoadLibraryHistory, open, runtime.onOpenLogin, back,
-                    entry = entry, onOpenPrimary = actions.onBrowseSectionChange,
-                )
-            },
-            recommendations = {
-                val recent = remember(entry) {
-                    (state.historyProgress.values.asSequence() + listOfNotNull(state.shelfResume))
-                        .recentRecommendationSource()
-                }
-                HomeRecommendationsDialog(checkNotNull(repository), viewer, recent, back, open)
-            },
-            collection = { id ->
-                CollectionDialog(
-                    id = id, initialTitle = uiText(R.string.community_collections), repository = checkNotNull(repository),
-                    viewerId = viewer, onVoted = {}, onChanged = {}, onOpenAnime = open, onDismiss = back,
-                )
-            },
-            userCollections = { id -> UserCollections(checkNotNull(repository), id, open, back) },
-            collections = { id -> CommunityCollections(checkNotNull(repository), id, open, back) },
-            community = { target, id ->
-                val source = checkNotNull(repository)
-                val session = remember(nav, entry) { nav.communitySession(entry) }
-                when (target) {
-                    CatalogTarget.Videos -> CommunityBloggers(source, viewer, back, session)
-                    CatalogTarget.TitleVideos -> AnimeBloggerVideos(source, checkNotNull(id), viewer, back, session)
-                    CatalogTarget.News, CatalogTarget.Reviews -> ReadingBrowser(
-                        source, news = target == CatalogTarget.News, ownerId = id,
-                        session = session, onDismiss = back,
-                    )
-                    CatalogTarget.TitleNews, CatalogTarget.TitleReviews -> ReadingBrowser(
-                        source, news = target == CatalogTarget.TitleNews, animeId = checkNotNull(id),
-                        session = session, onDismiss = back,
-                    )
-                    else -> error("Not a community page: $target")
-                }
-            },
-            selection = { target ->
-                SiteCatalogDialog(target, { query ->
-                    checkNotNull(repository).getSiteCatalogPage(viewer, query.filters, query.offset, query.limit)
-                }, open, back, session = nav.selection(entry))
-            },
-            userTitles = {
-                val owner = checkNotNull(entry.id)
-                val lists = remember(repository, viewer) { checkNotNull(repository).publicTitleLists(viewer) }
-                val library = PeopleLibrary(lists, open)
-                val title = entry.userList?.localizedTitle() ?: cardFavoritesLabel()
-                CatalogPage(title, back) {
-                    val selected = nav.userList(entry)
-                    if (selected == null) library.RestoreTitles(owner, entry.userList, title)
-                    else library.Titles(selected)
-                }
-            },
+        frame.DestinationContent(entry, repository, open, back)
+    }
+}
+
+@Composable
+private fun CatalogFrame.DestinationContent(
+    entry: CatalogEntry,
+    repository: YummyAnimeRepository?,
+    open: (Long) -> Unit,
+    back: () -> Unit,
+) {
+    val context = LocalContext.current
+    val viewer = state.auth.profile?.id
+    val nav = navigation
+    ClientCatalog(
+        entry = entry, context = state.contentContext(), repositoryAvailable = repository != null, back = back,
+        library = { profile -> LibraryPage(entry, repository, profile, open, back) },
+        subscriptions = {
+            ProfileSubscriptionsDialog(
+                state.globalSubscriptions, open, actions.onUnsubscribeVideoSubscription,
+                actions.onRefreshVideoSubscriptions, back,
+            )
+        },
+        feed = {
+            PersonalFeedDialog(
+                state, checkNotNull(repository), remember(context) { PersonalFeedStorage(context) },
+                actions.onLoadLibraryHistory, open, runtime.onOpenLogin, back,
+                entry = entry, onOpenPrimary = actions.onBrowseSectionChange,
+            )
+        },
+        recommendations = {
+            val recent = remember(entry) {
+                (state.historyProgress.values.asSequence() + listOfNotNull(state.shelfResume))
+                    .recentRecommendationSource()
+            }
+            HomeRecommendationsDialog(checkNotNull(repository), viewer, recent, back, open)
+        },
+        collection = { id ->
+            CollectionDialog(
+                id = id, initialTitle = uiText(R.string.community_collections), repository = checkNotNull(repository),
+                viewerId = viewer, onVoted = {}, onChanged = {}, onOpenAnime = open, onDismiss = back,
+            )
+        },
+        userCollections = { id -> UserCollections(checkNotNull(repository), id, open, back) },
+        collections = { id -> CommunityCollections(checkNotNull(repository), id, open, back) },
+        community = { target, id ->
+            CommunityCatalogPage(checkNotNull(repository), entry, nav, target, id, viewer, back)
+        },
+        selection = { target ->
+            SiteCatalogDialog(target, { query ->
+                checkNotNull(repository).getSiteCatalogPage(viewer, query.filters, query.offset, query.limit)
+            }, open, back, session = nav.selection(entry))
+        },
+        userTitles = { UserTitlesPage(repository, entry, nav, viewer, open, back) },
+    )
+}
+
+@Composable
+private fun CatalogFrame.LibraryPage(
+    entry: CatalogEntry,
+    repository: YummyAnimeRepository?,
+    profile: Long,
+    open: (Long) -> Unit,
+    back: () -> Unit,
+) {
+    LibraryDialog(
+        state = state, onOpenAnime = open, onDismiss = back,
+        initialSection = entry.initialLibrarySection,
+        onOpenCatalog = {
+            navigation.reset()
+            actions.onBrowseSectionChange(BrowseSection.Catalog)
+        },
+        loadPage = if (repository == null || state.forcedOfflineMode) null else { filters, offset, limit ->
+            repository.getLibraryPage(profile, filters, offset, limit)
+        },
+        onLibraryIndex = actions.onLibraryIndex,
+        onLibraryMarkChanged = actions.onLibraryMarkChanged,
+    )
+}
+
+@Composable
+private fun CommunityCatalogPage(
+    source: YummyAnimeRepository, entry: CatalogEntry, nav: CatalogNavigation,
+    target: CatalogTarget, id: Long?, viewer: Long?, back: () -> Unit,
+) {
+    val session = remember(nav, entry) { nav.communitySession(entry) }
+    when (target) {
+        CatalogTarget.Videos -> CommunityBloggers(source, viewer, back, session)
+        CatalogTarget.TitleVideos -> AnimeBloggerVideos(source, checkNotNull(id), viewer, back, session)
+        CatalogTarget.News, CatalogTarget.Reviews -> ReadingBrowser(
+            source, news = target == CatalogTarget.News, ownerId = id,
+            session = session, onDismiss = back,
         )
+        CatalogTarget.TitleNews, CatalogTarget.TitleReviews -> ReadingBrowser(
+            source, news = target == CatalogTarget.TitleNews, animeId = checkNotNull(id),
+            session = session, onDismiss = back,
+        )
+        else -> error("Not a community page: $target")
+    }
+}
+
+@Composable
+private fun UserTitlesPage(
+    repository: YummyAnimeRepository?, entry: CatalogEntry, nav: CatalogNavigation,
+    viewer: Long?, open: (Long) -> Unit, back: () -> Unit,
+) {
+    val owner = checkNotNull(entry.id)
+    val lists = remember(repository, viewer) { checkNotNull(repository).publicTitleLists(viewer) }
+    val library = PeopleLibrary(lists, open)
+    val title = entry.userList?.localizedTitle() ?: cardFavoritesLabel()
+    CatalogPage(title, back) {
+        val selected = nav.userList(entry)
+        if (selected == null) library.RestoreTitles(owner, entry.userList, title)
+        else library.Titles(selected)
     }
 }

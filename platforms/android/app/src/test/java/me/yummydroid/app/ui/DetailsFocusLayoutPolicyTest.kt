@@ -51,7 +51,7 @@ class DetailsFocusLayoutPolicyTest {
             detailsExtras = LoadState.Loading,
             forcedOfflineMode = false,
             relatedExpanded = false,
-            commentsExpanded = false,
+            comments = DetailsCommentFocus(expanded = false),
         )
         assertEquals(focus.heroSize, layout.offset(DetailsFocusBlock.Screenshots))
         assertEquals(focus.heroSize + 1, layout.size)
@@ -73,7 +73,7 @@ class DetailsFocusLayoutPolicyTest {
         val details = detailsWithFacts().copy(screenshots = List(48) { "frame-$it" })
         val layout = resolveDetailsFocusLayout(
             details = details, auth = AuthUiState(), detailsExtras = LoadState.Loading,
-            forcedOfflineMode = true, relatedExpanded = false, commentsExpanded = false,
+            forcedOfflineMode = true, relatedExpanded = false, comments = DetailsCommentFocus(expanded = false),
         )
         assertEquals(24, layout.offset(DetailsFocusBlock.RelatedAnime) - layout.offset(DetailsFocusBlock.Screenshots))
     }

@@ -15,15 +15,21 @@ internal suspend fun SiteNotification.openLinkedObject(
     onAnime: (Long) -> Unit,
     onCollection: (Long) -> Unit,
     openBrowser: (String) -> Unit = { Desktop.getDesktop().browse(URI(it)) },
-): Boolean = openClientNotification(
-    viewerId = viewerId,
-    target = target,
-    onUser = onUser,
-    onMessage = onMessage,
-    onAnime = { onAnime(it.id) },
-    onCollection = onCollection,
-    onSite = { url, _ ->
-        withContext(Dispatchers.IO) { openBrowser(url) }
-        true
-    },
-)
+): Boolean {
+    // Keep navigation on the caller's dispatcher. Only the browser launch can block.
+    var browserUrl: String? = null
+    val handled = openClientNotification(
+        viewerId = viewerId,
+        target = target,
+        onUser = onUser,
+        onMessage = onMessage,
+        onAnime = { onAnime(it.id) },
+        onCollection = onCollection,
+        onSite = { url, _ ->
+            browserUrl = url
+            true
+        },
+    )
+    browserUrl?.let { url -> withContext(Dispatchers.IO) { openBrowser(url) } }
+    return handled
+}

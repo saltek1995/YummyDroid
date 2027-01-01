@@ -13,6 +13,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import me.yummydroid.app.data.OfflineAnimeStorage
 import me.yummydroid.app.data.OfflineDownloadQueue
+import me.yummydroid.app.data.animeContentCacheDirectory
+import me.yummydroid.app.data.clearCacheChildren
 import me.yummydroid.app.data.imageHttpClient
 import me.yummydroid.app.data.totalSizeBytes
 
@@ -92,21 +94,11 @@ internal fun Application.clearRuntimeCacheDirectories() {
     imageLoader.memoryCache?.clear()
     imageLoader.diskCache?.clear()
     me.yummydroid.app.data.clearSubtitleCache(cacheDir)
-    // Coil owns its journal and active editors; deleting that directory behind it corrupts the cache.
-    cacheDir.deleteChildrenRecursively(except = listOfNotNull(imageLoader.diskCache?.directory?.toFile(), File(cacheDir, "subtitle_streams")))
-    externalCacheDir?.deleteChildrenRecursively()
-}
-
-private fun File.deleteChildrenRecursively(except: List<File> = emptyList()) {
-    if (!exists()) {
-        mkdirs()
-        return
-    }
-    listFiles()
-        .orEmpty()
-        .filterNot { child -> child in except }
-        .forEach { child -> child.deleteRecursively() }
-    mkdirs()
+    // Managed caches have their own publication locks and can already hold new writes.
+    cacheDir.clearCacheChildren(listOfNotNull(
+        imageLoader.diskCache?.directory?.toFile(), File(cacheDir, "subtitle_streams"), animeContentCacheDirectory(),
+    ).toSet())
+    externalCacheDir?.clearCacheChildren()
 }
 
 private fun File.safeCanonicalPath(): String {

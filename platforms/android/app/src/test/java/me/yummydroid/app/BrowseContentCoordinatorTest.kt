@@ -83,6 +83,28 @@ class BrowseContentCoordinatorTest {
     }
 
     @Test
+    fun failedInventoryIsRetriedOnTheNextVisitEvenInsideTheReuseWindow() = runBlocking {
+        val state = StateHolder(YummyDroidUiState(homeSection = BrowseSection.Downloads))
+        var calls = 0
+        val coordinator = coordinator(this, state, monotonicClockMs = { 100L }, fetchOfflineEntries = {
+            if (++calls == 2) throw java.io.IOException("storage unavailable")
+            emptyList()
+        })
+        coordinator.ensureLoaded(BrowseSection.Downloads)
+        yield()
+        assertIs<LoadState.Ready<*>>(state.value.offlineEntries)
+        coordinator.reload()
+        yield()
+        assertEquals("storage unavailable", assertIs<LoadState.Error>(state.value.offlineEntries).message)
+        coordinator.ensureLoaded(BrowseSection.Downloads)
+        yield()
+        assertEquals(LoadState.Ready(emptyList<OfflineAnimeEntry>()), state.value.offlineEntries)
+        coordinator.ensureLoaded(BrowseSection.Downloads)
+        yield()
+        assertEquals(3, calls)
+    }
+
+    @Test
     fun rapidDownloadsVisitsReuseInventoryButRefreshAndStorageChangesStillWin() = runBlocking {
         val state = StateHolder(YummyDroidUiState(homeSection = BrowseSection.Downloads))
         val pending = CompletableDeferred<List<OfflineAnimeEntry>>()
@@ -312,32 +334,39 @@ class BrowseContentCoordinatorTest {
 
     @Test
     fun loginDuringCatalogRefreshLoadsTheNewSessionEvenForTheSameProfile() = runBlocking {
-        val profile = me.yummydroid.app.data.UserProfile(7L, "profile", "")
+        val profile = UserProfile(7L, "profile", "")
         for (prior in listOf(null, profile)) {
-            for (alreadyLoaded in listOf(false, true)) {
-                val stale = CompletableDeferred<List<Anime>>()
-                val state = StateHolder(YummyDroidUiState(auth = AuthUiState(profile = prior)))
-                var calls = 0
-                val coordinator = coordinator(this, state, fetchCatalog = { _, _, _ ->
-                    if (++calls == 1) {
-                        if (alreadyLoaded) listOf(anime(1)) else stale.await()
-                    } else listOf(anime(2))
-                })
-                coordinator.invalidateAccountContent()
-                yield()
-                val previous = state.value
-                state.value = previous.withSignedInProfile(profile).withContentContextTransition(previous)
-                state.value.ensureRestoredVisibleContent(previous.contentContext(), coordinator::ensureLoaded) {
-                    error("Login on Home must stay on Home")
-                }
-                yield()
-                stale.complete(listOf(anime(1)))
-                yield()
-                assertEquals(2, calls)
-                assertEquals(listOf(2L), state.value.featured.readyListOrEmpty().map { it.id })
-                assertEquals(state.value.contentContext(), coordinator.catalogCache(BrowseCriteria(filters = state.value.filters))?.context)
-            }
+            assertCatalogAfterLogin(profile, prior, alreadyLoaded = false)
+            assertCatalogAfterLogin(profile, prior, alreadyLoaded = true)
         }
+    }
+
+    private suspend fun CoroutineScope.assertCatalogAfterLogin(
+        profile: UserProfile,
+        prior: UserProfile?,
+        alreadyLoaded: Boolean,
+    ) {
+        val stale = CompletableDeferred<List<Anime>>()
+        val state = StateHolder(YummyDroidUiState(auth = AuthUiState(profile = prior)))
+        var calls = 0
+        val coordinator = coordinator(this, state, fetchCatalog = { _, _, _ ->
+            if (++calls == 1) {
+                if (alreadyLoaded) listOf(anime(1)) else stale.await()
+            } else listOf(anime(2))
+        })
+        coordinator.invalidateAccountContent()
+        yield()
+        val previous = state.value
+        state.value = previous.withSignedInProfile(profile).withContentContextTransition(previous)
+        state.value.ensureRestoredVisibleContent(previous.contentContext(), coordinator::ensureLoaded) {
+            error("Login on Home must stay on Home")
+        }
+        yield()
+        stale.complete(listOf(anime(1)))
+        yield()
+        assertEquals(2, calls)
+        assertEquals(listOf(2L), state.value.featured.readyListOrEmpty().map { it.id })
+        assertEquals(state.value.contentContext(), coordinator.catalogCache(BrowseCriteria(filters = state.value.filters))?.context)
     }
 
     @Test
@@ -847,22 +876,7 @@ class BrowseContentCoordinatorTest {
         )
     }
 
-    private fun anime(id: Long): Anime {
-        return Anime(
-            id = id,
-            title = "Anime $id",
-            description = "",
-            posterUrl = "",
-            animeUrl = "",
-            year = 2026,
-            rating = null,
-            views = 0,
-            status = "",
-            type = "",
-            genres = emptyList(),
-            blockedIn = emptyList(),
-        )
-    }
+    private fun anime(id: Long): Anime = hostAnime(id)
 
     private fun scheduleAnime(id: Long): ScheduleAnime {
         return ScheduleAnime(

@@ -40,18 +40,7 @@ class PostSession(private val api: YummyAnimeApi, val profileId: Long, token: ()
 
     suspend fun savePost(draft: PostDraft, post: OwnedPost? = null): Long {
         require(post == null || post.id > 0 && post.authorId == profileId)
-        val original = post?.original
-        val title = draft.title.trim().takeIf { it != original?.title?.trim() }
-        val text = draft.text.trim().takeIf { it != original?.text?.trim() }
-        val category = draft.categoryId.takeIf { it != original?.categoryId }
-        val ids = draft.anime.map { it.id }.takeIf { it != original?.anime?.map(ReadingAnime::id) }
-        require(title == null || title.isNotEmpty())
-        require(text == null || text.isNotEmpty())
-        require(if (post == null) category in 1..4 else category == null || category in 1..4)
-        require(ids == null || ids.all { it > 0 } && ids.distinct().size == ids.size)
-        require(title != null || text != null || category != null || ids != null)
-        // The API returns rich HTML. Omit unchanged fields, including any original embedded links.
-        val body = PostWriteDto(title, text?.asPostHtml(), category, ids)
+        val body = draft.changesFrom(post?.original)
         return verified { credential ->
             if (post == null) {
                 val result = api.transport.post<PostWriteResult, PostWriteDto>("/posts", body, credential)
@@ -69,6 +58,18 @@ class PostSession(private val api: YummyAnimeApi, val profileId: Long, token: ()
     }
 }
 
+// The API returns rich HTML. Omit unchanged fields, including any original embedded links.
+private fun PostDraft.changesFrom(original: PostDraft?): PostWriteDto {
+    val changedTitle = title.trim().takeIf { it != original?.title?.trim() }
+    val changedText = text.trim().takeIf { it != original?.text?.trim() }
+    val category = categoryId.takeIf { it != original?.categoryId }
+    val ids = anime.map { it.id }.takeIf { it != original?.anime?.map(ReadingAnime::id) }
+    require(changedTitle == null || changedTitle.isNotEmpty())
+    require(changedText == null || changedText.isNotEmpty())
+    require(if (original == null) category in 1..4 else category == null || category in 1..4)
+    return PostWriteDto(changedTitle, changedText?.asPostHtml(), category, ids)
+}
+
 private fun String.asPostHtml() = lineSequence().joinToString("<br>") {
     it.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 }
@@ -79,7 +80,12 @@ private data class PostWriteDto(
     val text: String? = null,
     val category: Int? = null,
     @SerialName("anime_ids") val animeIds: List<Long>? = null,
-)
+) {
+    init {
+        require(animeIds == null || animeIds.all { it > 0 } && animeIds.distinct().size == animeIds.size)
+        require(title != null || text != null || category != null || animeIds != null)
+    }
+}
 
 @Serializable
 private data class PostWriteResult(@SerialName("post_id") val id: Long)

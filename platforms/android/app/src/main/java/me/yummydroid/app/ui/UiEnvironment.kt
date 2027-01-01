@@ -5,9 +5,6 @@ import android.content.Intent
 import android.util.DisplayMetrics
 import android.widget.Toast
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.DpSize
@@ -18,22 +15,6 @@ import me.yummydroid.app.R
 import me.yummydroid.app.baseUiDensityDpi
 import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.data.externalVideoUrl
-
-// ConsumeUnhandledPointerInput
-internal fun Modifier.consumeUnhandledPointerInput(key: Any = Unit): Modifier {
-    return pointerInput(key) {
-        awaitPointerEventScope {
-            while (true) {
-                val event = awaitPointerEvent(PointerEventPass.Final)
-                event.changes.forEach { change ->
-                    if (!change.isConsumed) {
-                        change.consume()
-                    }
-                }
-            }
-        }
-    }
-}
 
 // HomeBackToTopHandler
 internal class HomeBackToTopHandler(

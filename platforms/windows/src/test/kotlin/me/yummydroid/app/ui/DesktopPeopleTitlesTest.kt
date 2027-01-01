@@ -7,11 +7,6 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEvent
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.pointer.PointerButton
-import androidx.compose.ui.input.pointer.PointerButtons
-import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -33,8 +28,6 @@ import me.yummydroid.app.ui.theme.YummyDroidTheme
 
 @OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
 class DesktopPeopleTitlesTest {
-    private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
-
     @Test
     fun emptyListsFocusTheirMessageAndReturnToTheProfileOnEscapeOrRightClick() = runBlocking(Dispatchers.Swing) {
         val api = offlineCommunityApi { request ->
@@ -62,7 +55,7 @@ class DesktopPeopleTitlesTest {
             var message: SemanticsNode?
             do {
                 render()
-                val nodes = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+                val nodes = scene.testNodes()
                 assertTrue(nodes.none { "Назад" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() })
                 message = nodes.find { node ->
                     node.config.getOrNull(SemanticsProperties.Focused) == true &&
@@ -74,14 +67,11 @@ class DesktopPeopleTitlesTest {
         }
         try {
             openLists()
-            scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyDown))
-            scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyUp))
+            scene.sendTestKey(Key.Escape)
             render()
             assertEquals(profile, navigation.page)
             val point = openLists().boundsInWindow.center
-            scene.sendPointerEvent(PointerEventType.Press, point, buttons = PointerButtons(isSecondaryPressed = true),
-                button = PointerButton.Secondary)
-            scene.sendPointerEvent(PointerEventType.Release, point, buttons = PointerButtons(), button = PointerButton.Secondary)
+            scene.rightClickAt(point)
             render()
             assertEquals(profile, navigation.page)
         } finally {
@@ -128,12 +118,9 @@ class DesktopPeopleTitlesTest {
             var result: SemanticsNode?
             do {
                 render()
-                result = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }.find { node ->
+                result = scene.testNodes().find { node ->
                     !node.boundsInRoot.isEmpty && SemanticsActions.OnClick in node.config &&
-                        (!focused || node.config.getOrNull(SemanticsProperties.Focused) == true) && (
-                        node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label } ||
-                            label in node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
-                        )
+                        (!focused || node.config.getOrNull(SemanticsProperties.Focused) == true) && node.hasTestLabel(label)
                 }
                 if (result == null) delay(5)
             } while (result == null)
@@ -143,7 +130,7 @@ class DesktopPeopleTitlesTest {
         try {
             val first = action("Первый").boundsInRoot
             val second = action("Второй").boundsInRoot
-            assertTrue(scene.semanticsOwners.single().rootSemanticsNode.let(::descendants)
+            assertTrue(scene.semanticsOwners.single().rootSemanticsNode.testSubtree()
                 .none { SemanticsProperties.PaneTitle in it.config })
             assertEquals(first.top, second.top)
             assertTrue(first.right < second.left)
@@ -159,7 +146,7 @@ class DesktopPeopleTitlesTest {
             selected = null
             action("Последний", focused = true)
             assertEquals(3, requests.get())
-            assertTrue(scene.semanticsOwners.single().rootSemanticsNode.let(::descendants).none {
+            assertTrue(scene.semanticsOwners.single().rootSemanticsNode.testSubtree().none {
                 "Назад" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
             })
             catalog.close(entry) { error("Unexpected menu") }

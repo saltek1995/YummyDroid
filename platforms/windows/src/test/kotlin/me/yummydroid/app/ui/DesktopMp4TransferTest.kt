@@ -103,6 +103,9 @@ class DesktopMp4TransferTest {
     @Test
     fun resolvedM4vUsesTheSameCheckedMp4Writer() = runBlocking {
         val item = video("https://media.example.test/source.M4V?token=private")
+        val name = desktopMp4FileName(item)
+        val hls = folder.root.resolve("$name.hls.part").apply { writeText("interrupted") }
+        val dash = folder.root.resolve("$name.dash-video.hls.part").apply { writeText("interrupted") }
         val source = ResolvedVideoStream(item.url, null, emptyMap())
         val client = offlineClient { request ->
             assertEquals("/source.M4V", request.url.encodedPath)
@@ -112,6 +115,8 @@ class DesktopMp4TransferTest {
             ResolvedPlayback(item, source), folder.root, client, PreferredQuality.Auto, NoOpDownloadBandwidthLimiter,
         ) { _, _ -> }
         assertArrayEquals(mp4, saved.readBytes())
+        assertFalse(hls.exists())
+        assertFalse(dash.exists())
     }
 
     @Test
@@ -147,19 +152,22 @@ class DesktopMp4TransferTest {
 
     @Test
     fun changedUrlAndWeakEtagRestartWithoutRange() = runBlocking {
-        for ((etag, resumed) in listOf("\"v1\"" to video("https://media.example.test/changed.mp4?token=new"), "W/\"v1\"" to video())) {
-            val directory = folder.newFolder()
-            val requests = mutableListOf<Request>()
-            val client = offlineClient { request ->
-                requests += request
-                if (requests.size == 1) response(request, 200, mp4, etag = etag, failAfter = 80 * 1024)
-                else response(request, 200, mp4)
-            }
-            expectFailure { transferDesktopMp4(video(), directory, client) }
-            val saved = transferDesktopMp4(resumed, directory, client)
-            assertNull(requests[1].header("Range"))
-            assertArrayEquals(mp4, saved.readBytes())
+        checkFullRestart("\"v1\"", video("https://media.example.test/changed.mp4?token=new"))
+        checkFullRestart("W/\"v1\"", video())
+    }
+
+    private suspend fun checkFullRestart(etag: String, resumed: VideoVariant) {
+        val directory = folder.newFolder()
+        val requests = mutableListOf<Request>()
+        val client = offlineClient { request ->
+            requests += request
+            if (requests.size == 1) response(request, 200, mp4, etag = etag, failAfter = 80 * 1024)
+            else response(request, 200, mp4)
         }
+        expectFailure { transferDesktopMp4(video(), directory, client) }
+        val saved = transferDesktopMp4(resumed, directory, client)
+        assertNull(requests[1].header("Range"))
+        assertArrayEquals(mp4, saved.readBytes())
     }
 
     @Test
@@ -180,25 +188,51 @@ class DesktopMp4TransferTest {
 
     @Test
     fun unsafeResumeResponsesCannotPublishCorruptFiles() = runBlocking {
-        val item = video()
-        val cases = listOf<(Request, Int) -> Response>(
-            { request, start -> response(request, 206, mp4.copyOfRange(start, mp4.size), etag = "\"v1\"", range = "bytes 0-${mp4.lastIndex}/${mp4.size}") },
-            { request, start -> response(request, 206, mp4.copyOfRange(start, mp4.lastIndex), etag = "\"v1\"", range = "bytes $start-${mp4.lastIndex}/${mp4.size}") },
-            { request, start -> response(request, 206, mp4.copyOfRange(start, mp4.size), etag = "\"v2\"", range = "bytes $start-${mp4.lastIndex}/${mp4.size}") },
-        )
-        for (resume in cases) {
-            val directory = folder.newFolder()
-            var call = 0
-            val client = offlineClient { request ->
-                call++
-                if (call == 1) response(request, 200, mp4, etag = "\"v1\"", failAfter = 80 * 1024)
-                else resume(request, request.header("Range")!!.removePrefix("bytes=").removeSuffix("-").toInt())
-            }
-            expectFailure { transferDesktopMp4(item, directory, client) }
-            expectFailure { transferDesktopMp4(item, directory, client) }
-            assertFalse(directory.resolve(desktopMp4FileName(item)).exists())
-            assertEquals(0L, desktopMp4PartialSize(item, directory))
+        checkRejectedResume { request, start ->
+            response(request, 206, mp4.copyOfRange(start, mp4.size), etag = "\"v1\"", range = "bytes 0-${mp4.lastIndex}/${mp4.size}")
         }
+        checkRejectedResume { request, start ->
+            response(request, 206, mp4.copyOfRange(start, mp4.lastIndex), etag = "\"v1\"", range = "bytes $start-${mp4.lastIndex}/${mp4.size}")
+        }
+        checkRejectedResume { request, start ->
+            response(request, 206, mp4.copyOfRange(start, mp4.size), etag = "\"v2\"", range = "bytes $start-${mp4.lastIndex}/${mp4.size}")
+        }
+    }
+
+    private suspend fun checkRejectedResume(resume: (Request, Int) -> Response) {
+        val item = video()
+        val directory = folder.newFolder()
+        var call = 0
+        val client = offlineClient { request ->
+            call++
+            if (call == 1) response(request, 200, mp4, etag = "\"v1\"", failAfter = 80 * 1024)
+            else resume(request, request.header("Range")!!.removePrefix("bytes=").removeSuffix("-").toInt())
+        }
+        expectFailure { transferDesktopMp4(item, directory, client) }
+        expectFailure { transferDesktopMp4(item, directory, client) }
+        assertFalse(directory.resolve(desktopMp4FileName(item)).exists())
+        assertEquals(0L, desktopMp4PartialSize(item, directory))
+    }
+
+    @Test
+    fun scanOnlyPreviewsTicketsWithPossibleCheckpointsAcrossAllFormats() {
+        val name = desktopMp4FileName(video())
+        val hd = desktopMp4FileName(video(), PreferredQuality.P720)
+        val snapshot = listOf("$name.info", "$name.part", "$name.part.identity.tmp", "$name.hls.offsets", "images.identity")
+        fun targets(vararg extra: String) = desktopCheckpointTargets(
+            (snapshot + extra).map(folder.root::resolve).toTypedArray(),
+        )
+        assertTrue(targets().isEmpty())
+        assertEquals(setOf(name), targets("$name.part.identity"))
+        assertEquals(setOf(hd), targets("$hd.hls.identity"))
+        for (format in listOf("dash", "hls")) {
+            val video = "$hd.$format-video.hls.identity"
+            val audio = "$hd.$format-audio.hls.identity"
+            assertEquals(setOf(hd), targets(video))
+            assertEquals(setOf(hd), targets(audio))
+            assertEquals(setOf(hd), targets(audio, video))
+        }
+        assertTrue(hd in targets("$hd.hls.identity".uppercase()))
     }
 
     @Test

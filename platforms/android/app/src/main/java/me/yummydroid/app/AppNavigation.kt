@@ -48,17 +48,18 @@ private fun YummyDroidUiState.navigator(
     catalog: (BrowseCriteria) -> CatalogRouteCache?,
     details: (Long) -> DetailsRouteCache?,
 ) = ClientScreenNavigator(
-    host = AndroidScreenHost(this),
+    host = AndroidScreenHost(this, details),
     browse = catalogView(),
     cachedCatalog = catalog,
     snapshotContext = { entry ->
-        (entry.route as? AppRoute.Details)?.takeUnless { it.animeId == savedTitleId }?.let { details(it.animeId)?.context }
+        (entry.route as? AppRoute.Details)?.takeUnless { it.animeId == entry.savedTitleId }?.let { details(it.animeId)?.context }
     },
     offlineTitleRemoved = { id -> offlineEntries.readyDataOrNull()?.none { it.anime.id == id } == true },
 )
 
 private class AndroidScreenHost(
     private val state: YummyDroidUiState,
+    private val cachedDetails: (Long) -> DetailsRouteCache?,
 ) : ClientScreenHost<NavigationTransition> {
     override fun stay(route: AppRoute) = NavigationTransition(if (state.route == route) state else state.copy(route = route))
 
@@ -103,15 +104,53 @@ private class AndroidScreenHost(
         )
     }
 
-    override fun restorePlayer(target: ScreenRestore, route: AppRoute.Player) =
-        NavigationTransition(
-            state.copy(
+    override fun restorePlayer(target: ScreenRestore, route: AppRoute.Player): NavigationTransition {
+        val title = state.playerTitle(route, target.entry, cachedDetails)
+        return NavigationTransition(
+            title.copy(
                 route = route, navigationBackStack = target.parents, homeSection = target.entry.homeSection,
                 filters = target.entry.filters, searchQuery = target.entry.searchQuery,
                 selectedVideoGroup = target.entry.selectedVideoGroup,
+                playbackHistoryLoading = false, commentSubmission = null,
             ),
             effects = listOf(NavigationEffect.PlayVideo(route)),
         )
+    }
+}
+
+// Back restores the episode list along with the video. A covered title may belong to another series.
+private fun YummyDroidUiState.playerTitle(
+    player: AppRoute.Player,
+    visit: NavigationEntry,
+    lookup: (Long) -> DetailsRouteCache?,
+): YummyDroidUiState {
+    val id = player.video.animeId
+    val local = forcedOfflineMode || visit.savedTitleId == id
+    if (!local) {
+        if (savedTitleId == null && detailsContentContext == contentContext() && details.readyDataOrNull()?.id == id) return this
+        val cached = lookup(id)
+        if (cached?.details?.data?.id == id && cached.context == contentContext()) {
+            return withDetailsRouteCache(AppRoute.Details(id), navigationBackStack, cached)
+        }
+    }
+    return playerWithoutCachedTitle(player, local)
+}
+
+private fun YummyDroidUiState.playerWithoutCachedTitle(
+    player: AppRoute.Player,
+    localVisit: Boolean,
+): YummyDroidUiState {
+    val id = player.video.animeId
+    val local = localVisit || player.video.isOfflineAvailable
+    val clean = copy(
+        route = AppRoute.Details(id), savedTitleId = id.takeIf { localVisit && !forcedOfflineMode },
+        details = LoadState.Loading, detailsContentContext = null,
+        videos = LoadState.Ready(listOf(player.video)), detailsExtras = LoadState.Loading,
+        animeMark = LoadState.Ready(null), playbackProgress = null, playbackHistory = emptyList(),
+    )
+    if (!local) return clean
+    val entry = offlineEntries.readyDataOrNull()?.firstOrNull { it.anime.id == id } ?: return clean
+    return clean.withLoadedAnimeDetails(id, entry.savedTitle.prepareSavedTitle(entry.details))
 }
 
 private fun YummyDroidUiState.withClearedSearch(
@@ -137,6 +176,7 @@ private fun YummyDroidUiState.withLoadingDetailsRoute(
     return copy(
         route = route,
         titleVisit = entry.titleVisit,
+        savedTitleId = entry.savedTitleId?.takeIf { it == route.animeId },
         navigationBackStack = remainingBackStack,
         homeSection = entry.homeSection,
         filters = entry.filters,
@@ -150,8 +190,6 @@ private fun YummyDroidUiState.withLoadingDetailsRoute(
         playbackHistory = retainedHistory,
         playbackHistoryLoading = shouldAwaitPlaybackHistoryForDetails(
             animeId = route.animeId,
-            isAuthenticated = auth.profile != null,
-            forcedOfflineMode = forcedOfflineMode,
             playbackProgress = retainedProgress,
             playbackHistory = retainedHistory,
         ),
@@ -167,6 +205,7 @@ internal fun YummyDroidUiState.navigationEntry(): NavigationEntry {
         searchQuery = searchQuery,
         selectedVideoGroup = selectedVideoGroup,
         titleVisit = if (route is AppRoute.Details) titleVisit else 0,
+        savedTitleId = savedTitleId?.takeIf(route::showsTitle),
     )
 }
 
@@ -320,8 +359,11 @@ internal class NavigationStateRuntime(
                 entry = entry,
                 remainingBackStack = remainingBackStack,
                 cachedCatalogForEntry = browseContentCoordinator.catalogCache(entry.catalogCriteria),
-                cachedDetailsForEntry = (entry.route as? AppRoute.Details)
-                    ?.let { route -> cachedDetailsRoute(route.animeId) },
+                cachedDetailsForEntry = when (val route = entry.route) {
+                    is AppRoute.Details -> cachedDetailsRoute(route.animeId)
+                    is AppRoute.Player -> cachedDetailsRoute(route.video.animeId)
+                    AppRoute.Home -> null
+                },
                 preserveHomeSection = preserveHomeSection,
             )
         }

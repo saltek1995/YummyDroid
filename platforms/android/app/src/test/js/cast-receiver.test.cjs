@@ -3,6 +3,7 @@ const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const { test } = require('node:test');
 const vm = require('node:vm');
+const { pathToFileURL } = require('node:url');
 
 // Exercise the shipped receiver, including event wiring, without a Cast device.
 function receiverHarness() {
@@ -15,6 +16,18 @@ function receiverHarness() {
     let intervals = 0;
     let timelineWrites = 0;
     let now = 1_000;
+    function advance(milliseconds) {
+        const target = now + milliseconds;
+        // Callbacks can cancel an existing timer or queue another within this interval.
+        while (timers.size) {
+            const [id, timer] = [...timers].sort((a, b) => a[1].due - b[1].due)[0];
+            if (timer.due > target) break;
+            now = timer.due;
+            timers.delete(id);
+            timer.callback();
+        }
+        now = target;
+    }
     const document = { activeElement: null };
     function element(id, tagName = 'BUTTON') {
         const classes = new Set();
@@ -25,13 +38,19 @@ function receiverHarness() {
             buffered: { length: 0 },
             getBoundingClientRect: () => ({ left: 800, top: 488, width: 48, height: 48 }),
             clientWidth: 960, clientHeight: 540, offsetWidth: 160,
-            style: { setProperty() { if (id === 'timeline') timelineWrites++; } },
+            style: {
+                setProperty(key, value) {
+                    if (id === 'timeline') timelineWrites++;
+                    this[key] = value;
+                },
+            },
             classList: {
                 toggle(key, enabled) { enabled ? classes.add(key) : classes.delete(key); },
                 contains(key) { return classes.has(key); },
             },
             setAttribute(key, value) { this.attributes[key] = value; },
             addEventListener(key, callback) { callbacks.set(key, callback); },
+            dispatchEvent(event) { callbacks.get(event.type)?.(event); },
             focus() { if (!this.disabled && !this.hidden) document.activeElement = this; },
             blur() { document.activeElement = document.body; },
             click() { if (!this.disabled && !this.hidden) callbacks.get('click')?.(); },
@@ -48,7 +67,7 @@ function receiverHarness() {
     document.body = element('body', 'BODY');
     document.activeElement = document.body;
     document.getElementById = (id) => {
-        if (!elements.has(id)) elements.set(id, element(id));
+        if (!elements.has(id)) elements.set(id, element(id, id === 'timeline' ? 'INPUT' : 'BUTTON'));
         return elements.get(id);
     };
     document.createElement = (tag) => element('', tag.toUpperCase());
@@ -74,7 +93,11 @@ function receiverHarness() {
     const sandbox = {
         document, console,
         Date: class extends Date { static now() { return now; } },
-        setTimeout: (callback) => { const id = ++timerId; timers.set(id, callback); return id; },
+        setTimeout(callback, delay) {
+            const id = ++timerId;
+            timers.set(id, { callback, due: now + delay });
+            return id;
+        },
         clearTimeout: (id) => timers.delete(id),
         setInterval() { intervals++; }, requestAnimationFrame: (callback) => callback(),
         addEventListener: register('window'),
@@ -94,13 +117,14 @@ function receiverHarness() {
     sandbox.window = sandbox;
     const runtime = vm.createContext(sandbox);
     const directory = resolve(__dirname, '../../../../../../cast-receiver');
-    vm.runInContext(readFileSync(resolve(directory, 'receiver.js'), 'utf8'), runtime);
+    const script = resolve(directory, 'receiver.js');
+    vm.runInContext(readFileSync(script, 'utf8'), runtime, { filename: pathToFileURL(script).href });
     return {
         playerData, document, sent, seeks, elements,
         work: () => ({ intervals, timelineWrites, timers: timers.size }),
         run: (source) => vm.runInContext(source, runtime),
         emit: (kind, event, payload = {}) => events.get(`${kind}:${event}`)?.(payload),
-        advance: (milliseconds) => { now += milliseconds; },
+        advance,
     };
 }
 
@@ -126,6 +150,44 @@ test('receiver starts idle and ready playback enables controls', () => {
     const ready = readyReceiver();
     assert.equal(ready.elements.get('play-pause').disabled, false);
     assert.equal(ready.elements.get('next').hidden, false);
+});
+
+test('a sender without media can choose a source and disconnect back to idle', () => {
+    const receiver = receiverHarness();
+    const classes = receiver.elements.get('receiver').classList;
+    receiver.emit('system', 'SENDER_CONNECTED', { senderId: 'sender' });
+    receiver.emit('message', 'urn:x-cast:me.yummydroid.control', { senderId: 'sender', data: selectionMessage });
+    assert.equal(classes.contains('receiver--idle'), false);
+    assert.equal(classes.contains('receiver--loading'), true);
+    assert.equal(receiver.elements.get('play-pause').disabled, true);
+    assert.equal(receiver.document.activeElement.id, 'select-source');
+    receiver.emit('system', 'SENDER_DISCONNECTED', { senderId: 'sender' });
+    assert.equal(classes.contains('receiver--idle'), true);
+    assert.equal(classes.contains('receiver--loading'), false);
+    assert.equal(classes.contains('receiver--controls-visible'), false);
+});
+
+test('the subtitle falls back from sender to Cast metadata to the loaded episode', () => {
+    const receiver = readyReceiver();
+    const subtitle = receiver.elements.get('media-subtitle');
+    receiver.playerData.media.customData.yummydroid.video = {
+        dubbing: 'Voice', player: 'Player A', episode: '2',
+    };
+    receiver.playerData.metadata = { subtitle: 'Metadata' };
+    receiver.playerData.subtitle = 'Cast';
+    const update = (text) => receiver.emit('message', 'urn:x-cast:me.yummydroid.control', {
+        senderId: 'sender', data: { ...selectionMessage, subtitle: text },
+    });
+    update('Sender');
+    assert.equal(subtitle.textContent, 'Sender');
+    update('');
+    assert.equal(subtitle.textContent, 'Cast');
+    delete receiver.playerData.subtitle;
+    receiver.emit('data', 'ANY_CHANGE');
+    assert.equal(subtitle.textContent, 'Metadata');
+    delete receiver.playerData.metadata;
+    receiver.emit('data', 'ANY_CHANGE');
+    assert.equal(subtitle.textContent, 'Voice • A • 2');
 });
 
 test('new media without app metadata cannot inherit the previous episode cache', () => {
@@ -178,6 +240,19 @@ test('disconnect clears stale selection controls and pending commands', () => {
     receiver.emit('system', 'SENDER_DISCONNECTED', { senderId: 'sender' });
     assert.equal(receiver.elements.get('select-source').hidden, true);
     assert.equal(receiver.elements.get('receiver').classList.contains('receiver--loading'), false);
+});
+
+test('disconnect requests fresh selections from the remaining sender', () => {
+    const receiver = readyReceiver();
+    receiver.run('context').getSenders = () => [{ senderId: 'sender' }, { senderId: 'other' }];
+    receiver.emit('system', 'SENDER_DISCONNECTED', { senderId: 'sender' });
+    const [, sender, message] = receiver.sent.at(-1);
+    assert.equal(sender, 'other');
+    assert.equal(message.type, 'selection-state-request');
+    const source = receiver.elements.get('select-source');
+    assert.equal(source.hidden, true);
+    receiver.emit('message', 'urn:x-cast:me.yummydroid.control', { senderId: 'other', data: selectionMessage });
+    assert.equal(source.hidden, false);
 });
 
 test('menu returns focus to the selected source if the focused option disappears', () => {
@@ -242,6 +317,40 @@ test('episode navigation retains the wire command and seek is clamped', () => {
     receiver.run('seekBy(500)');
     receiver.run('seekBy(-500)');
     assert.deepEqual(receiver.seeks, [100, 0]);
+});
+
+test('a previous episode request times out without retrying when the sender is silent', () => {
+    const receiver = readyReceiver();
+    receiver.playerData.media.customData.yummydroid.hasPreviousEpisode = true;
+    receiver.emit('data', 'ANY_CHANGE');
+    const classes = receiver.elements.get('receiver').classList;
+    receiver.elements.get('previous').click();
+    assert.equal(classes.contains('receiver--loading'), true);
+    receiver.advance(20_000);
+    assert.equal(classes.contains('receiver--loading'), false);
+    const commands = receiver.sent.filter(([, , message]) => message.type === 'episode-navigation');
+    assert.equal(commands.length, 1);
+    assert.equal(commands[0][2].direction, 'previous');
+});
+
+test('captions select the first text track and toggle it off again', () => {
+    const receiver = readyReceiver();
+    const captions = receiver.elements.get('captions');
+    assert.equal(captions.hidden, true);
+    let active = [];
+    receiver.run('playerManager').getTextTracksManager = () => ({
+        getTracks: () => [{ trackId: 7 }, { trackId: 8 }],
+        getActiveIds: () => active,
+        setActiveByIds(ids) { active = Array.from(ids); },
+    });
+    receiver.emit('data', 'ANY_CHANGE');
+    assert.equal(captions.hidden, false);
+    captions.click();
+    assert.deepEqual(active, [7]);
+    assert.equal(captions.attributes['aria-pressed'], 'true');
+    captions.click();
+    assert.deepEqual(active, []);
+    assert.equal(captions.attributes['aria-pressed'], 'false');
 });
 
 test('D-pad follows center, timeline and selection rows with stable boundaries', () => {
@@ -405,12 +514,105 @@ test('expiring a skip prompt moves focus from its watch button back to playback'
     assert.deepEqual(receiver.seeks, []);
 });
 
+test('the countdown skips once at its deadline without waiting for another position event', () => {
+    const receiver = readyReceiver();
+    receiver.playerData.media.customData.yummydroid.video = {
+        skipSegments: [{ kind: 'opening', startMs: 0, endMs: 30_000 }],
+    };
+    receiver.emit('data', 'ANY_CHANGE');
+    const skip = receiver.elements.get('skip-segment');
+    assert.equal(skip.textContent, 'Пропустить 8');
+    receiver.advance(7_999);
+    assert.equal(skip.textContent, 'Пропустить 1');
+    assert.deepEqual(receiver.seeks, []);
+    receiver.advance(1);
+    assert.deepEqual(receiver.seeks, [30]);
+    assert.equal(receiver.elements.get('skip-controls').hidden, true);
+    assert.equal(receiver.work().timers, 0);
+    receiver.emit('data', 'ANY_CHANGE');
+    receiver.advance(8_000);
+    assert.deepEqual(receiver.seeks, [30]);
+});
+
+test('Watch persists across a metadata refresh and resets for another episode with the same marks', () => {
+    const receiver = readyReceiver();
+    const payload = receiver.playerData.media.customData.yummydroid;
+    payload.video = { episode: '1', skipSegments: [{ kind: 'opening', startMs: 0, endMs: 30_000 }] };
+    receiver.emit('data', 'ANY_CHANGE');
+    receiver.elements.get('watch-segment').click();
+    payload.video = structuredClone(payload.video);
+    receiver.emit('data', 'ANY_CHANGE');
+    receiver.advance(8_000);
+    assert.equal(receiver.elements.get('skip-controls').hidden, true);
+    assert.deepEqual(receiver.seeks, []);
+    payload.video = { ...payload.video, episode: '2' };
+    receiver.emit('data', 'ANY_CHANGE');
+    assert.equal(receiver.document.activeElement.id, 'skip-segment');
+});
+
+test('a late duration clips skip markers and disabling skips cancels only the prompt', () => {
+    const receiver = readyReceiver();
+    const timeline = receiver.elements.get('timeline');
+    receiver.playerData.duration = 0;
+    receiver.playerData.media.customData.yummydroid.video = {
+        skipSegments: [{ kind: 'opening', startMs: 5_000, endMs: 50_000 }],
+    };
+    receiver.emit('data', 'ANY_CHANGE');
+    assert.equal(timeline.style['--timeline-segments'], 'none');
+    receiver.playerData.duration = 20;
+    receiver.emit('data', 'ANY_CHANGE');
+    assert.equal(receiver.document.activeElement.id, 'skip-segment');
+    const markers = timeline.style['--timeline-segments'];
+    assert.match(markers, /var\(--skip-zone\) 25%, var\(--skip-zone\) 100%/);
+    receiver.emit('message', 'urn:x-cast:me.yummydroid.control', {
+        senderId: 'sender', data: { ...selectionMessage, skipOpeningsAndEndings: false },
+    });
+    receiver.advance(9_000);
+    assert.equal(receiver.elements.get('skip-controls').hidden, true);
+    assert.equal(timeline.style['--timeline-segments'], markers);
+    assert.deepEqual(receiver.seeks, []);
+});
+
 test('new media load releases interrupted timeline dragging', () => {
     const receiver = readyReceiver();
-    receiver.run('timelineSeeking = true');
+    const timeline = receiver.elements.get('timeline');
+    timeline.value = '700';
+    timeline.dispatchEvent({ type: 'input' });
     receiver.playerData.currentTime = 40;
     receiver.emit('player', 'REQUEST_LOAD', { senderId: 'sender' });
-    assert.equal(receiver.elements.get('timeline').value, '400');
+    assert.equal(timeline.value, '400');
+    assert.equal(receiver.elements.get('seek-preview').hidden, true);
+    assert.deepEqual(receiver.seeks, []);
+});
+
+test('timeline dragging previews hours, cancels cleanly and seeks only on commit', () => {
+    const receiver = readyReceiver();
+    const timeline = receiver.elements.get('timeline');
+    const preview = receiver.elements.get('seek-preview');
+    const current = receiver.elements.get('current-time');
+    receiver.playerData.duration = 7_200;
+    receiver.emit('data', 'ANY_CHANGE');
+    timeline.value = '500';
+    timeline.dispatchEvent({ type: 'input' });
+    assert.equal(preview.hidden, false);
+    assert.equal(preview.textContent, '1:00:00');
+    receiver.playerData.currentTime = 30;
+    receiver.emit('data', 'ANY_CHANGE');
+    assert.equal(current.textContent, '1:00:00');
+    timeline.dispatchEvent({ type: 'pointercancel' });
+    assert.equal(preview.hidden, true);
+    assert.equal(current.textContent, '0:30');
+    assert.deepEqual(receiver.seeks, []);
+
+    timeline.value = '750';
+    timeline.dispatchEvent({ type: 'input' });
+    timeline.dispatchEvent({ type: 'change' });
+    assert.deepEqual(receiver.seeks, [5_400]);
+    assert.equal(current.textContent, '1:30:00');
+    receiver.playerData.currentTime = 5_401;
+    receiver.advance(850);
+    assert.equal(preview.hidden, true);
+    assert.equal(current.textContent, '1:30:01');
 });
 
 test('invalid messages cannot replace the active sender', () => {
@@ -430,9 +632,87 @@ test('finished playback keeps next episode as the primary navigation target', ()
     assert.equal(receiver.document.activeElement.id, 'next');
 });
 
+test('autoplay advances only once per load and ignores an interrupted stream', () => {
+    const receiver = readyReceiver();
+    receiver.playerData.media.customData.yummydroid.autoplayNextEpisode = true;
+    const finish = (endedReason) => receiver.emit('player', 'MEDIA_FINISHED', { endedReason });
+    const directions = () => receiver.sent.filter(([, , message]) => message.type === 'episode-navigation')
+        .map(([, , message]) => message.direction);
+    finish('INTERRUPTED');
+    assert.deepEqual(directions(), []);
+    assert.equal(receiver.elements.get('play-pause').disabled, false);
+    finish('END_OF_STREAM');
+    finish('END_OF_STREAM');
+    assert.deepEqual(directions(), ['next']);
+    receiver.emit('player', 'REQUEST_LOAD', { senderId: 'sender' });
+    finish('END_OF_STREAM');
+    assert.deepEqual(directions(), ['next', 'next']);
+});
+
+test('a menu stays visible past the timeout and choosing its current option sends no command', () => {
+    const receiver = readyReceiver();
+    const before = receiver.sent.length;
+    receiver.elements.get('select-source').click();
+    receiver.advance(6_000);
+    assert.equal(receiver.run('controlsAreVisible()'), true);
+    receiver.emit('window', 'keydown', remoteKey('ArrowUp'));
+    assert.equal(receiver.document.activeElement.dataset.selectionKey, 'a');
+    receiver.emit('window', 'keydown', remoteKey('Enter'));
+    assert.equal(receiver.sent.length, before);
+    assert.equal(receiver.document.activeElement.id, 'select-source');
+    receiver.advance(5_000);
+    assert.equal(receiver.run('controlsAreVisible()'), false);
+});
+
+test('a stale response does not clear a pending source change and the spinner expires', () => {
+    const receiver = readyReceiver();
+    const loading = () => receiver.elements.get('receiver').classList.contains('receiver--loading');
+    receiver.elements.get('select-source').click();
+    receiver.elements.get('selection-options').children[1].click();
+    receiver.emit('message', 'urn:x-cast:me.yummydroid.control', { senderId: 'sender', data: selectionMessage });
+    receiver.advance(19_999);
+    assert.equal(loading(), true);
+    receiver.advance(1);
+    assert.equal(loading(), false);
+    assert.equal(receiver.run('pendingSelection'), null);
+});
+
 function remoteKey(key, repeat = false) {
     return { key, repeat, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} };
 }
+
+test('Enter on the timeline restores play focus before toggling playback', () => {
+    const receiver = readyReceiver();
+    const commands = [];
+    const player = receiver.run('playerManager');
+    player.play = () => commands.push('play');
+    player.pause = () => commands.push('pause');
+    receiver.elements.get('timeline').focus();
+    receiver.emit('window', 'keydown', remoteKey('Enter'));
+    assert.equal(receiver.document.activeElement.id, 'play-pause');
+    assert.deepEqual(commands, []);
+    receiver.emit('window', 'keydown', remoteKey('Enter'));
+    receiver.playerData.state = 'PAUSED';
+    receiver.emit('data', 'ANY_CHANGE');
+    receiver.emit('window', 'keydown', remoteKey('Enter'));
+    assert.deepEqual(commands, ['pause', 'play']);
+});
+
+test('the remote recovers focus outside the controls and inside an open menu', () => {
+    const receiver = readyReceiver();
+    receiver.elements.get('media').focus();
+    receiver.emit('window', 'keydown', remoteKey('ArrowDown'));
+    assert.equal(receiver.document.activeElement.id, 'play-pause');
+    receiver.elements.get('select-source').click();
+    const rows = receiver.elements.get('selection-options').children;
+    rows[1].focus();
+    receiver.emit('player', 'MEDIA_FINISHED', { endedReason: 'END_OF_STREAM' });
+    assert.equal(receiver.document.activeElement, rows[1]);
+    rows[1].blur();
+    receiver.emit('window', 'keydown', remoteKey('Enter'));
+    assert.equal(receiver.document.activeElement, rows[0]);
+    assert.equal(receiver.elements.get('selection-menu').hidden, false);
+});
 
 test('remote aliases and key codes consume both edges while direct media keys pass through', () => {
     const receiver = readyReceiver();
@@ -529,6 +809,29 @@ test('the header has a dedicated stop action reachable from the timeline', () =>
     assert.equal(receiver.run('receiverStopping'), true);
 });
 
+test('receiver shutdown broadcasts once even when both shutdown events fire', () => {
+    const receiver = readyReceiver();
+    receiver.run('context').getSenders = () => [{ senderId: 'sender' }];
+    receiver.emit('player', 'REQUEST_STOP');
+    receiver.emit('system', 'SHUTDOWN');
+    receiver.emit('window', 'pagehide');
+    const broadcasts = receiver.sent.filter(([, , message]) => message.type === 'receiver-stopping');
+    assert.equal(broadcasts.length, 1);
+    assert.equal(broadcasts[0][1], undefined);
+});
+
+test('losing the Cast session during shutdown does not prevent the receiver from stopping', () => {
+    const receiver = readyReceiver();
+    const context = receiver.run('context');
+    context.getSenders = () => [{ senderId: 'sender' }];
+    context.sendCustomMessage = () => { throw new Error('disconnected'); };
+    let stops = 0;
+    context.stop = () => { stops++; };
+    receiver.emit('player', 'REQUEST_STOP');
+    receiver.emit('player', 'REQUEST_STOP');
+    assert.equal(stops, 1);
+});
+
 test('episode list keeps sender order, limits DOM size and dispatches across the window boundary', () => {
     const receiver = readyReceiver();
     const options = Array.from({ length: 1180 }, (_, i) => ({ key: String(i + 1), label: 'Серия ' + (i + 1) }));
@@ -546,6 +849,57 @@ test('episode list keeps sender order, limits DOM size and dispatches across the
     receiver.document.activeElement.click();
     assert.equal(receiver.sent.at(-1)[2].selectionType, 'episode');
     assert.equal(receiver.sent.at(-1)[2].key, '33');
+});
+
+test('unknown quality shows the menu title without selecting the focused Auto row', () => {
+    const receiver = readyReceiver();
+    const button = receiver.elements.get('select-quality');
+    const quality = {
+        title: 'Quality',
+        options: [{ key: 'auto', label: 'Auto' }, { key: 'height:1080', label: '1080p' }],
+    };
+    for (const state of [quality, { ...quality, selectedKey: 'gone', controlText: '720p' }]) {
+        receiver.emit('message', 'urn:x-cast:me.yummydroid.control', {
+            senderId: 'sender', data: { ...selectionMessage, quality: state },
+        });
+        assert.equal(button.textContent, quality.title);
+        assert.equal(button.attributes['aria-label'], quality.title);
+        button.click();
+        assert.equal(receiver.document.activeElement.dataset.selectionKey, 'auto');
+        const rows = receiver.elements.get('selection-options').children;
+        assert.deepEqual(rows.map(row => row.attributes['aria-selected']), ['false', 'false']);
+        receiver.emit('window', 'keydown', remoteKey('Back'));
+        receiver.emit('window', 'keyup', remoteKey('Back'));
+        assert.equal(receiver.document.activeElement, button);
+    }
+});
+
+test('choosing Auto requests a quality change and waits for sender confirmation before marking it', () => {
+    const receiver = readyReceiver();
+    const button = receiver.elements.get('select-quality');
+    const options = [{ key: 'auto', label: 'Auto' }, { key: 'height:1080', label: '1080p' }];
+    const update = (selectedKey) => receiver.emit('message', 'urn:x-cast:me.yummydroid.control', {
+        senderId: 'sender', data: { ...selectionMessage, quality: { options, selectedKey } },
+    });
+    const marks = () => receiver.elements.get('selection-options').children.map(row => row.attributes['aria-selected']);
+    update('height:1080');
+    button.click();
+    receiver.emit('window', 'keydown', remoteKey('ArrowUp'));
+    assert.equal(receiver.document.activeElement.dataset.selectionKey, 'auto');
+    assert.deepEqual(marks(), ['false', 'true']);
+    receiver.emit('window', 'keydown', remoteKey('Enter'));
+    assert.deepEqual({ ...receiver.sent.at(-1)[2] }, {
+        type: 'playback-selection', selectionType: 'quality', key: 'auto',
+    });
+    assert.equal(receiver.document.activeElement, button);
+    assert.equal(button.textContent, '1080p');
+    button.click();
+    assert.deepEqual(marks(), ['false', 'true']);
+    update('auto');
+    assert.deepEqual(marks(), ['true', 'false']);
+    assert.equal(button.textContent, 'Auto');
+    assert.equal(button.attributes['aria-label'], 'Качество: Auto');
+    assert.equal(receiver.run('pendingSelection'), null);
 });
 
 test('a single local quality shows the same compact label as the Android player', () => {
@@ -575,6 +929,7 @@ test('speed selection uses sender options and respects live episode availability
     receiver.elements.get('selection-options').children[1].click();
     assert.equal(receiver.sent.at(-1)[2].selectionType, 'speed');
     assert.equal(receiver.sent.at(-1)[2].key, 'X15');
+    assert.equal(receiver.elements.get('receiver').classList.contains('receiver--loading'), false);
     speed.selectedKey = 'X15';
     update();
     assert.equal(receiver.elements.get('speed').attributes['aria-label'], 'Скорость: 1.5x');

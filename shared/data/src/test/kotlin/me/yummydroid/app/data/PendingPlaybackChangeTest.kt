@@ -39,6 +39,22 @@ class PendingPlaybackChangeTest {
     }
 
     @Test
+    fun undoingAnotherEpisodeKeepsTheLatestQueuedPositionAcrossMirrorsInEitherOrder() {
+        val earlier = historyWrite(4, progress, listOf(22))
+        val resumed = progress.copy(videoId = 22, positionMs = 45_000, updatedAtMs = 30_000)
+        val latest = historyWrite(4, resumed, listOf(21))
+        val undo = progress.copy(episode = "4", videoId = 31)
+        for (queue in listOf(listOf(earlier, latest), listOf(latest, earlier))) {
+            val edit = assertNotNull(editEpisodeHistory(
+                4, listOf(resumed, undo), queue, mapOf(undo to listOf(32)), watched = false, nowMs = 40_000,
+            ))
+            assertEquals(listOf(resumed), edit.history)
+            assertEquals(latest, edit.pending.single { it.progress != null })
+            assertEquals(setOf(31L, 32L), edit.pending.single { it.progress == null }.targetedVideoIds.toSet())
+        }
+    }
+
+    @Test
     fun editingEpisodesKeepsTitleResetAndOnlyItsOwnAcknowledgements() {
         val title = historyReset(4, 8, listOf(20), emptyList(), nowMs = 100).markHistorySent()
         val pending = historyReset(4, 8, listOf(21, 22, 23), emptyList(), nowMs = 200).let {

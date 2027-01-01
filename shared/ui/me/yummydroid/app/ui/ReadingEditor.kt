@@ -1,5 +1,6 @@
 package me.yummydroid.app.ui
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -98,7 +99,45 @@ internal fun ReadingTextField(
     )
 }
 
+internal enum class ReadingEditorKind(
+    val write: Int, val edit: Int, val submit: Int, val createPrompt: Int, val editPrompt: Int, val failure: Int,
+) {
+    Post(
+        R.string.reading_write_post, R.string.reading_edit_post, R.string.reading_submit_post,
+        R.string.reading_submit_post_prompt, R.string.reading_edit_post_prompt, R.string.reading_post_failed,
+    ),
+    Review(
+        R.string.reading_write, R.string.reading_edit, R.string.reading_submit,
+        R.string.reading_submit_prompt, R.string.reading_edit_prompt, R.string.reading_save_failed,
+    ),
+}
+
 private enum class ReadingEditorPrompt { Submit, Discard }
+
+private class EditorPrompts {
+    var current by mutableStateOf<ReadingEditorPrompt?>(null)
+
+    fun dismiss(operation: ReadingOperation<Unit>, dirty: Boolean, onDismiss: () -> Unit) {
+        if (operation.pending != null) return
+        if (dirty) current = ReadingEditorPrompt.Discard else onDismiss()
+    }
+}
+
+@Composable
+internal fun ReadingEditorDialog(
+    kind: ReadingEditorKind,
+    creating: Boolean, changed: Boolean, valid: Boolean, replacesFormatting: Boolean,
+    onDismiss: () -> Unit, save: suspend () -> Unit,
+    searching: Boolean = false,
+    fields: @Composable (saving: Boolean) -> Unit,
+) = ReadingEditorDialog(
+    title = uiText(if (creating) kind.write else kind.edit),
+    submit = uiText(if (creating) kind.submit else R.string.social_save),
+    prompt = uiText(if (creating) kind.createPrompt else kind.editPrompt),
+    failure = uiText(kind.failure),
+    creating = creating, changed = changed, valid = valid, replacesFormatting = replacesFormatting,
+    onDismiss = onDismiss, save = save, searching = searching, fields = fields,
+)
 
 @Composable
 internal fun ReadingEditorDialog(
@@ -111,55 +150,61 @@ internal fun ReadingEditorDialog(
     val operation = rememberReadingOperation<Unit>()
     val saving = operation.pending != null
     val scroll = rememberScrollState()
-    var confirmation by remember { mutableStateOf<ReadingEditorPrompt?>(null) }
+    val prompts = remember { EditorPrompts() }
     val dirty by rememberUpdatedState(changed)
-    val dismiss: () -> Unit = {
-        if (operation.pending == null) {
-            if (dirty) confirmation = ReadingEditorPrompt.Discard else onDismiss()
-        }
-    }
-    val send: () -> Unit = { if (valid && !saving) confirmation = ReadingEditorPrompt.Submit }
+    val dismiss: () -> Unit = { prompts.dismiss(operation, dirty, onDismiss) }
     val warning = if (replacesFormatting) uiText(R.string.reading_plain_text) else null
-    if (confirmation == null && !searching) {
-        ShelfDialog(
-            maxPanelWidth = 740.dp,
-            onDismissRequest = dismiss,
-            paneTitle = title,
-            text = {
-                Column(
-                    Modifier.fillMaxWidth().submitOnEnter(control = true, submit = send).dialogVerticalScroll(scroll),
-                    verticalArrangement = Arrangement.spacedBy(YummySpacing.sm),
-                ) {
-                    fields(saving)
-                    if (warning != null) Text(warning, style = MaterialTheme.typography.bodySmall)
-                }
-            },
-            confirmButton = {
-                val keyboard = LocalSoftwareKeyboardController.current
-                val shortcut = Modifier.submitOnEnter(control = true, submit = send)
-                DialogActionButton(uiText(R.string.ui_cancel), { keyboard?.hide(); dismiss() }, shortcut, enabled = !saving)
-                DialogActionButton(
-                    submit, { keyboard?.hide(); send() }, shortcut, primary = true,
-                    enabled = valid && !saving, loading = saving,
-                )
-            },
+    when (prompts.current) {
+        null -> if (!searching) ReadingEditorSheet(
+            title, submit, warning, scroll, saving, valid, dismiss,
+            onSubmit = { prompts.current = ReadingEditorPrompt.Submit }, fields = fields,
         )
-    }
-    when (confirmation) {
-        null -> Unit
         ReadingEditorPrompt.Discard -> {
             val question = uiText(R.string.reading_discard_prompt)
             ReadingPromptDialog(
                 title = question, question = question, warning = uiText(R.string.reading_discard_warning),
-                dismissLabel = uiText(R.string.ui_continue), onDismiss = { confirmation = null },
+                dismissLabel = uiText(R.string.ui_continue), onDismiss = { prompts.current = null },
                 action = uiText(R.string.reading_discard), onConfirm = onDismiss,
             )
         }
         ReadingEditorPrompt.Submit -> ReadingConfirmation(
             title, prompt, uiText(if (creating) R.string.ui_send else R.string.social_save),
-            failure, operation, onDismiss = { confirmation = null }, warning = warning,
+            failure, operation, onDismiss = { prompts.current = null }, warning = warning,
         ) { if (valid) save() }
     }
+}
+
+@Composable
+private fun ReadingEditorSheet(
+    title: String, submit: String, warning: String?, scroll: ScrollState,
+    saving: Boolean, valid: Boolean, dismiss: () -> Unit, onSubmit: () -> Unit,
+    fields: @Composable (Boolean) -> Unit,
+) {
+    val canSubmit = valid && !saving
+    val send: () -> Unit = { if (canSubmit) onSubmit() }
+    ShelfDialog(
+        maxPanelWidth = 740.dp,
+        onDismissRequest = dismiss,
+        paneTitle = title,
+        text = {
+            Column(
+                Modifier.fillMaxWidth().submitOnEnter(control = true, submit = send).dialogVerticalScroll(scroll),
+                verticalArrangement = Arrangement.spacedBy(YummySpacing.sm),
+            ) {
+                fields(saving)
+                if (warning != null) Text(warning, style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = {
+            val keyboard = LocalSoftwareKeyboardController.current
+            val shortcut = Modifier.submitOnEnter(control = true, submit = send)
+            DialogActionButton(uiText(R.string.ui_cancel), { keyboard?.hide(); dismiss() }, shortcut, enabled = !saving)
+            DialogActionButton(
+                submit, { keyboard?.hide(); send() }, shortcut, primary = true,
+                enabled = canSubmit, loading = saving,
+            )
+        },
+    )
 }
 
 @Composable

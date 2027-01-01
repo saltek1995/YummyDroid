@@ -16,6 +16,7 @@ import me.yummydroid.app.visibleHistory
 import me.yummydroid.app.data.WatchedPolicy
 import me.yummydroid.app.data.Anime
 import me.yummydroid.app.data.BrowseFilters
+import me.yummydroid.app.data.ViewerHistoryFilter
 import me.yummydroid.app.data.filterViewerHistory
 import me.yummydroid.app.data.YummyAnimeApi
 
@@ -69,7 +70,8 @@ internal class DesktopHistoryBrowse(
             publish((result as? LoadState.Ready)?.data.orEmpty())
         }
         session.update(input, filters.unfinishedOnly) { ids, term, fields ->
-            api.filterViewerHistory(ids, term, fields, token, context.profileId, !context.offline, saved)
+            val filter = ViewerHistoryFilter(ids, term, fields, connected = !context.offline)
+            api.filterViewerHistory(filter, token, context.profileId, saved)
         }
         if (loading) reproject()
     }

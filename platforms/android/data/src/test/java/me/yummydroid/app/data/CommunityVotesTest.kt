@@ -130,6 +130,148 @@ class CommunityVotesTest {
     }
 
     @Test
+    fun directSuccessConsumesOnlyTheMatchingQueuedChoiceAndPreservesTheOtherTargetsInOrder() = runBlocking {
+        val repo = repository()
+        val second = repository()
+        intercept = {
+            runBlocking {
+                assertNull(repo.voteReading(1, null, 10, 1))
+                assertNull(repo.voteReading(1, null, 9, 1))
+                assertNull(second.voteReading(1, 23, 9, 1))
+            }
+        }
+
+        assertEquals(ReadingVotes(8, 1, 1), repo.voteReading(1, null, 9, 1))
+
+        val state = repo.communityVotes.state.value
+        val remaining = listOf(VoteTarget(VoteKind.Post, 10), VoteTarget(VoteKind.Review, 9))
+        assertEquals(remaining, state.pending.keys.toList())
+        assertEquals(false, state.confirmation(post)?.replayed)
+        intercept = {}
+        val reopened = repository().communityVotes
+        reopened.restore(1)
+        assertEquals(remaining, reopened.state.value.pending.keys.toList())
+        reopened.flush(1)
+        assertEquals(
+            listOf("/posts/9/vote", "/posts/10/vote", "/reviews/9/vote"),
+            requests.map { it.url.encodedPath },
+        )
+    }
+
+    @Test
+    fun directSuccessRefreshesANewerChoiceQueuedByAnotherHandle() = runBlocking {
+        val repo = repository()
+        val second = repository()
+        val queue = repo.communityVotes
+        queue.restore(1)
+        intercept = { runBlocking { assertNull(second.voteReading(1, null, 9, 0)) } }
+
+        repo.voteReading(1, null, 9, 1)
+
+        val state = queue.state.value
+        assertEquals(ReadingVotes(8, 1, 1), state.confirmation(post)?.result)
+        assertEquals(false, state.confirmation(post)?.replayed)
+        assertEquals(mapOf(post to 0), state.pending)
+        assertEquals(0, state.selection(post, -1))
+        intercept = {}
+        queue.flush(1)
+        assertEquals(listOf("PUT", "DELETE"), requests.map { it.method })
+        assertTrue(queue.state.value.pending.isEmpty())
+    }
+
+    @Test
+    fun lateDirectSuccessCannotConsumeAnIdenticalChoiceFromAReplacementSession() = runBlocking {
+        val repo = repository()
+        intercept = {
+            auth.saveSession("replacement", alice)
+            runBlocking { assertNull(repo.voteReading(1, null, 9, 1)) }
+        }
+
+        assertFailsWith<IllegalStateException> { repo.voteReading(1, null, 9, 1) }
+
+        assertNull(repo.communityVotes.state.value.confirmation(post))
+        val reopened = repository().communityVotes
+        reopened.restore(1)
+        assertEquals(mapOf(post to 1), reopened.state.value.pending)
+    }
+
+    @Test
+    fun damagedQueueDuringDirectSubmissionPreventsPublishingTheAcknowledgement() = runBlocking {
+        val repo = repository()
+        val file = directory.resolve("1.json")
+        intercept = {
+            runBlocking { assertNull(repo.voteReading(1, null, 9, 1)) }
+            file.writeText("[")
+        }
+
+        assertFailsWith<IllegalArgumentException> { repo.voteReading(1, null, 9, 1) }
+
+        assertEquals("[", file.readText())
+        assertEquals(mapOf(post to 1), repo.communityVotes.state.value.pending)
+        assertNull(repo.communityVotes.state.value.confirmation(post))
+    }
+
+    @Test
+    fun resubmittingTheSameChoiceFromANewHandleKeepsItsPlaceWithoutRewritingTheQueue() = runBlocking {
+        online = false
+        val owner = repository()
+        owner.voteReading(1, null, 9, 1)
+        owner.voteReading(1, null, 10, -1)
+        val file = directory.resolve("1.json")
+        val stored = file.readText() + "\n"
+        file.writeText(stored)
+        val second = repository()
+        online = true
+
+        assertNull(second.voteReading(1, null, 9, 1))
+
+        assertEquals(stored, file.readText())
+        assertEquals(owner.communityVotes.state.value.pending, second.communityVotes.state.value.pending)
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test
+    fun duplicateChoiceDuringReplayDoesNotMoveTheNextVoteAheadOrSendTwice() = runBlocking {
+        val owner = repository()
+        val second = repository()
+        online = false
+        owner.voteReading(1, null, 9, 1)
+        owner.voteReading(1, null, 10, -1)
+        online = true
+        intercept = {
+            if (requests.size == 1) {
+                runBlocking { assertNull(second.voteReading(1, null, 9, 1)) }
+                assertEquals(listOf(post, VoteTarget(VoteKind.Post, 10)), second.communityVotes.state.value.pending.keys.toList())
+            }
+        }
+
+        owner.communityVotes.flush(1)
+
+        assertEquals(2, requests.size)
+        assertTrue(owner.communityVotes.state.value.pending.isEmpty())
+        second.communityVotes.restore(1)
+        assertTrue(second.communityVotes.state.value.pending.isEmpty())
+    }
+
+    @Test
+    fun replaySkipsAQueuedVoteReplacedWhileAnotherVoteIsBeingSent() = runBlocking {
+        val repo = repository()
+        val queue = repo.communityVotes
+        online = false
+        repo.voteReading(1, null, 9, 1)
+        repo.voteReading(1, null, 10, -1)
+        online = true
+        intercept = { runBlocking { repo.voteReading(1, null, 10, 0) } }
+        queue.flush(1)
+        assertEquals(listOf("PUT"), requests.map { it.method })
+        assertEquals(mapOf(VoteTarget(VoteKind.Post, 10) to 0), queue.state.value.pending)
+        intercept = {}
+        queue.flush(1)
+        assertEquals(listOf("PUT", "DELETE"), requests.map { it.method })
+        assertTrue(queue.state.value.pending.isEmpty())
+    }
+
+    @Test
     fun switchingAccountsStopsReplayAndIsolatesTheUnsentTailFromTheNextViewer() = runBlocking {
         val repo = repository()
         val queue = repo.communityVotes

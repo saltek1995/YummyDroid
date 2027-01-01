@@ -49,6 +49,9 @@ class ReadingBrowserStateTest {
         val guest = state.query(user.copy(profileId = null))
         val other = state.query(user.copy(ownerId = 7))
         val news = state.query(user.copy(news = true))
+        assertEquals(ReviewStatus.Declined, state.query(user, ReviewStatus.Declined).status)
+        assertEquals(ReviewStatus.Approved, state.query(user.copy(profileId = null), ReviewStatus.Declined).status)
+        assertEquals(ReviewStatus.Waiting, state.status)
         state.order = ReadingOrder.Newest
         state.category = null
         state.status = ReviewStatus.Approved

@@ -47,8 +47,10 @@ internal fun ClientSiteMenu(
     DisposableEffect(Unit) { onDispose { closed = true } }
     var random by rememberSaveable { mutableStateOf(false) }
     fun canAct() = !closed && current()
+    fun canUseMenu() = canAct() && !random
+    fun canUseRandom() = canAct() && random
     fun closeMenu(): Boolean {
-        if (!canAct() || random) return false
+        if (!canUseMenu()) return false
         closed = true
         dismiss()
         return true
@@ -59,9 +61,9 @@ internal fun ClientSiteMenu(
     }
     if (random) {
         RandomTitleDialog(
-            load = { offset, limit -> if (canAct() && random) loadRandom(offset, limit) else emptyList() },
+            load = { offset, limit -> if (canUseRandom()) loadRandom(offset, limit) else emptyList() },
             open = { id ->
-                if (canAct() && random) {
+                if (canUseRandom()) {
                     random = false
                     openAnime(id)
                 }
@@ -73,7 +75,7 @@ internal fun ClientSiteMenu(
             preferred = preferred,
             scroll = scroll,
             onSelect = { action ->
-                if (canAct() && !random) {
+                if (canUseMenu()) {
                     rememberSelection(action)
                     navigation.select(action) { random = true }
                 }

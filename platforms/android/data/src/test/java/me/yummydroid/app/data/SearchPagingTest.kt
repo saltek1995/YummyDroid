@@ -1,6 +1,5 @@
 package me.yummydroid.app.data
 
-import java.nio.file.Files
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlin.test.*
@@ -76,43 +75,37 @@ class SearchPagingTest {
     }
 
     @Test
-    fun searchCacheDistinguishesRawQueriesFiltersAccountsAndRefresh() = runBlocking {
-        val directory = Files.createTempDirectory("search-parity-cache").toFile()
-        try {
-            val auth = AuthStorage(InMemoryPlaybackPreferences()).apply { saveSession("a", UserProfile(1, "A", "")) }
-            var calls = 0
-            val repository = YummyAnimeRepository(authStorage = auth, contentCache = AnimeContentCacheStorage(directory), api = api {
-                calls++
-                records(listOf(calls))
-            })
-            val filters = BrowseFilters()
-            suspend fun search(query: String = "Death Note", options: BrowseFilters = filters) =
-                repository.search(query, options).value.single().id
-            assertEquals(1L, search())
-            assertEquals(1L, search())
-            assertEquals(2L, search("Death  Note"))
-            assertEquals(3L, search("\"Death Note\""))
-            assertEquals(4L, search(options = filters.copy(sortForward = false)))
-            auth.saveSession("b", UserProfile(2, "B", ""))
-            assertEquals(5L, search())
-            repository.invalidateContentCacheForRefresh()
-            assertEquals(6L, search())
-        } finally { directory.deleteRecursively() }
+    fun searchCacheDistinguishesRawQueriesFiltersAccountsAndRefresh() = withTemporaryContentCache { cache, _ ->
+        val auth = AuthStorage(InMemoryPlaybackPreferences()).apply { saveSession("a", UserProfile(1, "A", "")) }
+        var calls = 0
+        val repository = YummyAnimeRepository(authStorage = auth, contentCache = cache, api = api {
+            calls++
+            records(listOf(calls))
+        })
+        val filters = BrowseFilters()
+        suspend fun search(query: String = "Death Note", options: BrowseFilters = filters) =
+            repository.search(query, options).value.single().id
+        assertEquals(1L, search())
+        assertEquals(1L, search())
+        assertEquals(2L, search("Death  Note"))
+        assertEquals(3L, search("\"Death Note\""))
+        assertEquals(4L, search(options = filters.copy(sortForward = false)))
+        auth.saveSession("b", UserProfile(2, "B", ""))
+        assertEquals(5L, search())
+        repository.invalidateContentCacheForRefresh()
+        assertEquals(6L, search())
     }
 
     @Test
-    fun cancelledPageIsNotCachedAndCanBeRetried() = runBlocking {
-        val directory = Files.createTempDirectory("search-cancellation").toFile()
-        try {
-            var calls = 0
-            val repository = YummyAnimeRepository(contentCache = AnimeContentCacheStorage(directory), api = api {
-                if (++calls == 1) throw CancellationException("Query changed")
-                records(listOf(4))
-            })
-            assertFailsWith<CancellationException> { repository.search("query", BrowseFilters()) }
-            assertEquals(listOf(4L), repository.search("query", BrowseFilters()).value.map { it.id })
-            assertEquals(2, calls)
-        } finally { directory.deleteRecursively() }
+    fun cancelledPageIsNotCachedAndCanBeRetried() = withTemporaryContentCache { cache, _ ->
+        var calls = 0
+        val repository = YummyAnimeRepository(contentCache = cache, api = api {
+            if (++calls == 1) throw CancellationException("Query changed")
+            records(listOf(4))
+        })
+        assertFailsWith<CancellationException> { repository.search("query", BrowseFilters()) }
+        assertEquals(listOf(4L), repository.search("query", BrowseFilters()).value.map { it.id })
+        assertEquals(2, calls)
     }
 
     @Test

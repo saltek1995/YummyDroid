@@ -26,7 +26,7 @@ class DesktopCommentApiTest {
         val targets = listOf(CommentTarget.Anime to "anime", CommentTarget.Post to "post", CommentTarget.Review to "review")
         for ((target, path) in targets) {
             val token = if (target == CommentTarget.Post) null else "session"
-            val rows = api.getDiscussionPage(target, 81, token, CommentSort.Popular, 6, 3)
+            val rows = api.getDiscussionPage(target, 81, token, CommentSort.Popular, PageWindow(6, 3))
             assertEquals(listOf(2L, 2L, 4L), rows.map { it.id })
             assertTrue(rows.last().deleted && rows.last().rawText.isEmpty())
             val request = requests.last()
@@ -42,7 +42,7 @@ class DesktopCommentApiTest {
     fun invalidPagesAndMissingCredentialsCannotSilentlyUseGuestAccess() = runBlocking {
         val api = api { 200 to "null" }
         suspend fun page(id: Long = 1, token: String? = null, offset: Int = 0, limit: Int = 10) =
-            api.getDiscussionPage(CommentTarget.Post, id, token, CommentSort.New, offset, limit)
+            api.getDiscussionPage(CommentTarget.Post, id, token, CommentSort.New, PageWindow(offset, limit))
 
         assertFailsWith<IllegalArgumentException> { page(id = 0) }
         assertFailsWith<IllegalArgumentException> { page(offset = -1) }

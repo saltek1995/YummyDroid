@@ -237,6 +237,9 @@
     <string name="ui_quality_not_found">якість не знайдено</string>
     <string name="ui_queued">У черзі</string>
     <string name="ui_rate_anime">Оцінити аніме</string>
+    <string name="ui_rating_overall">Загальна оцінка: %1$s</string>
+    <string name="ui_rating_personal">Ваша оцінка: %1$d</string>
+    <string name="ui_rating_unset">Ви ще не поставили оцінку</string>
     <string name="ui_rating">Оцінка</string>
     <string name="ui_rating_5709e2">Оцінка</string>
     <string name="ui_refresh">Оновити</string>
@@ -333,7 +336,8 @@
     <string name="ui_update_download_title">Завантаження оновлення</string>
     <string name="ui_update_downloaded_text">Відкрийте інсталятор Android</string>
     <string name="ui_update_downloaded_title">Оновлення завантажено</string>
-    <string name="ui_update_install_permission_text">Після дозволу знову натисніть «Оновити» у застосунку</string>
+    <string name="ui_update_incomplete">Файл завантажено не повністю. Повторіть завантаження.</string>
+    <string name="ui_update_install_permission_text">Дозвольте встановлення та поверніться в застосунок.</string>
     <string name="ui_update_install_permission_title">Дозвольте встановлення</string>
     <string name="ui_update_save_apk_failed">Не вдалося зберегти APK</string>
     <string name="ui_videos_cards_and_progress">Відео, картки та прогрес</string>
@@ -365,6 +369,8 @@
         <item quantity="many">%d непрочитаних сповіщень</item>
         <item quantity="other">%d непрочитаних сповіщень</item>
     </plurals>
+    <string name="ui_download_delete_failed">Не вдалося видалити завантаження. Перевірте доступ до файлів і спробуйте ще раз.</string>
+    <string name="ui_cache_clear_failed">Не вдалося повністю очистити кеш. Перевірте доступ до файлів і спробуйте ще раз.</string>
     <string name="ui_cache_cleared">Кеш очищено</string>
     <string name="ui_could_not_select_video_source">Не вдалося вибрати джерело відео</string>
     <string name="ui_enter_login_and_password">Введіть логін і пароль</string>

@@ -18,24 +18,35 @@ internal class HlsRenditions(
         }.groupBy { it["TYPE"] to it["GROUP-ID"] }
 
     fun choose(stream: Map<String, String>): HlsAudioSelection? {
-        if ("VIDEO" in stream) return null
-        val captions = stream["CLOSED-CAPTIONS"]
-        if (captions != null && captions != "NONE" && ("CLOSED-CAPTIONS" to captions) !in groups) return null
-        val subtitles = stream["SUBTITLES"]
-        if (subtitles != null && ("SUBTITLES" to subtitles) !in groups) return null
+        if ("VIDEO" in stream || !hasTextGroups(stream)) return null
         val group = stream["AUDIO"] ?: return HlsAudioSelection()
         val rows = groups["AUDIO" to group] ?: return null
         if (rows.all { "URI" !in it }) return HlsAudioSelection()
+        val selected = selectAudio(group, rows) ?: return null
+        val uri = selected["URI"] ?: return HlsAudioSelection()
+        return separateAudio(uri)
+    }
+
+    private fun hasTextGroups(stream: Map<String, String>): Boolean {
+        val captions = stream["CLOSED-CAPTIONS"]
+        if (captions != null && captions != "NONE" && ("CLOSED-CAPTIONS" to captions) !in groups) return false
+        val subtitles = stream["SUBTITLES"]
+        return subtitles == null || ("SUBTITLES" to subtitles) in groups
+    }
+
+    private fun selectAudio(group: String, rows: List<Map<String, String>>): Map<String, String>? {
         val id = audioId?.trim()?.takeIf(String::isNotEmpty)
-        val selected = when {
+        return when {
             id != null -> rows.singleOrNull { it["STABLE-RENDITION-ID"] == id }
                 ?: rows.singleOrNull { it["NAME"].equals(id, true) }
                 ?: rows.singleOrNull { it["LANGUAGE"].equals(id, true) }
                 ?: rows.singleOrNull()?.takeIf { id == group }
             rows.size == 1 -> rows.single()
             else -> rows.singleOrNull { it["DEFAULT"] == "YES" }
-        } ?: return null
-        val uri = selected["URI"] ?: return HlsAudioSelection()
+        }
+    }
+
+    private fun separateAudio(uri: String): HlsAudioSelection? {
         if (!allowSeparate || uri.isBlank() || uri.length > 4096) return null
         val url = uri.resolveUrlAgainst(base)
         if (publicWebUri(url) == null || '#' in url || PlaybackUrlPolicy.isAdvertising(url, declaredMedia = true)) return null

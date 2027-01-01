@@ -11,9 +11,6 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -70,7 +67,7 @@ class DeferredPlaybackSubtitleTest {
         val directory = Files.createTempDirectory("deferred-subtitles").toFile()
         val headers = mapOf("Referer" to "https://player.example.test/", "User-Agent" to "test-agent", "Cookie" to "session=test")
         var requests = 0
-        val client = client { request ->
+        val client = interceptedTestClient { request ->
             requests++
             headers.forEach { (name, value) -> assertEquals(value, request.header(name)) }
             response(request, 200, VTT)
@@ -102,7 +99,7 @@ class DeferredPlaybackSubtitleTest {
         val directory = Files.createTempDirectory("deferred-session").toFile()
         try {
             val requests = mutableListOf<String?>()
-            val transport = client { request ->
+            val transport = interceptedTestClient { request ->
                 val token = request.header("Accepts-Controls")
                 requests += token
                 response(request, 200, if (token == "fresh") VTT else "unavailable")
@@ -133,11 +130,12 @@ class DeferredPlaybackSubtitleTest {
     fun invalidSubtitleIsMemoizedAndNeverExposesRemoteUri() = runBlocking {
         val directory = Files.createTempDirectory("invalid-deferred-subtitles").toFile()
         try {
-            for (body in listOf("<html>not subtitles</html>", "WEBVTT\n\n", "{\"error\":\"unavailable\"}")) {
+            val invalidBodies = listOf("<html>not subtitles</html>", "WEBVTT\n\n", "{\"error\":\"unavailable\"}")
+            for ((index, body) in invalidBodies.withIndex()) {
                 var requests = 0
                 val materializer = SubtitleTrackMaterializer(null,
-                    client { request -> requests++; response(request, 200, body) },
-                    cacheDir = directory, cacheFileUri = { it.toURI().toString() })
+                    interceptedTestClient { request -> requests++; response(request, 200, body) },
+                    cacheDir = directory.resolve("case-$index"), cacheFileUri = { it.toURI().toString() })
                 val track = withContext(PlaybackResolveRequestPolicy()) {
                     materializer.deferPlainVttTracks(
                         listOf(ResolvedSubtitleTrack("https://cdn.example.test/subtitles.vtt", mimeType = "text/vtt")), emptyMap(),
@@ -145,8 +143,8 @@ class DeferredPlaybackSubtitleTest {
                 }
                 repeat(2) { assertNull(track.deferredLoad!!.resolve()) }
                 assertEquals(1, requests)
-                assertTrue(directory.walkTopDown().none { it.isFile })
             }
+            assertTrue(directory.walkTopDown().none { it.isFile })
         } finally { directory.deleteRecursively() }
     }
 
@@ -154,7 +152,7 @@ class DeferredPlaybackSubtitleTest {
     fun restrictionStopsOtherDeferredTracksWithoutRestrictingMedia() = runBlocking {
         for (status in listOf(403, 429)) {
             var requests = 0
-            val client = client { request -> requests++; response(request, status, "blocked") }
+            val client = interceptedTestClient { request -> requests++; response(request, status, "blocked") }
             val policy = PlaybackResolveRequestPolicy()
             val tracks = withContext(policy) {
                 SubtitleTrackMaterializer(null, client).deferPlainVttTracks(
@@ -169,12 +167,8 @@ class DeferredPlaybackSubtitleTest {
         }
     }
 
-    private fun client(respond: (okhttp3.Request) -> Response) = OkHttpClient.Builder()
-        .addInterceptor { respond(it.request()) }.build()
-
-    private fun response(request: okhttp3.Request, status: Int, body: String) = Response.Builder()
-        .request(request).protocol(Protocol.HTTP_1_1).code(status).message("fixture")
-        .body(body.toResponseBody()).build()
+    private fun response(request: okhttp3.Request, status: Int, body: String) =
+        request.fixtureResponse(body, code = status, message = "fixture")
 
     private companion object {
         const val VTT = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello.\n"

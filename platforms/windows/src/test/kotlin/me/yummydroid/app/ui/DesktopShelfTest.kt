@@ -266,7 +266,7 @@ class DesktopShelfTest {
         assertFalse(oldFile.exists())
         oldFile.writeBytes(oldBytes)
         assertEquals(3L, shelf.readHistory(91).rows.single { it.anime.id == 10L }.positionMs)
-        shelf.resetTitleProgress(91, 10, emptySet(), emptyList(), send = false)
+        shelf.resetTitleProgress(91, DesktopTitleReset(10, emptySet(), emptyList()), send = false)
         assertFalse(shelf.readHistory(91).rows.any { it.anime.id == 10L })
         assertTrue(shelf.pending(91).none { it.animeId == 10L })
     }

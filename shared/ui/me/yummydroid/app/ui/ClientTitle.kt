@@ -46,55 +46,23 @@ internal fun ClientTitle(
     val canSubscribe = remember(details.id, details.status, videos, signedIn, offline, networkUnavailable) {
         !offline && !networkUnavailable && details.canManageVoiceSubscriptions(videos, signedIn)
     }
-    val episodesAvailable = when (episodes.catalog?.episodeCount) {
-        1 -> false
-        0 -> !offline
-        else -> true
-    }
-    val episodeState = key(details.id, viewerId) { rememberSaveableStateHolder() }
-    var episodesOpen by remember(details.id, viewerId, interactive, offline) { mutableStateOf(false) }
-    var subscriptionsOpen by remember(details.id, viewerId, interactive, canSubscribe) { mutableStateOf(false) }
-    var restore by remember(details.id, viewerId, interactive) { mutableStateOf<Int?>(null) }
-    LaunchedEffect(restore, episodesAvailable) {
-        val target = if (!episodesAvailable && (episodesOpen || restore == DetailsHeroFocusIndex.EpisodesAction)) {
-            episodesOpen = false
-            if (episodes.catalog?.episodeCount == 1) DetailsHeroFocusIndex.PrimaryAction else DetailsHeroFocusIndex.ShareAction
-        } else restore ?: return@LaunchedEffect
-        withFrameNanos { }
-        restoreFocus(target)
-        restore = null
-    }
-    if (interactive && episodesAvailable && episodesOpen) {
-        episodeState.SaveableStateProvider("episodes") {
-            ClientTitleEpisodeDialog(
-                episodes,
-                offline = offline,
-                onDismiss = {
-                    episodesOpen = false
-                    restore = DetailsHeroFocusIndex.EpisodesAction
-                },
-                beforePlay = { episodesOpen = false },
-            )
-        }
-    }
-    if (interactive && canSubscribe && subscriptionsOpen) {
-        subscriptions {
-            subscriptionsOpen = false
-            restore = DetailsHeroFocusIndex.SubscriptionsAction
-        }
+    val restore = remember(details.id, viewerId, interactive) { mutableStateOf<Int?>(null) }
+    val openEpisodes = clientEpisodeLink(details.id, viewerId, episodes, interactive, offline, restore, restoreFocus)
+    val openSubscriptions = clientSubscriptionLink(details.id, viewerId, interactive, canSubscribe, subscriptions) {
+        restore.value = DetailsHeroFocusIndex.SubscriptionsAction
     }
     val openMaterials = if (offline) null else materials()?.clientTitleMaterials(
         animeId = details.id,
         viewerId = viewerId.takeIf { signedIn },
         interactive = interactive,
         onOpenAnime = { id -> onOpenAnime(id, null) },
-        onDismiss = { restore = DetailsHeroFocusIndex.MaterialsAction },
+        onDismiss = { restore.value = DetailsHeroFocusIndex.MaterialsAction },
     )
     CompositionLocalProvider(LocalScreenshotFallbacks provides details.screenshotFallbacks) {
         header(
             ClientTitleLinks(
-                episodes = if (episodesAvailable) ({ episodesOpen = true }) else null,
-                subscriptions = if (canSubscribe) ({ subscriptionsOpen = true }) else null,
+                episodes = openEpisodes,
+                subscriptions = openSubscriptions,
                 materials = openMaterials,
             ),
         )
@@ -114,6 +82,81 @@ internal fun ClientTitle(
         combinedFailure = combinedFailure,
         relatedFocus = relatedFocus,
     )
+}
+
+@Composable
+private fun clientEpisodeLink(
+    animeId: Long,
+    viewerId: Long?,
+    episodes: ClientTitleEpisodes,
+    interactive: Boolean,
+    offline: Boolean,
+    restore: MutableState<Int?>,
+    restoreFocus: (Int) -> Unit,
+): (() -> Unit)? {
+    val episodesAvailable = when (episodes.catalog?.episodeCount) {
+        1 -> false
+        0 -> !offline
+        else -> true
+    }
+    val episodeState = key(animeId, viewerId) { rememberSaveableStateHolder() }
+    val open = remember(animeId, viewerId, interactive, offline) { mutableStateOf(false) }
+    RestoreTitleFocus(episodes, episodesAvailable, open, restore, restoreFocus)
+    var episodesOpen by open
+    if (interactive && episodesAvailable && episodesOpen) {
+        episodeState.SaveableStateProvider("episodes") {
+            ClientTitleEpisodeDialog(
+                episodes,
+                offline = offline,
+                onDismiss = {
+                    episodesOpen = false
+                    restore.value = DetailsHeroFocusIndex.EpisodesAction
+                },
+                beforePlay = { episodesOpen = false },
+            )
+        }
+    }
+    return if (episodesAvailable) ({ episodesOpen = true }) else null
+}
+
+@Composable
+private fun RestoreTitleFocus(
+    episodes: ClientTitleEpisodes,
+    episodesAvailable: Boolean,
+    open: MutableState<Boolean>,
+    requested: MutableState<Int?>,
+    restoreFocus: (Int) -> Unit,
+) {
+    var episodesOpen by open
+    var restore by requested
+    LaunchedEffect(restore, episodesAvailable) {
+        val target = if (!episodesAvailable && (episodesOpen || restore == DetailsHeroFocusIndex.EpisodesAction)) {
+            episodesOpen = false
+            if (episodes.catalog?.episodeCount == 1) DetailsHeroFocusIndex.PrimaryAction else DetailsHeroFocusIndex.ShareAction
+        } else restore ?: return@LaunchedEffect
+        withFrameNanos { }
+        restoreFocus(target)
+        restore = null
+    }
+}
+
+@Composable
+private fun clientSubscriptionLink(
+    animeId: Long,
+    viewerId: Long?,
+    interactive: Boolean,
+    canSubscribe: Boolean,
+    subscriptions: @Composable (dismiss: () -> Unit) -> Unit,
+    onDismiss: () -> Unit,
+): (() -> Unit)? {
+    var subscriptionsOpen by remember(animeId, viewerId, interactive, canSubscribe) { mutableStateOf(false) }
+    if (interactive && canSubscribe && subscriptionsOpen) {
+        subscriptions {
+            subscriptionsOpen = false
+            onDismiss()
+        }
+    }
+    return if (canSubscribe) ({ subscriptionsOpen = true }) else null
 }
 
 @Composable

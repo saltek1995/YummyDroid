@@ -13,6 +13,23 @@ import kotlin.test.assertNull
 
 class BrowsePagingReducerTest {
     @Test
+    fun withoutACursorOnlyAFullPageThatAddsTitlesCanContinue() {
+        val existing = listOf(anime(1), anime(2))
+        val duplicate = mergeAnimePage(existing, existing.reversed(), reset = false, pageSize = 2)
+        assertEquals(existing, duplicate.items)
+        assertFalse(duplicate.paging.canLoadMore)
+
+        val overlap = mergeAnimePage(existing, listOf(anime(2), anime(3)), reset = false, pageSize = 2)
+        assertEquals(listOf(1L, 2L, 3L), overlap.items.map { it.id })
+        assertTrue(overlap.paging.canLoadMore)
+        assertNull(overlap.paging.nextOffset)
+
+        val reset = mergeAnimePage(overlap.items, listOf(anime(2)), reset = true, pageSize = 2)
+        assertEquals(listOf(anime(2)), reset.items)
+        assertFalse(reset.paging.canLoadMore)
+    }
+
+    @Test
     fun rawCursorSurvivesDuplicatePageAndAppendFailure() {
         val first = mergeAnimePage(emptyList(), listOf(anime(1)), true, 20,
             me.yummydroid.app.data.AnimePageCursor(40, true))
@@ -104,21 +121,27 @@ class BrowsePagingReducerTest {
         assertEquals("server", failed.page.error)
         assertFalse(failed.page.paging.isLoadingMore)
         assertTrue(failed.page.paging.retryRefresh)
-        for (visible in listOf(true, false)) for (request in listOf(load, request())) {
-            for (fallback in listOf(false, true)) {
-                val covered = requireNotNull(request.resolve({ target.copy(visible = visible) }) {
-                    if (!fallback) error("offline")
-                    RepositoryContent(listOf(anime(2)), offlineFallback = true)
-                })
-                assertNull(covered.notice)
-                assertNull(covered.cache)
-                assertEquals(current.items, covered.page.items)
-                assertFalse(covered.page.paging.savedTitles)
-                assertFalse(covered.page.paging.isLoadingMore)
-                val retry = requireNotNull(ClientCatalogPage.start(request.criteria, viewer, covered.page, reset = false))
-                assertEquals(request.request.offset, retry.request.offset)
+        for (visible in listOf(true, false)) {
+            val page = target.copy(visible = visible)
+            for (attempt in listOf(load, request())) {
+                assertRetainedPage(attempt, page, fallback = false)
+                assertRetainedPage(attempt, page, fallback = true)
             }
         }
+    }
+
+    private suspend fun assertRetainedPage(attempt: ClientCatalogPage, target: CatalogPageTarget, fallback: Boolean) {
+        val covered = requireNotNull(attempt.resolve({ target }) {
+            if (!fallback) error("offline")
+            RepositoryContent(listOf(anime(2)), offlineFallback = true)
+        })
+        assertNull(covered.notice)
+        assertNull(covered.cache)
+        assertEquals(current.items, covered.page.items)
+        assertFalse(covered.page.paging.savedTitles)
+        assertFalse(covered.page.paging.isLoadingMore)
+        val retry = requireNotNull(ClientCatalogPage.start(attempt.criteria, viewer, covered.page, reset = false))
+        assertEquals(attempt.request.offset, retry.request.offset)
     }
 
     @Test
@@ -182,20 +205,5 @@ class BrowsePagingReducerTest {
         }
     }
 
-    private fun anime(id: Long): Anime {
-        return Anime(
-            id = id,
-            title = "Anime $id",
-            description = "",
-            posterUrl = "",
-            animeUrl = "",
-            year = 2026,
-            rating = null,
-            views = 0,
-            status = "",
-            type = "",
-            genres = emptyList(),
-            blockedIn = emptyList(),
-        )
-    }
+    private fun anime(id: Long) = titleFixture(id, title = "Anime $id", year = 2026)
 }

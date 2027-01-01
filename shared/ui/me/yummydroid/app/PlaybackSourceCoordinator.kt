@@ -23,6 +23,45 @@ internal fun PlaybackRecovery.afterResolutionFailure(
     return RecoveryStep.Stop(if (error is TimeoutCancellationException) timeoutMessage() else unavailableMessage())
 }
 
+internal interface ViewerSourceSelections {
+    fun clearViewerSelections()
+    fun rememberManualSource(video: VideoVariant)
+    fun manualSourceKey(video: VideoVariant): String?
+}
+
+private class CachedViewerSourceSelections(
+    private val readPlaybackSelection: (Long) -> PlaybackSelection?,
+    private val savePlaybackSelection: (PlaybackSelection) -> Unit,
+    private val clockMs: () -> Long,
+) : ViewerSourceSelections {
+    private val manualSourceOverrides = mutableMapOf<PlaybackCacheKey, String>()
+    private val playbackSelectionCache = mutableMapOf<Long, PlaybackSelection?>()
+
+    override fun clearViewerSelections() {
+        manualSourceOverrides.clear()
+        playbackSelectionCache.clear()
+    }
+
+    override fun rememberManualSource(video: VideoVariant) {
+        val sourceKey = video.sourceSelectionKey.takeIf { it.isNotBlank() } ?: return
+        manualSourceOverrides[video.playbackCacheKey()] = sourceKey
+        val selection = video.toPlaybackSelection(updatedAtMs = clockMs())
+        playbackSelectionCache[video.animeId] = selection
+        savePlaybackSelection(selection)
+    }
+
+    override fun manualSourceKey(video: VideoVariant): String? {
+        return manualSourceOverrides[video.playbackCacheKey()]
+            ?.takeIf { it.isNotBlank() }
+            ?: playbackSelection(video.animeId)?.sourceFor(video)
+    }
+
+    private fun playbackSelection(animeId: Long): PlaybackSelection? {
+        if (playbackSelectionCache.containsKey(animeId)) return playbackSelectionCache[animeId]
+        return readPlaybackSelection(animeId).also { playbackSelectionCache[animeId] = it }
+    }
+}
+
 internal class PlaybackSourceCoordinator(
     private val resolveLocalStream: suspend (VideoVariant) -> ResolvedVideoStream,
     private val resolveBestPlayback: suspend (
@@ -32,26 +71,11 @@ internal class PlaybackSourceCoordinator(
         Boolean,
     ) -> ResolvedPlayback,
     val couldNotSelectSourceMessage: () -> String,
-    private val readPlaybackSelection: (Long) -> PlaybackSelection? = { null },
-    private val savePlaybackSelection: (PlaybackSelection) -> Unit = {},
-    private val clockMs: () -> Long = System::currentTimeMillis,
-) {
-    private val manualSourceOverrides = mutableMapOf<PlaybackCacheKey, String>()
-    private val playbackSelectionCache = mutableMapOf<Long, PlaybackSelection?>()
+    readPlaybackSelection: (Long) -> PlaybackSelection? = { null },
+    savePlaybackSelection: (PlaybackSelection) -> Unit = {},
+    clockMs: () -> Long = System::currentTimeMillis,
+) : ViewerSourceSelections by CachedViewerSourceSelections(readPlaybackSelection, savePlaybackSelection, clockMs) {
     private var cooldownMessage: (VideoVariant) -> String? = { null }
-
-    fun clearViewerSelections() {
-        manualSourceOverrides.clear()
-        playbackSelectionCache.clear()
-    }
-
-    fun rememberManualSource(video: VideoVariant) {
-        val sourceKey = video.sourceSelectionKey.takeIf { it.isNotBlank() } ?: return
-        manualSourceOverrides[video.playbackCacheKey()] = sourceKey
-        val selection = video.toPlaybackSelection(updatedAtMs = clockMs())
-        playbackSelectionCache[video.animeId] = selection
-        savePlaybackSelection(selection)
-    }
 
     fun bindRecovery(recovery: PlaybackRecovery) {
         cooldownMessage = recovery::cooldownMessage
@@ -76,19 +100,8 @@ internal class PlaybackSourceCoordinator(
         val metadata = if (fastStart) emptyList() else requested.playbackMetadataCandidates(metadataCandidates)
         val playback = resolveBestPlayback(listOf(requested), preferredQuality, metadata, !fastStart)
         currentCoroutineContext().ensureActive()
-        check(playback.video.matchesPlaybackMetadataSource(requested)) { couldNotSelectSourceMessage() }
+        check(confirm(playback.video, requested)) { couldNotSelectSourceMessage() }
         return playback
-    }
-
-    fun manualSourceKey(video: VideoVariant): String? {
-        return manualSourceOverrides[video.playbackCacheKey()]
-            ?.takeIf { it.isNotBlank() }
-            ?: playbackSelection(video.animeId)?.sourceFor(video)
-    }
-
-    private fun playbackSelection(animeId: Long): PlaybackSelection? {
-        if (playbackSelectionCache.containsKey(animeId)) return playbackSelectionCache[animeId]
-        return readPlaybackSelection(animeId).also { playbackSelectionCache[animeId] = it }
     }
 }
 

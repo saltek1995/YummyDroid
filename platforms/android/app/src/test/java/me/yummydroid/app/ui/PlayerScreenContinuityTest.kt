@@ -205,11 +205,20 @@ class PlayerScreenContinuityTest {
         url = "", index = 1, durationSeconds = 1440, views = 0,
     )
 
+    // A missing file races the first assertion by replacing the controls with the error toolbar.
+    private val clip by lazy {
+        val file = compose.activity.cacheDir.resolve("continuity.mp4")
+        checkNotNull(javaClass.getResourceAsStream("/media/realtime-buffer/av-180s.mp4")).use { source ->
+            file.outputStream().use { source.copyTo(it) }
+        }
+        android.net.Uri.fromFile(file).toString()
+    }
+
     private fun state(video: VideoVariant, videos: List<VideoVariant>) = PlayerScreenState(
         animeTitle = "Fixture anime", video = video, interactive = true, settings = AppSettings(),
         startPositionMs = 0, preferredQuality = PreferredQuality.Auto, allVideos = videos,
         selectedGroup = video.groupKey,
-        streamState = LoadState.Ready(ResolvedVideoStream("file:///fixture-does-not-exist.mp4", "video/mp4", emptyMap())),
+        streamState = LoadState.Ready(ResolvedVideoStream(clip, "video/mp4", emptyMap())),
         playbackMetadataLoading = false, resumeChoicePositionMs = null, playWhenReady = false,
         isInPictureInPicture = false, forcedOfflineMode = false, allowSubscriptions = false,
         canUsePictureInPicture = false,

@@ -29,46 +29,49 @@ class DesktopPhonePairingTest {
 
     @Test
     fun acceptedPairingSavesBothRememberChoicesBeforeAcknowledgingDisposal() = runBlocking(Dispatchers.Swing) {
-        for (remember in listOf(false, true)) {
-            val scan = CompletableDeferred<Unit>()
-            val phoneConfirmed = CompletableDeferred<Unit>()
-            val saved = CompletableDeferred<Triple<UserProfile, String, Boolean>>()
-            val allowAck = CompletableDeferred<Unit>()
-            val acknowledged = CompletableDeferred<Unit>()
-            val pairing = pairing(
-                resolve = { token ->
-                    assertEquals("secret-token", token)
-                    profile
-                },
-                save = { user, token, choice ->
-                    saved.complete(Triple(user, token, choice))
-                },
-                exchange = { _, onOffer, onCode, onProfile ->
-                    onOffer(offer)
-                    scan.await()
-                    onCode(code)
-                    phoneConfirmed.await()
-                    onProfile(profile.id, "secret-token")
-                    allowAck.await()
-                    currentCoroutineContext().ensureActive()
-                    acknowledged.complete(Unit)
-                },
-            )
-            pairing.start(remember = !remember)
-            awaitPage(pairing) { it is PairingReceiverPage.Offer }
-            assertEquals(!remember, pairing.rememberAccount)
-            pairing.setRemember(remember)
-            scan.complete(Unit)
-            awaitPage(pairing) { it is PairingReceiverPage.Compare }
-            assertEquals("012 345", (pairing.page as PairingReceiverPage.Compare).code)
-            pairing.setRemember(!remember) // A late click cannot change the pre-scan choice.
-            assertTrue(!saved.isCompleted)
-            phoneConfirmed.complete(Unit)
-            assertEquals(Triple(profile, "secret-token", remember), await(saved))
-            pairing.close() // Simulate the dialog disappearing immediately after persistence.
-            allowAck.complete(Unit)
-            await(acknowledged)
-        }
+        checkAcceptedPairing(remember = false)
+        checkAcceptedPairing(remember = true)
+    }
+
+    private suspend fun CoroutineScope.checkAcceptedPairing(remember: Boolean) {
+        val scan = CompletableDeferred<Unit>()
+        val phoneConfirmed = CompletableDeferred<Unit>()
+        val saved = CompletableDeferred<Triple<UserProfile, String, Boolean>>()
+        val allowAck = CompletableDeferred<Unit>()
+        val acknowledged = CompletableDeferred<Unit>()
+        val pairing = pairing(
+            resolve = { token ->
+                assertEquals("secret-token", token)
+                profile
+            },
+            save = { user, token, choice ->
+                saved.complete(Triple(user, token, choice))
+            },
+            exchange = { _, onOffer, onCode, onProfile ->
+                onOffer(offer)
+                scan.await()
+                onCode(code)
+                phoneConfirmed.await()
+                onProfile(profile.id, "secret-token")
+                allowAck.await()
+                currentCoroutineContext().ensureActive()
+                acknowledged.complete(Unit)
+            },
+        )
+        pairing.start(remember = !remember)
+        awaitPage(pairing) { it is PairingReceiverPage.Offer }
+        assertEquals(!remember, pairing.rememberAccount)
+        pairing.setRemember(remember)
+        scan.complete(Unit)
+        awaitPage(pairing) { it is PairingReceiverPage.Compare }
+        assertEquals("012 345", (pairing.page as PairingReceiverPage.Compare).code)
+        pairing.setRemember(!remember) // A late click cannot change the pre-scan choice.
+        assertTrue(!saved.isCompleted)
+        phoneConfirmed.complete(Unit)
+        assertEquals(Triple(profile, "secret-token", remember), await(saved))
+        pairing.close() // Simulate the dialog disappearing immediately after persistence.
+        allowAck.complete(Unit)
+        await(acknowledged)
     }
 
     @Test
@@ -115,20 +118,26 @@ class DesktopPhonePairingTest {
 
     @Test
     fun missingOrMalformedCodeFailsBeforeProfileLookup() = runBlocking(Dispatchers.Swing) {
-        for (invalid in listOf(null, "12345", "1234567", "123 456", "12AB34")) {
-            var resolves = 0
-            val pairing = pairing(
-                resolve = { resolves++; profile },
-                exchange = { _, onOffer, onCode, onProfile ->
-                    onOffer(offer)
-                    if (invalid != null) onCode(invalid)
-                    onProfile(profile.id, "secret-token")
-                },
-            )
-            pairing.start()
-            awaitPage(pairing) { it is PairingReceiverPage.Failure }
-            assertEquals(0, resolves)
-        }
+        checkInvalidCode(null)
+        checkInvalidCode("12345")
+        checkInvalidCode("1234567")
+        checkInvalidCode("123 456")
+        checkInvalidCode("12AB34")
+    }
+
+    private suspend fun CoroutineScope.checkInvalidCode(invalid: String?) {
+        var resolves = 0
+        val pairing = pairing(
+            resolve = { resolves++; profile },
+            exchange = { _, onOffer, onCode, onProfile ->
+                onOffer(offer)
+                if (invalid != null) onCode(invalid)
+                onProfile(profile.id, "secret-token")
+            },
+        )
+        pairing.start()
+        awaitPage(pairing) { it is PairingReceiverPage.Failure }
+        assertEquals(0, resolves, "Code $invalid")
     }
 
     @Test
@@ -175,24 +184,27 @@ class DesktopPhonePairingTest {
 
     @Test
     fun mismatchedIdentityAndProfileFailureDoNotSaveTheToken() = runBlocking(Dispatchers.Swing) {
-        for (failure in listOf("mismatch", "unavailable")) {
-            var saves = 0
-            val pairing = pairing(
-                resolve = {
-                    if (failure == "unavailable") throw IllegalStateException("offline")
-                    profile
-                },
-                save = { _, _, _ -> saves++ },
-                exchange = { _, onOffer, onCode, onProfile ->
-                    onOffer(offer)
-                    onCode(code)
-                    onProfile(if (failure == "mismatch") profile.id + 1 else profile.id, "secret-token")
-                },
-            )
-            pairing.start()
-            awaitPage(pairing) { it is PairingReceiverPage.Failure }
-            assertEquals(0, saves)
-        }
+        checkFailedProfile(profile.id + 1) { profile }
+        checkFailedProfile(profile.id) { throw IllegalStateException("offline") }
+    }
+
+    private suspend fun CoroutineScope.checkFailedProfile(
+        offeredId: Long,
+        resolve: suspend (String) -> UserProfile,
+    ) {
+        var saves = 0
+        val pairing = pairing(
+            resolve = resolve,
+            save = { _, _, _ -> saves++ },
+            exchange = { _, onOffer, onCode, onProfile ->
+                onOffer(offer)
+                onCode(code)
+                onProfile(offeredId, "secret-token")
+            },
+        )
+        pairing.start()
+        awaitPage(pairing) { it is PairingReceiverPage.Failure }
+        assertEquals(0, saves)
     }
 
     @Test

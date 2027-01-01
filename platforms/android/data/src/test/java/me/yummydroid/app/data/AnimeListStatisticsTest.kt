@@ -5,11 +5,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
 import okhttp3.Request
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
 
 class AnimeListStatisticsTest {
     private val requests = mutableListOf<Request>()
@@ -58,13 +54,5 @@ class AnimeListStatisticsTest {
         assertEquals(1, requests.size)
     }
 
-    private fun repository(rows: String): YummyAnimeRepository {
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
-            val request = chain.request()
-            requests += request
-            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
-                .body("""{"response":$rows}""".toResponseBody()).build()
-        }.build()
-        return YummyAnimeRepository(api = YummyAnimeApi(client))
-    }
+    private fun repository(rows: String) = recordedApiRepository(requests) { rows }
 }

@@ -35,8 +35,7 @@ internal class DesktopCollectionFixture {
                 "public":${draft["public"]},"language":${draft["language"]},"animes":[${entries(draft)}]}"""
         }
         val owner = request.url.queryParameter("owner_id")
-        val guest = request.method == "GET" && owner == null && (path == "/collection" || path == "/collection/8")
-        assertEquals(if (guest) null else "Bearer offline-session", request.header("Authorization"))
+        assertCollectionAccess(request, owner)
         return when ("${request.method} $path") {
             "GET /collection" -> if (owner == null) "[$mine,$shared]" else {
                 assertEquals("42", owner)
@@ -55,6 +54,12 @@ internal class DesktopCollectionFixture {
             }
             else -> throw AssertionError("Unexpected collection request: ${request.method} $path")
         }
+    }
+
+    private fun assertCollectionAccess(request: Request, owner: String?) {
+        val path = request.url.encodedPath
+        val guest = request.method == "GET" && owner == null && (path == "/collection" || path == "/collection/8")
+        assertEquals(if (guest) null else "Bearer offline-session", request.header("Authorization"))
     }
 
     private fun Request.payload(): JsonObject {

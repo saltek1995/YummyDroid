@@ -60,13 +60,34 @@ class ClientCatalogLoader<V>(
     private val afterPublish: (CatalogPageUpdate) -> Unit = {},
     private val finished: () -> Unit = {},
 ) {
-    private class Slot {
+    private inner class Slot {
         val operations = LatestStateOperationCoordinator(serializeExecution = false)
         var owner: Pair<ContentContext, BrowseCriteria>? = null
 
         fun invalidate() {
             operations.cancel()
             owner = null
+        }
+
+        fun invalidateMarks() {
+            if (owner?.second?.filters?.dependsOnUserMarks == true) invalidate()
+        }
+
+        fun restoreOnEnter(view: ClientCatalogView, target: Pair<ContentContext, BrowseCriteria>): Boolean {
+            if (owner == target && (operations.isActive || view.page.items !is LoadState.Loading)) return true
+            val mounted = cache.find(view.criteria, view.context) ?: return false
+            operations.cancel()
+            owner = target
+            restore(view.searching, mounted)
+            return true
+        }
+
+        fun canLoadMore(view: ClientCatalogView, target: Pair<ContentContext, BrowseCriteria>, retry: Boolean): Boolean {
+            if (!view.visible || view.page.items !is LoadState.Ready) return false
+            if (owner == target && operations.isActive) return false
+            // Navigation can mount a cached parent directly, without an Enter.
+            if (owner != null && owner != target && cache.find(view.criteria, view.context) == null) return false
+            return retry == (view.page.paging.error != null)
         }
     }
 
@@ -94,12 +115,16 @@ class ClientCatalogLoader<V>(
         if (marksOnly) cache.invalidateMarks() else cache.clear()
         val view = current()
         if (marksOnly && !view.criteria.filters.dependsOnUserMarks) {
-            if (catalog.owner?.second?.filters?.dependsOnUserMarks == true) catalog.invalidate()
-            if (search.owner?.second?.filters?.dependsOnUserMarks == true) search.invalidate()
+            catalog.invalidateMarks()
+            search.invalidateMarks()
             return null
         }
         catalog.invalidate()
         search.invalidate()
+        return refreshAfterInvalidation(view)
+    }
+
+    private fun refreshAfterInvalidation(view: ClientCatalogView): Job? {
         val defer = view.visible && view.replaying && view.context.profileId != null
         if (defer && pendingReplay == view.context) return null
         pendingReplay = view.context.takeIf { defer }
@@ -138,36 +163,25 @@ class ClientCatalogLoader<V>(
         val searching = view.searching
         val slot = if (searching) search else catalog
         val owner = view.context to criteria
-        if (action == CatalogLoad.Enter) {
-            if (slot.owner == owner && (slot.operations.isActive || previous.items !is LoadState.Loading)) return null
-            val mounted = cache.find(criteria, view.context)
-            if (mounted != null) {
-                slot.operations.cancel()
-                slot.owner = owner
-                restore(searching, mounted)
-                return null
-            }
-        }
-        if (action == CatalogLoad.More) {
-            if (!view.visible || previous.items !is LoadState.Ready) return null
-            if (slot.owner == owner && slot.operations.isActive) return null
-            // Navigation can mount a cached parent directly, without an Enter.
-            if (slot.owner != null && slot.owner != owner && cache.find(criteria, view.context) == null) return null
-            if (retry != (previous.paging.error != null)) return null
-        }
+        if (action == CatalogLoad.Enter && slot.restoreOnEnter(view, owner)) return null
+        if (action == CatalogLoad.More && !slot.canLoadMore(view, owner, retry)) return null
         val page = ClientCatalogPage.start(
             criteria, view.context, previous, reset = action != CatalogLoad.More,
             keepReady = action != CatalogLoad.Enter,
         ) ?: return null
         slot.owner = owner
         pending(searching, page.pending)
+        return launch(slot, page, searching)
+    }
+
+    private fun launch(slot: Slot, page: ClientCatalogPage, searching: Boolean): Job {
         return slot.operations.launchLatest(scope) { lease ->
             try {
                 val update = page.resolve(
                     { if (lease.isCurrent) current().target(searching) else null }, fetch,
                 ) ?: return@launchLatest
                 if (!lease.isCurrent || !publish(searching, update, page)) return@launchLatest
-                update.snapshot(view.context)?.let { cache.save(criteria, it, viewport()) }
+                update.snapshot(page.context)?.let { cache.save(page.criteria, it, viewport()) }
                 afterPublish(update)
             } finally {
                 if (lease.isCurrent && currentCoroutineContext().isActive) finished()

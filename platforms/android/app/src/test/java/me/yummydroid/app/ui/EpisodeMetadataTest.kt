@@ -1,5 +1,7 @@
 package me.yummydroid.app.ui
 
+import me.yummydroid.app.data.EpisodeKind
+import me.yummydroid.app.data.EpisodeMetadata
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import org.junit.Test

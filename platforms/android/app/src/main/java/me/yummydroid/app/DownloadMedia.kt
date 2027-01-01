@@ -138,6 +138,7 @@ internal class DownloadVideoProcessor(
         val operationContext = currentCoroutineContext()
         val networkChecks = DownloadNetworkChecks({ DownloadNetworkPolicy.canDownloadNow(context, settingsStorage.read()) })
         val progressUpdates = DownloadProgressUpdates()
+        fun stopped() = taskRuntime.isTaskOrParentStopRequested(taskId, parentTaskId) || !networkChecks.isAllowed()
         return runCatching {
             repository.downloadVideo(
                 details = details,
@@ -146,20 +147,14 @@ internal class DownloadVideoProcessor(
                 preferredQuality = preferredQuality,
                 onProgress = { progressVideo, progress ->
                     operationContext.ensureActive()
-                    if (taskRuntime.isTaskOrParentStopRequested(taskId, parentTaskId)) {
-                        throw IllegalStateException(taskRuntime.text(R.string.ui_download_stopped))
-                    }
-                    if (!networkChecks.isAllowed()) {
+                    if (stopped()) {
                         throw IllegalStateException(taskRuntime.text(R.string.ui_download_stopped))
                     }
                     if (progressUpdates.shouldPublish(progressVideo.id, progress)) {
                         taskRuntime.updateTaskProgress(taskId, progressVideo, preferredQuality, progress, attempt)
                     }
                 },
-                isCancelled = {
-                    !operationContext.isActive || taskRuntime.isTaskOrParentStopRequested(taskId, parentTaskId) ||
-                        !networkChecks.isAllowed()
-                },
+                isCancelled = { !operationContext.isActive || stopped() },
                 deletePartialOnCancel = {
                     taskRuntime.isTaskOrParentCancelRequested(taskId, parentTaskId)
                 },

@@ -20,39 +20,30 @@ class DownloadSpeedLimiter(
     private var windowBytes = 0L
 
     override suspend fun throttle(bytes: Long) {
-        var remaining = bytes.coerceAtLeast(0L)
+        var remaining = bytes
         while (remaining > 0L) {
-            var unlimited = false
-            val waitMs = synchronized(lock) {
-                val limit = bytesPerSecondProvider().coerceAtLeast(0L)
-                if (limit == 0L) {
-                    unlimited = true
-                    return@synchronized 0L
-                }
-
-                val now = clockMs()
-                val elapsed = now - windowStartMs
-                if (elapsed >= WINDOW_MS || elapsed < 0L) {
-                    windowStartMs = now
-                    windowBytes = 0L
-                }
-
-                val available = (limit - windowBytes).coerceAtLeast(0L)
-                if (available > 0L) {
-                    val granted = remaining.coerceAtMost(available)
-                    windowBytes += granted
-                    remaining -= granted
-                    0L
-                } else {
-                    (WINDOW_MS - elapsed).coerceAtLeast(1L)
-                }
-            }
-
-            if (unlimited) return
-            if (waitMs > 0L) {
-                sleepMs(waitMs)
-            }
+            val pending = reserve(remaining) ?: return
+            remaining = pending.bytes
+            sleepMs(pending.waitMs)
         }
+    }
+
+    private data class Pending(val bytes: Long, val waitMs: Long)
+
+    // Grant the available part and compute the wait together. Never hold the lock while sleeping.
+    private fun reserve(requested: Long): Pending? = synchronized(lock) {
+        val limit = bytesPerSecondProvider()
+        if (limit <= 0L) return null
+        val now = clockMs()
+        val elapsed = now - windowStartMs
+        if (elapsed >= WINDOW_MS || elapsed < 0L) {
+            windowStartMs = now
+            windowBytes = 0L
+        }
+        val granted = requested.coerceAtMost((limit - windowBytes).coerceAtLeast(0L))
+        windowBytes += granted
+        if (granted == requested) return null
+        Pending(requested - granted, WINDOW_MS - (now - windowStartMs))
     }
 
     private companion object {

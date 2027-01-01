@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,15 +64,7 @@ internal fun HistoryCardCaption(
     val accent = historyAccent()
     val secondary = Color(0xFFE0E1E5)
     val voice = remember(history.groupKey) { historyVoice(history.groupKey) }
-    val position = remember(history.positionMs, history.durationMs) {
-        val end = history.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE
-        formatPlaybackTime(history.positionMs.coerceAtMost(end))
-    }
-    val suffix = remember(history.durationMs) {
-        if (history.durationMs > 0) " / " + formatPlaybackTime(history.durationMs) else ""
-    }
-    val episode = history.episode.trim()
-    val label = if (episode.isBlank()) position else cardHistoryPositionLabel(episode, position)
+    val timing = historyTiming(history)
     val style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, lineHeight = 17.sp,
         letterSpacing = 0.sp, fontWeight = FontWeight.SemiBold)
     val measurer = rememberTextMeasurer()
@@ -81,12 +74,11 @@ internal fun HistoryCardCaption(
         else 12.dp
     BoxWithConstraints(modifier, contentAlignment = Alignment.BottomStart) {
         val widthPx = with(LocalDensity.current) { (maxWidth - inset * 2).roundToPx() }
-        fun fits(size: Int) = measurer.measure(label + suffix, style.copy(fontSize = size.sp), maxLines = 1)
+        fun fits(size: Int) = measurer.measure(timing.label + timing.suffix, style.copy(fontSize = size.sp), maxLines = 1)
             .size.width + 1 <= widthPx
         // Keep the time pair together when the episode number or translation needs its own line.
         val fullSize = fits(12)
-        val stacked = episode.isNotBlank() && !fullSize && !fits(11)
-        val timingStyle = if (fullSize || stacked) style else style.copy(fontSize = 11.sp)
+        val stacked = timing.episode.isNotBlank() && !fullSize && !fits(11)
         val roomForVoice = with(LocalDensity.current) {
             maxHeight - top - bottom >= 19.sp.toDp() + 17.sp.toDp() * (if (stacked) 2 else 1) + 16.sp.toDp() + 6.dp
         }
@@ -98,26 +90,53 @@ internal fun HistoryCardCaption(
             Text(title, Modifier.weight(1f, fill = false), color = Color.White,
                 fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.Bold,
                 maxLines = if (expanded) AnimeCardExpandedTitleLines else 2, overflow = TextOverflow.Ellipsis)
-            if (stacked) {
-                Text(featuredEpisodeLabel(episode), color = accent, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (stacked || episode.isBlank()) {
-                Text(position + suffix, color = if (stacked) secondary else accent, style = style, maxLines = 1,
-                    autoSize = TextAutoSize.StepBased(10.sp, 12.sp), overflow = TextOverflow.Ellipsis)
-            } else {
-                Row {
-                    Text(label, color = accent, style = timingStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (suffix.isNotEmpty()) Text(suffix, color = secondary, style = timingStyle, maxLines = 1)
-                }
-            }
+            timing.Caption(stacked, fullSize, style, accent, secondary)
             if (voice != null && roomForVoice) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(if (voice.subtitles) Icons.Default.Subtitles else Icons.Default.GraphicEq, null,
-                        Modifier.size(14.dp), tint = secondary)
-                    Text(voice.title, fontSize = 12.sp, lineHeight = 16.sp, color = secondary,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+                voice.Caption(secondary)
             }
+        }
+    }
+}
+
+@Composable
+private fun HistoryVoice.Caption(secondary: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Icon(if (subtitles) Icons.Default.Subtitles else Icons.Default.GraphicEq, null,
+            Modifier.size(14.dp), tint = secondary)
+        Text(title, fontSize = 12.sp, lineHeight = 16.sp, color = secondary,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+private class HistoryTiming(val episode: String, val label: String, val position: String, val suffix: String)
+
+@Composable
+private fun historyTiming(history: PlaybackProgress): HistoryTiming {
+    val position = remember(history.positionMs, history.durationMs) {
+        val end = history.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE
+        formatPlaybackTime(history.positionMs.coerceAtMost(end))
+    }
+    val suffix = remember(history.durationMs) {
+        if (history.durationMs > 0) " / " + formatPlaybackTime(history.durationMs) else ""
+    }
+    val episode = history.episode.trim()
+    val label = if (episode.isBlank()) position else cardHistoryPositionLabel(episode, position)
+    return HistoryTiming(episode, label, position, suffix)
+}
+
+@Composable
+private fun HistoryTiming.Caption(stacked: Boolean, fullSize: Boolean, style: TextStyle, accent: Color, secondary: Color) {
+    if (stacked) {
+        Text(featuredEpisodeLabel(episode), color = accent, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+    if (stacked || episode.isBlank()) {
+        Text(position + suffix, color = if (stacked) secondary else accent, style = style, maxLines = 1,
+            autoSize = TextAutoSize.StepBased(10.sp, 12.sp), overflow = TextOverflow.Ellipsis)
+    } else {
+        val timingStyle = if (fullSize) style else style.copy(fontSize = 11.sp)
+        Row {
+            Text(label, color = accent, style = timingStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (suffix.isNotEmpty()) Text(suffix, color = secondary, style = timingStyle, maxLines = 1)
         }
     }
 }

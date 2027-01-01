@@ -57,7 +57,21 @@ fun viewerWeeklyEpisodes(
     activePlayback: List<PlaybackProgress> = emptyList(),
 ): List<ScheduledEpisode> {
     if (schedule.isEmpty()) return emptyList()
-    val current = if (activePlayback.isEmpty() && historyIds == progress.keys) progress else buildMap {
+    val current = viewerProgress(progress, historyIds, activePlayback)
+    val started = if (startedThrough.keys.all(historyIds::contains)) startedThrough
+        else startedThrough.filterKeys(historyIds::contains)
+    return weeklyEpisodes(schedule, today, zone, current, started) { id ->
+        activeForEpisodes(marks[id], hasProgress = id in current || id in historyIds)
+    }
+}
+
+private fun viewerProgress(
+    progress: Map<Long, PlaybackProgress>,
+    historyIds: Set<Long>,
+    activePlayback: List<PlaybackProgress>,
+): Map<Long, PlaybackProgress> {
+    if (activePlayback.isEmpty() && historyIds == progress.keys) return progress
+    return buildMap {
         for ((id, entry) in progress) if (id in historyIds) put(id, entry)
         for (entry in activePlayback) {
             val previous = get(entry.animeId)
@@ -65,11 +79,6 @@ fun viewerWeeklyEpisodes(
                 (previous.episode.startedEpisodeNumber() ?: 0)
             ) put(entry.animeId, entry)
         }
-    }
-    val started = if (startedThrough.keys.all(historyIds::contains)) startedThrough
-        else startedThrough.filterKeys(historyIds::contains)
-    return weeklyEpisodes(schedule, today, zone, current, started) { id ->
-        activeForEpisodes(marks[id], hasProgress = id in current || id in historyIds)
     }
 }
 

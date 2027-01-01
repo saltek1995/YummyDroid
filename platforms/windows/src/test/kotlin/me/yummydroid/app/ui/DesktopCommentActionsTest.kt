@@ -114,54 +114,57 @@ class DesktopCommentActionsTest {
 
     @Test
     fun postAndReviewKeepTheirTargetForPagesRepliesAndNewComments() = runBlocking {
-        for ((target, path) in listOf(CommentTarget.Post to "post", CommentTarget.Review to "review")) {
-            var writes = 0
-            val api = offlineCommunityApi { request ->
-                assertEquals("Bearer session", request.header("Authorization"))
-                when ("${request.method} ${request.url.encodedPath}") {
-                    "GET /comments/$path/31" -> {
-                        assertEquals("nice", request.url.queryParameter("sort"))
-                        assertEquals("0", request.url.queryParameter("skip"))
-                        """{"comments":[{"id":7,"user_id":8,"text":"Root","children_count":1}]}"""
-                    }
-                    "GET /comments/7/children" -> """{"comments":[{"id":9,"user_id":5,"text":"Reply"}]}"""
-                    "PUT /comments/9/vote" -> """{"likes":2,"dislikes":1,"success":true}"""
-                    "POST /comments/$path/31" -> {
-                        val payload = Buffer().also { checkNotNull(request.body).writeTo(it) }.readUtf8()
-                        if (++writes == 1) {
-                            assertEquals("""{"text":"Answer","parent_comment":7,"reply_to_comment":9}""", payload)
-                            """{"id":10,"user_id":42,"text":"Answer"}"""
-                        } else {
-                            assertEquals("""{"text":"[spoiler]Draft[/spoiler]"}""", payload)
-                            """{"comment":{"id":11,"user_id":42,"text":"[spoiler]Draft[/spoiler]"}}"""
-                        }
-                    }
-                    else -> throw AssertionError("Unexpected route")
+        checkDiscussionTarget(CommentTarget.Post, "post")
+        checkDiscussionTarget(CommentTarget.Review, "review")
+    }
+
+    private suspend fun checkDiscussionTarget(target: CommentTarget, path: String) {
+        var writes = 0
+        val api = offlineCommunityApi { request ->
+            assertEquals("Bearer session", request.header("Authorization"))
+            when ("${request.method} ${request.url.encodedPath}") {
+                "GET /comments/$path/31" -> {
+                    assertEquals("nice", request.url.queryParameter("sort"))
+                    assertEquals("0", request.url.queryParameter("skip"))
+                    """{"comments":[{"id":7,"user_id":8,"text":"Root","children_count":1}]}"""
                 }
+                "GET /comments/7/children" -> """{"comments":[{"id":9,"user_id":5,"text":"Reply"}]}"""
+                "PUT /comments/9/vote" -> """{"likes":2,"dislikes":1,"success":true}"""
+                "POST /comments/$path/31" -> {
+                    val payload = Buffer().also { checkNotNull(request.body).writeTo(it) }.readUtf8()
+                    if (++writes == 1) {
+                        assertEquals("""{"text":"Answer","parent_comment":7,"reply_to_comment":9}""", payload)
+                        """{"id":10,"user_id":42,"text":"Answer"}"""
+                    } else {
+                        assertEquals("""{"text":"[spoiler]Draft[/spoiler]"}""", payload)
+                        """{"comment":{"id":11,"user_id":42,"text":"[spoiler]Draft[/spoiler]"}}"""
+                    }
+                }
+                else -> throw AssertionError("Unexpected route")
             }
-            val discussion = AnimeDiscussionState(api, 31, "session", 42, target = target)
-            discussion.sortBy(CommentSort.Popular)
-            discussion.feed.load()
-            discussion.draft = " Draft "
-            discussion.spoiler = true
-            discussion.openThread(7)
-            val thread = assertNotNull(discussion.thread)
-            thread.load()
-            discussion.vote(9, 1)
-            assertEquals(2L, thread.rows.last().likes)
-            discussion.begin(DiscussionAction.Reply, 9)
-            assertNotNull(discussion.editor).draft = "Answer"
-            discussion.submitEditor()
-            assertEquals(listOf(7L, 9L, 10L), thread.rows.map { it.id })
-            assertEquals(2, discussion.feed.rows.single().childrenCount)
-            assertTrue(discussion.back())
-            discussion.send()
-            assertEquals(CommentSort.New, discussion.order)
-            assertEquals(11L, discussion.feed.rows.single().id)
-            assertTrue(discussion.feed.rows.single().spoiler)
-            assertEquals("", discussion.draft)
-            assertEquals(2, writes)
         }
+        val discussion = AnimeDiscussionState(api, 31, "session", 42, target = target)
+        discussion.sortBy(CommentSort.Popular)
+        discussion.feed.load()
+        discussion.draft = " Draft "
+        discussion.spoiler = true
+        discussion.openThread(7)
+        val thread = assertNotNull(discussion.thread)
+        thread.load()
+        discussion.vote(9, 1)
+        assertEquals(2L, thread.rows.last().likes)
+        discussion.begin(DiscussionAction.Reply, 9)
+        assertNotNull(discussion.editor).draft = "Answer"
+        discussion.submitEditor()
+        assertEquals(listOf(7L, 9L, 10L), thread.rows.map { it.id })
+        assertEquals(2, discussion.feed.rows.single().childrenCount)
+        assertTrue(discussion.back())
+        discussion.send()
+        assertEquals(CommentSort.New, discussion.order)
+        assertEquals(11L, discussion.feed.rows.single().id)
+        assertTrue(discussion.feed.rows.single().spoiler)
+        assertEquals("", discussion.draft)
+        assertEquals(2, writes)
     }
 
     @Test

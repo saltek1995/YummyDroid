@@ -105,14 +105,7 @@ internal fun CommunitySummary(
     onClick: () -> Unit,
 ) {
     val body: @Composable RowScope.() -> Unit = {
-        val size = if (compact) 44.dp else 54.dp
-        val imageBounds = Modifier.size(size, if (avatar) size else 76.dp)
-        if (image.isNotBlank()) {
-            val radius = if (compact) 8.dp else if (avatar) 27.dp else YummyRadii.small
-            PosterImage(image, null, imageBounds, cornerRadius = radius)
-        } else if (compact && avatar) {
-            Icon(Icons.Default.AccountCircle, contentDescription = null, modifier = imageBounds)
-        }
+        CommunityImage(image, avatar, compact)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(YummySpacing.xs)) {
             Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (metadata.isNotBlank()) CommunityCaption(metadata)
@@ -129,6 +122,18 @@ internal fun CommunitySummary(
         horizontalArrangement = Arrangement.spacedBy(YummySpacing.md),
         content = body,
     )
+}
+
+@Composable
+private fun CommunityImage(image: String, avatar: Boolean, compact: Boolean) {
+    val size = if (compact) 44.dp else 54.dp
+    val imageBounds = Modifier.size(size, if (avatar) size else 76.dp)
+    if (image.isNotBlank()) {
+        val radius = if (compact) 8.dp else if (avatar) 27.dp else YummyRadii.small
+        PosterImage(image, null, imageBounds, cornerRadius = radius)
+    } else if (compact && avatar) {
+        Icon(Icons.Default.AccountCircle, contentDescription = null, modifier = imageBounds)
+    }
 }
 
 @Composable

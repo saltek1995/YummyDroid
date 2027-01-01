@@ -7,22 +7,15 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
-import okhttp3.Interceptor
-import okhttp3.MediaType.Companion.toMediaTypeOrNull
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import okhttp3.Request
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
 
 class VideoStreamResolverIntegrationTest {
     @Test
     fun externalProviderDoesNotProbeSiteDomains() = runBlocking {
         val requestedUrls = mutableListOf<String>()
         val resolver = SiteDomainResolver(
-            client = client { request ->
+            client = interceptedTestClient { request ->
                 requestedUrls += request.url.toString()
-                response(request, "", "text/plain")
+                request.fixtureResponse("", "text/plain")
             },
             candidates = listOf("https://one.example.test/", "https://two.example.test/"),
         )
@@ -40,14 +33,14 @@ class VideoStreamResolverIntegrationTest {
         val resolver = VideoStreamResolver(
             context = null,
             siteDomainResolver = siteDomainResolver,
-            client = client { request ->
+            client = interceptedTestClient { request ->
                 val url = request.url.toString()
                 requestedUrls += url
                 when (url) {
-                    FIRST_PLAYER_URL -> response(request, "failed", "text/plain", code = 500)
-                    SECOND_PLAYER_URL -> response(request, STATIC_PLAYER_PAGE, "text/html")
-                    STREAM_URL -> response(request, HLS_MANIFEST, "application/x-mpegURL")
-                    else -> response(request, "missing", "text/plain", code = 404)
+                    FIRST_PLAYER_URL -> request.fixtureResponse("failed", "text/plain", code = 500)
+                    SECOND_PLAYER_URL -> request.fixtureResponse(STATIC_PLAYER_PAGE, "text/html")
+                    STREAM_URL -> request.fixtureResponse(HLS_MANIFEST, "application/x-mpegURL")
+                    else -> request.fixtureResponse("missing", "text/plain", code = 404)
                 }
             },
         )
@@ -65,11 +58,11 @@ class VideoStreamResolverIntegrationTest {
         val resolver = VideoStreamResolver(
             context = null,
             siteDomainResolver = siteDomainResolver,
-            client = client { request ->
+            client = interceptedTestClient { request ->
                 val url = request.url.toString()
                 requestedUrls += url
                 if (url == FIRST_PLAYER_URL) throw cancellation
-                response(request, STATIC_PLAYER_PAGE, "text/html")
+                request.fixtureResponse(STATIC_PLAYER_PAGE, "text/html")
             },
         )
 
@@ -84,30 +77,9 @@ class VideoStreamResolverIntegrationTest {
 
     private fun siteDomainResolver(): SiteDomainResolver {
         return SiteDomainResolver(
-            client = client { request -> response(request, "", "text/plain") },
+            client = interceptedTestClient { request -> request.fixtureResponse("", "text/plain") },
             candidates = listOf("https://one.example.test/", "https://two.example.test/"),
         )
-    }
-
-    private fun client(responseFor: (Request) -> Response): OkHttpClient {
-        return OkHttpClient.Builder()
-            .addInterceptor(Interceptor { chain -> responseFor(chain.request()) })
-            .build()
-    }
-
-    private fun response(
-        request: Request,
-        body: String,
-        contentType: String,
-        code: Int = 200,
-    ): Response {
-        return Response.Builder()
-            .request(request)
-            .protocol(Protocol.HTTP_1_1)
-            .code(code)
-            .message(if (code in 200..299) "OK" else "Error")
-            .body(body.toResponseBody(contentType.toMediaTypeOrNull()))
-            .build()
     }
 
     private fun video(url: String): VideoVariant {

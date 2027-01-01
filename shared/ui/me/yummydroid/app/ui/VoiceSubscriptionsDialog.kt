@@ -1,5 +1,6 @@
 package me.yummydroid.app.ui
 
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
@@ -49,17 +50,7 @@ internal fun VoiceSubscriptionsDialog(
         else -> null
     }
     val scroll = rememberLazyListState()
-    val choices = rows.orEmpty()
-    val leading = YummySpacing.sm * 2 + 21.dp + YummySpacing.md
-    val trailing = if (pending == null) 0.dp else YummySpacing.md + 20.dp
-    val layout = pickerLayout(
-        maximum = DefaultShelfDialogWidth,
-        count = if (message == null) choices.size else 1,
-        scroll = scroll,
-        rowInsetsAndIcons = if (message != null && onRetryLoad == null) 0.dp else leading + trailing,
-    ) { index ->
-        message ?: choices[index].let { it.subscriptionText(failed?.isSameSubscriptionTargetAs(it) == true) }
-    }
+    val layout = subscriptionLayout(rows.orEmpty(), scroll, message, pending, failed, onRetryLoad)
     ShelfDialog(
         maxPanelWidth = if (rows == null && message == null) {
             loadingIndicatorDiameter(currentWindowSizeDp()) + YummySpacing.sm * 2
@@ -81,27 +72,60 @@ internal fun VoiceSubscriptionsDialog(
                 rows == null -> LoadingIndicator()
                 else -> ClientList(scroll, indicateOverflow = true, spacing = 0.dp) {
                     itemsIndexed(rows, key = { _, row -> row.subscriptionSourceKey }) { index, row ->
-                        val retry = failed?.isSameSubscriptionTargetAs(row) == true
-                        val saving = pending?.isSameSubscriptionTargetAs(row) == true
-                        val text = layout.measured[index] ?: row.subscriptionText(retry)
-                        DialogMenuRow(
-                            icon = when {
-                                retry -> Icons.Default.Refresh
-                                row.subscribed -> Icons.Default.NotificationsActive
-                                else -> Icons.Default.NotificationsNone
-                            },
-                            label = text.label,
-                            subtitle = text.subtitle,
-                            subtitleMaxLines = Int.MAX_VALUE,
-                            preferred = index == 0,
-                            enabled = pending == null || saving,
-                            loading = saving,
-                            modifier = Modifier.semantics { selected = row.subscribed },
-                            onClick = { if (pending == null) onToggle(row) },
-                        )
+                        SubscriptionRow(row, layout.measured[index], index == 0, pending, failed, onToggle)
                     }
                 }
             }
         },
+    )
+}
+
+@Composable
+private fun subscriptionLayout(
+    choices: List<VideoVariant>,
+    scroll: LazyListState,
+    message: PickerText?,
+    pending: VideoVariant?,
+    failed: VideoVariant?,
+    onRetryLoad: (() -> Unit)?,
+): PickerLayout {
+    val leading = YummySpacing.sm * 2 + 21.dp + YummySpacing.md
+    val trailing = if (pending == null) 0.dp else YummySpacing.md + 20.dp
+    return pickerLayout(
+        maximum = DefaultShelfDialogWidth,
+        count = if (message == null) choices.size else 1,
+        scroll = scroll,
+        rowInsetsAndIcons = if (message != null && onRetryLoad == null) 0.dp else leading + trailing,
+    ) { index ->
+        message ?: choices[index].let { it.subscriptionText(failed?.isSameSubscriptionTargetAs(it) == true) }
+    }
+}
+
+@Composable
+private fun SubscriptionRow(
+    row: VideoVariant,
+    measured: PickerText?,
+    preferred: Boolean,
+    pending: VideoVariant?,
+    failed: VideoVariant?,
+    onToggle: (VideoVariant) -> Unit,
+) {
+    val retry = failed?.isSameSubscriptionTargetAs(row) == true
+    val saving = pending?.isSameSubscriptionTargetAs(row) == true
+    val text = measured ?: row.subscriptionText(retry)
+    DialogMenuRow(
+        icon = when {
+            retry -> Icons.Default.Refresh
+            row.subscribed -> Icons.Default.NotificationsActive
+            else -> Icons.Default.NotificationsNone
+        },
+        label = text.label,
+        subtitle = text.subtitle,
+        subtitleMaxLines = Int.MAX_VALUE,
+        preferred = preferred,
+        enabled = pending == null || saving,
+        loading = saving,
+        modifier = Modifier.semantics { selected = row.subscribed },
+        onClick = { if (pending == null) onToggle(row) },
     )
 }

@@ -1,8 +1,10 @@
 package me.yummydroid.app.ui
 
+import me.yummydroid.app.data.yummyAudioHost
 import me.yummydroid.app.player.PLAYBACK_SEEK_BUFFER_GRACE_MS
 import me.yummydroid.app.player.PlaybackStall
 import me.yummydroid.app.player.PlaybackWait
+import me.yummydroid.app.player.PlaybackSample
 import me.yummydroid.app.player.PlaybackWatchdog
 import me.yummydroid.app.player.resolvedPlaybackDurationMs
 import androidx.compose.runtime.SideEffect
@@ -13,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 import me.yummydroid.app.mediaMemoryBudget
+import me.yummydroid.app.player.PlaybackChangeKind
 import me.yummydroid.app.player.PlayerSelection
 import me.yummydroid.app.player.playerSelection
 
@@ -29,6 +32,7 @@ import androidx.compose.runtime.MutableLongState
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -47,6 +51,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.audio.AudioOutputProvider
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.R as Media3R
@@ -80,16 +85,15 @@ internal data class SubtitleRecovery(val failed: Boolean, val retry: () -> Unit)
 internal val LocalSubtitleRecovery = staticCompositionLocalOf { SubtitleRecovery(false) {} }
 internal val LocalPlayerCastEnabled = staticCompositionLocalOf { true }
 
-// NativeVideoPlayerControllerBinding
-internal fun createNativeVideoPlayerControllerBinding(
+@OptIn(UnstableApi::class)
+internal val LocalAudioOutputDecorator = staticCompositionLocalOf<(AudioOutputProvider) -> AudioOutputProvider> { { it } }
+
+private fun playerControllerState(
     binding: NativeVideoPlayerRuntimeBinding,
     session: NativeVideoPlayerRuntimeSession,
-    latestBinding: () -> NativeVideoPlayerRuntimeBinding = { binding },
-    latestSession: () -> NativeVideoPlayerRuntimeSession = { session },
-    retrySubtitles: (() -> Unit)? = null,
-): PlayerControllerBinding {
+): PlayerControllerState {
     val selection = session.selection
-    return PlayerControllerBinding(
+    return PlayerControllerState(
         player = session.player,
         playbackPlayer = session.playbackPlayer,
         castSession = session.castSession,
@@ -99,6 +103,8 @@ internal fun createNativeVideoPlayerControllerBinding(
         currentVideo = binding.currentVideo,
         selectedVideo = binding.selectedVideo,
         selectionPending = binding.selectionPositionMs != null,
+        requestedQuality = binding.requestedQuality,
+        offlineMode = binding.offlineMode,
         isLocalPlayback = binding.isLocalPlayback(),
         groups = binding.groups,
         voiceOptions = selection.voiceOptions,
@@ -109,34 +115,35 @@ internal fun createNativeVideoPlayerControllerBinding(
         nextVideo = binding.nextVideo,
         allowSubscription = binding.allowSubscription,
         subscriptionActive = binding.subscriptionActive,
-        onToggleSubscription = { latestBinding().onToggleSubscription() },
         qualityOptions = selection.qualityOptions,
         selectedQualityKey = selection.selectedQualityKey,
-        onSelectedQualityKeyChange = { key -> latestSession().selection.onSelectedQualityKeyChanged(key) },
-        retrySubtitles = retrySubtitles,
         subtitleOptions = selection.subtitleOptions,
         subtitlesLoading = selection.subtitlesLoading,
         selectedSubtitleKey = selection.selectedSubtitleKey,
-        onSelectedSubtitleKeyChange = selection.onControllerSelectedSubtitleKeyChanged,
-        onCastSelection = select@{ video, quality ->
-            val current = latestBinding()
-            val active = latestSession()
-            if (current.episodeResumeChoicePending || current.selectedVideo != binding.selectedVideo ||
-                active.castSession !== session.castSession || !active.castSession.isRemotePlayback.value
-            ) return@select
-            val change = current.selectedVideo.castPlaybackSelection(
-                video, quality ?: current.requestedQuality,
-                active.playbackPlayer.currentPosition, active.playbackPlayer.playWhenReady,
-                current.selectionPositionMs, current.playWhenReady,
-            )
-            active.selectionLoading.value = true
-            active.playbackActions.pauseForSelection()
-            current.onCastSelection(change)
-        },
         canUsePictureInPicture = binding.canUsePictureInPicture,
-        onEnterPictureInPicture = { latestBinding().onEnterPictureInPicture() },
         settings = binding.settings,
         texts = session.playerControlTexts,
+    )
+}
+
+internal fun createNativeVideoPlayerControllerBinding(
+    binding: NativeVideoPlayerRuntimeBinding,
+    session: NativeVideoPlayerRuntimeSession,
+    latestBinding: () -> NativeVideoPlayerRuntimeBinding = { binding },
+    latestSession: () -> NativeVideoPlayerRuntimeSession = { session },
+    retrySubtitles: (() -> Unit)? = null,
+    state: PlayerControllerState = playerControllerState(binding, session),
+): PlayerControllerBinding {
+    return PlayerControllerBinding(
+        state = state,
+        onToggleSubscription = { latestBinding().onToggleSubscription() },
+        onSelectedQualityKeyChange = { key -> latestSession().selection.onSelectedQualityKeyChanged(key) },
+        retrySubtitles = retrySubtitles,
+        onSelectedSubtitleKeyChange = session.selection.onControllerSelectedSubtitleKeyChanged,
+        onCastSelection = { video, quality ->
+            latestBinding().selectOnCast(latestSession(), state.selectedVideo, state.castSession, video, quality)
+        },
+        onEnterPictureInPicture = { latestBinding().onEnterPictureInPicture() },
         onSettingsChange = { settings -> latestBinding().onSettingsChange(settings) },
         onBack = { latestBinding().onBack() },
         onRequestPlay = { latestSession().playbackActions.requestStart() },
@@ -153,39 +160,29 @@ internal fun createNativeVideoPlayerControllerBinding(
     )
 }
 
+private fun NativeVideoPlayerRuntimeBinding.selectOnCast(
+    active: NativeVideoPlayerRuntimeSession,
+    expectedVideo: VideoVariant,
+    expectedSession: PlayerCastSession,
+    video: VideoVariant,
+    quality: PreferredQuality?,
+) {
+    if (episodeResumeChoicePending || selectedVideo != expectedVideo) return
+    if (active.castSession !== expectedSession || !active.castSession.isRemotePlayback.value) return
+    val change = selectedVideo.castPlaybackSelection(
+        video, quality ?: requestedQuality,
+        CastPlaybackReturnState(active.playbackPlayer.currentPosition, active.playbackPlayer.playWhenReady),
+        selectionPositionMs, playWhenReady,
+    )
+    active.selectionLoading.value = true
+    active.playbackActions.pauseForSelection()
+    onCastSelection(if (quality != null) change.copy(kind = PlaybackChangeKind.Quality) else change)
+}
+
 private fun NativeVideoPlayerRuntimeBinding.isLocalPlayback(): Boolean =
     stream.url.startsWith("file:", ignoreCase = true) ||
         stream.url.startsWith("content:", ignoreCase = true) ||
         currentVideo.localPlaybackUrl.isNotBlank()
-
-private data class NativePlayerControllerIdentity(
-    val player: Player,
-    val playbackPlayer: Player,
-    val castSession: PlayerCastSession,
-    val isRemotePlayback: Boolean,
-    val stream: ResolvedVideoStream,
-    val animeTitle: String,
-    val currentVideo: VideoVariant,
-    val selectedVideo: VideoVariant,
-    val selectionPending: Boolean,
-    val groups: Map<String, List<VideoVariant>>,
-    val voiceOptions: List<PlayerVoiceSelectionOption>,
-    val selectedKey: String?,
-    val sourceOptions: List<SourceOption>,
-    val selectedSourceKey: String?,
-    val previousVideo: VideoVariant?,
-    val nextVideo: VideoVariant?,
-    val allowSubscription: Boolean,
-    val subscriptionActive: Boolean,
-    val qualityOptions: List<QualityOption>,
-    val selectedQualityKey: String?,
-    val subtitleOptions: List<SubtitleOption>,
-    val subtitlesLoading: Boolean,
-    val selectedSubtitleKey: String,
-    val canUsePictureInPicture: Boolean,
-    val settings: AppSettings,
-    val texts: PlayerControlTexts,
-)
 
 @Composable
 private fun rememberNativeVideoPlayerControllerBinding(
@@ -194,66 +191,41 @@ private fun rememberNativeVideoPlayerControllerBinding(
 ): PlayerControllerBinding {
     val latestBinding = rememberUpdatedState(binding)
     val latestSession = rememberUpdatedState(session)
-    val selection = session.selection
-    val identity = NativePlayerControllerIdentity(
-        player = session.player,
-        playbackPlayer = session.playbackPlayer,
-        castSession = session.castSession,
-        isRemotePlayback = session.castSession.isRemotePlayback.value,
-        stream = binding.stream,
-        animeTitle = binding.animeTitle,
-        currentVideo = binding.currentVideo,
-        selectedVideo = binding.selectedVideo,
-        selectionPending = binding.selectionPositionMs != null,
-        groups = binding.groups,
-        voiceOptions = selection.voiceOptions,
-        selectedKey = binding.selectedKey,
-        sourceOptions = selection.playbackSourceOptions,
-        selectedSourceKey = binding.selectedSourceKey,
-        previousVideo = binding.previousVideo,
-        nextVideo = binding.nextVideo,
-        allowSubscription = binding.allowSubscription,
-        subscriptionActive = binding.subscriptionActive,
-        qualityOptions = selection.qualityOptions,
-        selectedQualityKey = selection.selectedQualityKey,
-        subtitleOptions = selection.subtitleOptions,
-        subtitlesLoading = selection.subtitlesLoading,
-        selectedSubtitleKey = selection.selectedSubtitleKey,
-        canUsePictureInPicture = binding.canUsePictureInPicture,
-        settings = binding.settings,
-        texts = session.playerControlTexts,
-    )
+    val state = playerControllerState(binding, session)
     val metadata = LocalSubtitleRecovery.current
     val deferred = rememberDeferredSubtitleRetry(binding.stream, session.playbackPlayer, session.reusablePlayer)
     val retry = when {
         session.player is YummyPlayer -> null
         deferred != null -> deferred
-        selection.subtitleOptions.isNotEmpty() || binding.playbackMetadataLoading -> null
+        state.subtitleOptions.isNotEmpty() || binding.playbackMetadataLoading -> null
         metadata.failed || binding.stream.subtitleValidationFailed -> metadata.retry
         else -> null
     }
-    return remember(identity, retry) {
+    return remember(state, retry) {
         createNativeVideoPlayerControllerBinding(
             binding = binding,
             session = session,
             latestBinding = { latestBinding.value },
             latestSession = { latestSession.value },
             retrySubtitles = retry,
+            state = state,
         )
     }
 }
 
 @Composable
-private fun rememberDeferredSubtitleRetry(
+internal fun rememberDeferredSubtitleRetry(
     stream: ResolvedVideoStream, player: Player, reusable: ReusableVideoPlayer?,
 ): (() -> Unit)? {
     val deferred = remember(stream.subtitles) { stream.subtitles.mapNotNull { it.deferredLoad }.distinct() }
     // Read every status even when several tracks fail together.
     val failed = deferred.filter { it.failed.collectAsState().value }
-    val scope = rememberCoroutineScope()
+    // A restart may reuse both the underlying player and URL. Cancel the previous
+    // session's suspended update even if the media item would still match by URI.
+    val scope = key(player, stream.playbackEventIdentity()) { rememberCoroutineScope() }
     if (failed.isEmpty()) return null
-    var retrying by remember { mutableStateOf(false) }
-    return remember(player, stream, failed, reusable) {
+    var retrying by remember(scope) { mutableStateOf(false) }
+    return remember(scope, stream, failed, reusable) {
         {
             if (!retrying) {
                 retrying = true
@@ -288,13 +260,12 @@ private fun rememberDeferredSubtitleRetry(
 internal fun VideoVariant.castPlaybackSelection(
     next: VideoVariant,
     quality: PreferredQuality,
-    receiverPositionMs: Long,
-    receiverPlayWhenReady: Boolean,
+    receiver: CastPlaybackReturnState,
     pendingPositionMs: Long?,
     pendingPlayWhenReady: Boolean,
 ): PlayerSelection = playerSelection(
-    next, pendingPositionMs ?: receiverPositionMs, quality,
-    if (pendingPositionMs == null) receiverPlayWhenReady else pendingPlayWhenReady,
+    next, pendingPositionMs ?: receiver.positionMs, quality,
+    if (pendingPositionMs == null) receiver.playWhenReady else pendingPlayWhenReady,
 )
 
 // NativeVideoPlayerLifecycle
@@ -408,11 +379,13 @@ internal fun NativePlayerLifecycle(binding: NativePlayerLifecycleBinding) {
         showDialog = binding.showNextEpisodeCountdown,
         onAdvance = { currentBinding.value.callbacks.onAutoAdvance() },
     )
-    DisposableEffect(binding.player, binding.videoId, binding.stream.playbackEventIdentity()) {
-        val listener = NativePlayerEventListener({ currentBinding.value }, fallbackScope, countdown)
+    val listener = remember(currentBinding) {
+        NativePlayerEventListener({ currentBinding.value }, fallbackScope, countdown)
+    }
+    LaunchedEffect(listener, binding.acceptsFailures) { listener.updatePlaybackWatchdog() }
+    DisposableEffect(listener) {
         PlayerPipController.registerPlayer(binding.pipPlayerHandle)
         binding.player.addListener(listener)
-        listener.start()
         onDispose {
             listener.dispose()
             binding.player.removeListener(listener)
@@ -556,41 +529,41 @@ private class NativePlayerEventListener(
         deviceInfo.playbackType != DeviceInfo.PLAYBACK_TYPE_REMOTE &&
             (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING)
 
-    fun start() = updatePlaybackWatchdog()
-
     private fun reportPlaybackStarted() {
         if (playbackStartedReported) return
         playbackStartedReported = true
         binding.callbacks.onPlaybackStarted()
     }
 
-    private fun playbackWait() = media3PlaybackWait(
-        binding.player.playbackState, playbackStartedReported, fallbackReported,
-    )
+    private fun playbackWait(): PlaybackWait? {
+        if (!binding.acceptsFailures || !binding.player.playWhenReady) return null
+        return media3PlaybackWait(binding.player.playbackState, playbackStartedReported, fallbackReported)
+    }
 
-    private fun updatePlaybackWatchdog() {
-        if (playbackWait() == null || !binding.player.playWhenReady) {
+    fun updatePlaybackWatchdog() {
+        if (playbackWait() == null) {
             watchdogJob?.cancel()
             watchdogJob = null
-            return
+        } else if (watchdogJob?.isActive != true) {
+            watchdogJob = fallbackScope.launch { monitorPlayback() }
         }
-        if (watchdogJob?.isActive == true) return
-        watchdogJob = fallbackScope.launch {
-            val watchdog = PlaybackWatchdog()
-            while (true) {
-                val wait = playbackWait() ?: return@launch
-                val current = binding
-                val stall = current.observePlaybackStall(watchdog, wait)
-                if (stall != null) {
-                    fallbackReported = true
-                    val reason = if (stall.wait == PlaybackWait.Startup) PlaybackTriggerReason.StartupTimeout
-                        else PlaybackTriggerReason.BufferingTimeout
-                    current.player.recordPlaybackTrigger(reason, timeoutMs = stall.timeoutMs, inactivityMs = stall.inactivityMs)
-                    current.callbacks.onBufferingTimeout(current.player.currentPosition.coerceAtLeast(0L))
-                    return@launch
-                }
-                delay(1_000L)
+    }
+
+    private suspend fun monitorPlayback() {
+        val watchdog = PlaybackWatchdog()
+        while (true) {
+            val wait = playbackWait() ?: return
+            val current = binding
+            val stall = current.observePlaybackStall(watchdog, wait)
+            if (stall != null) {
+                fallbackReported = true
+                val reason = if (stall.wait == PlaybackWait.Startup) PlaybackTriggerReason.StartupTimeout
+                    else PlaybackTriggerReason.BufferingTimeout
+                current.player.recordPlaybackTrigger(reason, timeoutMs = stall.timeoutMs, inactivityMs = stall.inactivityMs)
+                current.callbacks.onBufferingTimeout(current.player.currentPosition.coerceAtLeast(0L))
+                return
             }
+            delay(1_000L)
         }
     }
 
@@ -603,16 +576,17 @@ private class NativePlayerEventListener(
             nowMs = now,
             wait = wait,
             preset = state.settings().playerBufferPreset,
-            enabled = acceptsFailures &&
-                playbackStallMonitoringEnabled(player.playWhenReady, player.playbackSuppressionReason) &&
+            enabled = playbackStallMonitoringEnabled(player.playWhenReady, player.playbackSuppressionReason) &&
                 !(player is YummyPlayer && player.waitingForAd(now)),
             suppressedUntilMs = state.fallbackSuppressedUntilMs(),
-            positionMs = player.currentPosition,
-            bufferedPositionMs = player.bufferedPosition,
-            durationMs = resolvedPlaybackDurationMs(player.duration, player.contentDuration, metadataDurationSeconds),
-            receivedBytes = receivedNetworkBytes(),
-            isLoading = player.isLoading,
-            remote = player.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE,
+            sample = PlaybackSample(
+                positionMs = player.currentPosition,
+                bufferedPositionMs = player.bufferedPosition,
+                durationMs = resolvedPlaybackDurationMs(player.duration, player.contentDuration, metadataDurationSeconds),
+                receivedBytes = receivedNetworkBytes(),
+                isLoading = player.isLoading,
+                remote = player.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE,
+            ),
         )
     }
 
@@ -895,6 +869,9 @@ internal fun NativeVideoPlayerRuntimeSession.reportProgress() {
     val position = PlaybackPosition.observed(playbackPlayer.currentPosition, playbackPlayer.duration) ?: return
     currentProgressCallback.value(currentProgressVideo.value, position.positionMs, position.durationMs)
 }
+
+internal fun NativeVideoPlayerRuntimeBinding.shouldPlayOnLoad(replacedIntent: Boolean? = null): Boolean =
+    !episodeResumeChoicePending && (replacedIntent ?: playWhenReady)
 
 // NativeVideoPlayerRuntimeEffects
 @Composable
@@ -1182,7 +1159,11 @@ internal fun rememberNativeVideoPlayerRuntimeSession(
             binding, context, displayModePlayer, reusablePlayer, replacementMemory, fallbackSuppressedUntilMs,
         )
     } else {
-        val player = remember(binding.currentVideo.id, binding.stream.playbackLoadIdentity()) { YummyPlayer(binding) }
+        // Only a confirmed in-place selection keeps the load generation. Retries open a new frame.
+        val load = binding.stream.playbackLoadIdentity()
+        val host = remember(load) { if (load.playbackGeneration > 0) yummyAudioHost(load.url) else null }
+        val identity = if (host != null) load.copy(url = host) else load
+        val player = remember(binding.currentVideo.animeId, host ?: binding.currentVideo.id, identity) { YummyPlayer(binding) }
         val texts = rememberPlayerControlTexts()
         controls = NativePlayerControlSelection(texts, player.selection(binding, texts))
         remember(player) { PlayerCastSession.localOnly(player) }
@@ -1375,7 +1356,7 @@ private fun NativeRuntimePlaybackLoadingEffect(
         mediaMetadata,
         binding.currentVideo.id,
     ) {
-        val shouldPlay = replacementResume?.second ?: binding.playWhenReady
+        val shouldPlay = binding.shouldPlayOnLoad(replacementResume?.second)
         AppLog.d(
             "YummyDroidCast",
             "Loading media into active playback route: video=${binding.currentVideo.id}, play=$shouldPlay",
@@ -1415,8 +1396,9 @@ private fun rememberNativeRuntimePlayer(
     SideEffect { previous.value = settings }
     val (decoderMode, bufferPreset) = settings
     val httpClient = remember { defaultVideoPlaybackClient() }
-    val renderersFactory = remember(context, decoderMode) {
-        YummyRenderersFactory(context, decoderMode)
+    val decorateOutput = LocalAudioOutputDecorator.current
+    val renderersFactory = remember(context, decoderMode, decorateOutput) {
+        YummyRenderersFactory(context, decoderMode, decorateOutput)
     }
     val reusablePlayer = remember(
         httpClient,

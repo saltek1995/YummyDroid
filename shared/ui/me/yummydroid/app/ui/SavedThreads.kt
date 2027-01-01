@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
@@ -48,6 +49,22 @@ private class ThreadPreferences {
     }
 }
 
+private suspend fun CommentSnapshotStorage.applyThreadRequest(request: ThreadRequest): ThreadRequest? {
+    try {
+        when (request) {
+            ThreadRequest.Load -> Unit
+            ThreadRequest.Enable -> setEnabled(true)
+            ThreadRequest.Clear -> clear()
+            ThreadRequest.Disable -> setEnabled(false)
+        }
+        return null
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        return request
+    }
+}
+
 @Composable
 private fun rememberThreadPreferences(
     storage: CommentSnapshotStorage,
@@ -55,21 +72,16 @@ private fun rememberThreadPreferences(
     val state = remember(storage) { ThreadPreferences() }
     state.pending?.let { request ->
         LaunchedEffect(state, request) {
+            state.failed = storage.applyThreadRequest(request)
+            // Opting out can succeed even when a file remains locked. Read back the persisted setting.
             try {
-                when (request) {
-                    ThreadRequest.Load -> Unit
-                    ThreadRequest.Enable -> storage.setEnabled(true)
-                    ThreadRequest.Clear -> storage.clear()
-                    ThreadRequest.Disable -> storage.setEnabled(false)
-                }
                 state.enabled = storage.recordingGeneration() != null
-                state.cleared = request == ThreadRequest.Clear
-                state.failed = null
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                state.failed = request
+                state.failed = state.failed ?: ThreadRequest.Load
             }
+            state.cleared = request == ThreadRequest.Clear && state.failed == null
             state.pending = null
         }
     }
@@ -134,9 +146,7 @@ internal fun SavedThreadSettings(storage: CommentSnapshotStorage, profileId: Lon
     SettingsGroup {
         SettingsSwitchRow(uiText(R.string.saved_threads_enable), state.enabled, ready, null) { state.toggle() }
         ThreadPrivacy(profileId == null)
-        if (ready && state.failed != null) {
-            Text(uiText(R.string.saved_threads_error), color = MaterialTheme.colorScheme.error)
-        }
+        if (ready && state.failed != null) ThreadError(state)
         if (state.enabled) {
             SettingsActionRow(uiText(R.string.saved_threads_title), uiText(R.string.saved_threads_read_only), {
                 if (ready) browse = true
@@ -213,7 +223,31 @@ internal fun SavedThreadsBrowser(
     // Restore only the row identity. The active viewer's cache must still contain the copy.
     var returnTo by rememberSaveable(storage) { mutableStateOf<String?>(null) }
     var reading by rememberSaveable(storage) { mutableStateOf(false) }
-    val threads = if (state.enabled && state.pending == null && state.failed == null) {
+    val threads = rememberSavedThreads(state, storage, animeId)
+    val selected = threads?.firstOrNull { it.rowKey == returnTo }
+    val guest = profileId == null
+    when {
+        reading && selected != null -> SavedThreadReader(selected) { reading = false }
+        else -> WithDialogScroll(scroll) {
+            ShelfDialog(uiText(R.string.saved_threads_title), onDismiss, maxPanelWidth = 560.dp) {
+                when {
+                    state.pending != null || threads == null -> LoadingIndicator()
+                    state.failed != null -> ThreadError(state)
+                    else -> SavedThreadList(scroll, state, guest, threads, selected) { thread ->
+                        returnTo = thread.rowKey
+                        reading = true
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun rememberSavedThreads(
+    state: ThreadPreferences, storage: CommentSnapshotStorage, animeId: Long?,
+): List<SavedCommentThread>? {
+    return if (state.enabled && state.pending == null && state.failed == null) {
         produceState<List<SavedCommentThread>?>(null, storage, animeId) {
             try {
                 value = storage.list(animeId)
@@ -224,47 +258,38 @@ internal fun SavedThreadsBrowser(
             }
         }.value
     } else emptyList()
-    val selected = threads?.firstOrNull { it.rowKey == returnTo }
-    val guest = profileId == null
-    when {
-        reading && selected != null -> SavedThreadReader(selected) { reading = false }
-        else -> WithDialogScroll(scroll) {
-            ShelfDialog(uiText(R.string.saved_threads_title), onDismiss, maxPanelWidth = 560.dp) {
-                when {
-                    state.pending != null || threads == null -> LoadingIndicator()
-                    state.failed != null -> ThreadError(state)
-                    else -> ClientList(scroll, Modifier.heightIn(max = 480.dp)) {
-                        if (!state.enabled) item {
-                            Column {
-                                ThreadPrivacy(guest)
-                                DialogActionButton(
-                                    uiText(R.string.saved_threads_enable), state::toggle, Modifier.navigationEntryFocus(true),
-                                )
-                            }
-                        }
-                        if (state.enabled && threads.isEmpty()) item {
-                            Column(
-                                Modifier.fillMaxWidth().padding(vertical = YummySpacing.md),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(YummySpacing.xs),
-                            ) {
-                                Text(
-                                    uiText(if (state.cleared) R.string.saved_threads_cleared else R.string.saved_threads_empty_title),
-                                    style = MaterialTheme.typography.titleSmall,
-                                )
-                                CommunityCaption(uiText(R.string.saved_threads_empty_hint))
-                            }
-                        }
-                        itemsIndexed(threads, key = { _, row -> row.rowKey }) { index, thread ->
-                            val preferred = if (selected == null) index == 0 else selected === thread
-                            DialogContentRow(Modifier.navigationEntryFocus(preferred), {
-                                returnTo = thread.rowKey
-                                reading = true
-                            }) { SavedThreadSummary(thread) }
-                        }
-                    }
-                }
+}
+
+@Composable
+private fun SavedThreadList(
+    scroll: LazyListState, state: ThreadPreferences, guest: Boolean,
+    threads: List<SavedCommentThread>, selected: SavedCommentThread?, open: (SavedCommentThread) -> Unit,
+) {
+    ClientList(scroll, Modifier.heightIn(max = 480.dp)) {
+        if (!state.enabled) item {
+            Column {
+                ThreadPrivacy(guest)
+                DialogActionButton(
+                    uiText(R.string.saved_threads_enable), state::toggle, Modifier.navigationEntryFocus(true),
+                )
             }
+        }
+        if (state.enabled && threads.isEmpty()) item {
+            Column(
+                Modifier.fillMaxWidth().padding(vertical = YummySpacing.md),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(YummySpacing.xs),
+            ) {
+                Text(
+                    uiText(if (state.cleared) R.string.saved_threads_cleared else R.string.saved_threads_empty_title),
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                CommunityCaption(uiText(R.string.saved_threads_empty_hint))
+            }
+        }
+        itemsIndexed(threads, key = { _, row -> row.rowKey }) { index, thread ->
+            val preferred = if (selected == null) index == 0 else selected === thread
+            DialogContentRow(Modifier.navigationEntryFocus(preferred), { open(thread) }) { SavedThreadSummary(thread) }
         }
     }
 }

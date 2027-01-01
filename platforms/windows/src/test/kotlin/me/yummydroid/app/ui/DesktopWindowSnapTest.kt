@@ -24,6 +24,22 @@ import kotlinx.coroutines.swing.Swing
 
 class DesktopWindowSnapTest {
     @Test
+    fun dragOnlyWindowDefersFullscreenToTheMonitorAndIgnoresVideoSizing() {
+        var drags = 0
+        val snap = object : DesktopWindowSnap {
+            override fun beginDrag() { drags++ }
+            override fun close() = Unit
+        }
+        snap.use {
+            it.fitVideo(16.0 / 9)
+            org.junit.Assert.assertNull(it.enterFullscreen())
+            assertEquals(0, drags)
+            it.beginDrag()
+            assertEquals(1, drags)
+        }
+    }
+
+    @Test
     fun smallDisplaysCanFitAQuarterWithoutChangingTheInitialSize() {
         val initial = initialWindowSize(Dimension(1024, 720))
         assertEquals(Dimension(976, 672), initial)

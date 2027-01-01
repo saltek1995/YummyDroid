@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import me.yummydroid.app.R
 import me.yummydroid.app.data.AnimeDetails
+import me.yummydroid.app.data.EpisodeKind
 import me.yummydroid.app.data.EpisodeLabels
 import me.yummydroid.app.data.PlaybackProgress
 import me.yummydroid.app.data.VideoVariant
@@ -166,9 +167,38 @@ private fun DetailsEpisodeCard(
     labels: EpisodeLabels? = null,
     watchedPolicy: WatchedPolicy = WatchedPolicy.Percent(),
 ) {
-    val colors = MaterialTheme.colorScheme
     val isWatched = watchProgress?.isEpisodeWatched(watchedPolicy) == true
     val progressFraction = watchProgress?.watchProgressFraction() ?: 0f
+    EpisodeCardSurface(modifier, interaction, compact, selected, enabled, interactive = enabled || hasMenu) { focusVisible ->
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (compact) YummySpacing.xs else YummySpacing.sm),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(YummySpacing.xxs),
+            ) {
+                EpisodeHeading(video, labels, isDownloaded)
+                EpisodeSubtitle(video, episodeViews, fallbackVoice, compact)
+            }
+            EpisodePlaybackIcon(compact, selected || focusVisible, isWatched)
+        }
+        if (progressFraction > 0f) EpisodeProgressBar(progressFraction, isWatched)
+    }
+}
+
+@Composable
+private fun EpisodeCardSurface(
+    modifier: Modifier,
+    interaction: Modifier,
+    compact: Boolean,
+    selected: Boolean,
+    enabled: Boolean,
+    interactive: Boolean,
+    content: @Composable BoxScope.(focusVisible: Boolean) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
     var focused by remember { mutableStateOf(false) }
     val focusVisible = focused && showsKeyboardFocus()
     Surface(
@@ -183,10 +213,10 @@ private fun DetailsEpisodeCard(
             .semantics {
                 role = Role.Button
                 this.selected = selected
-                if (!enabled && !hasMenu) disabled()
+                if (!interactive) disabled()
             }
             .onFocusChanged { focused = it.isFocused }
-            .then(if (enabled || hasMenu) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
+            .then(if (interactive) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
             .then(interaction),
     ) {
         val inset = if (compact) YummySpacing.sm else YummySpacing.md
@@ -195,21 +225,7 @@ private fun DetailsEpisodeCard(
                 .padding(horizontal = inset)
                 .alpha(YummyAlpha.contentAlpha(enabled, disabledDark = 0.46f)),
         ) {
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(if (compact) YummySpacing.xs else YummySpacing.sm),
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(YummySpacing.xxs),
-                ) {
-                    EpisodeHeading(video, labels, isDownloaded)
-                    EpisodeSubtitle(video, episodeViews, fallbackVoice, compact)
-                }
-                EpisodePlaybackIcon(compact, selected || focusVisible, isWatched)
-            }
-            if (progressFraction > 0f) EpisodeProgressBar(progressFraction, isWatched)
+            content(focusVisible)
         }
     }
 }

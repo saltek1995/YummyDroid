@@ -79,6 +79,41 @@ class CvhPlaylistSelectionTest {
     }
 
     @Test
+    fun ambiguousProviderStudioCannotFallThroughToAnUnambiguousDisplayName() {
+        val first = CvhItemDto(vkId = "one", episode = 1, voiceStudio = "Studio-A")
+        val duplicate = first.copy(vkId = "two", voiceStudio = "Studio A")
+        val fallback = first.copy(vkId = "other", voiceStudio = "Display")
+        val items = listOf(first, duplicate, fallback)
+        assertNull(items.selectCvhItem(null, 1, listOf("Studio A", "Display")))
+        assertEquals(fallback, items.selectCvhItem(null, 1, listOf("Missing", "Display")))
+    }
+
+    @Test
+    fun studioOnlySubtitleLabelAndVoiceTypeOnlyDubStayDistinct() {
+        val dub = CvhItemDto(vkId = "dub", episode = 1, voiceType = "Dub Studio")
+        val subtitles = dub.copy(vkId = "subs", voiceStudio = "Subs Studio", voiceType = null)
+        val items = listOf(dub, subtitles)
+        assertEquals(dub, items.selectCvhItem(null, 1, listOf("Studio")))
+        assertEquals(subtitles, items.selectCvhItem(null, 1, listOf("Subtitles Studio")))
+        assertNull(items.selectCvhItem(null, 1, emptyList()))
+    }
+
+    @Test
+    fun anUnnumberedEntryDoesNotHideTheExplicitFirstEpisode() {
+        val movie = CvhItemDto(vkId = "movie", voiceStudio = "Studio")
+        val first = movie.copy(vkId = "first", episode = 1)
+        val next = movie.copy(vkId = "next", episode = 2)
+        val items = listOf(movie, first, next)
+        val voice = listOf("Studio")
+        assertEquals(first, items.selectCvhItem(null, 1, voice))
+        assertEquals(first, items.reversed().selectCvhItem(null, 1, emptyList()))
+        assertEquals(next, items.selectCvhItem(null, 2, voice))
+        assertEquals(movie, listOf(movie).selectCvhItem(null, 1, voice))
+        assertNull(listOf(movie).selectCvhItem(null, 2, voice))
+        assertNull((items + first.copy(vkId = "other")).selectCvhItem(null, 1, voice))
+    }
+
+    @Test
     fun sparsePlaylistOnlyMatchesTheRequestedEpisodeAndSeason() {
         val items = listOf(
             CvhItemDto(vkId = "previous", episode = 13, season = 1),

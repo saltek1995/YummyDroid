@@ -21,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +45,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.requestFocus
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
@@ -69,147 +71,29 @@ internal fun TitleOverview(
     readingModifier: Modifier = Modifier,
 ) {
     val details = facts.details
-    val description = details.description.trim()
-    val hasAudience = showAudience && (details.views > 0 || details.listsCount > 0)
-    val hasGenres = facts.genres.isNotEmpty()
-    val hasCredits = details.studios.isNotEmpty() || details.creators.isNotEmpty()
-    if (description.isEmpty() && !hasAudience && !hasGenres && !hasCredits && facts.extendedFacts.isEmpty()) return
+    val content = OverviewContent(facts, showAudience)
+    if (content.isEmpty) return
 
-    var expanded by rememberSaveable(details.id) { mutableStateOf(false) }
-    val collapsedLines = if (mobile) 3 else 2
-    val bodyStyle = MaterialTheme.typography.bodyLarge
+    val expansion = rememberSaveable(details.id) { mutableStateOf(false) }
+    val synopsis = Synopsis(content.description, MaterialTheme.typography.bodyLarge, if (mobile) 3 else 2)
     val measurer = rememberTextMeasurer()
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val inlineGenres = hasGenres && !hasAudience && !hasCredits && facts.genres.size <= 4 &&
+        val inlineGenres = content.canInlineGenres &&
             maxWidth >= 620.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
-        val canExpand = description.isNotEmpty() && measurer.measure(
-            text = description,
-            style = bodyStyle,
-            maxLines = collapsedLines,
+        val canExpand = synopsis.text.isNotEmpty() && measurer.measure(
+            text = synopsis.text,
+            style = synopsis.style,
+            maxLines = synopsis.collapsedLines,
             overflow = TextOverflow.Ellipsis,
             constraints = Constraints(maxWidth = constraints.maxWidth),
         ).hasVisualOverflow
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = if (hasAudience) Arrangement.SpaceBetween else Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(YummySpacing.xs),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = heading,
-                    modifier = Modifier.semantics { this.heading() },
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
+            content.OverviewHeader(filters, mobile, heading, genreLabel, collapseLabel, inlineGenres)
+            if (synopsis.text.isNotEmpty()) {
+                TitleSynopsis(
+                    synopsis, remember(details.id) { SynopsisFocus() }, expansion, canExpand,
+                    expandLabel, collapseLabel, filters, readingModifier,
                 )
-                if (hasAudience) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(YummySpacing.md),
-                        verticalArrangement = Arrangement.spacedBy(YummySpacing.xs),
-                    ) {
-                        DetailsViewCounts(details, compact = true)
-                    }
-                }
-                if (inlineGenres) HeroGenres(facts, filters, mobile, genreLabel, collapseLabel)
-            }
-            if (hasCredits) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(YummySpacing.lg),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) {
-                    HeroCredits(facts, filters, collapseLabel)
-                }
-            }
-            if (hasGenres && !inlineGenres) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(YummySpacing.xs),
-                ) {
-                    HeroGenres(facts, filters, mobile, genreLabel, collapseLabel)
-                }
-            }
-            if (description.isNotEmpty()) {
-                // A reading target lets directional navigation page through a synopsis
-                // that is taller than the viewport before continuing to the next link.
-                val readingFocus = remember(details.id) { FocusRequester() }
-                val disclosureFocus = remember(details.id) { FocusRequester() }
-                val start = remember(details.id) { BringIntoViewRequester() }
-                val input = LocalClientInput.current
-                val mode = androidx.compose.ui.platform.LocalInputModeManager.current
-                var toggleFocused by remember(details.id) { mutableStateOf(false) }
-                var revealStart by remember(details.id) { mutableStateOf(false) }
-                var restoreFocus by remember(details.id) { mutableStateOf(false) }
-                LaunchedEffect(expanded, canExpand) {
-                    if (!revealStart || !canExpand) return@LaunchedEffect
-                    revealStart = false
-                    withFrameNanos { }
-                    if (restoreFocus) (if (expanded) readingFocus else disclosureFocus).requestFocus()
-                    // Reveal the first page, not just its first pixel. Otherwise a
-                    // preview near the bottom can leave less than a page visible
-                    // and the first Up after paging Down jumps straight to genres.
-                    if (expanded) start.bringIntoView()
-                    else start.bringIntoView(Rect(0f, 0f, 1f, 1f))
-                }
-                val label = if (expanded) collapseLabel else expandLabel
-                val synopsisModifier = filters?.focusModifier?.invoke(DetailsHeroFocusIndex.Synopsis) ?: Modifier
-                val toggle = if (!canExpand) Modifier else synopsisModifier
-                    .focusRequester(disclosureFocus)
-                    .onFocusChanged { toggleFocused = it.isFocused }
-                    .semantics(mergeDescendants = true) {
-                        role = Role.Button
-                        onClick(label = label, action = null)
-                    }
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .dpadClickable(YummyRadii.smallShape) {
-                        restoreFocus = toggleFocused && input.showsFocus(mode.inputMode)
-                        revealStart = true
-                        expanded = !expanded
-                    }
-                // One action covers the preview and its label. Once open, only the
-                // disclosure below the selectable text can collapse it.
-                Column(
-                    modifier = if (expanded) Modifier else toggle,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    val body = Modifier.fillMaxWidth().bringIntoViewRequester(start)
-                    if (expanded && canExpand) {
-                        val navigation = filters?.focusModifier?.invoke(DetailsHeroFocusIndex.SynopsisBody) ?: readingModifier
-                        SelectionContainer(body.then(navigation).readingFocus(readingFocus)) {
-                            Text(
-                                text = description, modifier = Modifier.fillMaxWidth(),
-                                style = bodyStyle, color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    } else {
-                        Text(
-                            text = description, modifier = body,
-                            style = bodyStyle, color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = collapsedLines, overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (canExpand) {
-                        Row(
-                            modifier = (if (expanded) toggle else Modifier)
-                                .heightIn(min = YummySizes.actionSize)
-                                .padding(horizontal = YummySpacing.sm),
-                            horizontalArrangement = Arrangement.spacedBy(YummySpacing.xs),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                label, modifier = Modifier.weight(1f, fill = false),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            Icon(
-                                imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                contentDescription = null, modifier = Modifier.size(20.dp),
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    }
-                }
             }
             if (facts.extendedFacts.isNotEmpty()) {
                 Column(
@@ -224,6 +108,180 @@ internal fun TitleOverview(
                 }
             }
         }
+    }
+}
+
+private class OverviewContent(val facts: DetailsHeroFactContent, showAudience: Boolean) {
+    private val details = facts.details
+    val description = details.description.trim()
+    val hasAudience = showAudience && (details.views > 0 || details.listsCount > 0)
+    val hasGenres = facts.genres.isNotEmpty()
+    val hasCredits = details.studios.isNotEmpty() || details.creators.isNotEmpty()
+    val isEmpty = description.isEmpty() && !hasAudience && !hasGenres && !hasCredits && facts.extendedFacts.isEmpty()
+    val canInlineGenres = hasGenres && !hasAudience && !hasCredits && facts.genres.size <= 4
+}
+
+@Composable
+private fun OverviewContent.OverviewHeader(
+    filters: DetailsHeroFilters?,
+    mobile: Boolean,
+    heading: String,
+    genreLabel: String,
+    collapseLabel: String,
+    inlineGenres: Boolean,
+) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (hasAudience) Arrangement.SpaceBetween else Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(YummySpacing.xs),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = heading,
+            modifier = Modifier.semantics { this.heading() },
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        if (hasAudience) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(YummySpacing.md),
+                verticalArrangement = Arrangement.spacedBy(YummySpacing.xs),
+            ) {
+                DetailsViewCounts(facts.details, compact = true)
+            }
+        }
+        if (inlineGenres) HeroGenres(facts, filters, mobile, genreLabel, collapseLabel)
+    }
+    if (hasCredits) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(YummySpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            HeroCredits(facts, filters, collapseLabel)
+        }
+    }
+    if (hasGenres && !inlineGenres) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(YummySpacing.xs),
+        ) {
+            HeroGenres(facts, filters, mobile, genreLabel, collapseLabel)
+        }
+    }
+}
+
+private class Synopsis(val text: String, val style: TextStyle, val collapsedLines: Int)
+
+// A reading target lets directional navigation page through a synopsis taller than the viewport.
+private class SynopsisFocus {
+    val reading = FocusRequester()
+    val disclosure = FocusRequester()
+    val start = BringIntoViewRequester()
+    var toggleFocused by mutableStateOf(false)
+    var revealStart by mutableStateOf(false)
+    var restoreFocus by mutableStateOf(false)
+
+    suspend fun reveal(expansion: MutableState<Boolean>, canExpand: Boolean) {
+        if (!revealStart || !canExpand) return
+        revealStart = false
+        withFrameNanos { }
+        if (restoreFocus) (if (expansion.value) reading else disclosure).requestFocus()
+        // Reveal the first page so paging back up doesn't jump straight to genres.
+        if (expansion.value) start.bringIntoView()
+        else start.bringIntoView(Rect(0f, 0f, 1f, 1f))
+    }
+}
+
+@Composable
+private fun TitleSynopsis(
+    synopsis: Synopsis,
+    focus: SynopsisFocus,
+    expansion: MutableState<Boolean>,
+    canExpand: Boolean,
+    expandLabel: String,
+    collapseLabel: String,
+    filters: DetailsHeroFilters?,
+    modifier: Modifier,
+) {
+    var expanded by expansion
+    val input = LocalClientInput.current
+    val mode = androidx.compose.ui.platform.LocalInputModeManager.current
+    LaunchedEffect(expanded, canExpand) { focus.reveal(expansion, canExpand) }
+    val label = if (expanded) collapseLabel else expandLabel
+    val synopsisModifier = filters?.focusModifier?.invoke(DetailsHeroFocusIndex.Synopsis) ?: Modifier
+    val toggle = if (!canExpand) Modifier else synopsisModifier
+        .focusRequester(focus.disclosure)
+        .onFocusChanged { focus.toggleFocused = it.isFocused }
+        .semantics(mergeDescendants = true) {
+            role = Role.Button
+            onClick(label = label, action = null)
+        }
+        .pointerHoverIcon(PointerIcon.Hand)
+        .dpadClickable(YummyRadii.smallShape) {
+            focus.restoreFocus = focus.toggleFocused && input.showsFocus(mode.inputMode)
+            focus.revealStart = true
+            expanded = !expanded
+        }
+    // One action covers the preview and its label. Once open, only the
+    // disclosure below the selectable text can collapse it.
+    Column(
+        modifier = if (expanded) Modifier else toggle,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        SynopsisText(synopsis, focus, expanded && canExpand, filters, modifier)
+        if (canExpand) {
+            SynopsisDisclosure(label, expanded, toggle)
+        }
+    }
+}
+
+@Composable
+private fun SynopsisDisclosure(label: String, expanded: Boolean, modifier: Modifier) {
+    Row(
+        modifier = (if (expanded) modifier else Modifier)
+            .heightIn(min = YummySizes.actionSize)
+            .padding(horizontal = YummySpacing.sm),
+        horizontalArrangement = Arrangement.spacedBy(YummySpacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label, modifier = Modifier.weight(1f, fill = false),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Icon(
+            imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+            contentDescription = null, modifier = Modifier.size(20.dp),
+            tint = MaterialTheme.colorScheme.primary,
+        )
+    }
+}
+
+@Composable
+private fun SynopsisText(
+    synopsis: Synopsis,
+    focus: SynopsisFocus,
+    selectable: Boolean,
+    filters: DetailsHeroFilters?,
+    modifier: Modifier,
+) {
+    val body = Modifier.fillMaxWidth().bringIntoViewRequester(focus.start)
+    if (selectable) {
+        val navigation = filters?.focusModifier?.invoke(DetailsHeroFocusIndex.SynopsisBody) ?: modifier
+        SelectionContainer(body.then(navigation).readingFocus(focus.reading)) {
+            Text(
+                text = synopsis.text, modifier = Modifier.fillMaxWidth(),
+                style = synopsis.style, color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    } else {
+        Text(
+            text = synopsis.text, modifier = body,
+            style = synopsis.style, color = MaterialTheme.colorScheme.onSurface,
+            maxLines = synopsis.collapsedLines, overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

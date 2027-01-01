@@ -4,6 +4,15 @@ import kotlin.test.*
 
 class AllohaSessionCaptureTest {
     @Test
+    fun socketRefreshKeepsTheSameSessionButChangingHostRequiresANewTemplate() {
+        val capture = readyCapture()
+        assertTrue(capture.record("""{"socketUrl":"wss://socket.test/channel?sid=one&v=2.1&t=2"}"""))
+        assertEquals("token", assertNotNull(capture.descriptor(stream) { emptyMap() }).initialToken)
+        assertTrue(capture.record("""{"socketUrl":"wss://other.test/channel?sid=one&v=2.1"}"""))
+        assertNull(capture.descriptor(stream) { emptyMap() })
+    }
+
+    @Test
     fun usesBrowserLanguagesWithoutProlongingDiscoveryForIdenticalReports() {
         val capture = AllohaSessionCapture()
         val report = """{"languages":["en-US"]}"""
@@ -40,6 +49,19 @@ class AllohaSessionCaptureTest {
         assertEquals(1700000000000, descriptor.expiresAtEpochMs)
         assertEquals(setOf("media.test"), descriptor.mediaHosts)
         assertEquals("https://alloha.test", descriptor.webSocketHeaders["Origin"])
+    }
+
+    @Test
+    fun usesStreamHeadersWhenTheBrowserHasNotReportedSessionCredentials() {
+        val capture = AllohaSessionCapture()
+        capture.record("""{"socketUrl":"wss://socket.test/channel?sid=one&v=2.1","startTemplate":"{\"type\":\"playback_start\"}","query":"fallback"}""")
+        val signed = stream.copy(headers = mapOf("accepts-controls" to "control", "authorizations" to "Bearer fixture"))
+        val descriptor = assertNotNull(capture.descriptor(signed) { emptyMap() })
+        assertEquals("control", descriptor.initialToken)
+        assertEquals("fixture", descriptor.guardToken)
+        val unsigned = assertNotNull(capture.descriptor(stream) { emptyMap() })
+        assertEquals("fallback", unsigned.initialToken)
+        assertNull(unsigned.guardToken)
     }
 
     @Test
@@ -136,37 +158,64 @@ class AllohaSessionCaptureTest {
         assertEquals(65, hosts.size)
     }
 
+    private val telemetryPage = "https://alloha.test/player?episode=synthetic"
+    private val telemetryReport = """{"pageUrl":"$telemetryPage","telemetry":{"token":"http-token","domain":"site.test","fileId":"file","statType":"mgpo","pageEpochMs":1234,"initialStatSent":true,"statInfo":{"wasm":true},"percents":[0,10],"events":[{"event_type":"view_start","at":5678}],"envelope":{"token":"http-token","domain":"site.test","clientSessionId":"view","clientRequestId":"request","env":{"pixelRatio":1},"events":[]}}}"""
+
     @Test
-    fun telemetryRequiresProviderPageAndCompleteSeedsAndPreservesSentState() {
-        val page = "https://alloha.test/player?episode=synthetic"
-        val capture = AllohaSessionCapture(page)
-        val report = """{"pageUrl":"$page","telemetry":{"token":"http-token","domain":"site.test","fileId":"file","statType":"mgpo","pageEpochMs":1234,"initialStatSent":true,"statInfo":{"wasm":true},"percents":[0,10],"events":[{"event_type":"view_start","at":5678}],"envelope":{"token":"http-token","domain":"site.test","clientSessionId":"view","clientRequestId":"request","env":{"pixelRatio":1},"events":[]}}}"""
+    fun telemetryAcceptsOnlyNewReportsFromTheProviderPage() {
+        val capture = AllohaSessionCapture(telemetryPage)
         assertNull(capture.telemetryDescriptor { _, _ -> emptyMap() })
-        assertFalse(capture.record(report.replace(page, "https://advert.test/frame")))
-        assertTrue(capture.record(report))
-        assertFalse(capture.record(report))
+        assertFalse(capture.record(telemetryReport.replace(telemetryPage, "https://advert.test/frame")))
+        assertTrue(capture.record(telemetryReport))
+        assertFalse(capture.record(telemetryReport))
+        assertFalse(capture.record("""{"languages":["unscoped"]}"""))
+    }
+
+    @Test
+    fun telemetryKeepsObservedHeadersAndCookiesScopedToEachEndpoint() {
+        val capture = AllohaSessionCapture(telemetryPage)
+        assertTrue(capture.record(telemetryReport))
         capture.observeProviderRequest("https://alloha.test/events", mapOf("User-Agent" to "actual-browser"))
         capture.observeProviderRequest("https://media.test/events", mapOf("Cookie" to "cdn-only"))
+        capture.observeProviderRequest("http://alloha.test:443/events", mapOf("Cookie" to "other-scheme"))
+        capture.observeProviderRequest("https://alloha.test:8443/stat", mapOf("Cookie" to "other-port"))
         val descriptor = assertNotNull(capture.telemetryDescriptor { url, observed ->
             assertTrue(url in setOf("https://alloha.test/events", "https://alloha.test/stat"))
             if (url.endsWith("/events")) assertEquals(mapOf("User-Agent" to "actual-browser"), observed)
             else assertTrue(observed.isEmpty())
             observed + ("Cookie" to if (url.endsWith("/events")) "events-only" else "stat-only")
         })
+        assertEquals("events-only", descriptor.endpointHeaders["/events"]?.get("Cookie"))
+        assertEquals("stat-only", descriptor.endpointHeaders["/stat"]?.get("Cookie"))
+        assertTrue(descriptor.headers.isEmpty())
+    }
+
+    @Test
+    fun telemetryPreservesSentStateAndRecordsDeliveryFailures() {
+        val capture = AllohaSessionCapture(telemetryPage)
+        assertTrue(capture.record(telemetryReport))
+        val descriptor = assertNotNull(capture.telemetryDescriptor { _, _ -> emptyMap() })
         assertEquals("http-token", descriptor.token)
         assertEquals("file", descriptor.fileId)
         assertEquals(setOf(0, 10), descriptor.observedStatPercents)
         assertTrue(descriptor.initialStatSent)
-        assertEquals("events-only", descriptor.endpointHeaders["/events"]?.get("Cookie"))
-        assertEquals("stat-only", descriptor.endpointHeaders["/stat"]?.get("Cookie"))
-        assertTrue(descriptor.headers.isEmpty())
         assertEquals(1, descriptor.observedEvents.size)
         assertEquals(1234L, descriptor.pageEpochMs)
-        assertFalse(capture.record("""{"languages":["unscoped"]}"""))
-        assertTrue(capture.record(report.replace("\"initialStatSent\":true", "\"initialStatSent\":true,\"deliveryFailed\":true")))
+        assertTrue(capture.record(telemetryReport.replace("\"initialStatSent\":true", "\"initialStatSent\":true,\"deliveryFailed\":true")))
         assertNotNull(capture.telemetryDescriptor { _, _ -> emptyMap() })
-        assertTrue(capture.record(report.replace("\"statInfo\":{\"wasm\":true},", "")))
+    }
+
+    @Test
+    fun incompleteOrInconsistentTelemetryInvalidatesThePreviousDescriptor() {
+        val capture = AllohaSessionCapture(telemetryPage)
+        assertTrue(capture.record(telemetryReport))
+        assertNotNull(capture.telemetryDescriptor { _, _ -> emptyMap() })
+        assertTrue(capture.record(telemetryReport.replace("\"statInfo\":{\"wasm\":true},", "")))
         assertNull(capture.telemetryDescriptor { _, _ -> emptyMap() })
+        assertTrue(capture.record(telemetryReport.replace("\"clientRequestId\":\"request\"", "\"clientRequestId\":\" \"")))
+        assertNull(capture.telemetryDescriptor { _, _ -> error("Incomplete envelope") })
+        assertTrue(capture.record(telemetryReport.replaceFirst("http-token", "different")))
+        assertNull(capture.telemetryDescriptor { _, _ -> error("Inconsistent envelope") })
     }
 
     @Test

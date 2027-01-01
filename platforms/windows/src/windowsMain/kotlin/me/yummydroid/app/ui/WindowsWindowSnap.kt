@@ -46,6 +46,12 @@ private const val HTBOTTOMLEFT = 16L
 private const val HTBOTTOMRIGHT = 17L
 private const val VK_LBUTTON = 1
 
+private enum class HitRow(val left: Long, val middle: Long, val right: Long) {
+    Top(HTTOPLEFT, HTTOP, HTTOPRIGHT),
+    Middle(HTLEFT, HTCLIENT, HTRIGHT),
+    Bottom(HTBOTTOMLEFT, HTBOTTOM, HTBOTTOMRIGHT),
+}
+
 private interface WindowApi : User32 {
     fun IsWindowArranged(handle: HWND): Boolean
     fun IsZoomed(handle: HWND): Boolean
@@ -57,6 +63,10 @@ private interface WindowApi : User32 {
 
 private val api by lazy { Native.load("user32", WindowApi::class.java, W32APIOptions.DEFAULT_OPTIONS) }
 private val notTopmost = HWND(Pointer.createConstant(-2L))
+
+internal fun clearWindowsTopmost(window: Window) {
+    if (window.isDisplayable) clearTopmost(HWND(Native.getWindowPointer(window)))
+}
 
 // A peer can be pinned independently of AWT's isAlwaysOnTop property. Leave the
 // normal z-order alone and never reactivate a window the user just switched away from.
@@ -85,40 +95,54 @@ internal class WindowsWindowSnap private constructor(
         when (message) {
             WM_NCCALCSIZE -> return@WindowProc LRESULT(0)
             WM_NCHITTEST -> return@WindowProc LRESULT(hitTest(lParam.toInt()))
-            WM_NCLBUTTONDOWN -> if (wParam.toLong() in HTLEFT..HTBOTTOMRIGHT) {
-                sizingEdge = wParam.toLong()
-                try {
-                    return@WindowProc api.CallWindowProc(originalProc, hwnd, message, wParam, lParam)
-                } finally {
-                    sizingEdge = null
-                }
-            } else if (wParam.toLong() == HTCAPTION) {
-                // This executes on the window's AWT toolkit thread, which owns
-                // mouse capture. A quick release may have beaten the posted drag.
-                if (api.GetKeyState(VK_LBUTTON) >= 0) return@WindowProc LRESULT(0)
-                val captured = api.GetCapture()
-                if (captured != null) {
-                    if (api.GetAncestor(captured, GA_ROOT) != hwnd && api.GetAncestor(captured, GA_ROOTOWNER) != hwnd) return@WindowProc LRESULT(0)
-                    api.ReleaseCapture()
-                }
-            }
+            WM_NCLBUTTONDOWN -> return@WindowProc nonClientPress(hwnd, wParam, lParam)
         }
         val result = api.CallWindowProc(originalProc, hwnd, message, wParam, lParam)
-        if ((message == WM_SIZE && wParam.toInt() == SIZE_MAXIMIZED) ||
-            (message == WM_ACTIVATE && wParam.toInt() and 0xffff == 0)
-        ) clearTopmost(hwnd)
-        if (message == WM_EXITSIZEMOVE ||
-            (message == WM_SIZE && sizingEdge == null && wParam.toInt() != SIZE_MINIMIZED)
-        ) requestViewportLayout()
-        if (message == WM_GETMINMAXINFO) {
-            // Read the current display transform without acquiring AWT's tree lock.
-            // Java's UI scale can differ from the monitor's configured DPI.
-            val pixels = windowsTrackingMinimum(minimum, window.graphicsConfiguration.defaultTransform)
-            updateTrackingBounds(hwnd, Pointer(lParam.toLong()), pixels, fullscreen)
-        }
+        afterWindowMessage(hwnd, message, wParam, lParam)
         result
     }
     private val address = CallbackReference.getFunctionPointer(procedure)
+
+    private fun nonClientPress(hwnd: HWND, wParam: WPARAM, lParam: LPARAM): LRESULT {
+        val hit = wParam.toLong()
+        if (hit in HTLEFT..HTBOTTOMRIGHT) {
+            sizingEdge = hit
+            try {
+                return api.CallWindowProc(originalProc, hwnd, WM_NCLBUTTONDOWN, wParam, lParam)
+            } finally {
+                sizingEdge = null
+            }
+        }
+        if (hit == HTCAPTION && !prepareCaptionDrag(hwnd)) return LRESULT(0)
+        return api.CallWindowProc(originalProc, hwnd, WM_NCLBUTTONDOWN, wParam, lParam)
+    }
+
+    // This executes on the window's AWT toolkit thread, which owns
+    // mouse capture. A quick release may have beaten the posted drag.
+    private fun prepareCaptionDrag(hwnd: HWND): Boolean {
+        if (api.GetKeyState(VK_LBUTTON) >= 0) return false
+        val captured = api.GetCapture() ?: return true
+        if (api.GetAncestor(captured, GA_ROOT) != hwnd && api.GetAncestor(captured, GA_ROOTOWNER) != hwnd) return false
+        api.ReleaseCapture()
+        return true
+    }
+
+    private fun afterWindowMessage(hwnd: HWND, message: Int, wParam: WPARAM, lParam: LPARAM) {
+        when (message) {
+            WM_SIZE -> {
+                if (wParam.toInt() == SIZE_MAXIMIZED) clearTopmost(hwnd)
+                if (sizingEdge == null && wParam.toInt() != SIZE_MINIMIZED) requestViewportLayout()
+            }
+            WM_ACTIVATE -> if (wParam.toInt() and 0xffff == 0) clearTopmost(hwnd)
+            WM_EXITSIZEMOVE -> requestViewportLayout()
+            WM_GETMINMAXINFO -> {
+                // Read the current display transform without acquiring AWT's tree lock.
+                // Java's UI scale can differ from the monitor's configured DPI.
+                val pixels = windowsTrackingMinimum(minimum, window.graphicsConfiguration.defaultTransform)
+                updateTrackingBounds(hwnd, Pointer(lParam.toLong()), pixels, fullscreen)
+            }
+        }
+    }
 
     // A restore can finish in a caption drag, without a second AWT resize.
     // Reconcile the existing component tree on the EDT after the native event.
@@ -150,21 +174,17 @@ internal class WindowsWindowSnap private constructor(
         val x = point.toShort().toInt() - rect.x
         val y = (point shr 16) - rect.y
         val edge = (6 * window.graphicsConfiguration.defaultTransform.scaleX).roundToInt()
-        val left = x < edge
-        val right = x >= rect.width - edge
-        val top = y < edge
-        val bottom = y >= rect.height - edge
-        if (!(left || right || top || bottom) || api.IsZoomed(handle)) return HTCLIENT
-        return when {
-            top && left -> HTTOPLEFT
-            top && right -> HTTOPRIGHT
-            bottom && left -> HTBOTTOMLEFT
-            bottom && right -> HTBOTTOMRIGHT
-            top -> HTTOP
-            bottom -> HTBOTTOM
-            left -> HTLEFT
-            else -> HTRIGHT
+        val row = when {
+            y < edge -> HitRow.Top
+            y >= rect.height - edge -> HitRow.Bottom
+            else -> HitRow.Middle
         }
+        val hit = when {
+            x < edge -> row.left
+            x >= rect.width - edge -> row.right
+            else -> row.middle
+        }
+        return if (hit != HTCLIENT && api.IsZoomed(handle)) HTCLIENT else hit
     }
 
     private fun bounds(): Rectangle? {
@@ -311,7 +331,10 @@ private fun Container.skiaLayer(): SkiaLayer? {
 
 // Preserve the user's width and upper-left corner whenever there is room on this display.
 internal fun fitVideoBounds(current: Rectangle, work: Rectangle, minimum: Dimension, aspect: Double): Rectangle {
-    if (!aspect.isFinite() || aspect <= 0.0 || current.isEmpty || work.isEmpty) return current
+    if (!aspect.isFinite() || aspect <= 0.0) return current
+    if (current.isEmpty || work.isEmpty) return current
+    // Rounded aspect widths can match even when the work area is one pixel too short.
+    if (work.width < minimum.width || work.height < minimum.height) return current
     val minWidth = maxOf(minimum.width, (minimum.height * aspect).roundToInt())
     val maxWidth = minOf(work.width, (work.height * aspect).roundToInt())
     if (maxWidth < minWidth) return current

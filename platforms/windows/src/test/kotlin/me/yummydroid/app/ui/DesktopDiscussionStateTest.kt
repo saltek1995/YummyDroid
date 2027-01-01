@@ -78,32 +78,37 @@ class DesktopDiscussionStateTest {
         assertEquals(3, requests)
     }
 
+    private class DelayedRefresh(failPending: Boolean) {
+        val reads = AtomicInteger()
+        val arrived = CompletableDeferred<Unit>()
+        val finish = CountDownLatch(1)
+        val api = offlineCommunityApi { request ->
+            when {
+                request.method == "POST" -> """{"comment":{"id":8,"text":"New"}}"""
+                reads.incrementAndGet() == 2 -> {
+                    arrived.complete(Unit)
+                    check(finish.await(5, TimeUnit.SECONDS))
+                    if (failPending) throw IOException("obsolete")
+                    """{"comments":[{"id":5,"text":"Stale"}]}"""
+                }
+                reads.get() == 1 -> """{"comments":[{"id":4,"text":"Root"}]}"""
+                else -> """{"comments":[{"id":8,"text":"New"}]}"""
+            }
+        }
+    }
+
     @Test
     fun duplicateRefreshAndLateResponsesCannotOverrideSortPostOrReopening() = runBlocking {
         for (change in listOf("sort", "post", "reopen")) {
-            val reads = AtomicInteger()
-            val arrived = CompletableDeferred<Unit>()
-            val finish = CountDownLatch(1)
-            val discussion = AnimeDiscussionState(offlineCommunityApi { request ->
-                when {
-                    request.method == "POST" -> """{"comment":{"id":8,"text":"New"}}"""
-                    reads.incrementAndGet() == 2 -> {
-                        arrived.complete(Unit)
-                        check(finish.await(5, TimeUnit.SECONDS))
-                        if (change == "post") throw IOException("obsolete")
-                        """{"comments":[{"id":5,"text":"Stale"}]}"""
-                    }
-                    reads.get() == 1 -> """{"comments":[{"id":4,"text":"Root"}]}"""
-                    else -> """{"comments":[{"id":8,"text":"New"}]}"""
-                }
-            }, 7, "session", 42)
+            val refresh = DelayedRefresh(failPending = change == "post")
+            val discussion = AnimeDiscussionState(refresh.api, 7, "session", 42)
             discussion.feed.load()
             val pending = launch { discussion.refresh() }
             try {
-                withTimeout(5_000) { arrived.await() }
+                withTimeout(5_000) { refresh.arrived.await() }
                 assertTrue(discussion.refreshing)
                 discussion.refresh()
-                assertEquals(2, reads.get())
+                assertEquals(2, refresh.reads.get())
                 assertEquals("Root", discussion.feed.rows.single().text)
                 when (change) {
                     "sort" -> discussion.sortBy(CommentSort.Popular)
@@ -120,12 +125,12 @@ class DesktopDiscussionStateTest {
                 assertFalse(discussion.refreshing)
                 assertEquals(8L, discussion.feed.rows.single().id)
             } finally {
-                finish.countDown()
+                refresh.finish.countDown()
             }
             pending.join()
             assertEquals(8L, discussion.feed.rows.single().id)
             assertFalse(discussion.refreshFailed)
-            assertEquals(3, reads.get())
+            assertEquals(3, refresh.reads.get())
         }
     }
 

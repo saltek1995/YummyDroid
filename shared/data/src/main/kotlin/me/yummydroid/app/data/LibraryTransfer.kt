@@ -48,6 +48,9 @@ private data class LibraryEntryDto(
 suspend fun YummyAnimeApi.libraryForExport(profileId: Long, format: LibraryFormat, token: String): List<LibraryEntry> =
     transport.get<List<LibraryEntryDto>>("/users/$profileId/lists", authToken = token).map { it.entry(format) }
 
+private fun LibraryEntry.matchesBatch(batch: List<Long>): Boolean =
+    animeId > 0 && externalId != null && externalId in batch
+
 suspend fun YummyAnimeApi.findLibraryEntries(
     format: LibraryFormat,
     externalIds: Set<Long>,
@@ -64,9 +67,7 @@ suspend fun YummyAnimeApi.findLibraryEntries(
             val params = batch.map { format.query to it.toString() } +
                 listOf("limit" to "100", "offset" to offset.toString())
             val rows = transport.get<List<LibraryEntryDto>>("/anime", params, token)
-            val entries = rows.map { it.entry(format) }.filter {
-                it.animeId > 0 && it.externalId != null && it.externalId in batch
-            }
+            val entries = rows.map { it.entry(format) }.filter { it.matchesBatch(batch) }
             matches += entries
             offset += rows.size
             // Never assume a partial or unfiltered response is a unique match.

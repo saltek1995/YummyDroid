@@ -91,69 +91,70 @@ class DetailsFrameSampleTest {
                 val (card, state) = fixture(activity.packageName)
                 recordMemory("fixture")
                 if (transitions) {
-                    window.hideAppSystemBars()
-                    val home = state.copy(
-                        featured = LoadState.Ready(List(24) { index ->
-                            if (index == 0) card else card.copy(id = index + 1L, title = "Fixture ${index + 1}")
-                        }),
-                        featuredPaging = PagingUiState(canLoadMore = false),
-                        schedule = LoadState.Ready(emptyList()),
-                        offlineEntries = LoadState.Ready(emptyList()),
-                        cardAnimeMarksReady = true,
-                    ).withReadyCardMarks()
-                    check(home.featured is LoadState.Ready && home.details is LoadState.Ready)
-                    val details = home.copy(route = AppRoute.Details(card.id))
-                    val actions = noOpActions()
-                    activity.setContent {
-                        YummyDroidTheme {
-                            Surface(
-                                modifier = Modifier.fillMaxSize(),
-                                color = MaterialTheme.colorScheme.background,
-                                contentColor = MaterialTheme.colorScheme.onBackground,
-                            ) {
-                                YummyDroidApp(if (screen == null) home else details, false, false, 0, actions)
-                            }
-                        }
-                    }
-                    return@onActivity
-                }
-                val client = OkHttpClient.Builder().addInterceptor { error("Offline fixture") }.build()
-                recordMemory("client")
-                val repository = YummyAnimeRepository(api = YummyAnimeApi(client))
-                recordMemory("repository")
-                val community = CommunityContext(repository, state.auth.profile) { _, _ -> }
-                activity.setContent {
-                    CompositionLocalProvider(
-                        LocalCommunity provides community,
-                        LocalImageNetworkAllowed provides false,
-                        LocalAppNavigationController provides remember { AppNavigationController() },
-                    ) {
-                        ShelfTheme {
-                            val current = screen
-                            if (current == null) {
-                                Box(Modifier.width(136.dp)) {
-                                    AdaptiveAnimeCard(card, card.meta, null, focused = false, expanded = false)
-                                }
-                            } else {
-                                DetailsScreenModern(
-                                    state, current, interactive = true, activeFocusRequestNonce = 0L,
-                                    onRefresh = {}, onOpenAnime = {}, onOpenLogin = {},
-                                    onTitleCatalog = { _, _ -> },
-                                    onSelectVideoGroup = {}, onPlayVideo = {}, onPlayVideoAt = { _, _ -> },
-                                    onSelectAnimeListMark = {},
-                                    onToggleFavorite = {}, onSetAnimeRating = {}, onAddAnimeComment = {},
-                                    onToggleVideoSubscription = {},
-                                    onResolveSampledDownloadQualities = { _, _ -> emptyMap() },
-                                    onDownloadAllVideos = {}, onResetAnimeWatchProgress = {},
-                                    onRegisterModalInputActionHandler = {},
-                                )
-                            }
-                        }
-                    }
+                    activity.showCatalogTransitions(card, state) { screen }
+                } else {
+                    activity.showIsolatedDetails(card, state) { screen }
                 }
             }
             runBlocking(AndroidUiDispatcher.Main) {
                 withTimeout(60_000L) { sample(window) { screen = it } }
+            }
+        }
+    }
+
+    private fun ComponentActivity.showCatalogTransitions(
+        card: Anime, state: YummyDroidUiState, screen: () -> DetailsScreenUiState?,
+    ) {
+        window.hideAppSystemBars()
+        val home = state.copy(
+            featured = LoadState.Ready(List(24) { index ->
+                if (index == 0) card else card.copy(id = index + 1L, title = "Fixture ${index + 1}")
+            }),
+            featuredPaging = PagingUiState(canLoadMore = false),
+            schedule = LoadState.Ready(emptyList()),
+            offlineEntries = LoadState.Ready(emptyList()),
+            cardAnimeMarksReady = true,
+        ).withReadyCardMarks()
+        check(home.featured is LoadState.Ready && home.details is LoadState.Ready)
+        val details = home.copy(route = AppRoute.Details(card.id))
+        val actions = noOpActions()
+        setContent {
+            YummyDroidTheme {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background,
+                    contentColor = MaterialTheme.colorScheme.onBackground,
+                ) {
+                    YummyDroidApp(if (screen() == null) home else details, false, false, 0, actions)
+                }
+            }
+        }
+    }
+
+    private fun ComponentActivity.showIsolatedDetails(
+        card: Anime, state: YummyDroidUiState, screen: () -> DetailsScreenUiState?,
+    ) {
+        val client = OkHttpClient.Builder().addInterceptor { error("Offline fixture") }.build()
+        recordMemory("client")
+        val repository = YummyAnimeRepository(api = YummyAnimeApi(client))
+        recordMemory("repository")
+        val community = CommunityContext(repository, state.auth.profile) { _, _ -> }
+        setContent {
+            CompositionLocalProvider(
+                LocalCommunity provides community,
+                LocalImageNetworkAllowed provides false,
+                LocalAppNavigationController provides remember { AppNavigationController() },
+            ) {
+                ShelfTheme {
+                    val current = screen()
+                    if (current == null) {
+                        Box(Modifier.width(136.dp)) {
+                            AdaptiveAnimeCard(card, card.meta, null, focused = false, expanded = false)
+                        }
+                    } else {
+                        TestDetailsScreen(state, current)
+                    }
+                }
             }
         }
     }
@@ -165,17 +166,46 @@ class DetailsFrameSampleTest {
     )
 
     private suspend fun sample(window: Window, show: (DetailsScreenUiState?) -> Unit) {
+        val visits = Visits(show)
+        if (probeMemory) {
+            visits.settle()
+            withContext(Dispatchers.IO) { recordMemory("catalog") }
+        }
+        repeat(2) { visits.visit() }
+        if (probeMemory) withContext(Dispatchers.IO) { recordMemory("warm") }
+        val metrics = FrameCollector(checkNotNull(window.decorView.display).refreshRate)
+        // Both snapshots are taken at the top of the same detail screen, outside frame collection.
+        val before = withContext(Dispatchers.IO) { Debug.getPss() }
+        visits.phases.clear()
+        visits.pulses.clear()
+        window.addOnFrameMetricsAvailableListener(metrics.listener, Handler(Looper.getMainLooper()))
+        try {
+            repeat(5) { visits.visit() }
+        } finally {
+            window.removeOnFrameMetricsAvailableListener(metrics.listener)
+        }
+        val after = withContext(Dispatchers.IO) { Debug.getPss() }
+        if (probeMemory) withContext(Dispatchers.IO) { recordMemory("after") }
+        if (probePulses) {
+            visits.reportPulses(metrics.refreshHz, metrics.periodNs, metrics.durations.size)
+            if (metrics.durations.isEmpty()) return
+        }
+        metrics.reportPhases(visits.phases)
+        metrics.reportSummary(before, after)
+    }
+
+    private inner class Visits(private val show: (DetailsScreenUiState?) -> Unit) {
         // The listener may run several frames late. Attribute work by vsync, never by
         // the UI state at callback time. API 24/25 only report the aggregate.
         val phases = mutableListOf<Pair<Long, String>>()
-        var lastPulse = 0L
+        private var lastPulse = 0L
         val pulses = ArrayList<Long>(if (probePulses) 400 else 0)
-        suspend fun pulse() = withFrameNanos { time ->
+        private suspend fun pulse() = withFrameNanos { time ->
             if (probePulses) pulses.add(time)
             time
         }
         suspend fun settle() = repeat(6) { lastPulse = pulse() }
-        suspend fun settleTransition(durationMs: Int) {
+        private suspend fun settleTransition(durationMs: Int) {
             // Count time from first composition. Leave extra frames for disposal and
             // for metrics delivery, including on high-refresh screens.
             val start = pulse()
@@ -184,8 +214,10 @@ class DetailsFrameSampleTest {
             } while (lastPulse - start < durationMs * 1_000_000L)
             settle()
         }
+
         // In the full app the layer host creates its own UI state. Only signal a route change here.
-        val detailRoute = if (transitions) DetailsScreenUiState() else null
+        private val detailRoute = if (transitions) DetailsScreenUiState() else null
+
         suspend fun visit() {
             if (transitions) {
                 phases.add(lastPulse + 1 to "reveal")
@@ -215,56 +247,7 @@ class DetailsFrameSampleTest {
             settle()
         }
 
-        if (probeMemory) {
-            settle()
-            withContext(Dispatchers.IO) { recordMemory("catalog") }
-        }
-        repeat(2) { visit() }
-        if (probeMemory) withContext(Dispatchers.IO) { recordMemory("warm") }
-        val refreshHz = checkNotNull(window.decorView.display).refreshRate
-        val periodNs = (1_000_000_000.0 / refreshHz).toLong()
-        val durations = ArrayList<Long>(350)
-        val frames = ArrayList<Frame>(350)
-        var jank = 0
-        var dropped = 0
-        val listener = Window.OnFrameMetricsAvailableListener { _, metrics, lost ->
-            dropped += lost
-            val duration = metrics.getMetric(FrameMetrics.TOTAL_DURATION)
-            // TCL can return Long.MAX_VALUE minus the frame timestamp for unfinished GPU work.
-            if (duration in 1 until Long.MAX_VALUE / 2) {
-                val deadline = if (Build.VERSION.SDK_INT >= 31) metrics.getMetric(FrameMetrics.DEADLINE) else 0L
-                val late = duration > (deadline.takeIf { it in 1 until Long.MAX_VALUE / 2 } ?: periodNs)
-                if (late) jank++
-                if (Build.VERSION.SDK_INT >= 26) {
-                    frames.add(Frame(
-                        metrics.getMetric(FrameMetrics.VSYNC_TIMESTAMP), duration, late,
-                        metrics.getMetric(FrameMetrics.LAYOUT_MEASURE_DURATION), metrics.getMetric(FrameMetrics.DRAW_DURATION),
-                        metrics.getMetric(FrameMetrics.SYNC_DURATION), metrics.getMetric(FrameMetrics.COMMAND_ISSUE_DURATION),
-                        if (Build.VERSION.SDK_INT >= 31) metrics.getMetric(FrameMetrics.GPU_DURATION) else -1L,
-                        metrics.getMetric(FrameMetrics.UNKNOWN_DELAY_DURATION),
-                        metrics.getMetric(FrameMetrics.ANIMATION_DURATION),
-                        metrics.getMetric(FrameMetrics.INPUT_HANDLING_DURATION),
-                        metrics.getMetric(FrameMetrics.VSYNC_TIMESTAMP) -
-                            metrics.getMetric(FrameMetrics.INTENDED_VSYNC_TIMESTAMP),
-                        deadline.takeIf { it in 1 until Long.MAX_VALUE / 2 } ?: periodNs,
-                    ))
-                }
-                durations.add(duration)
-            }
-        }
-        // Both snapshots are taken at the top of the same detail screen, outside frame collection.
-        val before = withContext(Dispatchers.IO) { Debug.getPss() }
-        phases.clear()
-        pulses.clear()
-        window.addOnFrameMetricsAvailableListener(listener, Handler(Looper.getMainLooper()))
-        try {
-            repeat(5) { visit() }
-        } finally {
-            window.removeOnFrameMetricsAvailableListener(listener)
-        }
-        val after = withContext(Dispatchers.IO) { Debug.getPss() }
-        if (probeMemory) withContext(Dispatchers.IO) { recordMemory("after") }
-        if (probePulses) {
+        fun reportPulses(refreshHz: Float, periodNs: Long, frameCount: Int) {
             check(pulses.size > 1)
             val gaps = pulses.zipWithNext { start, end ->
                 phases.lastOrNull { it.first <= start }?.second to end - start
@@ -278,40 +261,82 @@ class DetailsFrameSampleTest {
                     "DetailsUiPulse",
                     "phase=$name intervals=${samples.size} overBudget=$long skipped=$missed " +
                         "p95Ms=${samples[(samples.size * 95 - 1) / 100] / 1e6} maxMs=${samples.last() / 1e6} " +
-                        "refreshHz=$refreshHz frameMetrics=${durations.size}",
+                        "refreshHz=$refreshHz frameMetrics=$frameCount",
                 )
             }
-            if (durations.isEmpty()) return
         }
-        check(durations.isNotEmpty()) { "No hardware-rendered frames reported" }
-        if (transitions && Build.VERSION.SDK_INT >= 26) {
-            for ((index, phase) in phases.withIndex()) {
-                val end = phases.getOrNull(index + 1)?.first ?: Long.MAX_VALUE
-                check(frames.any { it.vsync in phase.first until end }) { "No frame for ${phase.second} at $index" }
+    }
+
+    private inner class FrameCollector(val refreshHz: Float) {
+        val periodNs = (1_000_000_000.0 / refreshHz).toLong()
+        val durations = ArrayList<Long>(350)
+        private val frames = ArrayList<Frame>(350)
+        private var jank = 0
+        private var dropped = 0
+        val listener = Window.OnFrameMetricsAvailableListener { _, metrics, lost ->
+            dropped += lost
+            record(metrics)
+        }
+
+        private fun record(metrics: FrameMetrics) {
+            val duration = metrics.getMetric(FrameMetrics.TOTAL_DURATION)
+            // TCL can return Long.MAX_VALUE minus the frame timestamp for unfinished GPU work.
+            if (duration !in 1 until Long.MAX_VALUE / 2) return
+            val deadline = if (Build.VERSION.SDK_INT >= 31) metrics.getMetric(FrameMetrics.DEADLINE) else 0L
+            val budget = deadline.takeIf { it in 1 until Long.MAX_VALUE / 2 } ?: periodNs
+            val late = duration > budget
+            if (late) jank++
+            if (Build.VERSION.SDK_INT >= 26) {
+                frames.add(Frame(
+                    metrics.getMetric(FrameMetrics.VSYNC_TIMESTAMP), duration, late,
+                    metrics.getMetric(FrameMetrics.LAYOUT_MEASURE_DURATION), metrics.getMetric(FrameMetrics.DRAW_DURATION),
+                    metrics.getMetric(FrameMetrics.SYNC_DURATION), metrics.getMetric(FrameMetrics.COMMAND_ISSUE_DURATION),
+                    if (Build.VERSION.SDK_INT >= 31) metrics.getMetric(FrameMetrics.GPU_DURATION) else -1L,
+                    metrics.getMetric(FrameMetrics.UNKNOWN_DELAY_DURATION),
+                    metrics.getMetric(FrameMetrics.ANIMATION_DURATION),
+                    metrics.getMetric(FrameMetrics.INPUT_HANDLING_DURATION),
+                    metrics.getMetric(FrameMetrics.VSYNC_TIMESTAMP) -
+                        metrics.getMetric(FrameMetrics.INTENDED_VSYNC_TIMESTAMP),
+                    budget,
+                ))
+            }
+            durations.add(duration)
+        }
+
+        fun reportPhases(phases: List<Pair<Long, String>>) {
+            check(durations.isNotEmpty()) { "No hardware-rendered frames reported" }
+            if (transitions && Build.VERSION.SDK_INT >= 26) {
+                for ((index, phase) in phases.withIndex()) {
+                    val end = phases.getOrNull(index + 1)?.first ?: Long.MAX_VALUE
+                    check(frames.any { it.vsync in phase.first until end }) { "No frame for ${phase.second} at $index" }
+                }
+            }
+            for ((phase, group) in frames.groupBy { frame -> phases.lastOrNull { it.first <= frame.vsync }?.second }) {
+                if (phase == null) continue
+                fun percentile(f: (Frame) -> Long, p: Int = 95) =
+                    group.map(f).sorted()[(group.size * p - 1) / 100] / 1_000_000.0
+                Log.i(
+                    "DetailsFramePhase",
+                    "phase=$phase frames=${group.size} late=${group.count { it.late }} " +
+                        "p50=${percentile(Frame::duration, 50)} p95=${percentile(Frame::duration)} " +
+                        "measure=${percentile(Frame::measure)} draw=${percentile(Frame::draw)} " +
+                        "sync=${percentile(Frame::sync)} command=${percentile(Frame::command)} gpu=${percentile(Frame::gpu)} " +
+                        "delay=${percentile(Frame::delay)} animation=${percentile(Frame::animation)} input=${percentile(Frame::input)} " +
+                        "vsyncLag=${percentile(Frame::vsyncLag)} budget=${percentile(Frame::budget)}",
+                )
             }
         }
-        for ((phase, group) in frames.groupBy { frame -> phases.lastOrNull { it.first <= frame.vsync }?.second }) {
-            if (phase == null) continue
-            fun percentile(f: (Frame) -> Long, p: Int = 95) =
-                group.map(f).sorted()[(group.size * p - 1) / 100] / 1_000_000.0
+
+        fun reportSummary(before: Long, after: Long) {
+            durations.sort()
+            fun percentileMs(p: Int) = durations[(durations.size * p - 1) / 100] / 1_000_000.0
             Log.i(
-                "DetailsFramePhase",
-                "phase=$phase frames=${group.size} late=${group.count { it.late }} " +
-                    "p50=${percentile(Frame::duration, 50)} p95=${percentile(Frame::duration)} " +
-                    "measure=${percentile(Frame::measure)} draw=${percentile(Frame::draw)} " +
-                    "sync=${percentile(Frame::sync)} command=${percentile(Frame::command)} gpu=${percentile(Frame::gpu)} " +
-                    "delay=${percentile(Frame::delay)} animation=${percentile(Frame::animation)} input=${percentile(Frame::input)} " +
-                    "vsyncLag=${percentile(Frame::vsyncLag)} budget=${percentile(Frame::budget)}",
+                "DetailsFrameSample",
+                "warmups=2 visits=5 transitions=$transitions refreshHz=$refreshHz frames=${durations.size} droppedCallbacks=$dropped " +
+                    "p50Ms=${percentileMs(50)} p95Ms=${percentileMs(95)} jankFrames=$jank " +
+                    "jankPct=${100.0 * jank / durations.size} pssBeforeKiB=$before pssAfterKiB=$after",
             )
         }
-        durations.sort()
-        fun percentileMs(p: Int) = durations[(durations.size * p - 1) / 100] / 1_000_000.0
-        Log.i(
-            "DetailsFrameSample",
-            "warmups=2 visits=5 transitions=$transitions refreshHz=$refreshHz frames=${durations.size} droppedCallbacks=$dropped " +
-                "p50Ms=${percentileMs(50)} p95Ms=${percentileMs(95)} jankFrames=$jank " +
-                "jankPct=${100.0 * jank / durations.size} pssBeforeKiB=$before pssAfterKiB=$after",
-        )
     }
 
     private fun fixture(packageName: String): Pair<Anime, YummyDroidUiState> {

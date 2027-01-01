@@ -12,6 +12,10 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonArray
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
 
@@ -56,10 +60,12 @@ class SocialDraftStorageTest {
             message.copy(kind = SocialDraftKind.Discussion, target = CommentTarget.Review.name),
             reply, reply.copy(threadId = 15), reply.copy(recipientId = 15), reply.copy(target = CommentTarget.Post.name),
         )
+        // Each destination must survive writes and removal from a different editor instance.
         keys.forEachIndexed { index, key -> storage().save(key, SocialDraft("draft $index")) }
         storage().save(reply, null)
         keys.forEachIndexed { index, key ->
-            assertEquals(if (key == reply) null else SocialDraft("draft $index"), storage().read(key))
+            val expected = if (key == reply) null else SocialDraft("draft $index")
+            assertEquals(expected, storage().read(key), key.toString())
         }
     }
 
@@ -133,9 +139,21 @@ class SocialDraftStorageTest {
     @Test
     fun fullStoreAllowsUpdatesAndRemovalButNeverEvictsAnUnsentDraft() = runBlocking {
         val store = storage()
+        // Reopen a nearly full encrypted snapshot. Only the boundary insertion needs to rewrite it.
         val keys = (1L..128L).map { message.copy(objectId = it) }
-        keys.forEach { store.save(it, draft) }
+        val records = keys.map { key ->
+            buildJsonObject {
+                put("key", AppJson.encodeToJsonElement(key))
+                put("draft", AppJson.encodeToJsonElement(draft))
+            }
+        }
+        val file = folder.root.resolve("${message.profileId}.drafts")
+        file.writeText(cipher.encrypt(records.dropLast(1).encodeAppJson()))
+        store.save(keys.last(), draft)
+        val full = file.readText()
+        assertEquals(records, Json.parseToJsonElement(cipher.decrypt(full)).jsonArray.toList())
         assertFailsWith<IOException> { store.save(reply, SocialDraft("overflow")) }
+        assertEquals(full, file.readText())
         assertEquals(draft, store.read(keys.first()))
         assertEquals(draft, store.read(keys.last()))
         assertNull(store.read(reply))

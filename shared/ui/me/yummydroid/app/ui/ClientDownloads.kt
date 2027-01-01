@@ -109,26 +109,42 @@ internal fun <Task> ClientDownloads(
         if (error != null && onRetry == null) {
             item(key = "offline-entries-error", span = { GridItemSpan(maxLineSpan) }) { errorMessage(error) }
         }
-        if (saved.isNotEmpty() || legacy.isNotEmpty()) {
-            item(key = if (hasTasks) "download-offline" else "download-header", span = { GridItemSpan(maxLineSpan) }) {
-                DownloadSectionHeader(
-                    savedTitle, if (hasTasks) YummySpacing.md else 0.dp,
-                    refresh = refresh.takeUnless { hasTasks },
-                    actionLabel = uiText(R.string.ui_storage),
-                    onAction = onOpenStorage,
-                )
-            }
-            downloadItems(saved, { _, entry -> savedTitleKey(entry.anime.id) }) { entry ->
-                SavedDownloadRow(entry, savedModifier(entry)) { onOpenSaved(entry) }
-            }
-            if (showLegacyNotice) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Text(uiText(R.string.client_downloads_legacy), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            downloadItems(legacy, { _, file -> file.key }) { LegacyDownloadRow(it) }
+        savedDownloads(
+            saved, legacy, savedTitle, hasTasks, refresh, onOpenStorage,
+            savedModifier, onOpenSaved, showLegacyNotice,
+        )
+    }
+}
+
+private fun LazyGridScope.savedDownloads(
+    saved: List<OfflineTitle>,
+    legacy: List<LegacyDownload>,
+    savedTitle: String,
+    hasTasks: Boolean,
+    refresh: ClientDownloadAction?,
+    onOpenStorage: (() -> Unit)?,
+    savedModifier: @Composable (OfflineTitle) -> Modifier,
+    onOpenSaved: (OfflineTitle) -> Unit,
+    showLegacyNotice: Boolean,
+) {
+    if (saved.isEmpty() && legacy.isEmpty()) return
+    item(key = if (hasTasks) "download-offline" else "download-header", span = { GridItemSpan(maxLineSpan) }) {
+        DownloadSectionHeader(
+            savedTitle, if (hasTasks) YummySpacing.md else 0.dp,
+            refresh = refresh.takeUnless { hasTasks },
+            actionLabel = uiText(R.string.ui_storage),
+            onAction = onOpenStorage,
+        )
+    }
+    downloadItems(saved, { _, entry -> savedTitleKey(entry.anime.id) }) { entry ->
+        SavedDownloadRow(entry, savedModifier(entry)) { onOpenSaved(entry) }
+    }
+    if (showLegacyNotice) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Text(uiText(R.string.client_downloads_legacy), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+    downloadItems(legacy, { _, file -> file.key }) { LegacyDownloadRow(it) }
 }
 
 private fun <T> LazyGridScope.downloadItems(

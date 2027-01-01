@@ -64,19 +64,10 @@ class SiteMenuNavigationTest {
 
     @Test
     fun eachVisibleRowDispatchesOnceAndPublicFeedsOpenInTheMainArea() {
-        val destinations = mapOf(
-            SiteMenuAction.Home to CatalogTarget.Feed,
-            SiteMenuAction.Recommendations to CatalogTarget.Recommendations,
-            SiteMenuAction.Ongoing to CatalogTarget.Ongoing,
-            SiteMenuAction.Announcements to CatalogTarget.Announcements,
-            SiteMenuAction.Top to CatalogTarget.Top,
+        val destinations: Map<SiteMenuAction, Any> = expectedSiteCatalogTargets + mapOf(
             SiteMenuAction.Random to SiteMenuRoute.Random,
             SiteMenuAction.About to "/pages/about-yummy",
-            SiteMenuAction.Videos to CatalogTarget.Videos,
             SiteMenuAction.Users to ProfileArea.People,
-            SiteMenuAction.News to CatalogTarget.News,
-            SiteMenuAction.Reviews to CatalogTarget.Reviews,
-            SiteMenuAction.Collections to CatalogTarget.Collections,
         )
         val opened = mutableListOf<Any>()
         val navigation = SiteMenuNavigation(

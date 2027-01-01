@@ -55,24 +55,28 @@ private fun WindowsHeifApi.decode(bytes: ByteArray, bitmap: Bitmap): Boolean =
             if (!validDesktopImageSize(width, height)) return false
             if (heif_decode_image(handle, out, heifColorspaceRgb, heifChromaRgba, null).code != 0) return false
             image = out.value ?: return false
-            if (heif_image_get_width(image, heifChannelInterleaved) != width ||
-                heif_image_get_height(image, heifChannelInterleaved) != height) return false
-            val stride = LongByReference()
-            val plane = heif_image_get_plane_readonly2(image, heifChannelInterleaved, stride) ?: return false
-            if (stride.value !in width * 4L..Int.MAX_VALUE.toLong() / height) return false
-            val alpha = if (heif_image_is_premultiplied_alpha(image) != 0) ColorAlphaType.PREMUL else ColorAlphaType.UNPREMUL
-            val info = ImageInfo(width, height, ColorType.RGBA_8888, alpha)
-            // Copy and convert directly into Skia-owned premultiplied pixels before releasing the plane.
-            if (!bitmap.allocN32Pixels(width, height)) return false
-            Pixmap.make(info, Pointer.nativeValue(plane), stride.value.toInt()).use { from ->
-                checkNotNull(bitmap.peekPixels()).use { to -> from.readPixels(to) }
-            }
+            copyRgbaPlane(image, width, height, bitmap)
         } finally {
             image?.let(::heif_image_release)
             handle?.let(::heif_image_handle_release)
             heif_context_free(context)
         }
     }
+
+private fun WindowsHeifApi.copyRgbaPlane(image: Pointer, width: Int, height: Int, bitmap: Bitmap): Boolean {
+    if (heif_image_get_width(image, heifChannelInterleaved) != width ||
+        heif_image_get_height(image, heifChannelInterleaved) != height) return false
+    val stride = LongByReference()
+    val plane = heif_image_get_plane_readonly2(image, heifChannelInterleaved, stride) ?: return false
+    if (stride.value !in width * 4L..Int.MAX_VALUE.toLong() / height) return false
+    val alpha = if (heif_image_is_premultiplied_alpha(image) != 0) ColorAlphaType.PREMUL else ColorAlphaType.UNPREMUL
+    val info = ImageInfo(width, height, ColorType.RGBA_8888, alpha)
+    // Copy and convert directly into Skia-owned premultiplied pixels before releasing the plane.
+    if (!bitmap.allocN32Pixels(width, height)) return false
+    return Pixmap.make(info, Pointer.nativeValue(plane), stride.value.toInt()).use { from ->
+        checkNotNull(bitmap.peekPixels()).use { to -> from.readPixels(to) }
+    }
+}
 
 /** libheif 1.20, Windows x64. size_t is 64-bit and heif_error is returned by value. */
 internal interface WindowsHeifApi : Library {

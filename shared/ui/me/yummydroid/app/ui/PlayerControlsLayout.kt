@@ -75,6 +75,26 @@ internal fun PlaybackIcon(
     val input = if (repeatOnHold && enabled && LocalWindowInfo.current.isWindowFocused) {
         remember { MutableInteractionSource() }
     } else null
+    val click = rememberPlaybackClick(input, onClick)
+    ActionHint(label) {
+        IconButton(
+            onClick = click,
+            enabled = enabled, interactionSource = input,
+            modifier = modifier.navigationFocusTarget(enabled = enabled).onFocusChanged { hasFocus = it.isFocused },
+            colors = IconButtonDefaults.iconButtonColors(
+                containerColor = if (focused) MaterialTheme.colorScheme.primary else Color.Transparent,
+                contentColor = if (focused) MaterialTheme.colorScheme.onPrimary else Color.White,
+                disabledContentColor = Color.White.copy(alpha = .35f),
+            ),
+        ) {
+            if (glyph == null) Icon(icon, label, Modifier.size(26.dp))
+            else Box(Modifier.clearAndSetSemantics { contentDescription = label }) { glyph(icon) }
+        }
+    }
+}
+
+@Composable
+private fun rememberPlaybackClick(input: MutableInteractionSource?, onClick: () -> Unit): () -> Unit {
     var repeated by remember(input) { mutableStateOf(false) }
     if (input != null) {
         val click by rememberUpdatedState(onClick)
@@ -96,21 +116,7 @@ internal fun PlaybackIcon(
             }
         }
     }
-    ActionHint(label) {
-        IconButton(
-            onClick = { if (repeated) repeated = false else onClick() },
-            enabled = enabled, interactionSource = input,
-            modifier = modifier.onFocusChanged { hasFocus = it.isFocused },
-            colors = IconButtonDefaults.iconButtonColors(
-                containerColor = if (focused) MaterialTheme.colorScheme.primary else Color.Transparent,
-                contentColor = if (focused) MaterialTheme.colorScheme.onPrimary else Color.White,
-                disabledContentColor = Color.White.copy(alpha = .35f),
-            ),
-        ) {
-            if (glyph == null) Icon(icon, label, Modifier.size(26.dp))
-            else Box(Modifier.clearAndSetSemantics { contentDescription = label }) { glyph(icon) }
-        }
-    }
+    return { if (repeated) repeated = false else onClick() }
 }
 
 @Composable
@@ -143,7 +149,8 @@ internal fun InlineTool(tool: PlayerTool, size: Dp, modifier: Modifier) {
             ActionHint(tool.label) {
                 IconButton(
                     onClick = tool.invoke,
-                    modifier = button.onFocusChanged { hasFocus = it.isFocused }.semantics { contentDescription = tool.label },
+                    modifier = button.navigationFocusTarget().onFocusChanged { hasFocus = it.isFocused }
+                        .semantics { contentDescription = tool.label },
                     colors = IconButtonDefaults.iconButtonColors(
                         containerColor = if (focused) MaterialTheme.colorScheme.primary else Color.Transparent,
                         contentColor = if (focused) MaterialTheme.colorScheme.onPrimary else Color.White,
@@ -173,24 +180,7 @@ internal fun PlayerMore(tools: List<PlayerTool>, size: Dp, expanded: Boolean, sh
         val entries: @Composable ColumnScope.() -> Unit = {
             tools.forEachIndexed { index, tool ->
                 key(tool.label) {
-                    var hasFocus by remember { mutableStateOf(false) }
-                    val focused = hasFocus && showsKeyboardFocus()
-                    val row = Modifier.padding(horizontal = 6.dp)
-                        .then(if (index == 0) Modifier.focusRequester(first) else Modifier)
-                        .onFocusChanged { hasFocus = it.hasFocus }
-                        .background(if (focused) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(12.dp))
-                    val text = if (tool.compactText) "${tool.label} · ${tool.value}" else tool.label
-                    DropdownMenuItem(
-                        text = { Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            color = if (focused) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface) },
-                        trailingIcon = tool.custom?.let { render -> { render(Modifier.size(48.dp)) } },
-                        onClick = {
-                            // A native action needs its attached button to present the system dialog.
-                            if (tool.custom == null) dismiss()
-                            tool.invoke()
-                        },
-                        modifier = row.semantics { contentDescription = tool.label },
-                    )
+                    PlayerMoreEntry(tool, if (index == 0) first else null, dismiss)
                 }
             }
             LaunchedEffect(Unit) { withFrameNanos { }; first.requestFocusSafely() }
@@ -209,4 +199,26 @@ internal fun PlayerMore(tools: List<PlayerTool>, size: Dp, expanded: Boolean, sh
             }
         }
     }
+}
+
+@Composable
+private fun PlayerMoreEntry(tool: PlayerTool, first: FocusRequester?, dismiss: () -> Unit) {
+    var hasFocus by remember { mutableStateOf(false) }
+    val focused = hasFocus && showsKeyboardFocus()
+    val row = Modifier.padding(horizontal = 6.dp)
+        .then(if (first != null) Modifier.focusRequester(first) else Modifier)
+        .onFocusChanged { hasFocus = it.hasFocus }
+        .background(if (focused) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(12.dp))
+    val text = if (tool.compactText) "${tool.label} · ${tool.value}" else tool.label
+    DropdownMenuItem(
+        text = { Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            color = if (focused) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface) },
+        trailingIcon = tool.custom?.let { render -> { render(Modifier.size(48.dp)) } },
+        onClick = {
+            // A native action needs its attached button to present the system dialog.
+            if (tool.custom == null) dismiss()
+            tool.invoke()
+        },
+        modifier = row.semantics { contentDescription = tool.label },
+    )
 }

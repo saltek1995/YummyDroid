@@ -219,6 +219,38 @@ class CommunityReadingDialogTest {
     @Test
     fun authorCanUndoTheirVoteEditOnlyTheTitleAndCancelBeforeDeleting() {
         val patches = CopyOnWriteArrayList<String>()
+        showAuthorPosts(patches)
+        awaitAction(hasText("Before")).performClick()
+        awaitText("Original formatting")
+        awaitAction(hasContentDescription("Like · 4")).assertIsNotSelected().performClick()
+        awaitAction(hasContentDescription("Like · 5")).assertIsSelected().performClick()
+        awaitAction(hasContentDescription("Like · 4")).assertIsNotSelected()
+        assertEquals(
+            listOf("PUT /posts/7/vote", "DELETE /posts/7/vote"),
+            requests.filter { it.url.encodedPath.endsWith("/vote") }.map { it.route },
+        )
+        awaitAction(hasContentDescription("Edit post")).performClick()
+        awaitText("Anime news")
+        compose.onNode(hasSetTextAction() and hasText("Before")).performTextReplacement("After")
+        awaitAction(hasText("Save")).performClick()
+        awaitText("Save your changes to this post?")
+        val confirmation = hasAnyAncestor(hasAnyDescendant(hasText("Save your changes to this post?")))
+        awaitAction(hasText("Save") and confirmation).performClick()
+        awaitText("Changes saved")
+        assertEquals(listOf("""{"title":"After"}"""), patches.toList())
+        awaitAction(hasText("After")).performClick()
+        awaitText("Original formatting")
+        awaitAction(hasContentDescription("Delete post")).performClick()
+        compose.onNodeWithText("Cancel").performClick()
+        assertTrue(requests.none { it.route == "DELETE /posts/7" })
+        awaitAction(hasContentDescription("Delete post")).performClick()
+        compose.onNodeWithText("Delete").performClick()
+        awaitText("Post deleted")
+        awaitText("This user has no posts yet")
+        assertEquals(1, requests.count { it.route == "DELETE /posts/7" })
+    }
+
+    private fun showAuthorPosts(patches: CopyOnWriteArrayList<String>) {
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             requests += request
@@ -256,34 +288,6 @@ class CommunityReadingDialogTest {
                 YummyDroidTheme { UserNews(repository, 42) { error("Unexpected dismissal") } }
             }
         }
-        awaitAction(hasText("Before")).performClick()
-        awaitText("Original formatting")
-        awaitAction(hasContentDescription("Like · 4")).assertIsNotSelected().performClick()
-        awaitAction(hasContentDescription("Like · 5")).assertIsSelected().performClick()
-        awaitAction(hasContentDescription("Like · 4")).assertIsNotSelected()
-        assertEquals(
-            listOf("PUT /posts/7/vote", "DELETE /posts/7/vote"),
-            requests.filter { it.url.encodedPath.endsWith("/vote") }.map { it.route },
-        )
-        awaitAction(hasContentDescription("Edit post")).performClick()
-        awaitText("Anime news")
-        compose.onNode(hasSetTextAction() and hasText("Before")).performTextReplacement("After")
-        awaitAction(hasText("Save")).performClick()
-        awaitText("Save your changes to this post?")
-        val confirmation = hasAnyAncestor(hasAnyDescendant(hasText("Save your changes to this post?")))
-        awaitAction(hasText("Save") and confirmation).performClick()
-        awaitText("Changes saved")
-        assertEquals(listOf("""{"title":"After"}"""), patches.toList())
-        awaitAction(hasText("After")).performClick()
-        awaitText("Original formatting")
-        awaitAction(hasContentDescription("Delete post")).performClick()
-        compose.onNodeWithText("Cancel").performClick()
-        assertTrue(requests.none { it.route == "DELETE /posts/7" })
-        awaitAction(hasContentDescription("Delete post")).performClick()
-        compose.onNodeWithText("Delete").performClick()
-        awaitText("Post deleted")
-        awaitText("This user has no posts yet")
-        assertEquals(1, requests.count { it.route == "DELETE /posts/7" })
     }
 
     private fun showGuestFeed(reviews: Boolean, respond: (Request) -> String) {

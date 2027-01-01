@@ -70,6 +70,15 @@ class YummyDroidRuntimeTest {
 
         val guest = state.withEndedProfileSession(settings)
 
+        assertAccountPanelsCleared(guest)
+        assertEquals(filters.copy(userMarks = emptySet()), guest.filters)
+        assertEquals(settings.savedBrowseFilters, guest.filters)
+        assertEquals(PreferredQuality.P720, guest.settings.defaultQuality)
+        assertLocalMediaPreserved(state, guest)
+        assertEquals(guest, guest.withEndedProfileSession(settings))
+    }
+
+    private fun assertAccountPanelsCleared(guest: YummyDroidUiState) {
         assertEquals(AuthUiState(), guest.auth)
         assertEquals(LoadState.Ready(null), guest.animeMark)
         assertEquals(LoadState.Ready(emptyList()), guest.globalSubscriptions.load)
@@ -77,14 +86,13 @@ class YummyDroidRuntimeTest {
         assertNull(guest.localWatchHistoryMergePrompt)
         assertNull(guest.commentSubmission)
         assertFalse(guest.playbackHistoryLoading)
-        assertEquals(filters.copy(userMarks = emptySet()), guest.filters)
-        assertEquals(settings.savedBrowseFilters, guest.filters)
-        assertEquals(PreferredQuality.P720, guest.settings.defaultQuality)
+    }
+
+    private fun assertLocalMediaPreserved(state: YummyDroidUiState, guest: YummyDroidUiState) {
         assertSame(state.playerStream, guest.playerStream)
         assertSame(state.downloadQueue, guest.downloadQueue)
         assertSame(state.historyAnime, guest.historyAnime)
         assertSame(state.playbackHistory, guest.playbackHistory)
-        assertEquals(guest, guest.withEndedProfileSession(settings))
     }
 
     @Test

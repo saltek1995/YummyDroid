@@ -55,15 +55,8 @@ class AppFunctionService : android.app.appfunctions.AppFunctionService() {
                 }
                 ensureActive()
                 result
-            } catch (error: AppFunctionException) {
-                return@launch callback.onError(error)
-            } catch (_: TimeoutCancellationException) {
-                return@launch callback.onError(AppFunctionException(AppFunctionException.ERROR_APP_UNKNOWN_ERROR, "Timed out"))
-            } catch (_: CancellationException) {
-                return@launch callback.onError(AppFunctionException(AppFunctionException.ERROR_CANCELLED, "Cancelled"))
-            } catch (_: Exception) {
-                // Provider errors can contain private URLs or response bodies.
-                return@launch callback.onError(AppFunctionException(AppFunctionException.ERROR_APP_UNKNOWN_ERROR, "Unavailable"))
+            } catch (error: Exception) {
+                return@launch callback.onError(error.asAppFunctionError())
             } finally {
                 cancellationSignal.setOnCancelListener(null)
             }
@@ -75,6 +68,15 @@ class AppFunctionService : android.app.appfunctions.AppFunctionService() {
         scope.cancel()
         super.onDestroy()
     }
+}
+
+// Never pass a provider error message through to the caller. It can contain private URLs or response bodies.
+@RequiresApi(36)
+internal fun Exception.asAppFunctionError(): AppFunctionException = when (this) {
+    is AppFunctionException -> this
+    is TimeoutCancellationException -> AppFunctionException(AppFunctionException.ERROR_APP_UNKNOWN_ERROR, "Timed out")
+    is CancellationException -> AppFunctionException(AppFunctionException.ERROR_CANCELLED, "Cancelled")
+    else -> AppFunctionException(AppFunctionException.ERROR_APP_UNKNOWN_ERROR, "Unavailable")
 }
 
 @RequiresApi(36)
@@ -101,39 +103,11 @@ internal class AppFunctionRouter(
     private val nowSeconds: () -> Long = { System.currentTimeMillis() / 1000 },
 ) {
     suspend fun execute(function: String, parameters: GenericDocument): ExecuteAppFunctionResponse {
-        val names = parameters.propertyNames
         val cards = when (function) {
-            APP_FUNCTION_SEARCH -> {
-                if (names != setOf("query")) invalid()
-                val raw = parameters.getPropertyStringArray("query")?.singleOrNull() ?: invalid()
-                if (raw.length > 128 || raw.any(Char::isISOControl) || raw.trim().length < 2) invalid()
-                search(raw.trim(), MAX_RESULTS).asSequence()
-                    .filter { it.id > 0 && it.title.isNotBlank() }
-                    .distinctBy { it.id }.take(MAX_RESULTS).map { it.card() }.toList()
-            }
-            APP_FUNCTION_DETAILS -> {
-                if (names != setOf("animeId")) invalid()
-                val id = parameters.getPropertyLongArray("animeId")?.singleOrNull()?.takeIf { it > 0 } ?: invalid()
-                val anime = details(id)
-                check(anime.id == id && anime.title.isNotBlank())
-                listOf(anime.card(includeDescription = true))
-            }
-            APP_FUNCTION_SCHEDULE -> {
-                if (names.isNotEmpty()) invalid()
-                val now = nowSeconds()
-                schedule().asSequence()
-                    .filter { it.nextEpisodeAtSeconds > now && it.anime.id > 0 && it.anime.title.isNotBlank() }
-                    .sortedBy { it.nextEpisodeAtSeconds }.distinctBy { it.anime.id }.take(MAX_RESULTS)
-                    .map { it.anime.card(nextEpisode = it.nextEpisodeAtSeconds) }.toList()
-            }
-            APP_FUNCTION_CONTINUE -> {
-                if (names.isNotEmpty()) invalid()
-                val viewer = allowedViewer() ?: disabled()
-                val progress = latest(viewer)
-                val result = listOfNotNull(progress?.toAnimeSummary()?.card(episode = progress.episode))
-                if (allowedViewer() != viewer) disabled()
-                result
-            }
+            APP_FUNCTION_SEARCH -> searchCards(parameters)
+            APP_FUNCTION_DETAILS -> listOf(detailCard(parameters))
+            APP_FUNCTION_SCHEDULE -> upcomingCards(parameters)
+            APP_FUNCTION_CONTINUE -> continueWatchingCards(parameters)
             else -> throw AppFunctionException(AppFunctionException.ERROR_FUNCTION_NOT_FOUND, "Unknown function")
         }
         val document = GenericDocument.Builder<GenericDocument.Builder<*>>("", "", "")
@@ -142,11 +116,61 @@ internal class AppFunctionRouter(
         return ExecuteAppFunctionResponse(document)
     }
 
+    private fun GenericDocument.requireFields(vararg names: String) {
+        if (propertyNames != names.toSet()) invalid()
+    }
+
+    private fun GenericDocument.searchQuery(): String {
+        requireFields("query")
+        val raw = getPropertyStringArray("query")?.singleOrNull() ?: invalid()
+        if (raw.length > 128 || raw.any(Char::isISOControl)) invalid()
+        return raw.trim().takeIf { it.length >= 2 } ?: invalid()
+    }
+
+    private suspend fun searchCards(parameters: GenericDocument): List<GenericDocument> {
+        val query = parameters.searchQuery()
+        return search(query, MAX_RESULTS).asSequence()
+            .filter { it.isCatalogEntry() }
+            .distinctBy { it.id }.take(MAX_RESULTS).map { it.card() }.toList()
+    }
+
+    private suspend fun detailCard(parameters: GenericDocument): GenericDocument {
+        parameters.requireFields("animeId")
+        val id = parameters.getPropertyLongArray("animeId")?.singleOrNull()?.takeIf { it > 0 } ?: invalid()
+        val anime = details(id)
+        check(anime.id == id && anime.title.isNotBlank())
+        return anime.card(includeDescription = true)
+    }
+
+    private suspend fun upcomingCards(parameters: GenericDocument): List<GenericDocument> {
+        parameters.requireFields()
+        val now = nowSeconds()
+        return schedule().asSequence()
+            .filter { it.nextEpisodeAtSeconds > now && it.anime.isCatalogEntry() }
+            .sortedBy { it.nextEpisodeAtSeconds }.distinctBy { it.anime.id }.take(MAX_RESULTS)
+            .map { it.anime.card(nextEpisode = it.nextEpisodeAtSeconds) }.toList()
+    }
+
+    private fun continueWatchingCards(parameters: GenericDocument): List<GenericDocument> {
+        parameters.requireFields()
+        val viewer = allowedViewer() ?: disabled()
+        val progress = latest(viewer)
+        val cards = listOfNotNull(progress?.toAnimeSummary()?.card(episode = progress.episode))
+        if (allowedViewer() != viewer) disabled()
+        return cards
+    }
+
+    private fun Anime.isCatalogEntry() = id > 0 && title.isNotBlank()
+
     private fun invalid(): Nothing =
         throw AppFunctionException(AppFunctionException.ERROR_INVALID_ARGUMENT, "Invalid parameters")
 
     private fun disabled(): Nothing =
         throw AppFunctionException(AppFunctionException.ERROR_DISABLED, "Continue watching is unavailable")
+
+    private fun GenericDocument.Builder<*>.optionalText(name: String, value: String?, limit: Int) {
+        if (!value.isNullOrBlank()) setPropertyString(name, value.take(limit))
+    }
 
     // Only allowlisted text and a validated catalog route can leave the app.
     private fun Anime.card(
@@ -158,10 +182,10 @@ internal class AppFunctionRouter(
         card.setPropertyLong("animeId", id)
         card.setPropertyString("title", title.trim().take(256))
         card.setPropertyString("url", "${DEFAULT_SITE_BASE_URL.trimEnd('/')}/catalog/item/$id")
-        if (meta.isNotBlank()) card.setPropertyString("meta", meta.take(256))
-        if (includeDescription && description.isNotBlank()) card.setPropertyString("description", description.take(1500))
+        card.optionalText("meta", meta, 256)
+        if (includeDescription) card.optionalText("description", description, 1500)
         if (nextEpisode != null) card.setPropertyLong("nextEpisodeAtSeconds", nextEpisode)
-        if (!episode.isNullOrBlank()) card.setPropertyString("episode", episode.take(32))
+        card.optionalText("episode", episode, 32)
         return card.build()
     }
 }

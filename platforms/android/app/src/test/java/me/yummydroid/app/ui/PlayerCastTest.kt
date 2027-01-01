@@ -167,7 +167,9 @@ class PlayerCastTest {
             PlaybackChangeKind.Voice to video.copy(id = 3L, dubbing = "Another studio"),
         )
         for ((kind, target) in targets) for (playing in listOf(false, true)) {
-            val change = video.castPlaybackSelection(target, PreferredQuality.P720, 42_500L, playing, null, !playing)
+            val change = video.castPlaybackSelection(
+                target, PreferredQuality.P720, CastPlaybackReturnState(42_500L, playing), null, !playing,
+            )
             assertEquals(kind, change.kind)
             assertEquals(42_500L, change.positionMs)
             assertEquals(playing, change.playWhenReady)
@@ -179,14 +181,17 @@ class PlayerCastTest {
     fun episodeStartsOnConfirmationAndCancelledChoiceCannotStartAnotherSelection() {
         val video = castVideo()
         val next = video.copy(id = 2L, episode = "2", index = 2)
-        val request = video.castPlaybackSelection(next, PreferredQuality.Auto, 7_000L, false, null, true)
+        val receiver = CastPlaybackReturnState(7_000L, false)
+        val request = video.castPlaybackSelection(next, PreferredQuality.Auto, receiver, null, true)
         assertEquals(PlaybackChangeKind.Episode, request.kind)
         assertEquals(0L, request.positionMs)
         assertTrue(request.playWhenReady)
         assertFalse(request.previousPlayWhenReady)
-        val afterCancel = video.castPlaybackSelection(video, PreferredQuality.P720, 7_000L, false, null, true)
+        val afterCancel = video.castPlaybackSelection(video, PreferredQuality.P720, receiver, null, true)
         assertFalse(afterCancel.playWhenReady)
-        val replacement = video.castPlaybackSelection(video, PreferredQuality.P480, 0L, false, 8_000L, true)
+        val replacement = video.castPlaybackSelection(
+            video, PreferredQuality.P480, CastPlaybackReturnState(0L, false), 8_000L, true,
+        )
         assertTrue(replacement.playWhenReady)
         assertEquals(8_000L, replacement.positionMs)
     }

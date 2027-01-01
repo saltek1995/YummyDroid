@@ -84,21 +84,23 @@ suspend fun YummyAnimeApi.getNewsPage(
         if (category != null) add("category" to category)
     }
     val rows = transport.get<List<ReadingPostDto>>("/posts", params)
-    rows.filter { ownerId == null || it.isAuthor(ownerId) }.map { post ->
-        ReadingSummary(
-            id = post.id,
-            title = post.title.readableText(),
-            author = post.user?.nickname.orEmpty().readableText(),
-            authorId = post.user?.id?.takeIf { it > 0 },
-            createdAtSeconds = post.createdAt,
-            preview = post.preview.readableText(),
-            category = post.category?.title.orEmpty().readableText(),
-            imageUrl = post.image.normalizeUrl().takeIf {
-                it.startsWith("https://") || it.startsWith("http://")
-            }.orEmpty(),
-        )
-    }.readingPage(offset, rows.size, MAX_POST_SKIP)
+    rows.filter { ownerId == null || it.isAuthor(ownerId) }
+        .map { it.summary() }
+        .readingPage(offset, rows.size, MAX_POST_SKIP)
 }
+
+private fun ReadingPostDto.summary() = ReadingSummary(
+    id = id,
+    title = title.readableText(),
+    author = user?.nickname.orEmpty().readableText(),
+    authorId = user?.id?.takeIf { it > 0 },
+    createdAtSeconds = createdAt,
+    preview = preview.readableText(),
+    category = category?.title.orEmpty().readableText(),
+    imageUrl = image.normalizeUrl().takeIf {
+        it.startsWith("https://") || it.startsWith("http://")
+    }.orEmpty(),
+)
 
 private fun ReadingOrder.sortValue(posts: Boolean) = when (this) {
     ReadingOrder.Newest -> "new"
@@ -127,19 +129,21 @@ suspend fun YummyAnimeApi.getAnimeReviewPage(
     order: ReadingOrder = ReadingOrder.Newest,
 ): ReadingPage = withContext(Dispatchers.IO) {
     require(animeId > 0 && offset in 0..MAX_REVIEW_OFFSET)
-    loadAnimeReviewPage(animeId, null, token?.takeIf { it.isNotBlank() }, offset, order)
+    loadAnimeReviewPage(animeId, ReviewAccess(null, token?.takeIf { it.isNotBlank() }), offset, order)
 }
 
+private class ReviewAccess(val profileId: Long?, val token: String?)
+
 private suspend fun YummyAnimeApi.loadAnimeReviewPage(
-    animeId: Long, profileId: Long?, token: String?, offset: Int, order: ReadingOrder,
+    animeId: Long, access: ReviewAccess, offset: Int, order: ReadingOrder,
 ): ReadingPage {
     val response = transport.get<ReadingReviewsDto>(
         "/anime/$animeId/reviews",
         reviewParams(offset) + ("sort" to order.sortValue(posts = false)),
-        token,
+        access.token,
     )
-    return response.reviews.filter { it.readableBy(animeId, profileId) }.map { it.summary() }.readingPage(
-        offset, response.reviews.size, MAX_REVIEW_OFFSET, canAdd = profileId != null && response.canAdd,
+    return response.reviews.filter { it.readableBy(animeId, access.profileId) }.map { it.summary() }.readingPage(
+        offset, response.reviews.size, MAX_REVIEW_OFFSET, canAdd = access.profileId != null && response.canAdd,
     )
 }
 
@@ -274,7 +278,7 @@ class ReviewSession(private val api: YummyAnimeApi, val profileId: Long, token: 
         animeId: Long, offset: Int = 0, order: ReadingOrder = ReadingOrder.Newest,
     ): ReadingPage {
         require(animeId > 0 && offset in 0..MAX_REVIEW_OFFSET)
-        return verified { api.loadAnimeReviewPage(animeId, profileId, it, offset, order) }
+        return verified { api.loadAnimeReviewPage(animeId, ReviewAccess(profileId, it), offset, order) }
     }
 
     suspend fun getUserReviews(

@@ -8,6 +8,8 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import me.yummydroid.app.BrowseSection
 import me.yummydroid.app.LibraryGridPosition
 import me.yummydroid.app.LibraryPreferences
@@ -33,14 +35,17 @@ class DesktopLibraryPositionTest {
             settings.copy(reverse = true).gridKey(LibrarySection.All),
         )
         val expected = keys.mapIndexed { index, grid -> grid to position.copy(offset = index) }.toMap()
-        expected.forEach { (grid, saved) -> shelf.saveLibraryPosition(42, grid, saved) }
+        // A previous session saved several grids. Adding another must preserve the whole snapshot.
+        val positions = File(root, "library-positions-42.json")
+        positions.writeText(Json.encodeToString(expected - key))
+        shelf.saveLibraryPosition(42, key, expected.getValue(key))
         shelf.saveLibraryPosition(42, key, position.copy(first = -1))
         shelf.saveLibraryPosition(0, key, position)
         val reopened = DesktopShelf(root)
         assertEquals(expected, reopened.libraryPositions(42))
         assertTrue(reopened.libraryPositions(0).isEmpty())
         assertTrue(reopened.libraryPositions(7).isEmpty())
-        File(root, "library-positions-42.json").writeText("""{"$key":{"first":1,"through":2147483647}}""")
+        positions.writeText("""{"$key":{"first":1,"through":2147483647}}""")
         assertTrue(reopened.libraryPositions(42).isEmpty())
     }
 

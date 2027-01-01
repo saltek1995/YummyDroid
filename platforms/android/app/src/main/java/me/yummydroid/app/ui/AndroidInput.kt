@@ -12,6 +12,12 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import me.yummydroid.app.isTelevisionDevice
 import me.yummydroid.app.ui.components.clearFocusAfterTouch
 
+private fun ActivityManager?.hasLimitedMemory(): Boolean =
+    this == null || isLowRamDevice || memoryClass <= 128
+
+private fun InputDevice?.isPhysicalKeyboard(): Boolean =
+    this != null && !isVirtual && keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC
+
 @Composable
 internal fun rememberClientInput(): ClientInput {
     val context = LocalContext.current
@@ -21,11 +27,8 @@ internal fun rememberClientInput(): ClientInput {
         ClientInput(
             remote = mode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION ||
                 context.isTelevisionDevice(),
-            lowMemory = memory == null || memory.isLowRamDevice || memory.memoryClass <= 128,
-            keyboardEvent = { event ->
-                val source = event.nativeKeyEvent.device
-                source != null && !source.isVirtual && source.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC
-            },
+            lowMemory = memory.hasLimitedMemory(),
+            keyboardEvent = { event -> event.nativeKeyEvent.device.isPhysicalKeyboard() },
             windowOwnsInput = {
                 LocalWindowInfo.current.isWindowFocused &&
                     LocalAppNavigationController.current.ownsFocus(LocalView.current)

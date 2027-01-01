@@ -21,6 +21,7 @@ import me.yummydroid.app.data.isHlsManifestBody
 import me.yummydroid.app.data.mimeTypeFromUrl
 import me.yummydroid.app.data.parseDashDocument
 import me.yummydroid.app.data.playbackMimeType
+import me.yummydroid.app.data.videoPlaylistLines
 import me.yummydroid.app.playbackHttpFailure
 import me.yummydroid.app.playbackSourceFailure
 import me.yummydroid.app.player.VideoInput
@@ -29,6 +30,7 @@ import me.yummydroid.app.player.publicPlaybackHeaders
 import okhttp3.Call
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -59,21 +61,7 @@ internal class WindowsVlcDataSource(
         .apply {
             if (input.provider == PlaybackProvider.Cvh) addInterceptor(CvhMediaResponseInterceptor(origin.host))
         }
-        .addInterceptor { chain ->
-            val initial = chain.request()
-            val target = initial.url
-            require(desktopWebUri(target.toString()) != null)
-            val sameOrigin = target.scheme == origin.scheme && target.host == origin.host && target.port == origin.port
-            val dynamic = session?.takeIf { sameOrigin || it.permitsMediaOrigin(target) }?.requestHeaders(target.toString())
-            val scoped = mergePlaybackRequestHeaders(
-                if (sameOrigin) headers else headers.publicPlaybackHeaders(), sessionHeaders = dynamic,
-            )
-            val request = initial.newBuilder()
-            for ((name, value) in scoped) {
-                if (name.lowercase() !in managedHeaders) request.header(name, value)
-            }
-            chain.proceed(request.build())
-        }
+        .addInterceptor(::applyRequestHeaders)
         .build()
     private val resources = ConcurrentHashMap<String, Resource>()
     private val paths = mutableMapOf<Resource, String>()
@@ -110,6 +98,22 @@ internal class WindowsVlcDataSource(
         server.start()
     }
 
+    private fun applyRequestHeaders(chain: Interceptor.Chain): Response {
+        val initial = chain.request()
+        val target = initial.url
+        require(desktopWebUri(target.toString()) != null)
+        val sameOrigin = target.scheme == origin.scheme && target.host == origin.host && target.port == origin.port
+        val sessionHeaders = session?.takeIf { sameOrigin || it.permitsMediaOrigin(target) }?.requestHeaders(target.toString())
+        val scoped = mergePlaybackRequestHeaders(
+            if (sameOrigin) headers else headers.publicPlaybackHeaders(), sessionHeaders = sessionHeaders,
+        )
+        val request = initial.newBuilder()
+        for ((name, value) in scoped) {
+            if (name.lowercase() !in managedHeaders) request.header(name, value)
+        }
+        return chain.proceed(request.build())
+    }
+
     @Synchronized
     private fun register(url: HttpUrl, hint: Manifest?): String {
         require(desktopWebUri(url.toString()) != null)
@@ -133,6 +137,10 @@ internal class WindowsVlcDataSource(
         val range = exchange.requestHeaders.getFirst("Range")?.takeIf { resource.manifest == null }
         if (range != null && !byteRange.matches(range)) return exchange.sendResponseHeaders(416, -1)
         exchange.responseHeaders.set("Cache-Control", "no-store")
+        fetch(exchange, resource, head, range)
+    }
+
+    private fun fetch(exchange: HttpExchange, resource: Resource, head: Boolean, range: String?) {
         val previousFailure = failure
         val generation = segments.generation
         var target = resource.url
@@ -185,70 +193,82 @@ internal class WindowsVlcDataSource(
             recordFailure(playbackHttpFailure(response.code, response.headers.toMultimap()))
             return exchange.sendResponseHeaders(response.code, -1)
         }
-        val body = response.body
+        val kind = manifestKind(response, resource)
+        if (kind != null && response.request.method != "HEAD") {
+            sendManifest(exchange, response, resource, head, kind)
+        } else {
+            sendMedia(exchange, response, resource, head, generation)
+        }
+    }
+
+    private fun manifestKind(response: Response, resource: Resource): Manifest? {
         val kind = resource.manifest ?: manifest(response.header("Content-Type"))
             ?: manifest(response.request.url.toString().mimeTypeFromUrl())
-            ?: if (inspectManifest && resource.url == origin && response.request.method == "GET" &&
-                response.request.header("Range")?.startsWith("bytes=0-") != false) {
-                // Some captured master URLs have neither a file extension nor a useful MIME type.
-                val prefix = upstream { response.peekBody(512).string() }
-                when {
-                    prefix.isHlsManifestBody() -> Manifest.Hls
-                    prefix.isDashManifestBody() -> Manifest.Dash
-                    else -> null
-                }
-            } else null
-        if (kind != null && response.request.method != "HEAD") {
-            val limit = if (kind == Manifest.Dash) MAX_DASH_MANIFEST_BYTES.toInt() else MAX_PLAYLIST_BYTES
-            val data = upstream { body.byteStream().readNBytes(limit + 1) }
-            require(data.size <= limit)
-            val text = data.decodeToString()
-            val base = response.request.url
-            val output = when (kind) {
-                Manifest.Hls -> rewrite(text, base).encodeToByteArray().also {
-                    if (!head) segments.hls(text, resource.url, base)
-                }
-                Manifest.Dash -> {
-                    val document = parseDashDocument(text, audioRole)
-                    if (!head) segments.dash(document, base)
-                    dash.rewriteVlcDash(document, base)
-                }
-            }
-            exchange.responseHeaders.set("Content-Type", kind.type)
-            exchange.responseHeaders.set("Content-Length", output.size.toString())
-            exchange.sendResponseHeaders(200, if (head) -1 else output.size.toLong())
-            if (!head) exchange.responseBody.write(output)
-            return
+        if (kind != null || !inspectManifest || resource.url != origin) return kind
+        val request = response.request
+        if (request.method != "GET" || request.header("Range")?.startsWith("bytes=0-") == false) return null
+        // Some captured master URLs have neither a file extension nor a useful MIME type.
+        val prefix = upstream { response.peekBody(512).string() }
+        return when {
+            prefix.isHlsManifestBody() -> Manifest.Hls
+            prefix.isDashManifestBody() -> Manifest.Dash
+            else -> null
         }
+    }
+
+    private fun sendManifest(exchange: HttpExchange, response: Response, resource: Resource, head: Boolean, kind: Manifest) {
+        val limit = if (kind == Manifest.Dash) MAX_DASH_MANIFEST_BYTES.toInt() else MAX_PLAYLIST_BYTES
+        val data = upstream { response.body.byteStream().readNBytes(limit + 1) }
+        require(data.size <= limit)
+        val text = data.decodeToString()
+        val base = response.request.url
+        val output = when (kind) {
+            Manifest.Hls -> rewrite(text, base).encodeToByteArray().also {
+                if (!head) segments.hls(text, resource.url, base)
+            }
+            Manifest.Dash -> {
+                val document = parseDashDocument(text, audioRole)
+                if (!head) segments.dash(document, base)
+                dash.rewriteVlcDash(document, base)
+            }
+        }
+        exchange.responseHeaders.set("Content-Type", kind.type)
+        exchange.responseHeaders.set("Content-Length", output.size.toString())
+        exchange.sendResponseHeaders(200, if (head) -1 else output.size.toLong())
+        if (!head) exchange.responseBody.write(output)
+    }
+
+    private fun sendMedia(exchange: HttpExchange, response: Response, resource: Resource, head: Boolean, generation: Long) {
         for (name in listOf("Content-Type", "Content-Range", "Accept-Ranges", "Content-Length")) {
             response.header(name)?.let { exchange.responseHeaders.set(name, it) }
         }
+        val body = response.body
         val length = body.contentLength()
-        exchange.sendResponseHeaders(response.code, if (head || length == 0L) -1 else length.coerceAtLeast(0))
-        if (!head && length != 0L) {
-            val stream = body.byteStream()
-            val buffer = ByteArray(32 * 1024)
-            var completed = 0L
-            exchange.responseBody.use { output ->
-                while (true) {
-                    val count = upstream { stream.read(buffer) }
-                    if (count < 0) break
-                    received.addAndGet(count.toLong())
-                    output.write(buffer, 0, count)
-                    completed += count
-                }
+        if (head || length == 0L) return exchange.sendResponseHeaders(response.code, -1)
+        exchange.sendResponseHeaders(response.code, length.coerceAtLeast(0))
+        val stream = body.byteStream()
+        val buffer = ByteArray(32 * 1024)
+        var completed = 0L
+        exchange.responseBody.use { output ->
+            while (true) {
+                val count = upstream { stream.read(buffer) }
+                if (count < 0) break
+                received.addAndGet(count.toLong())
+                output.write(buffer, 0, count)
+                completed += count
             }
-            bytes.addAndGet(completed)
-            if (length < 0 || completed == length) {
-                segments.delivered(resource.url, generation, response.code, response.header("Content-Range"), completed)
-            }
+        }
+        bytes.addAndGet(completed)
+        if (length < 0 || completed == length) {
+            val delivery = VlcSegmentDelivery(response.code, response.header("Content-Range"), completed)
+            segments.delivered(resource.url, generation, delivery)
         }
     }
 
     private fun rewrite(text: String, base: HttpUrl): String {
         require(text.lineSequence().first().trim() == "#EXTM3U")
         var variant: Manifest? = null
-        return text.lineSequence().joinToString("\n") { raw ->
+        return text.videoPlaylistLines().joinToString("\n") { raw ->
             val line = raw.trim()
             when {
                 line.isEmpty() -> ""

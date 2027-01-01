@@ -236,6 +236,9 @@
     <string name="ui_quality_not_found">quality not found</string>
     <string name="ui_queued">Queued</string>
     <string name="ui_rate_anime">Rate anime</string>
+    <string name="ui_rating_overall">Overall rating: %1$s</string>
+    <string name="ui_rating_personal">Your rating: %1$d</string>
+    <string name="ui_rating_unset">You have not rated this yet</string>
     <string name="ui_rating">Rating</string>
     <string name="ui_rating_5709e2">Rating</string>
     <string name="ui_sort_random">Random</string>
@@ -330,7 +333,8 @@
     <string name="ui_update_download_title">Downloading update</string>
     <string name="ui_update_downloaded_text">Open the Android installer</string>
     <string name="ui_update_downloaded_title">Update downloaded</string>
-    <string name="ui_update_install_permission_text">After allowing installs, press \"Update\" in the app again</string>
+    <string name="ui_update_incomplete">The download was interrupted. Try downloading the update again.</string>
+    <string name="ui_update_install_permission_text">Allow installation and return to the app.</string>
     <string name="ui_update_install_permission_title">Allow installation</string>
     <string name="ui_update_save_apk_failed">Could not save APK</string>
     <string name="ui_videos_cards_and_progress">Videos, cards and progress</string>
@@ -363,6 +367,8 @@
         <item quantity="one">%d unread notification</item>
         <item quantity="other">%d unread notifications</item>
     </plurals>
+    <string name="ui_download_delete_failed">Could not remove the download. Check file access and try again.</string>
+    <string name="ui_cache_clear_failed">Could not clear the entire cache. Check file access and try again.</string>
     <string name="ui_cache_cleared">Cache cleared</string>
     <string name="ui_could_not_select_video_source">Could not select video source</string>
     <string name="ui_enter_login_and_password">Enter login and password</string>

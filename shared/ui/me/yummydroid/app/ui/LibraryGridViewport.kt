@@ -46,31 +46,35 @@ internal class LibraryGridViewport(
                 return@LaunchedEffect
             }
             if (loading || failed) return@LaunchedEffect
-            if (pending) {
-                // Loading and retry footers can be the only measured row until the data arrives.
-                if (!enteringFromEdge) {
-                    focusedIndex = position.focusIndex(items)
-                    if (position.first != grid.firstVisibleItemIndex || position.offset != grid.firstVisibleItemScrollOffset) {
-                        grid.requestScrollToItem(position.first.coerceAtMost(items.lastIndex), position.offset)
-                    }
-                }
-                pending = false
-            }
+            if (pending) restorePosition(items, enteringFromEdge)
             // Let the new items replace the old layout before observing its visible range.
             withFrameNanos { }
-            snapshotFlow {
-                val visible = grid.layoutInfo.visibleItemsInfo
-                if (grid.isScrollInProgress || visible.isEmpty()) return@snapshotFlow null
-                position.capture(
-                    items, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset,
-                    visible.last().index, focusedIndex,
-                )
-            }.collect { next ->
+            snapshotFlow { visiblePosition(items) }.collect { next ->
                 if (next != null) {
                     position = next
                     save(next)
                 }
             }
         }
+    }
+
+    private fun restorePosition(items: List<Anime>, enteringFromEdge: Boolean) {
+        // Loading and retry footers can be the only measured row until the data arrives.
+        if (!enteringFromEdge) {
+            focusedIndex = position.focusIndex(items)
+            if (position.first != grid.firstVisibleItemIndex || position.offset != grid.firstVisibleItemScrollOffset) {
+                grid.requestScrollToItem(position.first.coerceAtMost(items.lastIndex), position.offset)
+            }
+        }
+        pending = false
+    }
+
+    private fun visiblePosition(items: List<Anime>): LibraryGridPosition? {
+        val visible = grid.layoutInfo.visibleItemsInfo
+        if (grid.isScrollInProgress || visible.isEmpty()) return null
+        return position.capture(
+            items, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset,
+            visible.last().index, focusedIndex,
+        )
     }
 }

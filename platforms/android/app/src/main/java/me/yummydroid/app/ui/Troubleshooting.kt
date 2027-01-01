@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.util.Locale
 import me.yummydroid.app.AppRoute
+import me.yummydroid.app.DownloadQueueSnapshot
 import me.yummydroid.app.DownloadTaskState
 import me.yummydroid.app.LoadState
 import me.yummydroid.app.R
@@ -76,17 +77,22 @@ private fun YummyDroidUiState.troubleshootingEvents(): Set<TroubleshootingEvent>
     if (networkUnavailable) add(TroubleshootingEvent.NetworkUnavailable)
     if (auth.error != null) add(TroubleshootingEvent.AccountError)
     if (featured is LoadState.Error || searchResults is LoadState.Error) add(TroubleshootingEvent.CatalogError)
-    if (route is AppRoute.Details && (details is LoadState.Error || videos is LoadState.Error)) {
-        add(TroubleshootingEvent.DetailsError)
+    routeEvent()?.let { add(it) }
+    addDownloadEvents(downloadQueue)
+}
+
+private fun YummyDroidUiState.routeEvent(): TroubleshootingEvent? = when (route) {
+    is AppRoute.Details -> if (details is LoadState.Error || videos is LoadState.Error) TroubleshootingEvent.DetailsError else null
+    is AppRoute.Player -> when (playerStream) {
+        LoadState.Loading -> TroubleshootingEvent.StreamLoading
+        is LoadState.Ready -> TroubleshootingEvent.StreamReady
+        is LoadState.Error -> TroubleshootingEvent.StreamError
     }
-    if (route is AppRoute.Player) {
-        add(when (playerStream) {
-            LoadState.Loading -> TroubleshootingEvent.StreamLoading
-            is LoadState.Ready -> TroubleshootingEvent.StreamReady
-            is LoadState.Error -> TroubleshootingEvent.StreamError
-        })
-    }
-    for (task in downloadQueue.tasks) {
+    AppRoute.Home -> null
+}
+
+private fun MutableSet<TroubleshootingEvent>.addDownloadEvents(queue: DownloadQueueSnapshot) {
+    for (task in queue.tasks) {
         when {
             task.state == DownloadTaskState.Failed -> add(TroubleshootingEvent.DownloadFailed)
             task.waitingForUnmetered -> add(TroubleshootingEvent.DownloadWaiting)

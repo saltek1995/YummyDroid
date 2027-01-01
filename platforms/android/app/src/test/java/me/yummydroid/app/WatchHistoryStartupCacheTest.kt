@@ -19,6 +19,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import me.yummydroid.app.data.Anime
+import me.yummydroid.app.data.CaptchaRequiredException
 import me.yummydroid.app.data.PlaybackProgress
 import me.yummydroid.app.data.PlaybackProgressStorage
 import me.yummydroid.app.data.UserAnimeListMark
@@ -257,6 +258,35 @@ class WatchHistoryStartupCacheTest {
     }
 
     @Test
+    fun manualHistoryRefreshReportsOneResultAfterVerificationAndPreservesTheCacheWhileWaiting() = runBlocking {
+        val cached = watchHistoryProgress(1, 10, updatedAtMs = 10)
+        val fresh = watchHistoryProgress(2, 20, updatedAtMs = 20)
+        val stored = storage().apply { replaceAll(listOf(cached)) }
+        val state = state()
+        var retry: (suspend () -> Unit)? = null
+        val results = mutableListOf<Boolean>()
+        val runtime = runtime(this, state, stored, fetch = { _, offset ->
+            if (retry == null) throw CaptchaRequiredException("Verification")
+            if (offset == 0) listOf(fresh) else emptyList()
+        }, captcha = { failure, action ->
+            assertTrue(failure is CaptchaRequiredException)
+            retry = action
+            true
+        })
+        runtime.syncPlaybackHistoryFromSite(onManualRefresh = { results += it })
+        coroutineContext.job.children.toList().joinAll()
+        assertTrue(results.isEmpty())
+        assertEquals(listOf(cached), stored.readAll())
+        assertEquals(cached, state.value.historyProgress[cached.animeId])
+
+        checkNotNull(retry).invoke()
+        coroutineContext.job.children.toList().joinAll()
+        assertEquals(listOf(true), results)
+        assertEquals(listOf(fresh), stored.readAll())
+        assertEquals(mapOf(fresh.animeId to fresh), state.value.historyProgress)
+    }
+
+    @Test
     fun successfulEmptySiteHistoryRemovesCachedEntriesInsteadOfResurrectingThem() = runBlocking {
         val stored = storage().apply { replaceAll(listOf(watchHistoryProgress(1, 10, updatedAtMs = 10))) }
         val state = state()
@@ -471,6 +501,28 @@ class WatchHistoryStartupCacheTest {
         val newer = next.copy(groupKey = "", updatedAtMs = 15_000, positionMs = 400)
         assertEquals(listOf(newer), pending.reconcile(1, listOf(newer), stored.readHistoryRevision()) { true })
         assertTrue(stored.pendingChanges().isEmpty())
+    }
+
+    @Test
+    fun staleSnapshotCannotAcknowledgeAPlayerSaveMadeWhileWaitingForDelivery() = runBlocking {
+        val stored = storage()
+        stored.setHistoryMode(stored.viewer, SiteHistoryMode.Synchronize)
+        val old = watchHistoryProgress(1, 10, updatedAtMs = 10_000)
+        val newer = old.copy(positionMs = 1_500, updatedAtMs = 20_000)
+        stored.save(old)
+        val revision = stored.readHistoryRevision()
+        val delivery = ClientProgressDelivery()
+        val pending = PendingHistorySync(
+            stored, { _, _ -> error("Stale refresh must not upload") },
+            { _, _ -> error("Stale refresh must not delete") }, delivery,
+        )
+        delivery.record(old, this) { stored.save(newer) }
+        val snapshot = pending.prepare(1, listOf(old), revision) { true }
+        assertEquals(listOf(old), snapshot.rows)
+        assertTrue(snapshot.acknowledgements.isEmpty())
+        assertEquals(null, pending.commit(1, snapshot, revision) { true })
+        assertEquals(newer, stored.read(1))
+        assertEquals(newer, stored.pendingChanges(1).single().progress)
     }
 
     @Test

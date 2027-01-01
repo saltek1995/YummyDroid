@@ -90,19 +90,20 @@ internal class DesktopImageSource(
             if (!allowNetwork) cacheControl(CacheControl.FORCE_CACHE)
         }.build()
         // OkHttp reports a cache-only miss as 504. Waiting and retrying cannot recover it.
-        val retry = if (allowNetwork) ImageRetryPolicy(pause) else null
+        return fetchBytes(request, if (allowNetwork) ImageRetryPolicy(pause) else null)
+    }
+
+    private suspend fun fetchBytes(request: Request, retry: ImageRetryPolicy?): ByteArray? {
         while (true) {
             var failure: Response? = null
             val bytes = try {
                 client.withCancellableResponse(request) { response ->
-                    when {
-                        response.code != 200 -> {
-                            failure = response
-                            null
-                        }
-                        else -> response.body.byteStream().readNBytes(MAX_IMAGE_BYTES + 1)
-                            .takeIf { it.size in 1..MAX_IMAGE_BYTES }
+                    if (response.code != 200) {
+                        failure = response
+                        return@withCancellableResponse null
                     }
+                    response.body.byteStream().readNBytes(MAX_IMAGE_BYTES + 1)
+                        .takeIf { it.size in 1..MAX_IMAGE_BYTES }
                 }
             } catch (error: IOException) {
                 if (retry?.retry(error) == true) continue

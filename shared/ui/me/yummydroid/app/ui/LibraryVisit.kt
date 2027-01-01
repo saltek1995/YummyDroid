@@ -46,6 +46,7 @@ internal class LibraryVisit(
     val error get() = refreshError ?: (page.items as? LoadState.Error)?.message ?: page.paging.error
     val retryAppend get() = refreshError == null && page.paging.error != null
     val marks get() = page.marks ?: pages.snapshot?.marks
+    private val canSaveOnline get() = context.profileId != null && !context.offline
     private var edits = membershipEdits(pending)
 
     private fun membershipEdits(pending: List<OfflineAccountAction>) =
@@ -106,41 +107,18 @@ internal class LibraryVisit(
         refreshPages: LibraryTabPages = pages,
         onResult: () -> Unit = {},
     ) {
-        // Never queue a prefetch behind a write. A refresh may wait for a cancelled visit's IO.
-        if (action == CatalogLoad.More) {
-            if (!request.tryLock()) return
-        } else request.lock()
+        if (!beginRequest(action)) return
         try {
-            if (!isCurrent() || action == CatalogLoad.More && !paging().canLoadMore) return
+            if (!canLoad(action, isCurrent)) return
             // A pending local read can finish after a successful retry on this same grid.
             projectionRevision++
-            val cached = action == CatalogLoad.Enter && page.items is LoadState.Ready
-            val replace = action == CatalogLoad.Refresh || saved != null
-            if (replace) pages = refreshPages
-            operation = Operation.Request
-            refreshError = null
+            val replace = prepareRequest(action, refreshPages)
             if (context.offline) {
                 if (projectOffline(isCurrent, readOffline)) onResult()
                 return
             }
-            val next = if (cached) page else pages.load(
-                selection, page, replace, fetch, offlineMessage, viewport.restoreThrough, isCurrent,
-            )
-            currentCoroutineContext().ensureActive()
-            if (!isCurrent()) return
-            val failure = (next.items as? LoadState.Error)?.message ?: next.paging.error
-            when {
-                next.offlineFallback -> if (!projectOffline(isCurrent, readOffline)) return
-                replace && page.items is LoadState.Ready &&
-                    (failure != null || viewport.keepMountedPage(page.items.readyListOrEmpty().size, next)) ->
-                    refreshError = failure ?: incompleteMessage
-                else -> {
-                    saved = null
-                    page = next
-                    if (failure == null && context.profileId != null && !context.offline) operation = Operation.Save
-                }
-            }
-            if (!isCurrent()) return
+            val next = loadOnline(action, replace, fetch, offlineMessage, isCurrent)
+            if (!mountResult(next, replace, incompleteMessage, readOffline, isCurrent)) return
             // Advance before IO so cancellation during a write cannot replay a consumed request.
             onResult()
             if (saving && isCurrent()) save(page, marks)
@@ -148,5 +126,56 @@ internal class LibraryVisit(
             operation = Operation.Idle
             request.unlock()
         }
+    }
+
+    // Never queue a prefetch behind a write. A refresh may wait for a cancelled visit's IO.
+    private suspend fun beginRequest(action: CatalogLoad): Boolean {
+        if (action == CatalogLoad.More) return request.tryLock()
+        request.lock()
+        return true
+    }
+
+    private fun canLoad(action: CatalogLoad, isCurrent: () -> Boolean) =
+        isCurrent() && (action != CatalogLoad.More || paging().canLoadMore)
+
+    private fun prepareRequest(action: CatalogLoad, refreshPages: LibraryTabPages): Boolean {
+        val replace = action == CatalogLoad.Refresh || saved != null
+        if (replace) pages = refreshPages
+        operation = Operation.Request
+        refreshError = null
+        return replace
+    }
+
+    private suspend fun loadOnline(
+        action: CatalogLoad, replace: Boolean,
+        fetch: suspend (BrowseFilters, Int, Int) -> RepositoryContent<List<Anime>>,
+        offlineMessage: String, isCurrent: () -> Boolean,
+    ): LibraryPage {
+        if (action == CatalogLoad.Enter && page.items is LoadState.Ready) return page
+        return pages.load(selection, page, replace, fetch, offlineMessage, viewport.restoreThrough, isCurrent)
+    }
+
+    private suspend fun mountResult(
+        next: LibraryPage, replace: Boolean, incompleteMessage: String,
+        readOffline: suspend () -> OfflineLibraryPage, isCurrent: () -> Boolean,
+    ): Boolean {
+        currentCoroutineContext().ensureActive()
+        if (!isCurrent()) return false
+        if (next.offlineFallback) {
+            if (!projectOffline(isCurrent, readOffline)) return false
+        } else acceptOnline(next, replace, incompleteMessage)
+        return isCurrent()
+    }
+
+    private fun acceptOnline(next: LibraryPage, replace: Boolean, incompleteMessage: String) {
+        val failure = (next.items as? LoadState.Error)?.message ?: next.paging.error
+        val refreshing = replace && page.items is LoadState.Ready
+        if (refreshing && (failure != null || viewport.keepMountedPage(page.items.readyListOrEmpty().size, next))) {
+            refreshError = failure ?: incompleteMessage
+            return
+        }
+        saved = null
+        page = next
+        if (failure == null && canSaveOnline) operation = Operation.Save
     }
 }

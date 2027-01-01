@@ -13,8 +13,8 @@ import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.ResolvedVideoStream
 import me.yummydroid.app.data.VideoVariant
 
-// PlayerControllerBinding
-internal class PlayerControllerBinding(
+// The same snapshot drives the Compose remember key and the values read by the controls.
+internal data class PlayerControllerState(
     val player: Player,
     val playbackPlayer: Player,
     val castSession: PlayerCastSession,
@@ -32,29 +32,65 @@ internal class PlayerControllerBinding(
     val nextVideo: VideoVariant?,
     val allowSubscription: Boolean,
     val subscriptionActive: Boolean,
-    val onToggleSubscription: () -> Unit,
     val qualityOptions: List<QualityOption>,
     val selectedQualityKey: String?,
-    val onSelectedQualityKeyChange: (String) -> Unit,
     val subtitleOptions: List<SubtitleOption>,
     val subtitlesLoading: Boolean,
     val selectedSubtitleKey: String,
-    val onSelectedSubtitleKeyChange: (String) -> Unit,
-    val onCastSelection: (VideoVariant, PreferredQuality?) -> Unit,
     val canUsePictureInPicture: Boolean,
-    val onEnterPictureInPicture: () -> Unit,
     val settings: AppSettings,
     val texts: PlayerControlTexts,
+    val selectedVideo: VideoVariant = currentVideo,
+    val selectionPending: Boolean = false,
+    val requestedQuality: PreferredQuality = PreferredQuality.Auto,
+    val offlineMode: Boolean = false,
+)
+
+internal class PlayerControllerBinding(
+    private val state: PlayerControllerState,
+    val onToggleSubscription: () -> Unit,
+    val onSelectedQualityKeyChange: (String) -> Unit,
+    val onSelectedSubtitleKeyChange: (String) -> Unit,
+    val onCastSelection: (VideoVariant, PreferredQuality?) -> Unit,
+    val onEnterPictureInPicture: () -> Unit,
     val onSettingsChange: (AppSettings) -> Unit,
     val onBack: () -> Unit,
     val onRequestPlay: () -> Unit,
     val onPausePlayback: () -> Unit,
-    val selectedVideo: VideoVariant = currentVideo,
-    val selectionPending: Boolean = false,
     val onExternalOpened: () -> Unit = onPausePlayback,
     val onPlayerControlSeek: (Long) -> Unit = {},
     val retrySubtitles: (() -> Unit)? = null,
-)
+) {
+    val player get() = state.player
+    val playbackPlayer get() = state.playbackPlayer
+    val castSession get() = state.castSession
+    val isRemotePlayback get() = state.isRemotePlayback
+    val stream get() = state.stream
+    val animeTitle get() = state.animeTitle
+    val currentVideo get() = state.currentVideo
+    val selectedVideo get() = state.selectedVideo
+    val selectionPending get() = state.selectionPending
+    val requestedQuality get() = state.requestedQuality
+    val offlineMode get() = state.offlineMode
+    val isLocalPlayback get() = state.isLocalPlayback
+    val groups get() = state.groups
+    val voiceOptions get() = state.voiceOptions
+    val selectedKey get() = state.selectedKey
+    val sourceOptions get() = state.sourceOptions
+    val selectedSourceKey get() = state.selectedSourceKey
+    val previousVideo get() = state.previousVideo
+    val nextVideo get() = state.nextVideo
+    val allowSubscription get() = state.allowSubscription
+    val subscriptionActive get() = state.subscriptionActive
+    val qualityOptions get() = state.qualityOptions
+    val selectedQualityKey get() = state.selectedQualityKey
+    val subtitleOptions get() = state.subtitleOptions
+    val subtitlesLoading get() = state.subtitlesLoading
+    val selectedSubtitleKey get() = state.selectedSubtitleKey
+    val canUsePictureInPicture get() = state.canUsePictureInPicture
+    val settings get() = state.settings
+    val texts get() = state.texts
+}
 
 internal fun playerControlContentColors(active: Boolean): ColorStateList {
     return ColorStateList(

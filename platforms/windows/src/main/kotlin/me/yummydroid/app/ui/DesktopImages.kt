@@ -84,26 +84,7 @@ private fun DesktopPoster(
     val attempt = artwork?.attempt ?: 0
     // A missing result and a pending load are different. Never flash the fallback while decoding a real cover.
     val result = if (local != null) remember(local, url, attempt) { PosterResult(local(url)) }
-    else {
-        val allowNetwork = LocalImageNetworkAllowed.current
-        val source = rememberScreenshotSource(url, attempt)
-        val request = desktopImageKey(source?.url ?: url, posterWidthPx)
-        // Keep the last decode across size changes only. A recycled cell starts
-        // with its own cached image (if any), never the previous title's poster.
-        var poster by remember(cache, url, source, attempt, allowNetwork) { mutableStateOf<PosterResult?>(null) }
-        val cached = remember(cache, request, source, attempt, allowNetwork) { cache.peek(request)?.let(::PosterResult) }
-        if (cached != null) {
-            SideEffect { poster = cached }
-            cached
-        } else {
-            LaunchedEffect(cache, request, source, attempt, allowNetwork) {
-                val bitmap = cache.load(request, allowNetwork)
-                if (bitmap != null) poster = PosterResult(bitmap)
-                else if (poster?.image == null && source?.tryFallback() != true) poster = PosterResult(null)
-            }
-            poster
-        }
-    }
+    else rememberCachedPoster(url, posterWidthPx, attempt, cache)
     val image = result?.image
     when {
         artwork != null -> {
@@ -123,6 +104,29 @@ private fun DesktopPoster(
 }
 
 private class PosterResult(val image: ImageBitmap?)
+
+@Composable
+private fun rememberCachedPoster(
+    url: String, posterWidthPx: Int?, attempt: Int, cache: DesktopImageCache,
+): PosterResult? {
+    val allowNetwork = LocalImageNetworkAllowed.current
+    val source = rememberScreenshotSource(url, attempt)
+    val request = desktopImageKey(source?.url ?: url, posterWidthPx)
+    // Keep the last decode across size changes only. A recycled cell starts
+    // with its own cached image (if any), never the previous title's poster.
+    var poster by remember(cache, url, source, attempt, allowNetwork) { mutableStateOf<PosterResult?>(null) }
+    val cached = remember(cache, request, source, attempt, allowNetwork) { cache.peek(request)?.let(::PosterResult) }
+    if (cached != null) {
+        SideEffect { poster = cached }
+        return cached
+    }
+    LaunchedEffect(cache, request, source, attempt, allowNetwork) {
+        val bitmap = cache.load(request, allowNetwork)
+        if (bitmap != null) poster = PosterResult(bitmap)
+        else if (poster?.image == null && source?.tryFallback() != true) poster = PosterResult(null)
+    }
+    return poster
+}
 
 // Reuse the two full-width gradients while scrolling. While the window is
 // resizing, draw them directly to avoid allocating a bitmap for every size.

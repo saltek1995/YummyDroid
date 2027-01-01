@@ -6,9 +6,11 @@ import androidx.compose.runtime.remember
 
 @Composable
 internal fun DesktopPhoneLogin(
-    state: DesktopState, route: ClientAccountPage.PhoneLogin, onDismiss: () -> Unit,
+    createPairing: (Boolean) -> DesktopPhonePairing,
+    route: ClientAccountPage.PhoneLogin,
+    onDismiss: () -> Unit,
 ) {
-    val pairing = remember(state, route) { state.phonePairing(route.rememberOutgoing) }
+    val pairing = remember(createPairing, route) { createPairing(route.rememberOutgoing) }
     DisposableEffect(pairing) {
         pairing.start(route.remember)
         onDispose { pairing.close() }

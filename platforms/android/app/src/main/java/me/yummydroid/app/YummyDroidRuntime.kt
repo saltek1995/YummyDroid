@@ -48,6 +48,7 @@ import me.yummydroid.app.data.SiteNotification
 import me.yummydroid.app.data.UserAnimeListMark
 import me.yummydroid.app.data.VideoSubscription
 import me.yummydroid.app.data.VideoVariant
+import me.yummydroid.app.data.YummyAnimeApi
 import me.yummydroid.app.data.YummyAnimeRepository
 import me.yummydroid.app.data.playbackSourceResolver
 import me.yummydroid.app.data.deleteSelectedProfileNotifications
@@ -61,6 +62,9 @@ import me.yummydroid.app.data.uiLanguage
 internal class YummyDroidRuntime(
     private val application: Application,
     private val scope: CoroutineScope,
+    api: YummyAnimeApi = YummyAnimeApi(),
+    siteResolver: (List<String>) -> SiteDomainResolver = { SiteDomainResolver(candidates = it) },
+    private val authStorage: AuthStorage = AuthStorage(application),
 ) {
     private val appForeground = MutableStateFlow(false)
 
@@ -75,10 +79,10 @@ internal class YummyDroidRuntime(
     private val historyAnimeCacheStorage = HistoryAnimeCacheStorage(application)
     private val searchHistoryStorage = SearchHistoryStorage(application)
     private val initialSettings = settingsStorage.read()
-    private val authStorage = AuthStorage(application)
-    private val siteDomainResolver = SiteDomainResolver(candidates = initialSettings.siteDomains)
+    private val siteDomainResolver = siteResolver(initialSettings.siteDomains)
     val lastVerifiedSite get() = siteDomainResolver.lastVerifiedSite
     internal val repository = YummyAnimeRepository(
+        api = api,
         context = application,
         siteDomainResolver = siteDomainResolver,
         authStorage = authStorage,
@@ -484,14 +488,7 @@ internal class YummyDroidRuntime(
         cacheCurrentDetailsRouteState = ::cacheCurrentDetailsRouteState,
         loadAnimeDetails = ::loadAnimeDetails,
         openAnime = { animeId, pushCurrent -> openAnime(animeId, pushCurrent = pushCurrent) },
-        playRouteVideo = { route ->
-            playbackActionRuntime.playVideoAt(
-                video = route.video,
-                startPositionMs = route.startPositionMs,
-                titleOverride = route.animeTitle,
-                preferredQuality = route.preferredQuality,
-            )
-        },
+        playRouteVideo = playbackActionRuntime::restorePlayer,
     )
 
     init {
@@ -594,20 +591,24 @@ internal class YummyDroidRuntime(
             appContentRefreshRuntime.retryConnection()
             refreshOfflineDownloads()
         } else if (state.route == AppRoute.Home && state.homeSection == BrowseSection.History) {
-            if (playbackHistoryOperations.isActive) return
-            if (!state.canReceiveSiteHistory) {
-                browseContentCoordinator.loadHistory(force = true)
-                playerNoticeRuntime.showTransientNotice(uiString(
-                    if (state.auth.profile == null) R.string.ui_history_sync_sign_in else R.string.settings_enable_history_first,
-                ))
-            } else {
-                playbackHistoryStateRuntime.syncPlaybackHistoryFromSite(onManualRefresh = { success ->
-                    playerNoticeRuntime.showTransientNotice(uiString(
-                        if (success) R.string.ui_history_refreshed else R.string.ui_history_refresh_failed,
-                    ))
-                })
-            }
+            refreshHistory(state)
         } else userContentRefreshCoordinator.refresh()
+    }
+
+    private fun refreshHistory(state: YummyDroidUiState) {
+        if (playbackHistoryOperations.isActive) return
+        if (!state.canReceiveSiteHistory) {
+            browseContentCoordinator.loadHistory(force = true)
+            playerNoticeRuntime.showTransientNotice(uiString(
+                if (state.auth.profile == null) R.string.ui_history_sync_sign_in else R.string.settings_enable_history_first,
+            ))
+        } else {
+            playbackHistoryStateRuntime.syncPlaybackHistoryFromSite(onManualRefresh = { success ->
+                playerNoticeRuntime.showTransientNotice(uiString(
+                    if (success) R.string.ui_history_refreshed else R.string.ui_history_refresh_failed,
+                ))
+            })
+        }
     }
 
     fun refreshOfflineDownloads() {
@@ -909,6 +910,8 @@ internal class YummyDroidRuntime(
     }
 
     fun selectPlayerVideo(change: me.yummydroid.app.player.PlayerSelection) = playbackActionRuntime.selectPlayerVideo(change)
+    fun selectFrameSelection(change: me.yummydroid.app.player.PlayerSelection, generation: Long) =
+        playbackActionRuntime.selectFrameSelection(change, generation)
 
     fun choosePlayerResumePosition(startPositionMs: Long) {
         playbackActionRuntime.choosePlayerResumePosition(startPositionMs)
@@ -1297,17 +1300,19 @@ internal class UserContentRefreshCoordinator(
         BrowseSection.Schedule, BrowseSection.Downloads -> null
     }
 
+    private fun YummyDroidUiState.matchesRefresh(requested: YummyDroidUiState): Boolean {
+        if (route != requested.route || contentContext() != requested.contentContext()) return false
+        return route != AppRoute.Home ||
+            (homeSection == requested.homeSection && refreshCriteria() == requested.refreshCriteria())
+    }
+
     fun refresh() {
         val requested = currentState()
         if (requested.route is AppRoute.Player) return
         operations.launchLatest(scope) { lease ->
             if (!requested.forcedOfflineMode) invalidateRemoteCache()
             val current = currentState()
-            if (!lease.isCurrent || current.route != requested.route || current.contentContext() != requested.contentContext()) {
-                return@launchLatest
-            }
-            if (requested.route == AppRoute.Home && (current.homeSection != requested.homeSection ||
-                    current.refreshCriteria() != requested.refreshCriteria())) return@launchLatest
+            if (!lease.isCurrent || !current.matchesRefresh(requested)) return@launchLatest
             invalidateRouteCaches()
             reloadRoute(requested.route)
         }

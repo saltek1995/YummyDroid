@@ -11,8 +11,71 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 
 class TvPairingTest {
+    @Test
+    fun publishesOnlyTheVerifiedProfileAfterDurableCommit() = runBlocking {
+        val auth = pairingStorage()
+        val repository = receiver(auth)
+        val events = mutableListOf<UserProfile>()
+        val profile = repository.commitTvPairing(42, "fixture", PairingDeadline { 0L }) {
+            assertEquals(it, auth.readProfile())
+            assertEquals("fixture", auth.readToken())
+            events += it
+        }
+        assertEquals(42L, profile.id)
+        assertEquals("Verified viewer", profile.nickname)
+        assertEquals(listOf(profile), events)
+        assertEquals(1L, repository.accountContentChanges.value)
+    }
+
+    @Test
+    fun aPeerClaimingAnotherIdentityCannotStartASession() = runBlocking {
+        val auth = pairingStorage()
+        val repository = receiver(auth)
+        assertFailsWith<SessionIdentityChangedException> {
+            repository.commitTvPairing(7, "fixture", PairingDeadline { 0L }) { error("Unexpected commit") }
+        }
+        assertNull(auth.readProfile())
+        assertNull(auth.readToken())
+        assertEquals(0L, repository.accountContentChanges.value)
+    }
+
+    @Test
+    fun aNewLoginDuringVerificationWinsOverTheIncomingProfile() = runBlocking {
+        val auth = pairingStorage()
+        val owner = UserProfile(7, "Local viewer", "")
+        val repository = receiver(auth) { auth.saveSession("local", owner) }
+        val published = mutableListOf<UserProfile>()
+        assertFailsWith<IllegalStateException> {
+            repository.commitTvPairing(42, "fixture", PairingDeadline { 0L }) { published += it }
+        }
+        assertTrue(published.isEmpty())
+        assertEquals(owner, auth.readProfile())
+        assertEquals("local", auth.readToken())
+        assertEquals(0L, repository.accountContentChanges.value)
+    }
+
+    private fun pairingStorage(): AuthStorage {
+        val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        return AuthStorage(InMemoryPlaybackPreferences(), AuthTokenCipher { key })
+    }
+
+    private fun receiver(auth: AuthStorage, beforeResponse: () -> Unit = {}): YummyAnimeRepository {
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            assertEquals("/profile", chain.request().url.encodedPath)
+            beforeResponse()
+            val response = """{"response":{"id":42,"nickname":"Verified viewer"}}"""
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(response.toResponseBody()).build()
+        }.build()
+        return YummyAnimeRepository(api = YummyAnimeApi(client), authStorage = auth)
+    }
+
     @Test
     fun expiryDuringKeystoreEncryptionCannotSignInOrReplaceAnotherAccount() = runBlocking {
         var clock = 0L

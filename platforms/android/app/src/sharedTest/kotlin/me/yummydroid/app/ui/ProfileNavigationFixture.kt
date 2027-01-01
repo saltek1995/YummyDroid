@@ -77,9 +77,15 @@ internal fun ProfileNavigationFixture(
 internal fun profileNavigationApi(respond: (Request) -> String): YummyAnimeApi {
     val client = OkHttpClient.Builder().addInterceptor { chain ->
         val request = chain.request()
-        val payload = respond(request)
-        Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
-            .body("""{"response":$payload}""".toResponseBody()).build()
+        request.profileResponse(respond(request))
     }.build()
     return YummyAnimeApi(client)
 }
+
+private fun Request.profileResponse(payload: String): Response = Response.Builder()
+    .request(this)
+    .protocol(Protocol.HTTP_1_1)
+    .code(200)
+    .message("OK")
+    .body("""{"response":$payload}""".toResponseBody())
+    .build()

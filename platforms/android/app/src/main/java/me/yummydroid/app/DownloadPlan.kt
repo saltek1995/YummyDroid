@@ -3,6 +3,7 @@ package me.yummydroid.app
 import android.content.Context
 import android.content.Intent
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
@@ -11,6 +12,7 @@ import me.yummydroid.app.data.AnimeDetails
 import me.yummydroid.app.data.MAX_DOWNLOAD_PARALLELISM
 import me.yummydroid.app.data.YummyAnimeRepository
 import me.yummydroid.app.data.cleanVideoSourceLabel
+import me.yummydroid.app.data.clearCacheChildren
 import me.yummydroid.app.data.readJsonOrNull
 import me.yummydroid.app.data.writeJson
 
@@ -22,18 +24,21 @@ internal class DownloadPlanIntentProcessor(
     private val videoProcessor: DownloadVideoProcessor,
     private val taskController: DownloadIntentTaskController,
 ) {
-    suspend fun process(intent: Intent) {
-        if (queue.retired) return
+    private fun resolvePlan(intent: Intent): DownloadPlan? {
+        if (queue.retired) return null
         val plan = planStorage.reconcile(intent.getStringExtra(DOWNLOAD_EXTRA_PLAN_ID).orEmpty(), queue.state.value.tasks)
-        if (queue.retired) return
-        if (plan == null || plan.animeId != intent.getLongExtra(DOWNLOAD_EXTRA_ANIME_ID, 0L)) {
-            val id = intent.getLongExtra(DOWNLOAD_EXTRA_TASK_ID, 0L)
-            if (id > 0L) queue.updateTask(id, DownloadTaskUpdate(
-                state = DownloadTaskState.Failed,
-                message = taskRuntime.text(R.string.ui_download_plan_failed),
-            ))
-            return
-        }
+        if (queue.retired) return null
+        if (plan != null && plan.animeId == intent.getLongExtra(DOWNLOAD_EXTRA_ANIME_ID, 0L)) return plan
+        val id = intent.getLongExtra(DOWNLOAD_EXTRA_TASK_ID, 0L)
+        if (id > 0L) queue.updateTask(id, DownloadTaskUpdate(
+            state = DownloadTaskState.Failed,
+            message = taskRuntime.text(R.string.ui_download_plan_failed),
+        ))
+        return null
+    }
+
+    suspend fun process(intent: Intent) {
+        val plan = resolvePlan(intent) ?: return
         val summaryTaskId = addSummaryTask(plan, intent)
         if (plan.items.isEmpty() && plan.results.size > 0) {
             finishPlan(summaryTaskId, plan.id, plan.pendingProgress())
@@ -216,19 +221,31 @@ internal class DownloadPlanIntentProcessor(
     }
 
     private fun finishPlan(summaryTaskId: Long, planId: String, progress: DownloadPlanProgress) {
-        val result = progress.finish(taskRuntime.taskInterruption(summaryTaskId, null))
+        val interruption = taskRuntime.taskInterruption(summaryTaskId, null)
+        val result = progress.finish(interruption)
         val done = result.completed
         val state = result.state
+        val waiting = if (state == DownloadTaskState.Paused && interruption == null) {
+            networkPausedChild(planId)
+        } else null
         queue.updateTask(summaryTaskId, DownloadTaskUpdate(
             progress = result.fraction,
             bytesPerSecond = 0L,
             state = state,
-            message = taskRuntime.planResultMessage(result),
+            message = waiting?.message ?: taskRuntime.planResultMessage(result),
+            waitingForUnmetered = waiting != null,
             batchCompleted = done,
         ))
         val appliedState = queue.task(summaryTaskId)?.state
         if (appliedState?.releasesDownload == true) planStorage.delete(planId)
         taskRuntime.notifyChanged()
+    }
+
+    private fun networkPausedChild(planId: String): DownloadTaskUi? {
+        val paused = queue.state.value.tasks.filter {
+            it.planId == planId && !it.isBatchSummary && it.state == DownloadTaskState.Paused
+        }
+        return paused.firstOrNull()?.takeIf { paused.all(DownloadTaskUi::waitingForUnmetered) }
     }
 }
 
@@ -291,27 +308,42 @@ class DownloadPlanStorage internal constructor(private val directory: File) {
     }
 
     internal fun removeTargets(target: DownloadRemoval): Set<String> = synchronized(lock) {
-        val removedPlans = mutableSetOf<String>()
-        directory.listFiles().orEmpty().filter { it.extension == "json" }.forEach { file ->
-            val plan = file.readJsonOrNull<DownloadPlan>() ?: return@forEach
-            if (plan.animeId != target.animeId) return@forEach
-            val retained = plan.items.filterNot { target.videoIds == null || it.videoId in target.videoIds || it.episodeKey in target.episodeKeys }
-            if (retained.isEmpty()) {
-                file.delete()
-                removedPlans += plan.id
-            } else if (retained.size != plan.items.size) {
-                val cancelled = (plan.items - retained.toSet()).fold(plan.results) { results, item ->
-                    results.record(item.slot, DownloadTaskState.Cancelled)
-                }
-                file.writeJson(plan.copy(items = retained, results = cancelled))
-            }
+        val files = directory.listFiles { _, name -> name.endsWith(".json") }
+        if (files == null) {
+            if (directory.exists()) throw IOException("Cannot list download plans")
+            return@synchronized emptySet()
         }
-        removedPlans
+        files.mapNotNullTo(mutableSetOf()) { it.removeFromPlan(target) }
+    }
+
+    // Return the plan ID only when the entire plan was removed.
+    private fun File.removeFromPlan(target: DownloadRemoval): String? {
+        val plan = readJsonOrNull<DownloadPlan>() ?: return null
+        if (plan.animeId != target.animeId) return null
+        val next = plan.withoutTargets(target)
+        if (next == null) {
+            if (!delete() && exists()) throw IOException("Could not remove download plan")
+            return plan.id
+        }
+        if (next !== plan) writeJson(next)
+        return null
+    }
+
+    private fun DownloadPlan.withoutTargets(target: DownloadRemoval): DownloadPlan? {
+        val ids = target.videoIds ?: return null
+        val (removed, retained) = items.partition { it.videoId in ids || it.episodeKey in target.episodeKeys }
+        // Empty checkpoints still own the results until the summary commits.
+        if (removed.isEmpty()) return this
+        if (retained.isEmpty()) return null
+        val cancelled = results.cancelled.toMutableSet()
+        for (item in removed) {
+            if (item.slot !in results.completed) cancelled.add(item.slot)
+        }
+        return copy(items = retained, results = results.copy(cancelled = cancelled))
     }
 
     internal fun clear() = synchronized(lock) {
-        directory.deleteRecursively()
-        Unit
+        directory.clearCacheChildren()
     }
 
     private companion object {

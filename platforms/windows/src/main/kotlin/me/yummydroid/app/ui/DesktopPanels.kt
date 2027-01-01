@@ -26,7 +26,7 @@ internal fun DesktopPanels(state: DesktopState, frame: DesktopFrame) {
             genreTags = state.details?.info?.genreTags.orEmpty(), history = state.browsingHistory,
             saved = state::savedCatalogEntries,
         )
-        DesktopPanel.Shortcuts -> if (account.pages.isEmpty()) DesktopSiteMenu(state, account, close)
+        DesktopPanel.Shortcuts -> if (account.pages.isEmpty()) DesktopSiteMenu(state, account, close = close)
         DesktopPanel.Profile -> if (account.pages.isEmpty()) {
             val revision = state.sessionRevision
             DesktopProfile(

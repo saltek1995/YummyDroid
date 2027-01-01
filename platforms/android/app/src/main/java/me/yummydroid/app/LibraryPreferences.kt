@@ -59,6 +59,3 @@ internal class LibraryPreferenceStorage(private val prefs: SharedPreferences) {
         }
     }
 }
-
-internal val AccountEditState.blocksLibraryImport: Boolean
-    get() = loading || syncing || failed || pending.isNotEmpty()

@@ -183,7 +183,7 @@ open class YummyAnimeApiRuntime(
         filters: BrowseFilters,
         authToken: String? = null,
         ids: Set<Long> = emptySet(),
-    ): List<Anime> = catalog.featuredAnime(limit, offset, filters, authToken, ids)
+    ): List<Anime> = catalog.catalogPage(null, PageWindow(offset, limit), filters, authToken, ids)
 
     suspend fun search(
         query: String,
@@ -192,7 +192,7 @@ open class YummyAnimeApiRuntime(
         filters: BrowseFilters,
         authToken: String? = null,
         ids: Set<Long> = emptySet(),
-    ): List<Anime> = catalog.search(query, limit, offset, filters, authToken, ids)
+    ): List<Anime> = catalog.catalogPage(query, PageWindow(offset, limit), filters, authToken, ids)
 
     suspend fun searchHistory(query: String, filters: BrowseFilters, authToken: String?, ids: Set<Long>): List<Anime> {
         // An empty ids parameter requests the entire catalog. Some mirrors also ignore the scope.
@@ -278,7 +278,7 @@ open class YummyAnimeApiRuntime(
     suspend fun getAnimeComments(
         animeId: Long, offset: Int = 0, limit: Int = 20,
         token: String? = null, sort: CommentSort = CommentSort.New,
-    ): List<AnimeComment> = community.getAnimeComments(animeId, offset, limit, token, sort)
+    ): List<AnimeComment> = community.getAnimeComments(animeId, PageWindow(offset, limit), token, sort)
 
     suspend fun addAnimeComment(animeId: Long, text: String, token: String): AnimeComment? =
         community.addAnimeComment(animeId, text, token)
@@ -313,10 +313,11 @@ open class YummyAnimeApiRuntime(
         subTypes: List<String> = emptyList(),
         offset: Int = 0,
         limit: Int = 50,
-    ): List<SiteNotification> = notifications.getProfileNotifications(token, types, subTypes, offset, limit)
+    ): List<SiteNotification> =
+        notifications.getProfileNotificationPage(token, PageWindow(offset, limit), types, subTypes).notifications
 
     suspend fun getProfileNotificationPage(token: String, offset: Int, limit: Int): ProfileNotificationPage =
-        notifications.getProfileNotificationPage(token, emptyList(), emptyList(), offset, limit)
+        notifications.getProfileNotificationPage(token, PageWindow(offset, limit), emptyList(), emptyList())
 
     suspend fun markProfileNotificationsRead(token: String): Boolean =
         notifications.markProfileNotificationsRead(token)

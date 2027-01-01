@@ -35,9 +35,13 @@ import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.data.isPlaybackOnlySource
 import me.yummydroid.app.data.matchingEpisodeKey
-import me.yummydroid.app.data.withOfflineFile
-import me.yummydroid.app.data.withoutLocalPlayback
+import me.yummydroid.app.data.SourceQuality
+import me.yummydroid.app.data.matchesPlaybackMetadataSource
 import me.yummydroid.app.player.PlayerChoices
+
+private fun Context.needsLocalCastPermission() =
+    Build.VERSION.SDK_INT >= 37 &&
+        checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED
 
 class YummyCastRouteButton : MediaRouteButton {
     constructor(context: Context) : super(context)
@@ -57,14 +61,11 @@ class YummyCastRouteButton : MediaRouteButton {
             return true
         }
         // Downloaded episodes are served to the receiver by LocalCastMediaServer.
-        if (servesLocalMedia && Build.VERSION.SDK_INT >= 37 &&
-            context.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED
-        ) {
+        if (servesLocalMedia && context.needsLocalCastPermission()) {
             val host = context.findActivity() as? MainActivityRuntime ?: return false
             host.requestLocalCastPermission {
-                if (isAttachedToWindow && isShown && isEnabled && !host.supportFragmentManager.isStateSaved) {
-                    super.performClick()
-                }
+                if (!isAttachedToWindow || !isShown || !isEnabled) return@requestLocalCastPermission
+                if (!host.supportFragmentManager.isStateSaved) super.performClick()
             }
             return true
         }
@@ -118,44 +119,30 @@ internal class CastEpisodeIndex(binding: PlayerControllerBinding) {
             texts == binding.texts && groups == binding.groups
 }
 
-internal fun PlayerControllerBinding.toCastControllerBinding(
-    context: Context,
-    chooseVoiceSource: (List<VideoVariant>) -> Unit,
-): PlayerCastControllerBinding {
-    val index = castSession.episodeIndexFor(this)
+private class CastPlaybackMenu(private val binding: PlayerControllerBinding) {
+    val index = binding.castSession.episodeIndexFor(binding)
     // External links are local UI actions and cannot be sent to a Cast receiver.
     val voiceOptionsByKey = index.voices.filterNot { it.replacement?.isExternalVideo == true }
         .associateBy(PlayerVoiceSelectionOption::key)
-    val sourceOptionsByKey = sourceOptions.filterNot { it.video.isExternalVideo || it.video.isPlaybackOnlySource }
+    val sourceOptionsByKey = binding.sourceOptions.filterNot { it.video.isExternalVideo || it.video.isPlaybackOnlySource }
         .associateBy(SourceOption::key)
-    val castQualityOptions = qualityOptions
-        .filter { option ->
-            // While a replacement resolves, the old frame can still report its files.
-            if (option.localFile != null) selectedVideo.offlineFiles.any { it.playbackUrl == option.localFile.playbackUrl }
-            else option.preferredQuality != null || PreferredQuality.fromHeight(option.height) != null
+    val qualityMenu = with(binding) {
+        // A retained frame can advertise the preceding episode's network tracks.
+        val pending = selectionPending || !currentVideo.matchesPlaybackMetadataSource(selectedVideo)
+        val online = if (pending || offlineMode) emptyList() else qualityOptions.filter {
+            it.height > 0 && !it.key.startsWith("local:") &&
+                (it.localFile == null || selectedVideo.offlineFiles.contains(it.localFile))
         }
-        .distinctBy(QualityOption::qualityOptionIdentity)
-    val qualityOptionsByKey = castQualityOptions.associateBy(QualityOption::qualityOptionIdentity)
-    val selectedCastQualityKey = castQualityOptions
-        .firstOrNull { option -> option.matchesSelectedQualityKey(selectedQualityKey) }
-        ?.qualityOptionIdentity()
-    return PlayerCastControllerBinding(
-        title = animeTitle,
-        subtitle = index.subtitle,
-        hasPrevious = previousVideo != null,
-        hasNext = nextVideo != null,
-        selectionPending = selectionPending,
-        onPrevious = {
-            previousVideo?.let { video ->
-                performCastPlaybackSelection(context, video)
-            }
-        },
-        onNext = {
-            nextVideo?.let { video ->
-                performCastPlaybackSelection(context, video)
-            }
-        },
-        selectionState = CastSelectionState(
+        selectedVideo.playerQualityMenu(
+            index.videos, online.map { SourceQuality(it.height, it.bitrate) }, offlineMode, requestedQuality,
+            stream.selectedVideoHeight ?: online.firstOrNull { it.matchesSelectedQualityKey(selectedQualityKey) }?.height,
+            resolving = pending,
+        )
+    }
+    val qualityOptionsByKey = qualityMenu.options.takeIf { it.size > 1 }.orEmpty()
+
+    fun selectionState(context: Context) = with(binding) {
+        CastSelectionState(
             episodes = index.menu,
             seekSeconds = settings.seekSeconds,
             subtitle = index.subtitle,
@@ -182,15 +169,42 @@ internal fun PlayerControllerBinding.toCastControllerBinding(
             ),
             quality = CastSelectionGroup(
                 title = texts.quality,
-                options = castQualityOptions.map { option ->
-                    CastSelectionOption(option.qualityOptionIdentity(), option.label)
+                options = qualityOptionsByKey.map { (key, choice) ->
+                    val label = choice.quality.title
+                    val downloaded = choice.video.isOfflineAvailable && choice.quality.height != null
+                    CastSelectionOption(key, if (downloaded) "$label • ${texts.downloaded}" else label)
                 },
-                selectedKey = selectedCastQualityKey,
-                controlText = qualityOptions.selectedQualityControlText(selectedQualityKey),
+                selectedKey = qualityMenu.selected?.takeIf(qualityOptionsByKey::containsKey),
+                controlText = qualityMenu.title ?: texts.quality,
             ),
-        ),
+        )
+    }
+}
+
+internal fun PlayerControllerBinding.toCastControllerBinding(
+    context: Context,
+    chooseVoiceSource: (List<VideoVariant>) -> Unit,
+): PlayerCastControllerBinding {
+    val menu = CastPlaybackMenu(this)
+    return PlayerCastControllerBinding(
+        title = animeTitle,
+        subtitle = menu.index.subtitle,
+        hasPrevious = previousVideo != null,
+        hasNext = nextVideo != null,
+        selectionPending = selectionPending,
+        onPrevious = {
+            previousVideo?.let { video ->
+                performCastPlaybackSelection(context, video)
+            }
+        },
+        onNext = {
+            nextVideo?.let { video ->
+                performCastPlaybackSelection(context, video)
+            }
+        },
+        selectionState = menu.selectionState(context),
         onSelectEpisode = { key ->
-            index.byKey[key]?.let { video ->
+            menu.index.byKey[key]?.let { video ->
                 performCastPlaybackSelection(context, video)
             }
         },
@@ -198,23 +212,20 @@ internal fun PlayerControllerBinding.toCastControllerBinding(
             PlayerSpeed.fromName(key)?.let { speed -> onSettingsChange(settings.copy(playerSpeed = speed)) }
         },
         onSelectVoice = { key ->
-            voiceOptionsByKey[key]?.replacement?.let { voice ->
-                val choices = PlayerChoices(selectedVideo, index.videos).sourceChoicesForVoice(voice)
+            menu.voiceOptionsByKey[key]?.replacement?.let { voice ->
+                val choices = PlayerChoices(selectedVideo, menu.index.videos).sourceChoicesForVoice(voice)
                 if (choices.isEmpty()) selectCastVoice(context, voice)
                 else chooseVoiceSource(choices)
             }
         },
         onSelectSource = { key ->
-            sourceOptionsByKey[key]?.let { option ->
+            menu.sourceOptionsByKey[key]?.let { option ->
                 performCastPlaybackSelection(context, option.video)
             }
         },
         onSelectQuality = { key ->
-            qualityOptionsByKey[key]?.let { option ->
-                val file = option.localFile
-                val video = if (file != null) selectedVideo.withOfflineFile(file) else selectedVideo.withoutLocalPlayback()
-                val quality = option.preferredQuality ?: PreferredQuality.fromHeight(option.height)
-                performCastPlaybackSelection(context, video, quality)
+            menu.qualityOptionsByKey[key]?.let { choice ->
+                performCastPlaybackSelection(context, choice.video, choice.quality)
             }
         },
     )
@@ -232,13 +243,12 @@ private fun PlayerControllerBinding.performCastPlaybackSelection(
     if (video.isPlaybackOnlySource || video.isExternalVideo) return
 
     // A session started with an online stream can switch to Local from either remote.
-    if (video.isOfflineAvailable && Build.VERSION.SDK_INT >= 37 &&
-        context.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED
-    ) {
+    if (video.isOfflineAvailable && context.needsLocalCastPermission()) {
         val host = context.findActivity() as? MainActivityRuntime ?: return
-        host.requestLocalCastPermission {
+        val onGranted = castSession.forCurrentReceiver {
             if (castSession.isRemotePlayback.value && !host.isDestroyed && !host.isFinishing) onCastSelection(video, quality)
-        }
+        } ?: return
+        host.requestLocalCastPermission(onGranted)
     } else {
         onCastSelection(video, quality)
     }

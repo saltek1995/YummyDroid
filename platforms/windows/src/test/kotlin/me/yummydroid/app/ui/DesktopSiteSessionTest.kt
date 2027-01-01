@@ -114,19 +114,25 @@ class DesktopSiteSessionTest {
 
     @Test
     fun temporaryLoginAndExternallyReplacedCredentialsAreNotForgottenByViewerId() = runBlocking {
-        for (temporaryLogin in listOf(true, false)) {
-            val shelf = DesktopShelf(temporary.newFolder())
-            val state = state(shelf) { it.reply(401) }
-            state.start()
-            state.login(alice, "first", true)
-            if (temporaryLogin) state.login(alice, "temporary", false)
-            else shelf.accounts.update { live -> live.copy(entries = listOf(live.entries.single().copy(token = "new"))) }
-            val before = shelf.accounts.read()
-
-            checkNotNull(state.recheckSiteSession(state.sessionRevision)).join()
-            assertNull(state.profile)
-            assertEquals(before, shelf.accounts.read())
+        checkRejectedSession { state, _ -> state.login(alice, "temporary", false) }
+        checkRejectedSession { _, shelf ->
+            shelf.accounts.update { live -> live.copy(entries = listOf(live.entries.single().copy(token = "new"))) }
         }
+    }
+
+    private suspend fun CoroutineScope.checkRejectedSession(
+        replace: suspend (DesktopState, DesktopShelf) -> Unit,
+    ) {
+        val shelf = DesktopShelf(temporary.newFolder())
+        val state = state(shelf) { it.reply(401) }
+        state.start()
+        state.login(alice, "first", true)
+        replace(state, shelf)
+        val before = shelf.accounts.read()
+
+        checkNotNull(state.recheckSiteSession(state.sessionRevision)).join()
+        assertNull(state.profile)
+        assertEquals(before, shelf.accounts.read())
     }
 
     @Test

@@ -251,21 +251,25 @@ class AdaptiveCatalogTest {
     fun everySizeStepChangesThePosterAndPreservesBothEdges() {
         for (height in listOf(160, 240, 460, 1200)) for (width in 240..4096) {
             for (font in listOf(0.85f, 1f, 1.15f, 1.3f, 1.65f, 2f)) {
-                fun grid(size: PosterCardSize) = calculateAdaptiveGrid(width.dp, size, font, height.dp)
-                val compact = grid(PosterCardSize.Compact)
-                val normal = grid(PosterCardSize.Standard)
-                val large = grid(PosterCardSize.Large)
-                val info = "$width × $height dp at $font"
-                assertTrue(compact.itemHeight < normal.itemHeight && normal.itemHeight < large.itemHeight, info)
-                assertTrue(compact.columns > normal.columns && normal.columns > large.columns, info)
-                for (layout in listOf(compact, normal, large)) {
-                    assertTrue(layout.columns >= 1, info)
-                    assertEquals(normal.padding, layout.padding, info)
-                    val poster = layout.itemHeight * AnimeCardPosterAspectRatio
-                    val row = poster * layout.columns + CatalogGridGap * (layout.columns - 1)
-                    assertEquals(width.toFloat(), (row + layout.padding * 2).value, 0.001f, info)
-                }
+                assertPosterSizes(width, height, font)
             }
+        }
+    }
+
+    private fun assertPosterSizes(width: Int, height: Int, font: Float) {
+        fun grid(size: PosterCardSize) = calculateAdaptiveGrid(width.dp, size, font, height.dp)
+        val compact = grid(PosterCardSize.Compact)
+        val normal = grid(PosterCardSize.Standard)
+        val large = grid(PosterCardSize.Large)
+        val info = "$width × $height dp at $font"
+        assertTrue(compact.itemHeight < normal.itemHeight && normal.itemHeight < large.itemHeight, info)
+        assertTrue(compact.columns > normal.columns && normal.columns > large.columns, info)
+        for (layout in listOf(compact, normal, large)) {
+            assertTrue(layout.columns >= 1, info)
+            assertEquals(normal.padding, layout.padding, info)
+            val poster = layout.itemHeight * AnimeCardPosterAspectRatio
+            val row = poster * layout.columns + CatalogGridGap * (layout.columns - 1)
+            assertEquals(width.toFloat(), (row + layout.padding * 2).value, 0.001f, info)
         }
     }
 

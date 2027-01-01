@@ -1,6 +1,7 @@
 package me.yummydroid.app.ui
 
 import me.yummydroid.app.data.OfflineTitle
+import me.yummydroid.app.data.OfflineAnimeEntry
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
@@ -307,7 +308,6 @@ private class DownloadBringIntoViewSpec(val top: Float, val bottom: Float) : Bri
 
 // DownloadScreensRuntime
 @Composable
-@OptIn(ExperimentalFoundationApi::class)
 internal fun DownloadsSection(
     state: YummyDroidUiState,
     focusCurrentRequestNonce: Long,
@@ -334,42 +334,103 @@ internal fun DownloadsSection(
             onDismiss = { showFiles = false },
         )
     }
-    val tasks = state.downloadQueue.tasks
     val offlineError = (state.offlineEntries as? LoadState.Error)?.message
-    val model = remember(tasks, offlineEntries, offlineError) {
+    val model = rememberDownloadsModel(state.downloadQueue.tasks, offlineEntries, offlineError)
+    val toolbar = LocalShelfInsets.current.calculateTopPadding()
+    if (model.visibleTasks.isEmpty() && state.offlineEntries !is LoadState.Ready) {
+        DownloadsStatus(
+            offlineError, focusCurrentRequestNonce, contentFocusEnabled, onRequestSectionTabsFocus,
+            files?.refresh ?: onRetry, Modifier.fillMaxSize().padding(top = toolbar, bottom = contentBottomPadding),
+        )
+        return
+    }
+    if (model.isEmpty) {
+        EmptyDownloads(state, contentFocusEnabled, focusCurrentRequestNonce, onRequestSectionTabsFocus, onRetry)
+        return
+    }
+    DownloadsGrid(
+        state, model, focusCurrentRequestNonce, toolbar, contentBottomPadding, onRetry, onRegisterBackToTopHandler,
+    ) { listState, focusBinding, padding ->
+        ClientDownloads(
+            grid = listState,
+            modifier = Modifier.navigationScrollRegion(listState),
+            contentPadding = padding,
+            plans = model.planTasks,
+            queue = model.queueTasks,
+            saved = remember(offlineEntries) { offlineEntries.map { it.savedTitle } },
+            taskKey = { it.id },
+            task = { task ->
+                task.clientTask(
+                    onOpen = { onOpenAnime(task.animeId) },
+                    onCancel = { onCancelDownload(task.id) },
+                    onPause = { onPauseDownload(task.id) },
+                    onResume = { onResumeDownload(task.id) },
+                    modifier = Modifier.downloadFocusTarget(downloadTaskFocusKey(task.id), focusBinding),
+                )
+            },
+            onOpenSaved = files?.openSaved ?: { onOpenAnime(it.anime.id) },
+            savedModifier = { entry ->
+                Modifier.downloadFocusTarget(downloadOfflineFocusKey(entry.anime.id), focusBinding)
+            },
+            onRetry = files?.refresh ?: onRetry,
+            error = offlineError,
+            errorMessage = { InlineErrorMessage(it) },
+            onClearHistory = onClearHistory.takeIf { model.canClearHistory },
+            onOpenStorage = if (files != null) ({ showFiles = true }) else null,
+        )
+    }
+}
+
+@Composable
+private fun rememberDownloadsModel(
+    tasks: List<DownloadTaskUi>,
+    offlineEntries: List<OfflineAnimeEntry>,
+    offlineError: String?,
+): DownloadScreenModel {
+    return remember(tasks, offlineEntries, offlineError) {
         buildDownloadScreenModel(
             tasks = tasks,
             offlineAnimeIds = offlineEntries.map { entry -> entry.anime.id },
             hasOfflineError = offlineError != null,
         )
     }
-    val toolbar = LocalShelfInsets.current.calculateTopPadding()
-    if (model.visibleTasks.isEmpty()) {
-        val viewport = Modifier.fillMaxSize().padding(top = toolbar, bottom = contentBottomPadding)
-        when (val entries = state.offlineEntries) {
-            LoadState.Loading -> {
-                LoadingPane(viewport)
-                return
-            }
-            is LoadState.Error -> {
-                ErrorPane(
-                    message = entries.message,
-                    focusRequestNonce = focusCurrentRequestNonce,
-                    focusEnabled = contentFocusEnabled,
-                    onExitUp = onRequestSectionTabsFocus,
-                    onRetry = files?.refresh ?: onRetry,
-                    modifier = viewport,
-                )
-                return
-            }
-            is LoadState.Ready -> Unit
-        }
-    }
-    if (model.isEmpty) {
-        EmptyDownloads(state, contentFocusEnabled, focusCurrentRequestNonce, onRequestSectionTabsFocus, onRetry)
-        return
-    }
+}
 
+@Composable
+private fun DownloadsStatus(
+    error: String?,
+    nonce: Long,
+    focusEnabled: Boolean,
+    onExitUp: () -> Boolean,
+    onRetry: () -> Unit,
+    modifier: Modifier,
+) {
+    if (error == null) {
+        LoadingPane(modifier)
+    } else {
+        ErrorPane(
+            message = error,
+            focusRequestNonce = nonce,
+            focusEnabled = focusEnabled,
+            onExitUp = onExitUp,
+            onRetry = onRetry,
+            modifier = modifier,
+        )
+    }
+}
+
+@Composable
+@OptIn(ExperimentalFoundationApi::class)
+private fun DownloadsGrid(
+    state: YummyDroidUiState,
+    model: DownloadScreenModel,
+    focusCurrentRequestNonce: Long,
+    toolbar: Dp,
+    contentBottomPadding: Dp,
+    onRetry: () -> Unit,
+    onRegisterBackToTopHandler: ((HomeBackToTopHandler?) -> Unit)?,
+    content: @Composable (LazyGridState, DownloadFocusBinding, PaddingValues) -> Unit,
+) {
     val listState = key(state.offlineDownload.startNonce) { rememberLazyGridState() }
     val focusBinding = key(state.offlineDownload.startNonce) {
         rememberDownloadFocusBinding(model, listState, focusCurrentRequestNonce)
@@ -388,36 +449,10 @@ internal fun DownloadsSection(
                 ClientDownloadsBanner(state.networkUnavailable, state.checkingConnection, onRetry)
             }
             CompositionLocalProvider(LocalBringIntoViewSpec provides scrollSpec) {
-                ClientDownloads(
-                    grid = listState,
-                    modifier = Modifier.navigationScrollRegion(listState),
-                    contentPadding = PaddingValues(
-                        top = BrowseGridTopContentPadding + listTop,
-                        bottom = BrowseFocusedCardBottomGap + contentBottomPadding,
-                    ),
-                    plans = model.planTasks,
-                    queue = model.queueTasks,
-                    saved = remember(offlineEntries) { offlineEntries.map { it.savedTitle } },
-                    taskKey = { it.id },
-                    task = { task ->
-                        task.clientTask(
-                            onOpen = { onOpenAnime(task.animeId) },
-                            onCancel = { onCancelDownload(task.id) },
-                            onPause = { onPauseDownload(task.id) },
-                            onResume = { onResumeDownload(task.id) },
-                            modifier = Modifier.downloadFocusTarget(downloadTaskFocusKey(task.id), focusBinding),
-                        )
-                    },
-                    onOpenSaved = files?.openSaved ?: { onOpenAnime(it.anime.id) },
-                    savedModifier = { entry ->
-                        Modifier.downloadFocusTarget(downloadOfflineFocusKey(entry.anime.id), focusBinding)
-                    },
-                    onRetry = files?.refresh ?: onRetry,
-                    error = offlineError,
-                    errorMessage = { InlineErrorMessage(it) },
-                    onClearHistory = onClearHistory.takeIf { model.canClearHistory },
-                    onOpenStorage = if (files != null) ({ showFiles = true }) else null,
-                )
+                content(listState, focusBinding, PaddingValues(
+                    top = BrowseGridTopContentPadding + listTop,
+                    bottom = BrowseFocusedCardBottomGap + contentBottomPadding,
+                ))
             }
         }
     }
@@ -474,13 +509,7 @@ private fun EmptyDownloads(
     onRequestSectionTabsFocus: () -> Boolean,
     onRetry: () -> Unit,
 ) {
-    val emptyRequester = remember { FocusRequester() }
-    UiControlEffect(focusCurrentRequestNonce, enabled = contentFocusEnabled && focusCurrentRequestNonce > 0L) {
-        repeat(8) {
-            withFrameNanos { }
-            if (emptyRequester.requestFocusSafely()) return@UiControlEffect
-        }
-    }
+    val actionModifier = Modifier.emptyDownloadFocus(contentFocusEnabled, focusCurrentRequestNonce, onRequestSectionTabsFocus)
     val offline = state.forcedOfflineMode
     val goToCatalog = LocalGoToCatalog.current
     ClientDownloadsEmpty(
@@ -496,9 +525,25 @@ private fun EmptyDownloads(
         }),
         action = ClientDownloadAction(
             run = if (!offline) goToCatalog else { { if (!state.checkingConnection) onRetry() } },
-            modifier = Modifier.focusRequester(emptyRequester).navigationKeyPolicy { event ->
-                event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp && onRequestSectionTabsFocus()
-            },
+            modifier = actionModifier,
         ),
     )
+}
+
+@Composable
+private fun Modifier.emptyDownloadFocus(
+    enabled: Boolean,
+    nonce: Long,
+    onRequestSectionTabsFocus: () -> Boolean,
+): Modifier {
+    val requester = remember { FocusRequester() }
+    UiControlEffect(nonce, enabled = enabled && nonce > 0L) {
+        repeat(8) {
+            withFrameNanos { }
+            if (requester.requestFocusSafely()) return@UiControlEffect
+        }
+    }
+    return focusRequester(requester).navigationKeyPolicy { event ->
+        event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp && onRequestSectionTabsFocus()
+    }
 }

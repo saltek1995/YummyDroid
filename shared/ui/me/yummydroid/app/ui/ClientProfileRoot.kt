@@ -44,7 +44,8 @@ internal fun ClientProfileRoot(
     var confirming by rememberSaveable(profile?.id) { mutableStateOf(false) }
     val focus = preferred ?: ProfileMenuEntry.Library.takeIf { profile != null && !preferYummyId }
     fun openEntry(entry: ProfileMenuEntry) {
-        if (!enabled || confirming || current.profile?.id != profile?.id || !current.available(entry)) return
+        if (!enabled || confirming) return
+        if (current.profile?.id != profile?.id || !current.available(entry)) return
         when (entry) {
             ProfileMenuEntry.Subscriptions -> onOpenPage(ClientAccountPage.Subscriptions())
             ProfileMenuEntry.Notifications -> onOpenPage(ClientAccountPage.Alerts)

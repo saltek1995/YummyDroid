@@ -70,38 +70,16 @@ internal class MessagePages<T>(
         return update?.hasNewMessages == true
     }
 
+    fun canLoad(cursor: Long) = !busy && (cursor == 0L || cursor == next)
+
     suspend fun load(cursor: Long) {
-        if (busy || (cursor != 0L && cursor != next)) return
+        if (!canLoad(cursor)) return
         loading = true
         try {
             val page = fetch(cursor)
             currentCoroutineContext().ensureActive()
             failedAt = null
-            if (history && cursor == 0L) {
-                mergeLatest(page, explicitRefresh = true)
-                return
-            }
-            // Inbox offsets advance, while history walks back through positive message IDs.
-            // A filtered or overlapping page can still have a valid continuation.
-            next = page.next?.takeIf { candidate ->
-                candidate > 0 && (cursor == 0L || if (history) candidate < cursor else candidate > cursor)
-            }
-            if (cursor == 0L) {
-                items = page.items.distinctBy(id)
-                refreshCount++
-                focusId = items.firstOrNull()?.let(id)
-                list.requestScrollToItem(0)
-            } else {
-                val seen = items.mapTo(hashSetOf(), id)
-                val added = page.items.filter { seen.add(id(it)) }
-                if (added.isEmpty() && next != null) return
-                // Place focus at the boundary with the previous page, even if the paging button disappears.
-                val index = if (history) added.lastIndex.coerceAtLeast(0) else items.size
-                items = if (history) added + items else items + added
-                val target = index.coerceAtMost(items.lastIndex)
-                focusId = items.getOrNull(target)?.let(id)
-                if (target >= 0) list.requestScrollToItem(target + if (history && next != null) 1 else 0)
-            }
+            applyPage(cursor, page)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -109,6 +87,38 @@ internal class MessagePages<T>(
         } finally {
             loading = false
         }
+    }
+
+    private fun applyPage(cursor: Long, page: CommunityMessagePage<T>) {
+        if (history && cursor == 0L) {
+            mergeLatest(page, explicitRefresh = true)
+            return
+        }
+        // Inbox offsets advance, while history walks back through positive message IDs.
+        // A filtered or overlapping page can still have a valid continuation.
+        next = page.next?.takeIf { candidate ->
+            candidate > 0 && (cursor == 0L || if (history) candidate < cursor else candidate > cursor)
+        }
+        if (cursor == 0L) {
+            items = page.items.distinctBy(id)
+            refreshCount++
+            focusId = items.firstOrNull()?.let(id)
+            list.requestScrollToItem(0)
+        } else {
+            extend(page.items)
+        }
+    }
+
+    private fun extend(rows: List<T>) {
+        val seen = items.mapTo(hashSetOf(), id)
+        val added = rows.filter { seen.add(id(it)) }
+        if (added.isEmpty() && next != null) return
+        // Place focus at the boundary with the previous page, even if the paging button disappears.
+        val index = if (history) added.lastIndex.coerceAtLeast(0) else items.size
+        items = if (history) added + items else items + added
+        val target = index.coerceAtMost(items.lastIndex)
+        focusId = items.getOrNull(target)?.let(id)
+        if (target >= 0) list.requestScrollToItem(target + if (history && next != null) 1 else 0)
     }
 
     fun showNewest() {

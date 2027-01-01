@@ -19,14 +19,9 @@ internal suspend fun openSectionLink(
     selectSection: (BrowseSection) -> Unit,
     openAnime: (Long) -> Unit,
 ) {
-    val initial = state.value
     val continuing = target == LinkedContent.Section.ContinueWatching
-    // At cold start a null profile can mean either a guest or an account still being restored.
-    val ready = if (continuing) state.first {
-        !it.auth.loading && (it.auth.profile == null || it.cardAnimeMarksReady)
-    } else initial
-    val restoring = initial.auth.loading && initial.auth.profile == null
-    if (!restoring && ready.contentContext() != initial.contentContext()) {
+    val ready = state.sectionLinkViewer(continuing)
+    if (ready == null) {
         consume()
         return
     }
@@ -36,12 +31,22 @@ internal suspend fun openSectionLink(
     val current = state.value
     if (continuing && (current.auth.loading || current.contentContext() != ready.contentContext())) return
     closeDialogs()
-    when {
-        animeId != null -> openAnime(animeId)
-        current.forcedOfflineMode || target == LinkedContent.Section.Downloads -> selectSection(BrowseSection.Downloads)
-        target == LinkedContent.Section.Schedule -> selectSection(BrowseSection.Schedule)
-        else -> selectSection(BrowseSection.History)
-    }
+    if (animeId != null) openAnime(animeId) else selectSection(target.destination(current.forcedOfflineMode))
+}
+
+private suspend fun StateFlow<YummyDroidUiState>.sectionLinkViewer(continuing: Boolean): YummyDroidUiState? {
+    val initial = value
+    if (!continuing) return initial
+    // At cold start a null profile can mean either a guest or an account still being restored.
+    val ready = first { !it.auth.loading && (it.auth.profile == null || it.cardAnimeMarksReady) }
+    val restoring = initial.auth.loading && initial.auth.profile == null
+    return if (restoring || ready.contentContext() == initial.contentContext()) ready else null
+}
+
+private fun LinkedContent.Section.destination(offline: Boolean) = when {
+    offline || this == LinkedContent.Section.Downloads -> BrowseSection.Downloads
+    this == LinkedContent.Section.Schedule -> BrowseSection.Schedule
+    else -> BrowseSection.History
 }
 
 // Like the widget, open only the title. Never take a viewer, playback URL or position from the link.

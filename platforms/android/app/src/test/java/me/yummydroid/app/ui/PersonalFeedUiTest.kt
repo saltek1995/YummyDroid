@@ -111,26 +111,13 @@ class PersonalFeedUiTest {
             requests.add(request.url.encodedPath)
             """{"recommends":[{"anime_id":1,"title":"Pick"}],"announcements":[{"anime_id":2,"title":"Coming"}]}"""
         })
-        val storage = PersonalFeedStorage(InMemorySharedPreferences())
-        val sections = setOf(FeedSection.Recommendations, FeedSection.Upcoming)
-        storage.save(null, PersonalFeedPreferences(hidden = FeedSection.entries.toSet() - sections))
         val opened = mutableListOf<Long>()
-        val navigation = CatalogNavigation().apply { open(CatalogTarget.Feed) }
-        val feed = navigation.stack.single()
-        compose.setContent {
-            CompositionLocalProvider(
-                LocalUiLanguage provides ContentLanguage.English,
-                LocalCatalogNavigation provides navigation,
-                LocalAppNavigationController provides remember { AppNavigationController() },
-            ) {
-                CatalogTestSurface {
-                    if (navigation.stack.last() == feed) PersonalFeedDialog(
-                        YummyDroidUiState(), repository, storage, loadHistory = { error("History is hidden") },
-                        onOpenAnime = { opened += it }, onSignIn = {}, onDismiss = {}, entry = feed,
-                    )
-                }
-            }
-        }
+        val navigation = CatalogNavigation()
+        navigation.open(CatalogTarget.Feed)
+        showGuestFeed(
+            repository, FeedSection.Recommendations, FeedSection.Upcoming,
+            navigation = navigation, onOpenAnime = { opened += it },
+        )
         compose.waitUntil(timeoutMillis = 5_000) {
             compose.onAllNodesWithText("Coming").fetchSemanticsNodes().isNotEmpty()
         }
@@ -158,23 +145,9 @@ class PersonalFeedUiTest {
 
     @Test
     fun guestCanSignInFromLibraryWithoutASecondLibraryShortcut() {
-        val storage = PersonalFeedStorage(InMemorySharedPreferences())
-        storage.save(null, PersonalFeedPreferences(hidden = FeedSection.entries.toSet() - FeedSection.Library))
         val repository = YummyAnimeRepository(api = profileNavigationApi { error("No guest library request expected") })
         var signIns = 0
-        compose.setContent {
-            CompositionLocalProvider(
-                LocalUiLanguage provides ContentLanguage.English,
-                LocalAppNavigationController provides remember { AppNavigationController() },
-            ) {
-                CatalogTestSurface {
-                    PersonalFeedDialog(
-                        YummyDroidUiState(), repository, storage, loadHistory = { error("History is hidden") },
-                        onOpenAnime = {}, onSignIn = { signIns++ }, onDismiss = {},
-                    )
-                }
-            }
-        }
+        showGuestFeed(repository, FeedSection.Library, onSignIn = { signIns++ })
         compose.onNodeWithText("Library").assertHasClickAction()
         compose.onNodeWithText("Sign in to see your lists").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(1, signIns) }
@@ -191,21 +164,7 @@ class PersonalFeedUiTest {
                 else -> error("Unexpected request")
             }
         })
-        val storage = PersonalFeedStorage(InMemorySharedPreferences())
-        storage.save(null, PersonalFeedPreferences(hidden = FeedSection.entries.toSet() - FeedSection.Collections))
-        compose.setContent {
-            CompositionLocalProvider(
-                LocalUiLanguage provides ContentLanguage.English,
-                LocalAppNavigationController provides remember { AppNavigationController() },
-            ) {
-                CatalogTestSurface {
-                    PersonalFeedDialog(
-                        YummyDroidUiState(), repository, storage, loadHistory = { error("History is hidden") },
-                        onOpenAnime = {}, onSignIn = {}, onDismiss = {},
-                    )
-                }
-            }
-        }
+        showGuestFeed(repository, FeedSection.Collections)
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Films").fetchSemanticsNodes().isNotEmpty() }
         compose.assertCatalogPage("Home")
         compose.onNodeWithText("Anya").assertIsDisplayed()
@@ -272,17 +231,45 @@ class PersonalFeedUiTest {
     @Test
     fun changingViewerOrRenewingTheSessionClosesThePreviousFeed() {
         var state by mutableStateOf(YummyDroidUiState())
-        lateinit var open: androidx.compose.runtime.MutableState<Boolean>
-        compose.setContent { open = rememberPersonalFeedOpen(state) }
+        lateinit var feedOpen: androidx.compose.runtime.MutableState<Boolean>
+        compose.setContent { feedOpen = rememberPersonalFeedOpen(state) }
         compose.runOnIdle {
-            open.value = true
+            feedOpen.value = true
             state = state.copy(auth = AuthUiState(profile = UserProfile(1, "Viewer", "")))
         }
         compose.runOnIdle {
-            assertFalse(open.value)
-            open.value = true
+            assertFalse(feedOpen.value)
+            feedOpen.value = true
             state = state.copy(contentSessionRevision = 1)
         }
-        compose.runOnIdle { assertFalse(open.value) }
+        compose.runOnIdle { assertFalse(feedOpen.value) }
+    }
+
+    private fun showGuestFeed(
+        repository: YummyAnimeRepository,
+        vararg sections: FeedSection,
+        navigation: CatalogNavigation? = null,
+        onOpenAnime: (Long) -> Unit = {},
+        onSignIn: () -> Unit = {},
+    ) {
+        val storage = PersonalFeedStorage(InMemorySharedPreferences())
+        storage.save(null, PersonalFeedPreferences(hidden = FeedSection.entries.toSet() - sections.toSet()))
+        val feed = navigation?.stack?.single()
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalUiLanguage provides ContentLanguage.English,
+                LocalCatalogNavigation provides navigation,
+                LocalAppNavigationController provides remember { AppNavigationController() },
+            ) {
+                CatalogTestSurface {
+                    if (navigation == null || navigation.stack.last() == feed) {
+                        PersonalFeedDialog(
+                            YummyDroidUiState(), repository, storage, loadHistory = { error("History is hidden") },
+                            onOpenAnime = onOpenAnime, onSignIn = onSignIn, onDismiss = {}, entry = feed,
+                        )
+                    }
+                }
+            }
+        }
     }
 }

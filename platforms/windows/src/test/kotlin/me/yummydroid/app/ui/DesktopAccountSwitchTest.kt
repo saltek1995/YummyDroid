@@ -132,24 +132,32 @@ class DesktopAccountSwitchTest {
 
     @Test
     fun guestAndUnownedLegacyCredentialsStayInactiveOffline() = runBlocking {
-        for (legacy in listOf(false, true)) {
-            val shelf = DesktopShelf(temporary.newFolder())
-            if (legacy) shelf.saveToken("legacy-token")
-            else shelf.accounts.update {
-                DesktopVaultState(entries = listOf(DesktopSavedLogin(alice.id, alice.nickname, "alice-token")))
-            }
-            val before = shelf.accounts.read()
-            val restored = offlineState(shelf)
-            restored.start()
-            if (legacy) {
-                val attempt = runCatching { restored.restoreLegacy(restored.sessionRevision) }
-                assertTrue(attempt.exceptionOrNull() is DesktopAccountProblem)
-            }
-            assertNull(restored.profile)
-            assertNull(restored.token)
-            assertNull(restored.accountEdits)
-            assertEquals(before, shelf.accounts.read())
+        val guest = DesktopShelf(temporary.newFolder())
+        guest.accounts.update {
+            DesktopVaultState(entries = listOf(DesktopSavedLogin(alice.id, alice.nickname, "alice-token")))
         }
+        checkInactiveOffline(guest)
+
+        val legacy = DesktopShelf(temporary.newFolder())
+        legacy.saveToken("legacy-token")
+        checkInactiveOffline(legacy) {
+            val attempt = runCatching { restoreLegacy(sessionRevision) }
+            assertTrue(attempt.exceptionOrNull() is DesktopAccountProblem)
+        }
+    }
+
+    private suspend fun CoroutineScope.checkInactiveOffline(
+        shelf: DesktopShelf,
+        afterStart: suspend DesktopState.() -> Unit = {},
+    ) {
+        val before = shelf.accounts.read()
+        val restored = offlineState(shelf)
+        restored.start()
+        restored.afterStart()
+        assertNull(restored.profile)
+        assertNull(restored.token)
+        assertNull(restored.accountEdits)
+        assertEquals(before, shelf.accounts.read())
     }
 
     @Test
@@ -400,43 +408,58 @@ class DesktopAccountSwitchTest {
 
     @Test
     fun delayedValidationCannotUndoLogoutForgetOrRotation() = runBlocking {
-        for (change in listOf("logout", "forget", "rotate", "replace", "reject replacement")) {
-            val shelf = DesktopShelf(temporary.newFolder())
-            val arrived = CompletableDeferred<Unit>()
-            val finish = CountDownLatch(1)
-            val state = state(shelf) { request ->
-                arrived.complete(Unit)
-                check(finish.await(5, TimeUnit.SECONDS))
-                if (change == "reject replacement") response(request, 401, "{}") else profileReply(request)
+        checkDelayedSwitch("logout", expectedViewer = null) { state, _, _ -> state.logout() }
+        val forgotten = checkDelayedSwitch("forget") { state, _, revision -> state.forgetAccount(alice.id, revision) }
+        assertFalse(forgotten.vault.entries.any { it.id == alice.id })
+        val rotated = checkDelayedSwitch("rotate") { state, _, revision -> state.passwordChanged(revision, "new-bob") }
+        assertEquals("new-bob", rotated.state.token)
+        checkReplacedLogin(rejected = false)
+        checkReplacedLogin(rejected = true)
+    }
+
+    private data class SwitchResult(val state: DesktopState, val vault: DesktopVaultState)
+
+    private suspend fun CoroutineScope.checkReplacedLogin(rejected: Boolean) {
+        val result = checkDelayedSwitch("replace (rejected=$rejected)", rejected = rejected) { _, shelf, _ ->
+            shelf.accounts.update { live ->
+                live.copy(entries = live.entries.map { if (it.id == alice.id) it.copy(token = "new-alice") else it })
             }
-            state.start()
-            state.login(alice, "alice-token", remember = true)
-            state.login(bob, "bob-token", remember = true)
-            val revision = state.sessionRevision
-            val pending = async {
-                runCatching { state.switchAccount(alice.id, revision) }.exceptionOrNull()
-            }
-            try {
-                withTimeout(5_000) { arrived.await() }
-                when (change) {
-                    "logout" -> state.logout()
-                    "forget" -> state.forgetAccount(alice.id, revision)
-                    "rotate" -> state.passwordChanged(revision, "new-bob")
-                    else -> shelf.accounts.update { live ->
-                        live.copy(entries = live.entries.map { if (it.id == alice.id) it.copy(token = "new-alice") else it })
-                    }
-                }
-            } finally {
-                finish.countDown()
-            }
-            assertTrue(change, pending.await() is DesktopAccountProblem)
-            assertEquals(change, if (change == "logout") null else bob.id, state.profile?.id)
-            val live = shelf.accounts.read()
-            assertEquals(change, state.profile?.id, live.activeId)
-            if (change == "forget") assertFalse(live.entries.any { it.id == alice.id })
-            if ("replace" in change) assertEquals("new-alice", live.entries.single { it.id == alice.id }.token)
-            if (change == "rotate") assertEquals("new-bob", state.token)
         }
+        assertEquals("new-alice", result.vault.entries.single { it.id == alice.id }.token)
+    }
+
+    private suspend fun CoroutineScope.checkDelayedSwitch(
+        change: String,
+        expectedViewer: Long? = bob.id,
+        rejected: Boolean = false,
+        mutate: suspend (DesktopState, DesktopShelf, Long) -> Unit,
+    ): SwitchResult {
+        val shelf = DesktopShelf(temporary.newFolder())
+        val arrived = CompletableDeferred<Unit>()
+        val finish = CountDownLatch(1)
+        val state = state(shelf) { request ->
+            arrived.complete(Unit)
+            check(finish.await(5, TimeUnit.SECONDS))
+            if (rejected) response(request, 401, "{}") else profileReply(request)
+        }
+        state.start()
+        state.login(alice, "alice-token", remember = true)
+        state.login(bob, "bob-token", remember = true)
+        val revision = state.sessionRevision
+        val pending = async {
+            runCatching { state.switchAccount(alice.id, revision) }.exceptionOrNull()
+        }
+        try {
+            withTimeout(5_000) { arrived.await() }
+            mutate(state, shelf, revision)
+        } finally {
+            finish.countDown()
+        }
+        assertTrue(change, pending.await() is DesktopAccountProblem)
+        assertEquals(change, expectedViewer, state.profile?.id)
+        val live = shelf.accounts.read()
+        assertEquals(change, state.profile?.id, live.activeId)
+        return SwitchResult(state, live)
     }
 
     @Test

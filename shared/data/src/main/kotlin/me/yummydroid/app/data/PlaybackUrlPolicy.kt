@@ -8,16 +8,23 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 fun publicWebUri(url: String, allowHttp: Boolean = false): URI? {
     if (!url.startsWith("https://", true) && !(allowHttp && url.startsWith("http://", true))) return null
     if (url.any { it.isWhitespace() || it.isISOControl() }) return null
+    val uri = absoluteWebUri(url) ?: return null
+    return uri.takeIf { it.host.lowercase().trimEnd('.').isPublicPlaybackHost() }
+}
+
+internal fun String.isPublicPlaybackHost(): Boolean =
+    '.' in this && ':' !in this && !substringAfterLast('.').all(Char::isDigit) &&
+        !endsWith(".localhost") && !endsWith(".local")
+
+/** Shared authority checks for absolute episode pages and media links, including local hosts. */
+internal fun absoluteWebUri(url: String): URI? {
     val uri = try {
         URI(url)
     } catch (_: URISyntaxException) {
         return null
     }
-    val host = uri.host?.lowercase()?.trimEnd('.') ?: return null
-    if (uri.rawUserInfo != null || uri.port == 0 || uri.port > 65535 ||
-        '.' !in host || ':' in host || host.substringAfterLast('.').all(Char::isDigit) ||
-        host.endsWith(".localhost") || host.endsWith(".local")
-    ) return null
+    if (!uri.scheme.equals("https", true) && !uri.scheme.equals("http", true)) return null
+    if (uri.host == null || uri.rawUserInfo != null || uri.port == 0 || uri.port > 65535) return null
     return uri
 }
 
@@ -34,15 +41,8 @@ internal val playbackExtensions = downloadExtensions + setOf("mov", "wmv", "avi"
 private fun VideoVariant.directMediaUrl(extensions: Set<String>): String? {
     // Local file metadata cannot turn an external provider into a downloadable stream.
     if (isExternalVideo || (isOfflineAvailable && withoutLocalPlayback().isExternalVideo)) return null
-    val uri = try {
-        URI(url)
-    } catch (_: URISyntaxException) {
-        return null
-    }
-    if ((!uri.scheme.equals("https", true) && !uri.scheme.equals("http", true)) ||
-        uri.host == null || uri.rawUserInfo != null || uri.port == 0 || uri.port > 65535 ||
-        uri.rawPath.substringAfterLast('.', "").lowercase() !in extensions
-    ) return null
+    val uri = absoluteWebUri(url) ?: return null
+    if (uri.rawPath.substringAfterLast('.', "").lowercase() !in extensions) return null
     if (PlaybackUrlPolicy.isAdvertising(url, declaredMedia = true)) return null
     return url
 }

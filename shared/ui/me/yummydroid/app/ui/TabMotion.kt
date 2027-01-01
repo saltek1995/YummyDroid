@@ -93,53 +93,60 @@ internal class TabMotion(initial: Int, val count: Int, private val scope: Corout
         animation?.cancel()
         val target = index
         val initial = position
-        val shown = frame
-        val origin = when {
-            shown.fraction <= 0f -> TabFrame(shown.left)
-            shown.fraction >= 1f -> TabFrame(shown.right)
-            else -> shown
-        }
-        val moving = origin.left != origin.right
-        val forward = when (target) {
-            origin.left -> false
-            origin.right -> true
-            else -> target > initial
-        }
-        val via = if (forward) origin.right else origin.left
-        val remaining = when {
-            !moving -> 0f
-            forward -> 1f - origin.fraction
-            else -> origin.fraction
-        }
-        val travel = remaining + if (via == target) 0f else 1f
-        if (travel == 0f) {
+        val slide = TabSlide(frame, initial, target)
+        if (slide.travel == 0f) {
             position = target.toFloat()
             frame = TabFrame(target)
             return
         }
-        // On repeated arrows finish the visible pair and slide in only the latest target.
-        // Never replace a partly visible page with a full-width snapshot of the last selection.
-        val duration = if (moving) {
-            (travel * 320f).roundToInt().coerceIn(90, 420)
-        } else 400 + 100 * (abs(target - via) - 1).coerceIn(0, 2)
-        val easing = if (moving) TabRetargetEasing else TabSlideEasing
         animation = scope.launch {
-            animate(0f, travel, animationSpec = tween(duration, easing = easing)) { distance, _ ->
-                position = initial + (target - initial) * (distance / travel)
-                frame = when {
-                    distance >= travel -> TabFrame(target)
-                    distance < remaining -> origin.copy(
-                        fraction = if (forward) origin.fraction + distance else origin.fraction - distance,
-                    )
-                    forward -> TabFrame(via, target, distance - remaining)
-                    else -> TabFrame(target, via, 1f - (distance - remaining))
-                }
+            animate(0f, slide.travel, animationSpec = slide.animationSpec()) { distance, _ ->
+                position = initial + (target - initial) * (distance / slide.travel)
+                frame = slide.frameAt(distance)
             }
         }
     }
 }
 
 private val TabRetargetEasing = CubicBezierEasing(0.25f, 0.32f, 0.4f, 1f)
+
+// On repeated arrows finish the visible pair and slide in only the latest target.
+// Never replace a partly visible page with a full-width snapshot of the last selection.
+private class TabSlide(shown: TabFrame, initial: Float, private val target: Int) {
+    private val origin = when {
+        shown.fraction <= 0f -> TabFrame(shown.left)
+        shown.fraction >= 1f -> TabFrame(shown.right)
+        else -> shown
+    }
+    private val moving = origin.left != origin.right
+    private val forward = when (target) {
+        origin.left -> false
+        origin.right -> true
+        else -> target > initial
+    }
+    private val via = if (forward) origin.right else origin.left
+    private val remaining = when {
+        !moving -> 0f
+        forward -> 1f - origin.fraction
+        else -> origin.fraction
+    }
+    val travel = remaining + if (via == target) 0f else 1f
+
+    fun animationSpec() = if (moving) {
+        tween<Float>((travel * 320f).roundToInt().coerceIn(90, 420), easing = TabRetargetEasing)
+    } else {
+        tween<Float>(400 + 100 * (abs(target - via) - 1).coerceIn(0, 2), easing = TabSlideEasing)
+    }
+
+    fun frameAt(distance: Float) = when {
+        distance >= travel -> TabFrame(target)
+        distance < remaining -> origin.copy(
+            fraction = if (forward) origin.fraction + distance else origin.fraction - distance,
+        )
+        forward -> TabFrame(via, target, distance - remaining)
+        else -> TabFrame(target, via, 1f - (distance - remaining))
+    }
+}
 
 internal interface TabRecording {
     val width: Int
@@ -165,14 +172,46 @@ private class PageFrame(val layer: GraphicsLayer) {
 
 /** Two visible recordings plus one live destination when input interrupts a slide. */
 private class PageLayers(vararg val frames: PageFrame) {
-    fun record(scope: ContentDrawScope, index: Int, visible: TabFrame): PageFrame {
+    private fun record(scope: ContentDrawScope, index: Int, visible: TabFrame): PageFrame {
         val current = find(index) ?: frames.first { !visible.contains(it.index) }
         current.index = index
         current.record(scope)
         return current
     }
 
-    fun find(index: Int) = frames.firstOrNull { it.index == index }
+    private fun find(index: Int) = frames.firstOrNull { it.index == index }
+
+    fun draw(scope: ContentDrawScope, motion: TabMotion) {
+        val frame = motion.frame
+        val current = record(scope, motion.index, frame)
+        val width = scope.size.width.roundToInt()
+        val left = find(frame.left)?.takeIf { it.width == width }
+        val right = find(frame.right)?.takeIf { it.width == width }
+        if (frame.left == frame.right) {
+            // Selection can recompose before the animation receives its first frame.
+            (left ?: current).draw(scope)
+            return
+        }
+        // An interrupted slide needs both recordings when the destination is off screen.
+        val pairReady = left != null && right != null
+        val firstSwipe = frame.contains(motion.index) && (left != null || right != null)
+        if (pairReady || firstSwipe) {
+            scope.drawTabPair(frame, left, right, width)
+        } else {
+            current.draw(scope)
+        }
+    }
+}
+
+private fun DrawScope.drawTabPair(frame: TabFrame, left: PageFrame?, right: PageFrame?, width: Int) {
+    // On a first swipe the destination is created on release. Keep the existing
+    // page under the finger so that committing the swipe never jumps ahead.
+    clipRect {
+        val sign = if (layoutDirection == LayoutDirection.Rtl) -1 else 1
+        val offset = (frame.fraction * width).roundToInt() * sign
+        if (left != null && frame.fraction < 1f) translate(left = -offset.toFloat()) { left.draw(this) }
+        if (right != null && frame.fraction > 0f) translate(left = (width * sign - offset).toFloat()) { right.draw(this) }
+    }
 }
 
 internal fun Modifier.tabPage(motion: TabMotion): Modifier = if (motion.count < 2) this else composed {
@@ -185,23 +224,6 @@ internal fun Modifier.tabPage(motion: TabMotion): Modifier = if (motion.count < 
     val bars = LocalShelfOverlayInsets.current
     expandShelfViewport(bars).drawWithContent {
         if (size.width < 1f || size.height < 1f) return@drawWithContent
-        val frame = motion.frame
-        val current = layers.record(this, motion.index, frame)
-        val width = size.width.roundToInt()
-        val left = layers.find(frame.left)?.takeIf { it.width == width }
-        val right = layers.find(frame.right)?.takeIf { it.width == width }
-        if (frame.left == frame.right) {
-            // Selection can recompose before the animation receives its first frame.
-            (left ?: current).draw(this)
-        } else if (left == null && right == null || (!frame.contains(motion.index) && (left == null || right == null))) {
-            current.draw(this)
-        } else clipRect {
-            // On a first swipe the destination is created on release. Keep the existing
-            // page under the finger so that committing the swipe never jumps ahead.
-            val sign = if (layoutDirection == LayoutDirection.Rtl) -1 else 1
-            val offset = (frame.fraction * width).roundToInt() * sign
-            if (left != null && frame.fraction < 1f) translate(left = -offset.toFloat()) { left.draw(this) }
-            if (right != null && frame.fraction > 0f) translate(left = (width * sign - offset).toFloat()) { right.draw(this) }
-        }
+        layers.draw(this, motion)
     }.padding(bars)
 }

@@ -95,6 +95,54 @@ internal fun profileMenuTitle(profile: UserProfile?): String =
     uiText(if (profile == null) R.string.ui_account else R.string.ui_profile_eb0b9b)
 
 @Composable
+private fun ProfileMenuItem(
+    item: ProfileMenuEntry,
+    menu: ProfileMenuModel,
+    focused: ProfileMenuEntry?,
+    enabled: Boolean,
+    onOpen: (ProfileMenuEntry) -> Unit,
+) {
+    val profile = menu.profile
+    @Composable
+    fun Row(icon: ImageVector, label: String, badge: String? = null) {
+        DialogMenuRow(icon, label, badge = badge, preferred = focused == item, enabled = enabled) { onOpen(item) }
+    }
+
+    when (item) {
+        ProfileMenuEntry.Library -> Row(Icons.Default.Bookmarks, uiText(R.string.ui_library))
+        ProfileMenuEntry.Subscriptions -> Row(Icons.Default.Subscriptions, uiText(R.string.ui_subscriptions))
+        ProfileMenuEntry.Notifications -> Row(Icons.Default.Notifications, uiText(R.string.ui_notifications),
+            if (menu.offline) null else profile?.unreadNotifications?.notificationBadgeText())
+        ProfileMenuEntry.Messages -> Row(Icons.Default.Forum, uiText(R.string.community_messages),
+            profile?.unreadMessages?.notificationBadgeText())
+        ProfileMenuEntry.Friends -> Row(Icons.Default.Groups, uiText(R.string.people_friends))
+        ProfileMenuEntry.Edit -> Row(Icons.Default.Edit, uiText(R.string.edit_my_profile))
+        ProfileMenuEntry.Password -> Row(Icons.Default.Lock, uiText(R.string.change_password_title))
+        ProfileMenuEntry.Pairing -> {
+            val label = if (profile == null) R.string.tv_pairing_receive else R.string.tv_pairing_send
+            Row(Icons.Default.QrCode, uiText(label))
+        }
+        ProfileMenuEntry.SignIn -> Row(Icons.Default.Lock, uiText(R.string.profile_password_login))
+        ProfileMenuEntry.Accounts -> {
+            val short = profile != null && !menu.showPairing
+            Row(Icons.Default.SwitchAccount,
+                uiText(if (short) R.string.saved_accounts_short_title else R.string.saved_accounts_title))
+        }
+        ProfileMenuEntry.SignOut -> Row(Icons.AutoMirrored.Filled.Logout, uiText(R.string.ui_sign_out))
+        ProfileMenuEntry.Me -> {
+            val viewer = checkNotNull(profile)
+            Box(Modifier.navigationEntryFocus(focused == item && enabled)) {
+                ProfileIdentity(
+                    viewer.id, viewer.nickname, viewer.avatarUrl, description = viewer.about, compact = true,
+                    actionCaption = uiText(R.string.activity_open_profile), openLabel = uiText(R.string.social_my_page),
+                    onOpen = if (enabled) ({ onOpen(item) }) else null,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 internal fun ProfileMenuSections(
     menu: ProfileMenuModel,
     preferred: ProfileMenuEntry?,
@@ -111,90 +159,73 @@ internal fun ProfileMenuSections(
     val profile = menu.profile
     val focused = menu.preferred(preferred)
 
-    @Composable
-    fun Row(item: ProfileMenuEntry, icon: ImageVector, label: String, badge: String? = null) {
-        DialogMenuRow(icon, label, badge = badge, preferred = focused == item, enabled = enabled) { onOpen(item) }
-    }
-
-    @Composable
-    fun Entry(item: ProfileMenuEntry) {
-        when (item) {
-            ProfileMenuEntry.Library -> Row(item, Icons.Default.Bookmarks, uiText(R.string.ui_library))
-            ProfileMenuEntry.Subscriptions -> Row(item, Icons.Default.Subscriptions, uiText(R.string.ui_subscriptions))
-            ProfileMenuEntry.Notifications -> Row(item, Icons.Default.Notifications, uiText(R.string.ui_notifications),
-                if (menu.offline) null else profile?.unreadNotifications?.notificationBadgeText())
-            ProfileMenuEntry.Messages -> Row(item, Icons.Default.Forum, uiText(R.string.community_messages),
-                profile?.unreadMessages?.notificationBadgeText())
-            ProfileMenuEntry.Friends -> Row(item, Icons.Default.Groups, uiText(R.string.people_friends))
-            ProfileMenuEntry.Edit -> Row(item, Icons.Default.Edit, uiText(R.string.edit_my_profile))
-            ProfileMenuEntry.Password -> Row(item, Icons.Default.Lock, uiText(R.string.change_password_title))
-            ProfileMenuEntry.Pairing -> {
-                val label = if (profile == null) R.string.tv_pairing_receive else R.string.tv_pairing_send
-                Row(item, Icons.Default.QrCode, uiText(label))
-            }
-            ProfileMenuEntry.SignIn -> Row(item, Icons.Default.Lock, uiText(R.string.profile_password_login))
-            ProfileMenuEntry.Accounts -> {
-                val short = profile != null && !menu.showPairing
-                Row(item, Icons.Default.SwitchAccount,
-                    uiText(if (short) R.string.saved_accounts_short_title else R.string.saved_accounts_title))
-            }
-            ProfileMenuEntry.SignOut -> Row(item, Icons.AutoMirrored.Filled.Logout, uiText(R.string.ui_sign_out))
-            ProfileMenuEntry.Me -> {
-                val viewer = checkNotNull(profile)
-                Box(Modifier.navigationEntryFocus(focused == item && enabled)) {
-                    ProfileIdentity(
-                        viewer.id, viewer.nickname, viewer.avatarUrl, description = viewer.about, compact = true,
-                        actionCaption = uiText(R.string.activity_open_profile), openLabel = uiText(R.string.social_my_page),
-                        onOpen = if (enabled) ({ onOpen(item) }) else null,
-                    )
-                }
-            }
-        }
-    }
+    val entry: @Composable (ProfileMenuEntry) -> Unit = { ProfileMenuItem(it, menu, focused, enabled, onOpen) }
 
     if (menu.offline) {
-        if (profile == null) {
-            Text(uiText(R.string.ui_you_are_not_signed_in))
-            return
-        }
-        Text(profile.nickname, style = MaterialTheme.typography.titleMedium)
-        accountNotice()
-        DialogMenuDivider()
-        for (item in menu.shortcuts) Entry(item)
-        if (menu.session.isNotEmpty()) DialogMenuDivider()
-        for (item in menu.session) Entry(item)
+        OfflineProfileMenu(menu, accountNotice, entry)
         return
     }
 
     if (profile == null) {
         Text(signInNotice ?: uiText(R.string.ui_you_are_not_signed_in))
         error?.let { showError(it) }
-        for (item in menu.session) Entry(item)
+        for (item in menu.session) entry(item)
         return
     }
 
-    Entry(ProfileMenuEntry.Me)
+    entry(ProfileMenuEntry.Me)
     accountNotice()
     if (profile.banned) showError(uiText(R.string.ui_the_account_is_blocked_on_the_site))
     ProfileMenuDivider()
     ProfileMenuGrid(ProfileMenuLayout.Shortcuts) {
-        for (item in menu.shortcuts) Entry(item)
+        for (item in menu.shortcuts) entry(item)
         if (onOpenSite != null) {
             DialogMenuRow(Icons.AutoMirrored.Filled.OpenInNew, uiText(R.string.social_site_profile),
                 enabled = enabled, onClick = onOpenSite)
         }
     }
+    ProfileAccountMenu(menu, enabled, onYummyId, preferYummyId, entry) { error?.let { showError(it) } }
+}
+
+@Composable
+private fun OfflineProfileMenu(
+    menu: ProfileMenuModel,
+    accountNotice: @Composable () -> Unit,
+    entry: @Composable (ProfileMenuEntry) -> Unit,
+) {
+    val profile = menu.profile
+    if (profile == null) {
+        Text(uiText(R.string.ui_you_are_not_signed_in))
+        return
+    }
+    Text(profile.nickname, style = MaterialTheme.typography.titleMedium)
+    accountNotice()
+    DialogMenuDivider()
+    for (item in menu.shortcuts) entry(item)
+    if (menu.session.isNotEmpty()) DialogMenuDivider()
+    for (item in menu.session) entry(item)
+}
+
+@Composable
+private fun ProfileAccountMenu(
+    menu: ProfileMenuModel,
+    enabled: Boolean,
+    onYummyId: ((String) -> Unit)?,
+    preferYummyId: Boolean,
+    entry: @Composable (ProfileMenuEntry) -> Unit,
+    error: @Composable () -> Unit,
+) {
     ProfileMenuDivider()
     Text(
         uiText(R.string.ui_account), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall,
         fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary,
     )
-    ProfileMenuGrid { for (item in menu.account) Entry(item) }
+    ProfileMenuGrid { for (item in menu.account) entry(item) }
     if (onYummyId != null) {
         YummyIdAccountRow(uiText(R.string.yummy_id_sessions), enabled, preferYummyId, onYummyId)
     }
-    error?.let { showError(it) }
+    error()
     ProfileMenuDivider()
-    ProfileMenuGrid { for (item in menu.session.take(2)) Entry(item) }
-    for (item in menu.session.drop(2)) Entry(item)
+    ProfileMenuGrid { for (item in menu.session.take(2)) entry(item) }
+    for (item in menu.session.drop(2)) entry(item)
 }

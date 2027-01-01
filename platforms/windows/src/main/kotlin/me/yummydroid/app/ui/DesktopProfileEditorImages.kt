@@ -26,10 +26,14 @@ import org.jetbrains.skia.SamplingMode
 import org.jetbrains.skia.Surface
 import org.jetbrains.skia.Image as SkiaImage
 
-internal suspend fun chooseProfilePicture(kind: ProfileImageKind, language: ContentLanguage): ByteArray? {
+internal typealias DesktopFileChooser = (String, String, Int) -> File?
+
+internal suspend fun chooseProfilePicture(
+    kind: ProfileImageKind, language: ContentLanguage, choose: DesktopFileChooser = ::chooseDesktopFile,
+): ByteArray? {
     val title = if (kind == ProfileImageKind.Avatar) R.string.profile_choose_avatar else R.string.profile_choose_banner
     val filter = BufferedProfileImage.extensions.joinToString(";") { "*.$it" }
-    val file = chooseDesktopFile(desktopText(language, title), filter) ?: return null
+    val file = choose(desktopText(language, title), filter, FileDialog.LOAD) ?: return null
     return withContext(Dispatchers.IO) { prepareDesktopProfileImage(file, kind) }
 }
 
@@ -87,10 +91,12 @@ internal fun profileImageBitmap(image: SelectedProfileImage) = remember(image) {
 }
 
 @Composable
-internal fun rememberProfileImagePicker(state: ProfileEditorState): ProfileImagePicker {
+internal fun rememberProfileImagePicker(
+    state: ProfileEditorState, choose: DesktopFileChooser = ::chooseDesktopFile,
+): ProfileImagePicker {
     val scope = rememberCoroutineScope()
     val language = LocalUiLanguage.current
     return ProfileImagePicker(uiText(R.string.profile_image_invalid_bounds)) { kind ->
-        state.prepareImage(scope, kind) { chooseProfilePicture(kind, language) }
+        state.prepareImage(scope, kind) { chooseProfilePicture(kind, language, choose) }
     }
 }

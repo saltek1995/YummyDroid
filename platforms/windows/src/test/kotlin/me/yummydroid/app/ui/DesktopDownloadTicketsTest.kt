@@ -189,6 +189,23 @@ class DesktopDownloadTicketsTest {
     }
 
     @Test
+    fun checkpointAdmissionDistinguishesAbsenceFromAnUnusableOrDifferentTicket() {
+        val item = ticket(7)
+        val target = folder.root.sidecar(item)
+        assertTrue(DesktopDownloadTickets.canUseCheckpoint(folder.root, item))
+        assertTrue(target.mkdir())
+        assertFalse(DesktopDownloadTickets.canUseCheckpoint(folder.root, item))
+        assertTrue(target.delete())
+        target.writeText("interrupted write")
+        assertFalse(DesktopDownloadTickets.canUseCheckpoint(folder.root, item))
+        DesktopDownloadTickets.save(folder.root, item)
+        assertTrue(DesktopDownloadTickets.canUseCheckpoint(folder.root, item))
+        val other = item.copy(video = item.video.copy(playerId = 32))
+        assertEquals(item.mediaName, other.mediaName)
+        assertFalse(DesktopDownloadTickets.canUseCheckpoint(folder.root, other))
+    }
+
+    @Test
     fun symbolicLinksCannotExposeOrModifyAnotherViewersMetadata() {
         val viewer = folder.newFolder("viewer-101")
         val guest = ticket(7)
@@ -202,6 +219,7 @@ class DesktopDownloadTicketsTest {
             assumeNoException(failure)
         }
         assertTrue(DesktopDownloadTickets.read(viewer).isEmpty())
+        assertFalse(DesktopDownloadTickets.canUseCheckpoint(viewer, guest))
         assertThrows(IllegalStateException::class.java) {
             DesktopDownloadTickets.save(viewer, guest.copy(complete = true))
         }

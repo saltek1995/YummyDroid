@@ -18,7 +18,7 @@ import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.data.isSameEpisodeAs
 import me.yummydroid.app.data.matchingEpisodeKey
 import me.yummydroid.app.data.matchingVoiceKey
-import me.yummydroid.app.data.normalizedVoiceKey
+import me.yummydroid.app.data.savedPlaybackVoiceKey
 import me.yummydroid.app.data.siteDefaultVideo
 import me.yummydroid.app.sourceSelectionKey
 import me.yummydroid.app.player.preferredForVoice
@@ -85,7 +85,7 @@ internal fun List<VideoVariant>.pickerVoiceKey(selectedGroup: String?): String? 
     if (selectedGroup != null) {
         firstOrNull { it.groupKey == selectedGroup }?.let { return it.matchingVoiceKey }
         if (any { it.matchingVoiceKey == selectedGroup }) return selectedGroup
-        val savedVoice = selectedGroup.substringAfter('|').normalizedVoiceKey()
+        val savedVoice = selectedGroup.savedPlaybackVoiceKey()
         if (any { it.matchingVoiceKey == savedVoice }) return savedVoice
     }
     return siteDefaultVideo()?.matchingVoiceKey
@@ -382,15 +382,17 @@ private fun VideoVariant.matchesProgressEpisode(progressEpisode: String): Boolea
 }
 
 private fun VideoVariant.matchesProgressVoice(progress: PlaybackProgress): Boolean {
-    val progressVoiceKey = progress.groupKey
-        .substringAfter('|', progress.groupKey)
-        .normalizedVoiceKey()
+    val progressVoiceKey = progress.groupKey.savedPlaybackVoiceKey()
     return progressVoiceKey.isBlank() || matchingVoiceKey == progressVoiceKey
 }
 
 internal enum class EpisodeMarkScope { Current, Earlier, ThroughCurrent, All }
 
 internal val VideoVariant.hasSiteEpisodeActions: Boolean get() = animeId > 0L && id > 0L
+
+private fun VideoVariant.sharesEpisodeMarkGroup(video: VideoVariant, selectedVoice: String): Boolean =
+    hasSiteEpisodeActions && animeId == video.animeId && matchingVoiceKey == selectedVoice &&
+        subscriptionVoiceKey == video.subscriptionVoiceKey
 
 /** Preserve the visible player order, including specials and fractional episodes. */
 internal fun episodeMarkTargets(
@@ -402,10 +404,7 @@ internal fun episodeMarkTargets(
     put(EpisodeMarkScope.Current, listOf(video))
     // Missing episodes in a voice may be filled by another voice. Only allow a single edit there.
     if (video.matchingVoiceKey != selectedVoice) return@buildMap
-    val group = displayed.filter {
-        it.hasSiteEpisodeActions && it.animeId == video.animeId && it.matchingVoiceKey == selectedVoice &&
-            it.subscriptionVoiceKey == video.subscriptionVoiceKey
-    }.distinctBy { it.matchingEpisodeKey }
+    val group = displayed.filter { it.sharesEpisodeMarkGroup(video, selectedVoice) }.distinctBy { it.matchingEpisodeKey }
     val index = group.indexOfFirst { it.matchingEpisodeKey == video.matchingEpisodeKey }
     if (index < 0 || group.size < 2) return@buildMap
     if (index > 0) {

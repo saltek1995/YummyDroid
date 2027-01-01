@@ -131,32 +131,62 @@
         report('failed', payload);
     }
 
+    function readCapability(read, fallback) {
+        try { return read(); } catch (_) { return fallback; }
+    }
+
+    // A missing property occupies a field. A blocked optional API contributes
+    // no field at all, so keep these two cases distinct.
+    var omitted = {};
+    function appendOptional(values, read) {
+        var value = readCapability(read, omitted);
+        if (value !== omitted) values.push(value);
+    }
+
+    function appendBrowserInfo(values) {
+        values.push(readCapability(function () { return (navigator.userAgent || '').replace(/\d+(?:[._]\d+)+/g, ''); }));
+        values.push(readCapability(function () { return Intl.DateTimeFormat().resolvedOptions().timeZone; }));
+        values.push(readCapability(screenDimensions, ''));
+        values.push(readCapability(function () { return navigator.language || navigator.userLanguage; }));
+        appendOptional(values, function () { return navigator.deviceMemory; });
+        appendOptional(values, function () { return navigator.hardwareConcurrency; });
+    }
+
+    function screenDimensions() {
+        var width = screen.width || 0;
+        var height = screen.height || 0;
+        return Math.max(width, height) + 'x' + Math.min(width, height);
+    }
+
+    function canvasData() {
+        var canvas = document.createElement('canvas');
+        var context = canvas.getContext('2d');
+        context.textBaseline = 'top'; context.font = '16px sans-serif'; context.fillText('fp', 2, 2);
+        return canvas.toDataURL();
+    }
+
+    function graphicsRenderer() {
+        if (!('WebGLRenderingContext' in window)) return omitted;
+        var gl = null, canvas = document.createElement('canvas');
+        ['webgl2', 'webgl', 'experimental-webgl'].some(function (name) {
+            gl = canvas.getContext(name, { powerPreference: 'high-performance', failIfMajorPerformanceCaveat: true });
+            return !!gl;
+        });
+        if (!gl) return omitted;
+        var extension = gl.getExtension('WEBGL_debug_renderer_info');
+        if (!extension) return omitted;
+        return gl.getParameter(extension.UNMASKED_VENDOR_WEBGL) + '|' + gl.getParameter(extension.UNMASKED_RENDERER_WEBGL);
+    }
+
+    function appendGraphicsInfo(values) {
+        appendOptional(values, canvasData);
+        appendOptional(values, graphicsRenderer);
+    }
+
     function fingerprint() {
         var values = [];
-        try { values.push((navigator.userAgent || '').replace(/\d+(?:[._]\d+)+/g, '')); } catch (_) { values.push(undefined); }
-        try { values.push(Intl.DateTimeFormat().resolvedOptions().timeZone); } catch (_) { values.push(undefined); }
-        try { values.push(String(Math.max(screen.width || 0, screen.height || 0)) + 'x' + String(Math.min(screen.width || 0, screen.height || 0))); } catch (_) { values.push(''); }
-        try { values.push(navigator.language || navigator.userLanguage); } catch (_) { values.push(undefined); }
-        try { values.push(navigator.deviceMemory); } catch (_) {}
-        try { values.push(navigator.hardwareConcurrency); } catch (_) {}
-        try {
-            var canvas = document.createElement('canvas');
-            var context = canvas.getContext('2d');
-            context.textBaseline = 'top'; context.font = '16px sans-serif'; context.fillText('fp', 2, 2);
-            values.push(canvas.toDataURL());
-        } catch (_) {}
-        try {
-            if (!('WebGLRenderingContext' in window)) throw new Error('WebGL unavailable');
-            var gl = null, glCanvas = document.createElement('canvas');
-            ['webgl2', 'webgl', 'experimental-webgl'].some(function (name) {
-                gl = glCanvas.getContext(name, { powerPreference: 'high-performance', failIfMajorPerformanceCaveat: true });
-                return !!gl;
-            });
-            if (gl) {
-                var extension = gl.getExtension('WEBGL_debug_renderer_info');
-                if (extension) values.push(gl.getParameter(extension.UNMASKED_VENDOR_WEBGL) + '|' + gl.getParameter(extension.UNMASKED_RENDERER_WEBGL));
-            }
-        } catch (_) {}
+        appendBrowserInfo(values);
+        appendGraphicsInfo(values);
         return audioLength().then(function (length) {
             if (length !== null) values.push(length);
             var source = values.join('||');
@@ -223,8 +253,12 @@
         return new Promise(function (resolve) {
             try {
                 var socket = new WebSocket(url);
-                socket.onopen = function () { try { socket.close(); } catch (_) {} };
-                socket.onerror = function () {};
+                function release() { socket.onopen = socket.onerror = null; }
+                socket.onopen = function () {
+                    release();
+                    readCapability(function () { socket.close(); });
+                };
+                socket.onerror = release;
                 resolve(true);
             } catch (_) { resolve(false); }
         });
@@ -247,7 +281,9 @@
 
     function parameter(value) { return value === undefined || value === null ? '' : value; }
     function contentOnlyFetch(url, options) {
-        var target = new URL(url, location.href);
+        var target;
+        try { target = new URL(url, location.href); }
+        catch (error) { return Promise.reject(error); }
         if (target.hostname === 'imasdk.googleapis.com' && target.pathname === '/cekh8i') {
             // Apply the same advertising deny policy as content-only discovery. The
             // probe observes a real policy rejection; no advertising request is sent.
@@ -255,6 +291,11 @@
         }
         return fetch(url, options);
     }
+    function playbackStatType(keys) {
+        var type = input.movie && input.movie.type === 'trailer' ? 't' : 'm';
+        return type + (keys[2] ? 'g' : '') + (keys[1] ? 'p' : '') + (keys[0] ? 'o' : '');
+    }
+
     function bootstrap() {
         var fileList = input.fileList || {};
         var active = fileList.active || {};
@@ -262,7 +303,7 @@
         var params = new URLSearchParams();
         var user = input.userParam || {};
         var verified = input.guardVerificationUrl
-            ? fetch(input.guardVerificationUrl, { credentials: 'include', cache: 'no-store' }).then(function (response) {
+            ? contentOnlyFetch(input.guardVerificationUrl, { credentials: 'include', cache: 'no-store' }).then(function (response) {
                 return response.json().then(function (result) {
                     if (!response.ok || result.verified !== true) throw new Error('bootstrap protocol verification failed');
                 });
@@ -281,7 +322,7 @@
             params.set('autoplay', parameter(user.autoplay)); params.set('audio', parameter(user.audio)); params.set('subtitle', parameter(user.subtitle));
             var headers = { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest', 'Borth': borth(initial[0], input.viewportSeed) };
             report('trace', { nonce: input.captureNonce, url: '/bnsi/' + collection + '/' + encodeURIComponent(active.id), headers: headers, body: params.toString() });
-            return fetch('/bnsi/' + collection + '/' + encodeURIComponent(active.id), { method: 'POST', credentials: 'include', headers: headers, body: params.toString() });
+            return contentOnlyFetch('/bnsi/' + collection + '/' + encodeURIComponent(active.id), { method: 'POST', credentials: 'include', headers: headers, body: params.toString() });
         }).then(function (response) {
             return response.text().then(function (body) {
                 if (!response.ok) {
@@ -301,8 +342,7 @@
                 var resolution = { screenWidth: screen.width, screenHeight: screen.height, windowWidth: window.innerWidth, windowHeight: window.innerHeight, devicePixelRatio: window.devicePixelRatio };
                 var connection = navigator.connection || {};
                 var statInfo = { wasm: capability[0], sw: capability[1], resolution: resolution, webSocket: capability[2], platform: navigator.platform || false };
-                var keys = capability[3];
-                var statType = (input.movie && input.movie.type === 'trailer' ? 't' : 'm') + (keys[2] ? 'g' : '') + (keys[1] ? 'p' : '') + (keys[0] ? 'o' : '');
+                var statType = playbackStatType(capability[3]);
                 settled = true; clearTimers();
                 report('ready', { nonce: input.captureNonce, metadata: metadata, environment: { connectionType: connection.effectiveType || null, downlink: connection.downlink || null, pixelRatio: window.devicePixelRatio || null, screenW: screen.width, screenH: screen.height }, statInfo: statInfo, statType: statType, adBlock: capability[4], languages: navigator.languages || [navigator.language], pageEpochMs: pageEpochMs, timings: { metadata: metadataAt, ready: relativeTiming() } });
             });

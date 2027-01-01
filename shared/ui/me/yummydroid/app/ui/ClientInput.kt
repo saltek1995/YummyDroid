@@ -92,13 +92,15 @@ internal fun Key.isHorizontalNavigationKey(): Boolean = this == Key.DirectionLef
 
 internal fun KeyEvent.unmodified() = !isAltPressed && !isCtrlPressed && !isMetaPressed && !isShiftPressed
 
+private fun KeyEvent.isSubmitShortcut(device: ClientInput, control: Boolean): Boolean =
+    (key == Key.Enter || key == Key.NumPadEnter) && device.keyboardEvent(this) &&
+        !isAltPressed && !isShiftPressed && !isMetaPressed && isCtrlPressed == control
+
 // Leave IME and D-pad events to the field. Consume the pair, submit only once.
 internal fun Modifier.submitOnEnter(control: Boolean = false, submit: () -> Unit): Modifier = composed {
     val device = LocalClientInput.current
     onPreviewKeyEvent {
-        if ((it.key != Key.Enter && it.key != Key.NumPadEnter) || !device.keyboardEvent(it) ||
-            it.isAltPressed || it.isShiftPressed || it.isMetaPressed || it.isCtrlPressed != control
-        ) return@onPreviewKeyEvent false
+        if (!it.isSubmitShortcut(device, control)) return@onPreviewKeyEvent false
         if (it.type == (if (control) KeyEventType.KeyUp else KeyEventType.KeyDown)) submit()
         true
     }

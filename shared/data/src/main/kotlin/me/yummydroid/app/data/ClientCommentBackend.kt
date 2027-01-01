@@ -68,7 +68,7 @@ class ClientCommentBackend private constructor(
     }
 
     override suspend fun page(target: CommentTarget, objectId: Long, sort: CommentSort, offset: Int, limit: Int) =
-        request { api.getDiscussionPage(target, objectId, it, sort, offset, limit) }
+        request { api.getDiscussionPage(target, objectId, it, sort, PageWindow(offset, limit)) }
     override suspend fun replies(id: Long) = request { api.getCommentReplies(id, it) }
     override suspend fun voters(id: Long) = request { api.getCommentVoters(id, it) }
     override suspend fun history(id: Long) = request {
@@ -90,7 +90,8 @@ class ClientCommentBackend private constructor(
                 check(viewer == null || it.userId == 0L || it.userId == viewer)
             }
         } else {
-            api.postDiscussionComment(checkNotNull(viewer), target, objectId, text, credential, parentId, replyTo)
+            val draft = DiscussionCommentDraft(target, objectId, text, parentId, replyTo)
+            api.postDiscussionComment(checkNotNull(viewer), draft, credential)
         }
     }
 

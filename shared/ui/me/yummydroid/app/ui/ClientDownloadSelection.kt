@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -46,6 +47,7 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import me.yummydroid.app.R
 import me.yummydroid.app.DownloadPlanBuildResult
@@ -111,25 +113,11 @@ internal fun DownloadPlanDialogContent(
 ) {
     val source = state.grid.source
     val inGrid = state.step == DownloadPlanStep.Episodes
-    val title = when (state.step) {
-        DownloadPlanStep.Voice -> uiText(R.string.ui_choose_voice)
-        DownloadPlanStep.Source -> uiText(R.string.ui_source)
-        DownloadPlanStep.Quality -> uiText(R.string.client_download_quality)
-        DownloadPlanStep.Episodes -> uiText(R.string.ui_download_plan)
-    }
+    val title = state.step.dialogTitle()
     val onDismiss = if (inGrid) actions.onDismiss else ({ actions.onStepChange(DownloadPlanStep.Episodes) })
     val episodeScroll = key(source.key, source.provider) { rememberLazyListState() }
     var anchor by key(source.key, source.provider) { rememberSaveable { mutableIntStateOf(0) } }
-    val loadingOptions = state.step == DownloadPlanStep.Quality && state.qualityOptions.isEmpty()
-    val scroll = if (inGrid) episodeScroll else key(state.step, loadingOptions) {
-        val first = when (state.step) {
-            DownloadPlanStep.Voice -> state.voices.indexOfFirst { it.key == source.key }
-            DownloadPlanStep.Source -> state.providers.indexOf(source)
-            // Start at the selected row even if the scrolling hint fills a short viewport.
-            else -> state.qualityOptions.indexOf(state.selectedQuality).coerceAtLeast(0) + 1
-        }
-        rememberLazyListState(first.coerceAtLeast(0))
-    }
+    val scroll = if (inGrid) episodeScroll else rememberDownloadChoiceScroll(state)
     val submit = remember { FocusRequester() }
     WithDialogScroll(scroll) {
         // The chooser takes focus, then returns to the same grid and scroll position.
@@ -163,6 +151,29 @@ internal fun DownloadPlanDialogContent(
 }
 
 @Composable
+private fun DownloadPlanStep.dialogTitle() = when (this) {
+    DownloadPlanStep.Voice -> uiText(R.string.ui_choose_voice)
+    DownloadPlanStep.Source -> uiText(R.string.ui_source)
+    DownloadPlanStep.Quality -> uiText(R.string.client_download_quality)
+    DownloadPlanStep.Episodes -> uiText(R.string.ui_download_plan)
+}
+
+@Composable
+private fun rememberDownloadChoiceScroll(state: DownloadPlanDialogUiState): LazyListState {
+    val source = state.grid.source
+    val loadingOptions = state.step == DownloadPlanStep.Quality && state.qualityOptions.isEmpty()
+    return key(state.step, loadingOptions) {
+        val first = when (state.step) {
+            DownloadPlanStep.Voice -> state.voices.indexOfFirst { it.key == source.key }
+            DownloadPlanStep.Source -> state.providers.indexOf(source)
+            // Start at the selected row even if the scrolling hint fills a short viewport.
+            else -> state.qualityOptions.indexOf(state.selectedQuality).coerceAtLeast(0) + 1
+        }
+        rememberLazyListState(first.coerceAtLeast(0))
+    }
+}
+
+@Composable
 private fun DownloadPlanDialogActions(
     state: DownloadPlanDialogUiState,
     actions: DownloadPlanDialogUiActions,
@@ -175,49 +186,63 @@ private fun DownloadPlanDialogActions(
         }
         selected.annotate(uiText(R.string.client_download_selected, selected.count, grid.source.available.size))
     }
-    val buttons: @Composable (Modifier) -> Unit = { modifier ->
-        DialogActionGroup(modifier) {
-            DialogActionButton(
-                text = uiText(R.string.ui_cancel),
-                onClick = actions.onDismiss,
-            )
-            DialogActionButton(
-                text = uiText(R.string.ui_download),
-                primary = true,
-                modifier = Modifier.focusRequester(submit).navigationEntryFocus(
-                    state.voices.size == 1 && grid.source.episodes.size == 1 && state.canSubmit,
-                ),
-                loading = state.preparing,
-                enabled = state.canSubmit,
-                onClick = actions.onConfirm,
-            )
-        }
-    }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
         val wide = maxWidth >= 480.dp * scale
-        // In a low window a separate counter row can cut the range field
-        // in half. Keep the pager fixed and reserve the translated button widths.
-        val compact = !wide && currentWindowSizeDp().height < 320.dp && maxWidth >= 320.dp * scale
-        val buttonWidth = if (compact) confirmationWidth(
-            0.dp, uiText(R.string.ui_cancel), uiText(R.string.ui_download),
-        ) else 0.dp
-        if (wide || compact && buttonWidth + 120.dp * scale <= maxWidth) {
+        val buttonWidth = if (wide) null else compactDownloadButtonWidth(maxWidth, scale)
+        if (wide || buttonWidth != null) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm),
             ) {
                 Text(count, Modifier.weight(1f), style = if (wide) MaterialTheme.typography.bodyMedium
                     else MaterialTheme.typography.bodySmall)
-                buttons(if (wide) Modifier.weight(1f) else Modifier.width(buttonWidth))
+                DownloadPlanButtons(
+                    state, actions, submit,
+                    if (buttonWidth != null) Modifier.width(buttonWidth) else Modifier.weight(1f),
+                )
             }
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(YummySpacing.xs)) {
                 Text(count, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                buttons(Modifier)
+                DownloadPlanButtons(state, actions, submit, Modifier)
             }
         }
     }
+}
+
+@Composable
+private fun DownloadPlanButtons(
+    state: DownloadPlanDialogUiState,
+    actions: DownloadPlanDialogUiActions,
+    submit: FocusRequester,
+    modifier: Modifier,
+) {
+    DialogActionGroup(modifier) {
+        DialogActionButton(
+            text = uiText(R.string.ui_cancel),
+            onClick = actions.onDismiss,
+        )
+        DialogActionButton(
+            text = uiText(R.string.ui_download),
+            primary = true,
+            modifier = Modifier.focusRequester(submit).navigationEntryFocus(
+                state.voices.size == 1 && state.grid.source.episodes.size == 1 && state.canSubmit,
+            ),
+            loading = state.preparing,
+            enabled = state.canSubmit,
+            onClick = actions.onConfirm,
+        )
+    }
+}
+
+// In a low window a separate counter row can cut the range field in half.
+// Keep the pager fixed and reserve the translated button widths when both fit.
+@Composable
+private fun compactDownloadButtonWidth(maxWidth: Dp, scale: Float): Dp? {
+    if (currentWindowSizeDp().height >= 320.dp || maxWidth < 320.dp * scale) return null
+    val width = confirmationWidth(0.dp, uiText(R.string.ui_cancel), uiText(R.string.ui_download))
+    return width.takeIf { it + 120.dp * scale <= maxWidth }
 }
 
 private fun LazyListScope.downloadPlanVoiceItems(

@@ -3,7 +3,9 @@ package me.yummydroid.app.ui
 import android.view.ContextThemeWrapper
 import androidx.annotation.OptIn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -25,12 +27,24 @@ internal class AndroidMedia3Engine(private val player: Player) : VideoEngine {
 
     override fun currentPositionMs(): Long = player.currentPosition.coerceAtLeast(0L)
 
+    fun observe(): () -> Unit {
+        // Progress needs a clock. Transport commands must see end, pause and seek changes
+        // immediately, even when the next key arrives between two clock ticks.
+        val listener = object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) = refresh()
+        }
+        player.addListener(listener)
+        refresh()
+        return { player.removeListener(listener) }
+    }
+
     fun refresh() {
         val phase = when {
             player.playerError != null -> VideoPhase.Failed
             player.playbackState == Player.STATE_ENDED -> VideoPhase.Ended
             player.playbackState == Player.STATE_IDLE -> VideoPhase.Opening
             !player.playWhenReady -> VideoPhase.Paused
+            player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE -> VideoPhase.Suppressed
             player.playbackState == Player.STATE_BUFFERING -> VideoPhase.Buffering
             else -> VideoPhase.Playing
         }
@@ -68,10 +82,14 @@ internal fun AndroidMedia3Surface(
     controller: PlayerControllerBinding,
     modifier: Modifier,
 ) {
+    DisposableEffect(engine) {
+        val detach = engine.observe()
+        onDispose { detach() }
+    }
     LaunchedEffect(engine) {
         while (isActive) {
-            engine.refresh()
             delay(250L)
+            engine.refresh()
         }
     }
     val player = selectNativePlayerViewPlayer(
@@ -103,35 +121,41 @@ internal fun androidPlayerActions(
             if (subscribed) Icons.Default.NotificationsActive else Icons.Default.Notifications) { subscribe() })
     }
     if (controller != null && controller.castSession.available) {
-        var routeButton by remember { mutableStateOf<YummyCastRouteButton?>(null) }
-        val context = LocalContext.current
-        var voiceSources by remember(controller.selectedVideo, controller.isRemotePlayback, state.forcedOfflineMode) {
-            mutableStateOf<List<VideoVariant>>(emptyList())
-        }
-        if (voiceSources.isNotEmpty() && state.interactive && !state.isInPictureInPicture) {
-            PlaybackSourceChoiceDialog(voiceSources, onDismiss = { voiceSources = emptyList() }) { chosen ->
-                voiceSources = emptyList()
-                controller.selectCastVoice(context, chosen)
-            }
-        }
-        add(PlayerTool(uiText(R.string.player_cast), Icons.Default.Cast, custom = { modifier ->
-            AndroidView(
-                modifier = modifier,
-                factory = { context ->
-                    YummyCastRouteButton(ContextThemeWrapper(context, R.style.ThemeOverlay_YummyDroid_MediaRouteButton))
-                },
-                onRelease = { button -> if (routeButton === button) routeButton = null },
-                update = { button ->
-                    routeButton = button
-                    button.servesLocalMedia = controller.isLocalPlayback
-                    controller.castSession.bind(
-                        button,
-                        if (controller.isRemotePlayback) controller.toCastControllerBinding(button.context) {
-                            voiceSources = it
-                        } else null,
-                    )
-                },
-            )
-        }) { routeButton?.performClick() })
+        add(castPlayerTool(state, controller))
     }
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun castPlayerTool(state: PlayerScreenState, controller: PlayerControllerBinding): PlayerTool {
+    var routeButton by remember { mutableStateOf<YummyCastRouteButton?>(null) }
+    val context = LocalContext.current
+    var voiceSources by remember(controller.selectedVideo, controller.isRemotePlayback, state.forcedOfflineMode) {
+        mutableStateOf<List<VideoVariant>>(emptyList())
+    }
+    if (voiceSources.isNotEmpty() && state.interactive && !state.isInPictureInPicture) {
+        PlaybackSourceChoiceDialog(voiceSources, onDismiss = { voiceSources = emptyList() }) { chosen ->
+            voiceSources = emptyList()
+            controller.selectCastVoice(context, chosen)
+        }
+    }
+    return PlayerTool(uiText(R.string.player_cast), Icons.Default.Cast, custom = { modifier ->
+        AndroidView(
+            modifier = modifier.navigationFocusTarget(),
+            factory = { context ->
+                YummyCastRouteButton(ContextThemeWrapper(context, R.style.ThemeOverlay_YummyDroid_MediaRouteButton))
+            },
+            onRelease = { button -> if (routeButton === button) routeButton = null },
+            update = { button ->
+                routeButton = button
+                button.servesLocalMedia = controller.isLocalPlayback
+                controller.castSession.bind(
+                    button,
+                    if (controller.isRemotePlayback) controller.toCastControllerBinding(button.context) {
+                        voiceSources = it
+                    } else null,
+                )
+            },
+        )
+    }) { routeButton?.performClick() }
 }

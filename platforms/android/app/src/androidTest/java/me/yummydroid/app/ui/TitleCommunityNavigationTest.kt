@@ -9,6 +9,8 @@ import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
@@ -58,40 +60,56 @@ class TitleCommunityNavigationTest {
     @Test
     fun phoneDirectoryOpensEachSectionOnDemandAndReturnsToTheMenu() = navigate(phone = true)
 
+    private data class Section(val label: String, val path: String, val emptyText: String, val page: String? = null)
+
+    private val comments = "/comments/anime/17"
+    private val sections = listOf(
+        Section("Trailers", "/anime/17/trailers", "No trailers available"),
+        Section("Collections", "/anime/17/collections", "No collections feature this anime yet", "Collections featuring this anime"),
+        Section("Reviews", "/anime/17/reviews", "No reviews for this anime yet", "Reviews"),
+        Section("News", "/posts", "No news yet", "Anime news"),
+        Section("All discussions", comments, "No comments yet"),
+        Section("Viewer lists", "/anime/17/lists", "No list data yet"),
+        Section("Videos about this anime", "/anime/17/bloggervideos", "No videos for this anime yet", "Videos about this anime"),
+    )
+    private val labels = sections.map { it.label }
+    private val requested = CopyOnWriteArrayList<String>()
+    private var handler: ((InputActionEvent) -> Boolean)? = null
+    private lateinit var input: InputModeManager
+
     private fun navigate(phone: Boolean) {
-        val requested = CopyOnWriteArrayList<String>()
-        val routes = linkedMapOf(
-            "/anime/17/trailers" to "No trailers available",
-            "/anime/17/collections" to "No collections feature this anime yet",
-            "/anime/17/reviews" to "No reviews for this anime yet",
-            "/posts" to "No news yet",
-            "/comments/anime/17" to "No comments yet",
-            "/anime/17/lists" to "No list data yet",
-            "/anime/17/bloggervideos" to "No videos for this anime yet",
-        )
-        val pageTitles = mapOf(
-            "/anime/17/collections" to "Collections featuring this anime",
-            "/anime/17/reviews" to "Reviews",
-            "/posts" to "Anime news",
-            "/anime/17/bloggervideos" to "Videos about this anime",
-        )
-        val api = profileNavigationApi { request ->
-            val route = request.url.encodedPath
-            requested += route
-            check(request.method == "GET" && request.header("Authorization") == null)
-            when (route) {
-                "/anime/17/trailers", "/anime/17/collections", "/anime/17/lists", "/anime/17/bloggervideos" -> "[]"
-                "/anime/17/reviews" -> """{"reviews":[]}"""
-                "/posts" -> {
-                    check(request.url.queryParameter("anime_id") == "17")
-                    "[]"
-                }
-                "/comments/anime/17" -> """{"comments":[]}"""
-                else -> error("Unexpected request")
+        val state = titleState(phone)
+        showTitle(phone, state)
+        val directory = openDirectory(phone)
+        val expected = visitSections(phone)
+        dismissDirectory(phone, directory)
+        compose.runOnIdle { state.value = state.value.copy(forcedOfflineMode = true) }
+        directory.assertDoesNotExist()
+        compose.onNodeWithText("Next episode in", substring = true).assertDoesNotExist()
+        val saved = compose.onNodeWithText("Saved discussions")
+        saved.performScrollTo().assertIsDisplayed().performClick()
+        compose.onNode(hasDialogTitle("Saved discussions")).assertIsDisplayed().pressDialogBack()
+        saved.assertIsDisplayed()
+        assertEquals(expected, requested.toList())
+    }
+
+    private fun titleApi() = profileNavigationApi { request ->
+        val route = request.url.encodedPath
+        requested += route
+        check(request.method == "GET" && request.header("Authorization") == null)
+        when (route) {
+            "/anime/17/trailers", "/anime/17/collections", "/anime/17/lists", "/anime/17/bloggervideos" -> "[]"
+            "/anime/17/reviews" -> """{"reviews":[]}"""
+            "/posts" -> {
+                check(request.url.queryParameter("anime_id") == "17")
+                "[]"
             }
+            "/comments/anime/17" -> """{"comments":[]}"""
+            else -> error("Unexpected request")
         }
-        var handler: ((InputActionEvent) -> Boolean)? = null
-        val actions = noOpActions(repository = YummyAnimeRepository(api = api), register = { handler = it })
+    }
+
+    private fun titleState(phone: Boolean): androidx.compose.runtime.MutableState<YummyDroidUiState> {
         val details = AnimeDetails(
             id = 17, title = "Fixture", otherTitles = emptyList(), description = "", posterUrl = "",
             backdropUrl = null, year = 2025, rating = 8.2, views = 42, status = "ongoing", type = "TV", minAge = "",
@@ -101,7 +119,7 @@ class TitleCommunityNavigationTest {
             creators = emptyList(), original = "", commentsCount = 0, listsCount = 0, translations = emptyList(),
             relatedAnime = emptyList(), screenshots = emptyList(), blockedIn = emptyList(),
         )
-        val state = mutableStateOf(YummyDroidUiState(
+        return mutableStateOf(YummyDroidUiState(
             route = AppRoute.Details(details.id),
             settings = AppSettings(
                 interfaceMode = if (phone) InterfaceMode.Phone else InterfaceMode.Television,
@@ -111,7 +129,10 @@ class TitleCommunityNavigationTest {
             detailsExtras = LoadState.Ready(AnimeDetailsExtras()),
             videos = LoadState.Ready(emptyList()),
         ))
-        lateinit var input: InputModeManager
+    }
+
+    private fun showTitle(phone: Boolean, state: androidx.compose.runtime.State<YummyDroidUiState>) {
+        val actions = noOpActions(repository = YummyAnimeRepository(api = titleApi()), register = { handler = it })
         compose.setContent {
             input = LocalInputModeManager.current
             YummyDroidTheme {
@@ -120,7 +141,9 @@ class TitleCommunityNavigationTest {
                 }
             }
         }
-        val labels = listOf("Trailers", "Collections", "Reviews", "News", "All discussions", "Viewer lists", "Videos about this anime")
+    }
+
+    private fun openDirectory(phone: Boolean): SemanticsNodeInteraction {
         val directory = compose.onNodeWithContentDescription("Extras and discussions")
         compose.onNodeWithText("Extras").assertIsDisplayed().assertHasClickAction()
         compose.onNodeWithText("Extras and discussions").assertDoesNotExist()
@@ -137,50 +160,68 @@ class TitleCommunityNavigationTest {
         }
         compose.onNode(hasDialogTitle("Extras and discussions")).assertIsDisplayed()
         labels.forEach { compose.onNodeWithText(it).assertHasClickAction() }
+        return directory
+    }
+
+    private fun visitSections(phone: Boolean): List<String> {
         // The title can prefetch the inline feed when it is near the viewport. This is the
         // only request allowed before the first directory entry, even on a large display.
-        val comments = "/comments/anime/17"
         val preview = requested.toList()
         assertTrue("Unexpected prefetch: $preview", preview.isEmpty() || preview == listOf(comments))
         var expected = preview
-        routes.values.forEachIndexed { index, emptyLabel ->
-            val row = compose.onNodeWithText(labels[index])
-            if (phone) {
-                row.performScrollTo().performClick()
-            } else {
-                if (index > 0) {
-                    compose.onNodeWithText(labels[index - 1]).assertIsFocused()
-                        .performKeyInput { pressKey(Key.DirectionDown) }
-                }
-                row.assertIsFocused().assertIsDisplayed().performKeyInput { pressKey(Key.DirectionCenter) }
-            }
-            val route = routes.keys.elementAt(index)
-            val inDiscussion = route == comments
-            val label = if (inDiscussion) hasText(emptyLabel) and hasAnyAncestor(isDialog()) else hasText(emptyLabel)
+        sections.forEachIndexed { index, section ->
+            val row = selectRow(index, phone)
+            val label = emptyState(section)
             compose.waitUntil(5_000) { compose.onAllNodes(label).fetchSemanticsNodes().isNotEmpty() }
             val empty = compose.onNode(label).assertIsDisplayed()
-            expected = expected + route
+            expected = expected + section.path
             assertEquals(expected, requested.toList())
-            val pageTitle = pageTitles[route]
-            if (pageTitle != null) {
-                compose.assertCatalogPage(pageTitle)
-                compose.onNodeWithContentDescription("Back").assertDoesNotExist()
-                compose.runOnIdle {
-                    assertTrue(checkNotNull(handler)(InputActionEvent(InputAction.Back, followsPointerInput = phone)))
-                }
-            } else {
-                empty.pressDialogBack()
-            }
+            backToDirectory(section.page, empty, phone)
             compose.onNode(label).assertDoesNotExist()
             row.assertIsDisplayed()
             if (!phone) row.assertIsFocused()
-            if (inDiscussion && preview.isNotEmpty()) {
+            if (section.path == comments && preview.isNotEmpty()) {
                 // Returning from All discussions refreshes the already visible preview exactly once.
                 expected = expected + comments
                 compose.waitUntil(5_000) { requested.size >= expected.size }
             }
             assertEquals(expected, requested.toList())
         }
+        return expected
+    }
+
+    private fun selectRow(index: Int, phone: Boolean): SemanticsNodeInteraction {
+        val row = compose.onNodeWithText(labels[index])
+        if (phone) {
+            row.performScrollTo().performClick()
+        } else {
+            if (index > 0) {
+                compose.onNodeWithText(labels[index - 1]).assertIsFocused()
+                    .performKeyInput { pressKey(Key.DirectionDown) }
+            }
+            row.assertIsFocused().assertIsDisplayed().performKeyInput { pressKey(Key.DirectionCenter) }
+        }
+        return row
+    }
+
+    private fun emptyState(section: Section): SemanticsMatcher {
+        val text = hasText(section.emptyText)
+        return if (section.path == comments) text and hasAnyAncestor(isDialog()) else text
+    }
+
+    private fun backToDirectory(pageTitle: String?, empty: SemanticsNodeInteraction, phone: Boolean) {
+        if (pageTitle != null) {
+            compose.assertCatalogPage(pageTitle)
+            compose.onNodeWithContentDescription("Back").assertDoesNotExist()
+            compose.runOnIdle {
+                assertTrue(checkNotNull(handler)(InputActionEvent(InputAction.Back, followsPointerInput = phone)))
+            }
+        } else {
+            empty.pressDialogBack()
+        }
+    }
+
+    private fun dismissDirectory(phone: Boolean, directory: SemanticsNodeInteraction) {
         if (phone) {
             compose.onNodeWithText(labels.last()).pressDialogBack()
         } else {
@@ -194,13 +235,5 @@ class TitleCommunityNavigationTest {
         directory.assertIsDisplayed()
         if (!phone) directory.assertIsFocused()
         labels.forEach { compose.onNodeWithText(it).assertDoesNotExist() }
-        compose.runOnIdle { state.value = state.value.copy(forcedOfflineMode = true) }
-        directory.assertDoesNotExist()
-        compose.onNodeWithText("Next episode in", substring = true).assertDoesNotExist()
-        val saved = compose.onNodeWithText("Saved discussions")
-        saved.performScrollTo().assertIsDisplayed().performClick()
-        compose.onNode(hasDialogTitle("Saved discussions")).assertIsDisplayed().pressDialogBack()
-        saved.assertIsDisplayed()
-        assertEquals(expected, requested.toList())
     }
 }

@@ -69,13 +69,13 @@ internal suspend fun observeContinueWidget(
         )
     }.distinctUntilChanged().collect { request ->
         if (request == null) return@collect
-        ContinueWidgetProvider.refresh(context, storage, summaries, request) {
-            val current = state.value
-            current.contentContext() == request.context &&
-                current.settings.watchNextEnabled == request.watchNextEnabled &&
-                current.settings.tvChannelEnabled == request.tvChannelEnabled &&
-                current.settings.watchedPolicy == request.watchedPolicy &&
-                current.settings.uiLanguage == request.uiLanguage
-        }
+        ContinueWidgetProvider.refresh(context, storage, summaries, request) { request.isCurrent(state.value) }
     }
 }
+
+private fun WidgetRequest.isCurrent(current: YummyDroidUiState): Boolean =
+    current.contentContext() == context &&
+        current.settings.watchNextEnabled == watchNextEnabled &&
+        current.settings.tvChannelEnabled == tvChannelEnabled &&
+        current.settings.watchedPolicy == watchedPolicy &&
+        current.settings.uiLanguage == uiLanguage

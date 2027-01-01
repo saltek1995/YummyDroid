@@ -65,15 +65,25 @@ private suspend fun YummyAnimeRepository.receiveTvSession(
             },
             onCode = { code -> withContext(Dispatchers.Main.immediate) { onCode(code) } },
         ) { id, token ->
-            // Resolve the identity with the normal profile API. Never trust profile fields
-            // provided by a peer or replace an account signed in while the dialog was open.
-            val profile = api.accountProfile(token, expectedProfileId = id)
-            storage.savePairedSession(token, profile, deadline)
-            committed(profile)
-            invalidateAccountContent()
-            profile
+            commitTvPairing(id, token, deadline, committed)
         }
     }
+}
+
+// Verify the identity through the profile API, then recheck guest ownership under
+// the storage lock. The user may have signed in while the response was in flight.
+internal suspend fun YummyAnimeRepository.commitTvPairing(
+    id: Long,
+    token: String,
+    deadline: PairingDeadline,
+    committed: (UserProfile) -> Unit,
+): UserProfile {
+    val storage = checkNotNull(authStorage)
+    val profile = api.accountProfile(token, expectedProfileId = id)
+    storage.savePairedSession(token, profile, deadline)
+    committed(profile)
+    invalidateAccountContent()
+    return profile
 }
 
 /** The supplied profile must still be active when the sender confirms the connection. */
@@ -124,22 +134,28 @@ private data class PairingLan(val network: Network, val address: Inet4Address, v
     fun contains(peer: InetAddress) = onPairingSubnet(address, prefix, peer)
 }
 
+private fun NetworkCapabilities.supportsPairing(): Boolean =
+    !hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+        !hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+        (hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+
+private fun ConnectivityManager.pairingLan(network: Network, peer: InetAddress?): PairingLan? {
+    if (getNetworkCapabilities(network)?.supportsPairing() != true) return null
+    for (link in getLinkProperties(network)?.linkAddresses.orEmpty()) {
+        val address = link.address as? Inet4Address ?: continue
+        if (!address.isSiteLocalAddress || link.prefixLength !in 8..30) continue
+        val lan = PairingLan(network, address, link.prefixLength)
+        if (peer == null || lan.contains(peer)) return lan
+    }
+    return null
+}
+
 @Suppress("DEPRECATION")
 private fun Context.pairingLan(peer: InetAddress? = null): PairingLan {
     val manager = checkNotNull(getSystemService(ConnectivityManager::class.java))
     val active = manager.activeNetwork
     for (network in manager.allNetworks.sortedByDescending { it == active }) {
-        val capabilities = manager.getNetworkCapabilities(network) ?: continue
-        if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
-            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
-            !(capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) continue
-        for (link in manager.getLinkProperties(network)?.linkAddresses.orEmpty()) {
-            val address = link.address as? Inet4Address ?: continue
-            if (!address.isSiteLocalAddress || link.prefixLength !in 8..30) continue
-            val lan = PairingLan(network, address, link.prefixLength)
-            if (peer == null || lan.contains(peer)) return lan
-        }
+        manager.pairingLan(network, peer)?.let { return it }
     }
     throw IOException()
 }

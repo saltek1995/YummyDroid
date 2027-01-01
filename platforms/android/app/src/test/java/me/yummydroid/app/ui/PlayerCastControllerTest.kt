@@ -2,6 +2,7 @@ package me.yummydroid.app.ui
 
 import android.app.Activity
 import android.app.Application
+import android.app.Dialog
 import android.os.Looper
 import android.view.ContextThemeWrapper
 import android.view.View
@@ -47,17 +48,7 @@ class PlayerCastControllerTest {
             shadowOf(Looper.getMainLooper()).idle()
             val dialog = ShadowDialog.getLatestDialog()
             val position = dialog.findViewById<TextView>(R.id.cast_controller_position)
-            val controls = listOf(
-                R.id.cast_controller_previous, R.id.cast_controller_seek_back, R.id.cast_controller_play_pause,
-                R.id.cast_controller_seek_forward, R.id.cast_controller_next,
-            ).map { dialog.findViewById<View>(it) }
-            val row = controls.first().parent as ViewGroup
-            controls.forEach {
-                assertTrue(it.isEnabled && it.visibility == View.VISIBLE)
-                assertTrue(it.width >= 48 * context.resources.displayMetrics.density)
-                assertTrue(it.left >= 0 && it.right <= row.width)
-            }
-            controls.zipWithNext().forEach { (left, right) -> assertTrue(left.right <= right.left) }
+            val controls = checkControlLayout(dialog, context.resources.displayMetrics.density)
             val back = controls[1]
             val forward = controls[3]
             forward.performClick()
@@ -90,6 +81,21 @@ class PlayerCastControllerTest {
             player.release()
             activity.pause().stop().destroy()
         }
+    }
+
+    private fun checkControlLayout(dialog: Dialog, density: Float): List<View> {
+        val controls = listOf(
+            R.id.cast_controller_previous, R.id.cast_controller_seek_back, R.id.cast_controller_play_pause,
+            R.id.cast_controller_seek_forward, R.id.cast_controller_next,
+        ).map { dialog.findViewById<View>(it) }
+        val row = controls.first().parent as ViewGroup
+        controls.forEach {
+            assertTrue(it.isEnabled && it.visibility == View.VISIBLE)
+            assertTrue(it.width >= 48 * density)
+            assertTrue(it.left >= 0 && it.right <= row.width)
+        }
+        controls.zipWithNext().forEach { (left, right) -> assertTrue(left.right <= right.left) }
+        return controls
     }
 
     private class Receiver(local: Player) : ForwardingPlayer(local) {

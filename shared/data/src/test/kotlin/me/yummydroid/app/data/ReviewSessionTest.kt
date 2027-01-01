@@ -7,18 +7,14 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import okhttp3.Request
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
-import okio.Buffer
 
 class ReviewSessionTest {
+    private val server = AnimeApiStub()
+
     @Test
     fun reviewPagesUseRawOffsetsAndOnlyExposeReadableRows() = runBlocking {
-        val token = Token("reader-token")
-        val session = ReviewSession(api { request ->
+        val token = StubSessionToken("reader-token")
+        val session = ReviewSession(server.api { request ->
             assertEquals("GET", request.method)
             assertEquals("Bearer reader-token", request.header("Authorization"))
             assertEquals("/anime/13/reviews", request.url.encodedPath)
@@ -49,8 +45,8 @@ class ReviewSessionTest {
 
     @Test
     fun userStatusFilteringKeepsOwnersModerationAndRejectsPrivateOtherArticles() = runBlocking {
-        val token = Token("reader-token")
-        val session = ReviewSession(api { request ->
+        val token = StubSessionToken("reader-token")
+        val session = ReviewSession(server.api { request ->
             when (request.url.encodedPath) {
                 "/users/33/reviews" -> {
                     assertEquals("waiting", request.url.queryParameter("type"))
@@ -81,15 +77,13 @@ class ReviewSessionTest {
 
     @Test
     fun invalidatedOrMissingTokensFailBeforeAndAfterNetworkOperations() = runBlocking {
-        var requests = 0
-        val missing = ReviewSession(api { requests++; "[]" }, 33, Token(null))
+        val missing = ReviewSession(server.api { "[]" }, 33, StubSessionToken(null))
         assertFailsWith<IllegalStateException> { missing.getUserReviews(33) }
         assertFailsWith<IllegalStateException> { missing.createReview(13, ReviewDraft("Thoughts", 8)) }
-        assertEquals(0, requests)
+        assertEquals(0, server.requests.size)
 
-        val token = Token("reader-token")
-        val session = ReviewSession(api { request ->
-            requests++
+        val token = StubSessionToken("reader-token")
+        val session = ReviewSession(server.api { request ->
             when (request.url.encodedPath) {
                 "/anime/13/reviews" -> {
                     token.value = null
@@ -105,15 +99,15 @@ class ReviewSessionTest {
         assertFailsWith<IllegalStateException> { session.getAnimeReviewPage(13) }
         token.value = "reader-token"
         assertFailsWith<IllegalStateException> { session.createReview(13, ReviewDraft("Thoughts", 8)) }
-        assertEquals(2, requests)
+        assertEquals(2, server.requests.size)
     }
 
     @Test
     fun richTextUnknownScoresPatchOnlyChangedFieldsAndForeignWritesAreRejected() = runBlocking {
-        val token = Token("reader-token")
+        val token = StubSessionToken("reader-token")
         val writes = mutableListOf<String>()
         var deletions = 0
-        val session = ReviewSession(api { request ->
+        val session = ReviewSession(server.api { request ->
             when ("${request.method} ${request.url.encodedPath}") {
                 "GET /reviews/7" -> """{"review_id":7,"anime_id":13,"author":{"id":33},
                     "text_html":"<p>Text <b>here</b></p>","rating":{"average":8.5},"commentable":false}"""
@@ -155,19 +149,4 @@ class ReviewSessionTest {
         )
         assertEquals(1, deletions)
     }
-
-    private class Token(var value: String?) : () -> String? {
-        override fun invoke(): String? = value
-    }
-
-    private fun api(response: (Request) -> String): YummyAnimeApi {
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
-            val request = chain.request()
-            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
-                .body("""{"response":${response(request)}}""".toResponseBody()).build()
-        }.build()
-        return YummyAnimeApi(client)
-    }
-
-    private fun Request.bodyText(): String = Buffer().also { body?.writeTo(it) }.readUtf8()
 }

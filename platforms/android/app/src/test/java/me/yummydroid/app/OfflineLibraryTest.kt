@@ -3,14 +3,12 @@ package me.yummydroid.app
 import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
 import me.yummydroid.app.data.Anime
-import me.yummydroid.app.data.AnimeDetails
 import me.yummydroid.app.data.AnimePageCursor
 import me.yummydroid.app.data.AnimeSort
 import me.yummydroid.app.data.ContentLanguage
 import me.yummydroid.app.data.OfflineAccountAction
 import me.yummydroid.app.data.OfflineAnimeEntry
 import me.yummydroid.app.data.OfflineFilterField
-import me.yummydroid.app.data.RatingDetails
 import me.yummydroid.app.data.RepositoryContent
 import me.yummydroid.app.data.UserAnimeListMark
 import me.yummydroid.app.data.UserAnimeMark
@@ -100,16 +98,16 @@ class OfflineLibraryTest {
         val first = LibraryPage(LoadState.Ready(listOf(watchHistoryAnime(2))))
         cache.save(online, section, filters, first, emptyMap())
         val response = RepositoryContent(listOf(watchHistoryAnime(99)))
-        for (fallback in listOf(
-            response.copy(offlineFallback = true),
-            response.copy(unsupportedOfflineFilters = setOf(OfflineFilterField.UserMarks)),
-        )) {
+        fun assertRejectedAppend(fallback: RepositoryContent<List<Anime>>) {
             val page = runBlocking { first.loadNext(filters, { _, _, _ -> fallback }, "offline") }
             assertTrue(page.offlineFallback)
             cache.save(online, section, filters, page, emptyMap())
             val saved = cache.read(online, section)
             assertEquals(listOf(2L), viewer.offlineLibrary(section, filters, saved, emptyList()).ids)
         }
+
+        assertRejectedAppend(response.copy(offlineFallback = true))
+        assertRejectedAppend(response.copy(unsupportedOfflineFilters = setOf(OfflineFilterField.UserMarks)))
     }
 
     @Test
@@ -218,14 +216,7 @@ class OfflineLibraryTest {
     }
 
     private fun download(id: Long): OfflineAnimeEntry {
-        val details = AnimeDetails(
-            id = id, title = "Anime $id", otherTitles = emptyList(), description = "", posterUrl = "",
-            backdropUrl = null, year = null, rating = null, views = 0, status = "", type = "", minAge = "",
-            genreTags = emptyList(), genres = emptyList(), episodeSummary = "", episodeAired = 0, episodeCount = 0,
-            nextEpisodeText = "", durationSeconds = 0, ratingDetails = RatingDetails(), studios = emptyList(),
-            creators = emptyList(), original = "", commentsCount = 0, listsCount = 0, translations = emptyList(),
-            relatedAnime = emptyList(), screenshots = emptyList(), blockedIn = emptyList(),
-        )
+        val details = hostAnimeDetails(id).copy(year = null)
         return OfflineAnimeEntry(watchHistoryAnime(id).copy(userRating = 8), details, emptyList(), 1)
     }
 }

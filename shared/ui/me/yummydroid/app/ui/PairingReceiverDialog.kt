@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import me.yummydroid.app.R
 import me.yummydroid.app.ui.theme.YummySpacing
@@ -30,9 +31,7 @@ internal fun PairingReceiverDialog(
 ) {
     val page = receiver.page
     val choices = receiver.canRemember
-    val deadline = receiver.deadlineMillis
-    val timed = deadline != 0L && page !is PairingReceiverPage.Failure && page != PairingReceiverPage.Complete
-    val countdown = if (timed) pairingCountdown(deadline, receiver.nowMillis) { receiver.expire(deadline) } else null
+    val countdown = receiverCountdown(receiver, page)
 
     fun dismiss() {
         receiver.close()
@@ -50,66 +49,7 @@ internal fun PairingReceiverDialog(
         scrollBody = !choices,
         text = {
             protectWindow()
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val codeWidth = if (choices) minOf(228.dp, maxWidth * 0.42f) else 196.dp
-                val body = if (choices) {
-                    Modifier.fillMaxWidth().dialogVerticalScroll(key(page) { rememberScrollState() })
-                } else Modifier
-                Column(
-                    body,
-                    verticalArrangement = Arrangement.spacedBy(YummySpacing.md),
-                ) {
-                    when (page) {
-                        PairingReceiverPage.Preparing -> {
-                            val label = uiText(R.string.tv_pairing_preparing)
-                            if (choices) PairingProgress(label) else Text(label)
-                        }
-                        is PairingReceiverPage.Offer -> PairingOfferLayout(
-                            payload = page.value.qr,
-                            onUnavailable = { receiver.qrUnavailable(page) },
-                            wideSize = codeWidth,
-                            compactSize = if (choices) 228.dp else 164.dp,
-                            minRowWidth = if (choices) 455.dp else 440.dp,
-                            rowSpacing = if (choices) 22.dp else YummySpacing.lg,
-                            columnSpacing = if (choices) YummySpacing.md else YummySpacing.sm,
-                        ) {
-                            if (choices) OfferInstructions(receiver, countdown) else Text(uiText(R.string.tv_pairing_tv_help))
-                        }
-                        is PairingReceiverPage.Compare -> {
-                            if (choices) {
-                                Column(
-                                    Modifier.fillMaxWidth(),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(YummySpacing.md),
-                                ) {
-                                    Text(uiText(R.string.client_pairing_compare), style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
-                                    Text(
-                                        page.code,
-                                        style = MaterialTheme.typography.displaySmall,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                    Text(uiText(R.string.client_pairing_confirm_phone), textAlign = TextAlign.Center)
-                                    RemainingTime(countdown)
-                                }
-                            } else {
-                                PairingComparison(uiText(R.string.tv_pairing_await_phone), page.code)
-                            }
-                        }
-                        PairingReceiverPage.Verifying -> {
-                            PairingProgress(uiText(R.string.client_pairing_verifying))
-                            RemainingTime(countdown)
-                        }
-                        is PairingReceiverPage.Failure -> {
-                            errorMessage(page.detail ?: uiText(page.message))
-                            if (choices) ReceiverActions(receiver, page, ::dismiss, retry)
-                        }
-                        PairingReceiverPage.Complete -> Text(uiText(R.string.tv_pairing_success))
-                    }
-                    if (!choices) RemainingTime(countdown, muted = true)
-                }
-            }
+            ReceiverContent(receiver, page, countdown, ::dismiss, retry, errorMessage)
         },
         confirmButton = if (choices || page is PairingReceiverPage.Compare || page == PairingReceiverPage.Complete) {
             null
@@ -117,6 +57,98 @@ internal fun PairingReceiverDialog(
             ReceiverActions(receiver, page, ::dismiss, retry)
         }),
     )
+}
+
+@Composable
+private fun receiverCountdown(receiver: PairingReceiver, page: PairingReceiverPage): String? {
+    val deadline = receiver.deadlineMillis
+    val timed = deadline != 0L && page !is PairingReceiverPage.Failure && page != PairingReceiverPage.Complete
+    return if (timed) pairingCountdown(deadline, receiver.nowMillis) { receiver.expire(deadline) } else null
+}
+
+@Composable
+private fun ReceiverContent(
+    receiver: PairingReceiver,
+    page: PairingReceiverPage,
+    countdown: String?,
+    dismiss: () -> Unit,
+    retry: () -> Unit,
+    errorMessage: @Composable (String) -> Unit,
+) {
+    val choices = receiver.canRemember
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val availableWidth = maxWidth
+        val body = if (choices) {
+            Modifier.fillMaxWidth().dialogVerticalScroll(key(page) { rememberScrollState() })
+        } else Modifier
+        Column(
+            body,
+            verticalArrangement = Arrangement.spacedBy(YummySpacing.md),
+        ) {
+            when (page) {
+                PairingReceiverPage.Preparing -> {
+                    val label = uiText(R.string.tv_pairing_preparing)
+                    if (choices) PairingProgress(label) else Text(label)
+                }
+                is PairingReceiverPage.Offer -> ReceiverOffer(receiver, page, countdown, availableWidth)
+                is PairingReceiverPage.Compare -> {
+                    if (choices) ReceiverComparison(page.code, countdown)
+                    else PairingComparison(uiText(R.string.tv_pairing_await_phone), page.code)
+                }
+                PairingReceiverPage.Verifying -> {
+                    PairingProgress(uiText(R.string.client_pairing_verifying))
+                    RemainingTime(countdown)
+                }
+                is PairingReceiverPage.Failure -> {
+                    errorMessage(page.detail ?: uiText(page.message))
+                    if (choices) ReceiverActions(receiver, page, dismiss, retry)
+                }
+                PairingReceiverPage.Complete -> Text(uiText(R.string.tv_pairing_success))
+            }
+            if (!choices) RemainingTime(countdown, muted = true)
+        }
+    }
+}
+
+@Composable
+private fun ReceiverOffer(
+    receiver: PairingReceiver,
+    page: PairingReceiverPage.Offer,
+    countdown: String?,
+    maxWidth: Dp,
+) {
+    val choices = receiver.canRemember
+    PairingOfferLayout(
+        payload = page.value.qr,
+        onUnavailable = { receiver.qrUnavailable(page) },
+        wideSize = if (choices) minOf(228.dp, maxWidth * 0.42f) else 196.dp,
+        compactSize = if (choices) 228.dp else 164.dp,
+        minRowWidth = if (choices) 455.dp else 440.dp,
+        rowSpacing = if (choices) 22.dp else YummySpacing.lg,
+        columnSpacing = if (choices) YummySpacing.md else YummySpacing.sm,
+    ) {
+        if (choices) OfferInstructions(receiver, countdown) else Text(uiText(R.string.tv_pairing_tv_help))
+    }
+}
+
+@Composable
+private fun ReceiverComparison(code: String, countdown: String?) {
+    Column(
+        Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(YummySpacing.md),
+    ) {
+        Text(uiText(R.string.client_pairing_compare), style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+        Text(
+            code,
+            style = MaterialTheme.typography.displaySmall,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Text(uiText(R.string.client_pairing_confirm_phone), textAlign = TextAlign.Center)
+        RemainingTime(countdown)
+    }
 }
 
 @Composable

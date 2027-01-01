@@ -161,14 +161,7 @@ class ProfileAccountNavigationTest {
 
     private fun pressSectionBack(root: ViewRootForTest, expectDiscard: Boolean) {
         val dialog = compose.runOnIdle { root.view.findViewTreeOnBackPressedDispatcherOwner() as ComponentDialog }
-        val ime = WindowInsetsCompat.Type.ime()
-        fun keyboardVisible() = ViewCompat.getRootWindowInsets(root.view)?.isVisible(ime) == true
-        compose.runOnIdle {
-            if (keyboardVisible()) WindowCompat.getInsetsController(checkNotNull(dialog.window), root.view).hide(ime)
-        }
-        compose.waitUntil(timeoutMillis = 5_000) {
-            compose.runOnIdle { !root.view.hasWindowFocus() || !keyboardVisible() }
-        }
+        dismissKeyboard(root, dialog)
         val sendDeviceBack = compose.runOnIdle { root.view.hasWindowFocus() }
         if (sendDeviceBack) {
             InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
@@ -190,6 +183,17 @@ class ProfileAccountNavigationTest {
         }
     }
 
+    private fun dismissKeyboard(root: ViewRootForTest, dialog: ComponentDialog) {
+        val ime = WindowInsetsCompat.Type.ime()
+        fun keyboardVisible() = ViewCompat.getRootWindowInsets(root.view)?.isVisible(ime) == true
+        compose.runOnIdle {
+            if (keyboardVisible()) WindowCompat.getInsetsController(checkNotNull(dialog.window), root.view).hide(ime)
+        }
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.runOnIdle { !root.view.hasWindowFocus() || !keyboardVisible() }
+        }
+    }
+
     private fun offlineApi() = profileNavigationApi { request ->
         val path = request.url.encodedPath
         requests += "${request.method} $path"
@@ -200,13 +204,15 @@ class ProfileAccountNavigationTest {
         if (path != "/users/id42" && path != "/collection" && request.header("Authorization") != "Bearer fixture") {
             throw IOException("Missing profile authentication")
         }
-        when {
-            path.startsWith("/users/42/lists") || path == "/users/42/friends/friends" || path == "/collection" -> "[]"
-            path == "/dialogs" -> """{"dialogs":[]}"""
-            path == "/users/id42" -> """{"id":42,"nickname":"Yuki","about":"$PUBLIC_ABOUT"}"""
-            path == "/profile" -> """{"id":42,"about":"$PUBLIC_ABOUT","lists_privacy":"friends"}"""
-            else -> throw IOException("Missing profile fixture for $path")
-        }
+        profileResponse(path)
+    }
+
+    private fun profileResponse(path: String) = when {
+        path.startsWith("/users/42/lists") || path == "/users/42/friends/friends" || path == "/collection" -> "[]"
+        path == "/dialogs" -> """{"dialogs":[]}"""
+        path == "/users/id42" -> """{"id":42,"nickname":"Yuki","about":"$PUBLIC_ABOUT"}"""
+        path == "/profile" -> """{"id":42,"about":"$PUBLIC_ABOUT","lists_privacy":"friends"}"""
+        else -> throw IOException("Missing profile fixture for $path")
     }
 
     private companion object {

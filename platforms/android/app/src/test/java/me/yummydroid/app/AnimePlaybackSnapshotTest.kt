@@ -11,11 +11,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
-import me.yummydroid.app.data.AnimeDetails
 import me.yummydroid.app.data.PlaybackProgress
 import me.yummydroid.app.data.PlaybackProgressStorage
 import me.yummydroid.app.data.PlaybackSelection
-import me.yummydroid.app.data.RatingDetails
 import me.yummydroid.app.data.UserProfile
 import me.yummydroid.app.data.VideoVariant
 import org.junit.runner.RunWith
@@ -190,36 +188,17 @@ class AnimePlaybackSnapshotTest {
         val state = MutableStateFlow(YummyDroidUiState(
             route = AppRoute.Details(10L),
             auth = AuthUiState(profile = UserProfile(42L, "User", "")),
-            details = LoadState.Ready(AnimeDetails(
-                id = 10L, title = "Anime", otherTitles = emptyList(), description = "", posterUrl = "",
-                backdropUrl = null, year = null, rating = null, views = 0L, status = "", type = "",
-                minAge = "", genreTags = emptyList(), genres = emptyList(), episodeSummary = "",
-                episodeAired = 0, episodeCount = 0, nextEpisodeText = "", durationSeconds = 0,
-                ratingDetails = RatingDetails(), studios = emptyList(), creators = emptyList(), original = "",
-                commentsCount = 0, listsCount = 0, translations = emptyList(), relatedAnime = emptyList(),
-                screenshots = emptyList(), blockedIn = emptyList(),
-            )),
+            details = LoadState.Ready(hostAnimeDetails().copy(title = "Anime", year = null)),
             videos = LoadState.Ready(listOf(default, remembered, manual)),
             selectedVideoGroup = default.groupKey,
         ))
-        val runtime = PlaybackHistoryStateRuntime(
-            scope = this,
-            uiState = state,
-            playbackProgressStorage = storage,
-            watchHistoryCoordinator = coordinator(storage, fetchHistoryPage = { _, offset ->
-                if (offset == 0) {
-                    remoteStarted.complete(Unit)
-                    releaseRemote.await()
-                    listOf(remote)
-                } else emptyList()
-            }),
-            playbackProgressOperations = ClientProgressDelivery(),
-            playbackHistoryOperations = LatestStateOperationCoordinator(),
-            profilePlaybackHistoryCache = ProfilePlaybackHistoryCache(),
-            saveProgressToSite = { _, _ -> error("A remote snapshot must not upload progress") },
-            requestCaptchaRetry = { _, _ -> false },
-            isActiveProfile = { it == state.value.auth.profile?.id },
-        )
+        val runtime = historyRuntime(state, storage) { _, offset ->
+            if (offset == 0) {
+                remoteStarted.complete(Unit)
+                releaseRemote.await()
+                listOf(remote)
+            } else emptyList()
+        }
 
         runtime.switchProfile(42, restoreCachedSession = true)
         runtime.syncPlaybackHistoryFromSite()
@@ -245,6 +224,23 @@ class AnimePlaybackSnapshotTest {
         assertEquals(if (openPlayer) null else remote, state.value.playbackProgress)
         assertEquals(if (openPlayer) emptyList() else listOf(remote), state.value.playbackHistory)
     }
+
+    private fun CoroutineScope.historyRuntime(
+        state: MutableStateFlow<YummyDroidUiState>,
+        storage: PlaybackProgressStorage,
+        fetchHistoryPage: suspend (Int, Int) -> List<PlaybackProgress>,
+    ) = PlaybackHistoryStateRuntime(
+        scope = this,
+        uiState = state,
+        playbackProgressStorage = storage,
+        watchHistoryCoordinator = coordinator(storage, fetchHistoryPage),
+        playbackProgressOperations = ClientProgressDelivery(),
+        playbackHistoryOperations = LatestStateOperationCoordinator(),
+        profilePlaybackHistoryCache = ProfilePlaybackHistoryCache(),
+        saveProgressToSite = { _, _ -> error("A remote snapshot must not upload progress") },
+        requestCaptchaRetry = { _, _ -> false },
+        isActiveProfile = { it == state.value.auth.profile?.id },
+    )
 
     private fun coordinator(
         storage: PlaybackProgressStorage,

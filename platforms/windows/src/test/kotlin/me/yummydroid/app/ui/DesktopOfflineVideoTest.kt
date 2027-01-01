@@ -17,8 +17,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.junit.runners.Parameterized
 
-class DesktopOfflineVideoTest {
+@RunWith(Parameterized::class)
+class DesktopOfflineVideoTest(private val stream: String) {
+    companion object {
+        @JvmStatic
+        @Parameterized.Parameters(name = "{0}")
+        fun streams() = listOf("mpegts", "fmp4")
+    }
+
     @get:Rule val folder = TemporaryFolder()
 
     private val video = VideoVariant(
@@ -27,39 +36,37 @@ class DesktopOfflineVideoTest {
         index = 1, durationSeconds = null, views = 0,
     )
 
-    private fun localClient(resource: (String) -> ByteArray) = OkHttpClient.Builder().addInterceptor { chain ->
+    private fun asset(name: String): ByteArray =
+        requireNotNull(javaClass.getResourceAsStream("/offline-video/$name")).use { it.readBytes() }
+
+    private fun localClient(segment: (String) -> ByteArray) = OkHttpClient.Builder().addInterceptor { chain ->
         val request = chain.request()
         assertEquals("cdn.example.test", request.url.host)
         val name = request.url.pathSegments.last()
-        val bytes = resource(name)
+        val bytes = if (name == "index.m3u8") asset("$stream.m3u8") else segment(name)
         Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
             .header("Content-Length", bytes.size.toString()).body(bytes.toResponseBody()).build()
     }.build()
 
     @Test
-    fun originalCompressedSegmentsProduceOneSeekableRecording() = runBlocking {
+    fun originalCompressedSegmentsProduceOneSeekableRecording() = runBlocking<Unit> {
         // Two one-second solid-colour groups of pictures with a silent AAC track.
-        for (stream in listOf("mpegts", "fmp4")) {
-            val root = folder.newFolder(stream)
-            val client = localClient { name ->
-                val asset = if (name == "index.m3u8") "$stream.m3u8" else name
-                requireNotNull(javaClass.getResourceAsStream("/offline-video/$asset")).use { it.readBytes() }
-            }
-            val progress = mutableListOf<Pair<Long, Long>>()
-            val recording = transferDesktopMp4(video, root, client) { bytes, total -> progress += bytes to total }
-            assertTrue(progress.any { it.first > 0 && it.second == 0L })
-            assertEquals(progress.last().first, progress.last().second)
-            assertEquals("YummyDroid-41-19.mp4", recording.name)
-            val bytes = recording.readBytes()
-            assertTrue(hasDesktopMp4Header(bytes, bytes.size.toLong()))
-            val boxes = bytes.toString(Charsets.ISO_8859_1)
-            assertEquals(listOf("ftyp", "mdat", "moov"), topLevelBoxes(bytes))
-            assertTrue(listOf("avc1", "mp4a", "stss", "co64", "stts").all { it in boxes })
-            assertFalse("moof" in boxes)
-            assertNull(desktopMp4PartialProgress(video, root))
-            assertFalse(root.listFiles()!!.any { it.name.contains(".hls.") })
-            assertFailsWith<IOException> { transferDesktopMp4(video, root, client) }
-        }
+        val root = folder.root
+        val client = localClient(::asset)
+        val progress = mutableListOf<Pair<Long, Long>>()
+        val recording = transferDesktopMp4(video, root, client) { bytes, total -> progress += bytes to total }
+        assertTrue(progress.any { it.first > 0 && it.second == 0L })
+        assertEquals(progress.last().first, progress.last().second)
+        assertEquals("YummyDroid-41-19.mp4", recording.name)
+        val bytes = recording.readBytes()
+        assertTrue(hasDesktopMp4Header(bytes, bytes.size.toLong()))
+        val boxes = bytes.toString(Charsets.ISO_8859_1)
+        assertEquals(listOf("ftyp", "mdat", "moov"), topLevelBoxes(bytes))
+        assertTrue(listOf("avc1", "mp4a", "stss", "co64", "stts").all { it in boxes })
+        assertFalse("moof" in boxes)
+        assertNull(desktopMp4PartialProgress(video, root))
+        assertFalse(root.listFiles()!!.any { it.name.contains(".hls.") })
+        assertFailsWith<IOException> { transferDesktopMp4(video, root, client) }
     }
 
     private fun topLevelBoxes(bytes: ByteArray): List<String> = buildList {
@@ -77,16 +84,10 @@ class DesktopOfflineVideoTest {
 
     @Test
     fun malformedMediaCannotBecomeACompletedRecording() = runBlocking {
-        for (stream in listOf("mpegts", "fmp4")) {
-            val root = folder.newFolder(stream)
-            val client = localClient { name ->
-                if (name == "index.m3u8") {
-                    requireNotNull(javaClass.getResourceAsStream("/offline-video/$stream.m3u8")).use { it.readBytes() }
-                } else ByteArray(188)
-            }
-            assertFailsWith<InvalidHlsMedia> { transferDesktopMp4(video, root, client) }
-            assertFalse(File(root, desktopMp4FileName(video)).exists())
-            assertNull(desktopMp4PartialProgress(video, root))
-        }
+        val root = folder.root
+        val client = localClient { ByteArray(188) }
+        assertFailsWith<InvalidHlsMedia> { transferDesktopMp4(video, root, client) }
+        assertFalse(File(root, desktopMp4FileName(video)).exists())
+        assertNull(desktopMp4PartialProgress(video, root))
     }
 }

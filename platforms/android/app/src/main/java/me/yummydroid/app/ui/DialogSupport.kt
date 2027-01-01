@@ -16,6 +16,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import me.yummydroid.app.R
 import me.yummydroid.app.UpdateCheck
 import me.yummydroid.app.UpdateDownloadService
 import me.yummydroid.app.YummyDroidUiState
@@ -219,13 +220,39 @@ private fun AppSettingsDialog(
 @Composable
 internal fun AppUpdateDialog(runtime: YummyDroidAppDialogRuntime) {
     val pendingUpdate = runtime.pendingUpdate ?: return
-    UpdateCheckDialog(
+    AndroidUpdateCheckDialog(
+        context = runtime.context,
         updateState = UpdateCheck.Available(pendingUpdate, automatic = true),
-        formatNotes = String::releaseNotesDisplayText,
-        onInstallUpdate = { info ->
-            runtime.onAutoUpdatePromptDismissed()
-            UpdateDownloadService.start(runtime.context, info)
-        },
         onDismiss = runtime.onAutoUpdatePromptDismissed,
+    )
+}
+
+@Composable
+internal fun AndroidUpdateCheckDialog(
+    context: Context,
+    updateState: UpdateCheck,
+    onRetry: (() -> Unit)? = null,
+    onCloseManual: (() -> Unit)? = null,
+    onDismiss: () -> Unit,
+) {
+    var failed by remember(updateState) { mutableStateOf(false) }
+    UpdateCheckDialog(
+        updateState = updateState,
+        onCloseManual = onCloseManual,
+        formatNotes = String::releaseNotesDisplayText,
+        installation = if (failed) UpdateInstallation.Failed(uiText(R.string.ui_update_download_failed)) else null,
+        onInstallUpdate = { info ->
+            val started = try {
+                UpdateDownloadService.start(context, info)
+                true
+            } catch (_: IllegalStateException) {
+                false
+            } catch (_: SecurityException) {
+                false
+            }
+            if (started) onDismiss() else failed = true
+        },
+        onRetry = onRetry,
+        onDismiss = onDismiss,
     )
 }

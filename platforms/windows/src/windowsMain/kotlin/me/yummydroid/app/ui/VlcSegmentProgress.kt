@@ -4,12 +4,16 @@ import java.util.TreeMap
 import kotlin.math.roundToLong
 import me.yummydroid.app.data.HlsSingleFilePlan
 import me.yummydroid.app.data.PreferredQuality
+import me.yummydroid.app.data.SourceQuality
 import me.yummydroid.app.data.completeHlsDownloadPlan
 import me.yummydroid.app.data.hlsAttribute
+import me.yummydroid.app.data.hlsSourceQualities
 import me.yummydroid.app.data.dashSegmentPlan
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.w3c.dom.Element
+
+internal data class VlcSegmentDelivery(val status: Int, val contentRange: String?, val bytes: Long)
 
 /** Transport progress only. VLC's cache-fill percentage cannot be converted to an episode time. */
 internal class VlcSegmentProgress(private val height: Int?) {
@@ -22,6 +26,8 @@ internal class VlcSegmentProgress(private val height: Int?) {
     private val video = TreeMap<Long, Long>()
     private val audio = TreeMap<Long, Long>()
     private var separateAudio = false
+    @Volatile var videoQualities: List<SourceQuality> = emptyList()
+        private set
     @Volatile var generation = 0L
         private set
 
@@ -34,16 +40,8 @@ internal class VlcSegmentProgress(private val height: Int?) {
 
     fun hls(text: String, url: HttpUrl, base: HttpUrl) {
         if ("#EXT-X-STREAM-INF:" in text) {
-            for (line in text.lineSequence().map(String::trim)) {
-                if (!line.startsWith("#EXT-X-MEDIA:") && !line.startsWith("#EXT-X-I-FRAME-STREAM-INF:")) continue
-                val uri = line.hlsAttribute("URI")?.let(base::resolve) ?: continue
-                synchronized(this) {
-                    if (line.hlsAttribute("TYPE") == "AUDIO") {
-                        audioPlaylists += uri
-                        separateAudio = true
-                    } else ignoredPlaylists += uri
-                }
-            }
+            videoQualities = text.hlsSourceQualities()
+            indexPlaylists(text, base)
             return
         }
         val isAudio = synchronized(this) {
@@ -53,6 +51,21 @@ internal class VlcSegmentProgress(private val height: Int?) {
         // Live and discontinuous playlists have no fixed zero-based timeline.
         val plan = runCatching { text.completeHlsDownloadPlan(base.toString(), 0) }.getOrNull() ?: return
         index(plan, isAudio)
+    }
+
+    private fun indexPlaylists(text: String, base: HttpUrl) {
+        val audioUrls = mutableSetOf<HttpUrl>()
+        val ignoredUrls = mutableSetOf<HttpUrl>()
+        for (line in text.lineSequence().map(String::trim)) {
+            if (!line.startsWith("#EXT-X-MEDIA:") && !line.startsWith("#EXT-X-I-FRAME-STREAM-INF:")) continue
+            val uri = line.hlsAttribute("URI")?.let(base::resolve) ?: continue
+            if (line.hlsAttribute("TYPE") == "AUDIO") audioUrls += uri else ignoredUrls += uri
+        }
+        synchronized(this) {
+            audioPlaylists += audioUrls
+            ignoredPlaylists += ignoredUrls
+            if (audioUrls.isNotEmpty()) separateAudio = true
+        }
     }
 
     fun dash(document: Element, base: HttpUrl) {
@@ -81,21 +94,28 @@ internal class VlcSegmentProgress(private val height: Int?) {
     }
 
     @Synchronized
-    fun delivered(url: HttpUrl, requestGeneration: Long, status: Int, contentRange: String?, bytes: Long) {
-        if (requestGeneration != generation || bytes <= 0) return
-        val range = when (status) {
-            200 -> null
-            206 -> {
-                val match = byteRange.matchEntire(contentRange ?: return) ?: return
-                val start = match.groupValues[1].toLongOrNull() ?: return
-                val last = match.groupValues[2].toLongOrNull() ?: return
-                if (last < start || last - start != bytes - 1) return
-                val full = start == 0L && bytes == match.groupValues[3].toLongOrNull()
-                if (full && Part(url, null) in parts) null else start..last
-            }
+    fun delivered(url: HttpUrl, requestGeneration: Long, delivery: VlcSegmentDelivery) {
+        if (requestGeneration != generation || delivery.bytes <= 0) return
+        val part = when (delivery.status) {
+            200 -> Part(url, null)
+            206 -> rangedPart(url, delivery) ?: return
             else -> return
         }
-        val span = parts[Part(url, range)] ?: return
+        val span = parts[part] ?: return
+        mergeSpan(span)
+    }
+
+    private fun rangedPart(url: HttpUrl, delivery: VlcSegmentDelivery): Part? {
+        val match = byteRange.matchEntire(delivery.contentRange ?: return null) ?: return null
+        val start = match.groupValues[1].toLongOrNull() ?: return null
+        val last = match.groupValues[2].toLongOrNull() ?: return null
+        if (last < start || last - start != delivery.bytes - 1) return null
+        val full = start == 0L && delivery.bytes == match.groupValues[3].toLongOrNull()
+        val whole = Part(url, null)
+        return if (full && whole in parts) whole else Part(url, start..last)
+    }
+
+    private fun mergeSpan(span: Span) {
         val ranges = if (span.audio) audio else video
         val previous = ranges.floorEntry(span.start)
         val start = previous?.takeIf { it.value >= span.start }?.key ?: span.start

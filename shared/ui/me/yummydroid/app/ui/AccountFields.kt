@@ -163,37 +163,17 @@ private fun AccountPasswordField(
     label: String = uiText(R.string.ui_password),
     onDone: (() -> Unit)? = null,
 ) {
-    // The dialog can lose focus independently of its parent window.
     var reveal by remember { mutableStateOf(false) }
-    val activeWindow = allowReveal && LocalWindowInfo.current.isWindowFocused
-    if (reveal) {
-        LaunchedEffect(activeWindow, enabled) {
-            if (activeWindow && enabled) delay(5000)
-            reveal = false
-        }
-    }
+    val mode = passwordVisibility(reveal, allowReveal, enabled) { reveal = false }
     OutlinedSecureTextField(
         shape = YummyRadii.actionShape,
         colors = shelfFieldColors(),
         leadingIcon = if (showLeadingIcon) ({ Icon(Icons.Default.Lock, contentDescription = null) }) else null,
         state = state,
         enabled = enabled,
-        textObfuscationMode = if (reveal && activeWindow && enabled) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
+        textObfuscationMode = mode,
         trailingIcon = if (allowReveal) ({
-            val hint = uiText(if (reveal) R.string.ux_hide_password else R.string.ux_show_password)
-            ActionHint(hint) {
-                IconButton(
-                    enabled = enabled,
-                    onClick = { reveal = !reveal },
-                    shape = YummyRadii.actionShape,
-                    modifier = Modifier.focusRing(YummyRadii.actionShape),
-                ) {
-                    Icon(
-                        if (reveal) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                        hint,
-                    )
-                }
-            }
+            PasswordVisibilityButton(reveal, enabled) { reveal = !reveal }
         }) else null,
         keyboardOptions = KeyboardOptions(
             autoCorrectEnabled = false,
@@ -204,4 +184,37 @@ private fun AccountPasswordField(
         label = { Text(label) },
         modifier = modifier.fillMaxWidth().onFocusChanged { if (!it.hasFocus) reveal = false },
     )
+}
+
+@Composable
+private fun passwordVisibility(
+    reveal: Boolean,
+    allowReveal: Boolean,
+    enabled: Boolean,
+    hide: () -> Unit,
+): TextObfuscationMode {
+    // The dialog can lose focus independently of its parent window.
+    val activeWindow = allowReveal && LocalWindowInfo.current.isWindowFocused
+    if (reveal) {
+        LaunchedEffect(activeWindow, enabled) {
+            if (activeWindow && enabled) delay(5000)
+            hide()
+        }
+    }
+    return if (reveal && activeWindow && enabled) TextObfuscationMode.Visible else TextObfuscationMode.Hidden
+}
+
+@Composable
+private fun PasswordVisibilityButton(reveal: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val hint = uiText(if (reveal) R.string.ux_hide_password else R.string.ux_show_password)
+    ActionHint(hint) {
+        IconButton(
+            enabled = enabled,
+            onClick = onClick,
+            shape = YummyRadii.actionShape,
+            modifier = Modifier.focusRing(YummyRadii.actionShape),
+        ) {
+            Icon(if (reveal) Icons.Default.VisibilityOff else Icons.Default.Visibility, hint)
+        }
+    }
 }

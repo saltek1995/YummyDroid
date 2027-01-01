@@ -33,10 +33,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.isAltPressed
-import androidx.compose.ui.input.key.isCtrlPressed
-import androidx.compose.ui.input.key.isMetaPressed
-import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -73,6 +69,12 @@ internal class CollectionLookupState(private val lookup: CollectionLookup, initi
         query = value
     }
 
+    suspend fun searchAfterPause() {
+        if (!canSearch || results != null) return
+        delay(300)
+        if (results == null) search()
+    }
+
     fun search() {
         if (!canSearch) return
         // A late response can update only its own feed. Offsets count even hidden and invalid rows.
@@ -106,12 +108,7 @@ internal fun CollectionLookupDialog(
     val original = rememberSaveable(lookup) { if (onRemove != null) selected.toLongArray() else longArrayOf() }
     val excluded = remember(original) { original.toSet() }
     val selectedLabel = uiText(if (onRemove != null) R.string.lookup_in_collection else R.string.lookup_in_post)
-    LaunchedEffect(state, state.query.trim()) {
-        if (state.canSearch && state.results == null) {
-            delay(300)
-            if (state.results == null) state.search()
-        }
-    }
+    LaunchedEffect(state, state.query.trim()) { state.searchAfterPause() }
     val feed = state.results
     val rows = remember(feed?.rows, excluded) { feed?.rows.orEmpty().filterNot { it.id in excluded } }
     val columns = rows.size.coerceIn(2, 4)
@@ -125,35 +122,43 @@ internal fun CollectionLookupDialog(
                 CommunityCaption(uiText(if (state.canSearch) R.string.lookup_searching else R.string.ui_search_minimum_length))
             }
         } else {
-            if (feed.loading) LaunchedEffect(feed) { feed.load() }
-            val grid = remember(feed) { LazyGridState() }
-            ShelfGrid(grid, viewport, fitContent = true) { _, posterWidth ->
-                items(rows, key = Anime::id) { anime ->
-                    val added = anime.id in selected
-                    AnimeCard(
-                        anime, posterWidth, modifier = Modifier.semantics { this.selected = added },
-                        enabled = !added || onRemove != null,
-                        extra = { LookupBadge(added, selectedLabel) },
-                    ) {
-                        if (added) onRemove?.invoke(anime.id)
-                        else {
-                            onPick(anime)
-                            if (onRemove == null) onDismiss()
-                        }
-                    }
-                }
-                if (rows.isEmpty() || feed.loading || feed.failed || feed.nextOffset != null) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        LookupFooter(feed, rows.isEmpty())
-                    }
-                }
-            }
+            LookupResults(feed, rows, selected, selectedLabel, viewport, onPick, onRemove, onDismiss)
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
             Box(Modifier.weight(1f)) { CommunityCaption("$selectedLabel · ${selected.size}") }
             DialogActionButton(
                 uiText(if (onRemove != null) R.string.ui_done else R.string.ui_cancel), onDismiss, primary = true,
             )
+        }
+    }
+}
+
+@Composable
+private fun LookupResults(
+    feed: CommunityFeed<Anime>, rows: List<Anime>, selected: Set<Long>, selectedLabel: String,
+    modifier: Modifier, onPick: (Anime) -> Unit, onRemove: ((Long) -> Unit)?, onDismiss: () -> Unit,
+) {
+    if (feed.loading) LaunchedEffect(feed) { feed.load() }
+    val grid = remember(feed) { LazyGridState() }
+    ShelfGrid(grid, modifier, fitContent = true) { _, posterWidth ->
+        items(rows, key = Anime::id) { anime ->
+            val added = anime.id in selected
+            AnimeCard(
+                anime, posterWidth, modifier = Modifier.semantics { this.selected = added },
+                enabled = !added || onRemove != null,
+                extra = { LookupBadge(added, selectedLabel) },
+            ) {
+                if (added) onRemove?.invoke(anime.id)
+                else {
+                    onPick(anime)
+                    if (onRemove == null) onDismiss()
+                }
+            }
+        }
+        if (rows.isEmpty() || feed.hasLookupStatus) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                LookupFooter(feed, rows.isEmpty())
+            }
         }
     }
 }
@@ -172,9 +177,7 @@ private fun LookupField(state: CollectionLookupState) {
             colors = shelfFieldColors(),
             modifier = Modifier.weight(1f).focusRequester(focus).navigationEntryFocus(true).navigationFocusTarget(textInput = true)
                 .onPreviewKeyEvent {
-                    if (it.key != Key.Enter && it.key != Key.NumPadEnter ||
-                        it.isAltPressed || it.isCtrlPressed || it.isMetaPressed || it.isShiftPressed
-                    ) return@onPreviewKeyEvent false
+                    if ((it.key != Key.Enter && it.key != Key.NumPadEnter) || !it.unmodified()) return@onPreviewKeyEvent false
                     if (it.type == KeyEventType.KeyDown) submit()
                     true
                 },
@@ -196,6 +199,8 @@ private fun LookupField(state: CollectionLookupState) {
         )
     }
 }
+
+private val CommunityFeed<Anime>.hasLookupStatus get() = loading || failed || nextOffset != null
 
 @Composable
 private fun LookupFooter(feed: CommunityFeed<Anime>, empty: Boolean) {

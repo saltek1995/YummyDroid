@@ -97,23 +97,27 @@ class ClientBrowseSession(
         } else {
             if (current.offline) return showOffline()
             if (!isValidCatalogQuery(query)) return
-            cancelSearch()
-            val criteria = current.state.catalog.copy(query = query)
-            showCatalog(criteria, false)
-            if (submit || query.isEmpty()) {
-                requestCatalog(query)
-            } else {
-                debounce = scope.launch {
-                    delay(350)
-                    val latest = location()
-                    if (latest.owner == current.owner && latest.state.catalog == criteria && !latest.offline) {
-                        requestCatalog(query)
-                    }
-                }
-            }
+            searchCatalog(current, query, submit)
         }
         if (submit && query.isNotBlank() && current.owner != null && location().owner == current.owner) {
             editRecent(query, catalog = !current.inHistory, restoreAt = 0)
+        }
+    }
+
+    private fun searchCatalog(current: BrowseLocation, query: String, submit: Boolean) {
+        cancelSearch()
+        val criteria = current.state.catalog.copy(query = query)
+        showCatalog(criteria, false)
+        if (submit || query.isEmpty()) {
+            requestCatalog(query)
+            return
+        }
+        debounce = scope.launch {
+            delay(350)
+            val latest = location()
+            if (latest.owner == current.owner && latest.state.catalog == criteria && !latest.offline) {
+                requestCatalog(query)
+            }
         }
     }
 

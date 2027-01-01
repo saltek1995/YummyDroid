@@ -58,6 +58,31 @@ class AvcAacSamplesTest {
     }
 
     @Test
+    fun keepsMultipleSlicesOfOneIdrPictureAndRejectsMixedOrEmptyNals() {
+        // first_mb_in_slice = 1, slice_type = I, pic_parameter_set_id = 0
+        samples.video(hex(key + "000001654e0000"), 0, 0)
+        assertContentEquals(hex("0000000365888400000002654e"), sink.frames.single().bytes)
+        for (invalid in listOf(
+            "ff$key", key + "000001414e", key + "00000109f0", key + "000001$sps",
+            key + "000001428884", // Unsupported slice data partition A.
+            key + "0000010000010605", key + "0000010600",
+        )) {
+            assertFailsWith<MalformedTransportStream>(invalid) { samples.video(hex(invalid), 1, 1) }
+        }
+        assertEquals(1, sink.frames.size)
+    }
+
+    @Test
+    fun limitsNalCountIncludingParameterSetsAndDiscardedFiller() {
+        val filler = "0000010c80"
+        val atLimit = key + filler.repeat(4096 - 3)
+        samples.video(hex(atLimit), 0, 0)
+        assertContentEquals(hex("00000003658884"), sink.frames.single().bytes)
+        assertFailsWith<MalformedTransportStream> { samples.video(hex(atLimit + filler), 1, 1) }
+        assertEquals(1, sink.frames.size)
+    }
+
+    @Test
     fun unpacksAdtsIncludingCrcAndPreservesAudioLead() {
         samples.audio(hex(adts + "fff04c80019ffc0102112233"), 131580)
         samples.video(hex(key), 126000, 133500)
@@ -88,6 +113,16 @@ class AvcAacSamplesTest {
         assertEquals(44100, sink.formats.single().timescale)
         assertEquals(List(30) { 4_410_000_000L + it * 1024 }, sink.frames.map { it.pts })
         assertFailsWith<MalformedTransportStream> { samples.audio(frame, start + 90000) }
+    }
+
+    @Test
+    fun crcProtectedAdtsMustContainDataAfterTheEntireHeader() {
+        for (invalid in listOf("fff04c80013ffc0102", "fff04c80015ffc0102")) {
+            assertFailsWith<MalformedTransportStream> { samples.audio(hex(invalid), 0) }
+        }
+        assertTrue(sink.formats.isEmpty())
+        samples.audio(hex("fff04c80015ffc0102ff"), 0)
+        assertContentEquals(byteArrayOf(-1), sink.frames.single().bytes)
     }
 
     @Test

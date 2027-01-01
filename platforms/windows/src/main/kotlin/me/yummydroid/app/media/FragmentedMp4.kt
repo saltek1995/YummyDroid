@@ -102,86 +102,122 @@ private class FragmentReader(
             val runs = parts.filter { it.type == "trun" }
             require(parts.first().type == "tfhd" && runs.isNotEmpty())
             require(parts.indexOfFirst { it.type == "tfdt" } < parts.indexOf(runs.first()))
-            val flags = tfhd.int
-            require(flags and 0x02003b.inv() == 0 && flags and 0x020001 != 0x020001)
-            val track = requireNotNull(tracks[tfhd.int]) { "Unknown fragmented MP4 track" }
-            val base = when {
-                flags and 1 != 0 -> tfhd.long.also { require(it >= 0) }
-                flags and 0x020000 != 0 -> start
-                else -> previousEnd
-            }
-            if (flags and 2 != 0) require(tfhd.int == 1)
-            val defaults = SampleDefaults(
-                duration = if (flags and 8 != 0) tfhd.int else track.duration,
-                size = if (flags and 16 != 0) tfhd.int else track.size,
-                flags = if (flags and 32 != 0) tfhd.int else track.flags,
-            )
-            require(!tfhd.hasRemaining())
-            val time = when (tfdt.int) {
-                0 -> tfdt.fragmentUInt()
-                0x01000000 -> tfdt.long
-                else -> error("Unsupported MP4 decode time")
-            }
-            require(time >= 0 && !tfdt.hasRemaining())
-            val dts = Math.addExact(time, track.shift)
-            require(track.nextDts == null || track.nextDts == dts) { "Discontinuous MP4 track" }
-            track.nextDts = dts
-            previousEnd = base
+            val header = trackHeader(tfhd, start, previousEnd)
+            header.track.startFragment(tfdt)
+            previousEnd = header.base
             for (run in runs) {
-                previousEnd = readRun(run.data, base, previousEnd, track, defaults)
+                previousEnd = readRun(SampleRun(run.data, header, previousEnd))
             }
         }
         require(media.isEmpty()) { "Unreferenced MP4 media data" }
     }
 
-    private class SampleDefaults(val duration: Int, val size: Int, val flags: Int)
+    private fun trackHeader(tfhd: ByteBuffer, start: Long, previousEnd: Long): TrackHeader {
+        val flags = tfhd.int
+        require(flags and 0x02003b.inv() == 0 && flags and 0x020001 != 0x020001)
+        val track = requireNotNull(tracks[tfhd.int]) { "Unknown fragmented MP4 track" }
+        val base = when {
+            flags and 1 != 0 -> tfhd.long.also { require(it >= 0) }
+            flags and 0x020000 != 0 -> start
+            else -> previousEnd
+        }
+        if (flags and 2 != 0) require(tfhd.int == 1)
+        val header = TrackHeader(
+            track, base,
+            duration = if (flags and 8 != 0) tfhd.int else track.duration,
+            size = if (flags and 16 != 0) tfhd.int else track.size,
+            flags = if (flags and 32 != 0) tfhd.int else track.flags,
+        )
+        require(!tfhd.hasRemaining())
+        return header
+    }
 
-    private fun readRun(
-        run: ByteBuffer,
-        base: Long,
-        previousEnd: Long,
-        track: FragmentTrack,
-        defaults: SampleDefaults,
-    ): Long {
-        val flags = run.int
-        require(flags and 0x01000f05.inv() == 0 && flags and 0x404 != 0x404)
-        val count = run.int
-        require(count in 1..1_000_000)
-        val start = if (flags and 1 != 0) Math.addExact(base, run.int.toLong()) else previousEnd
-        val firstFlags = if (flags and 4 != 0) run.int else defaults.flags
-        require(run.remaining() == count * Integer.bitCount(flags and 0xf00) * 4)
-        val range = requireNotNull(media.floorEntry(start)) { "MP4 offset outside media data" }
-        var position = start
+    private fun FragmentTrack.startFragment(tfdt: ByteBuffer) {
+        val time = when (tfdt.int) {
+            0 -> tfdt.fragmentUInt()
+            0x01000000 -> tfdt.long
+            else -> error("Unsupported MP4 decode time")
+        }
+        require(time >= 0 && !tfdt.hasRemaining())
+        val dts = Math.addExact(time, shift)
+        require(nextDts == null || nextDts == dts) { "Discontinuous MP4 track" }
+        nextDts = dts
+    }
+
+    private fun readRun(run: SampleRun): Long {
+        val track = run.track
+        val range = requireNotNull(media.floorEntry(run.start)) { "MP4 offset outside media data" }
+        var position = run.start
         var dts = checkNotNull(track.nextDts)
-        repeat(count) { index ->
-            val duration = if (flags and 0x100 != 0) run.int else defaults.duration
-            val size = if (flags and 0x200 != 0) run.int else defaults.size
-            val sampleFlags = when {
-                flags and 0x400 != 0 -> run.int
-                index == 0 -> firstFlags
-                else -> defaults.flags
-            }
-            val composition = when {
-                flags and 0x800 == 0 -> 0L
-                flags and 0x01000000 != 0 -> run.int.toLong()
-                else -> run.fragmentUInt()
-            }
-            require(duration > 0 && size in 1..MAX_SAMPLE && size <= range.value - position) {
+        repeat(run.count) { index ->
+            run.readSample(index)
+            val size = run.size
+            require(run.duration > 0 && size in 1..MAX_SAMPLE && size <= range.value - position) {
                 "Invalid MP4 sample duration or extent"
             }
             if (size > sample.capacity()) {
                 sample = ByteBuffer.allocate(maxOf(size, sample.capacity() * 2).coerceAtMost(MAX_SAMPLE))
             }
             val data = readAt(position, size, sample)
-            val pts = Math.addExact(dts, composition)
-            sink.sample(track.format.kind, data, dts, pts, duration, sampleFlags and 0x10000 == 0)
-            dts = Math.addExact(dts, duration.toLong())
+            val pts = Math.addExact(dts, run.composition)
+            sink.sample(track.format.kind, data, dts, pts, run.duration, run.sync)
+            dts = Math.addExact(dts, run.duration.toLong())
             position += size
         }
         track.nextDts = dts
         media.remove(range.key)
-        if (range.key < start) media[range.key] = start
+        if (range.key < run.start) media[range.key] = run.start
         if (position < range.value) media[position] = range.value
         return position
+    }
+}
+
+private class TrackHeader(
+    val track: FragmentTrack,
+    val base: Long,
+    val duration: Int,
+    val size: Int,
+    val flags: Int,
+)
+
+/** A trun cursor holds only the current sample, even for long runs. */
+private class SampleRun(private val data: ByteBuffer, private val defaults: TrackHeader, previousEnd: Long) {
+    private val flags = data.int
+    private val firstFlags: Int
+    val track get() = defaults.track
+    val count: Int
+    val start: Long
+    var duration = 0
+        private set
+    var size = 0
+        private set
+    var sync = false
+        private set
+    var composition = 0L
+        private set
+
+    init {
+        require(flags and 0x01000f05.inv() == 0 && flags and 0x404 != 0x404)
+        count = data.int
+        require(count in 1..1_000_000)
+        start = if (flags and 1 != 0) Math.addExact(defaults.base, data.int.toLong()) else previousEnd
+        firstFlags = if (flags and 4 != 0) data.int else defaults.flags
+        require(data.remaining() == count * Integer.bitCount(flags and 0xf00) * 4)
+    }
+
+    fun readSample(index: Int) {
+        duration = if (flags and 0x100 != 0) data.int else defaults.duration
+        size = if (flags and 0x200 != 0) data.int else defaults.size
+        val sampleFlags = when {
+            flags and 0x400 != 0 -> data.int
+            index == 0 -> firstFlags
+            else -> defaults.flags
+        }
+        sync = sampleFlags and 0x10000 == 0
+        composition = when {
+            flags and 0x800 == 0 -> 0L
+            flags and 0x01000000 != 0 -> data.int.toLong()
+            else -> data.fragmentUInt()
+        }
     }
 }

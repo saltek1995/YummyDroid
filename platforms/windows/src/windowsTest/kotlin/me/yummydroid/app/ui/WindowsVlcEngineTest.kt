@@ -63,16 +63,33 @@ class WindowsVlcEngineTest {
     fun frameRemainsReadableAfterDecoderReuseAndCleanupAndFitsWithoutStretching() {
         WindowsVlcFrames().use { frames ->
             publishFrame(frames)
-            Bitmap().use { bitmap ->
-                assertTrue(bitmap.allocN32Pixels(64, 64, true))
-                Canvas(bitmap).use { canvas ->
-                    canvas.clear(0xff000000.toInt())
-                    frames.draw(canvas, 64f, 64f)
-                }
-                assertEquals(0xff000000.toInt(), bitmap.getColor(32, 8))
-                assertEquals(0xffff0000.toInt(), bitmap.getColor(32, 32))
-                assertEquals(0xff000000.toInt(), bitmap.getColor(32, 56))
-            }
+            frames.assertPicture(0xffff0000.toInt())
+        }
+    }
+
+    @Test
+    fun latePicturesCannotReplaceTheRetainedSnapshotOrSatisfyANewerOutput() {
+        WindowsVlcFrames().use { frames ->
+            val first = frames.negotiate()
+            val second = frames.negotiate()
+            frames.publish(first)
+            assertFalse(frames.videoAspect.isCompleted)
+            assertFalse(frames.displayed)
+            frames.publish(second)
+            assertTrue(frames.displayed)
+            frames.cleanup.invoke(first)
+
+            val latest = frames.negotiate()
+            frames.publish(second, 0xff0000ff.toInt())
+            assertFalse(frames.displayed)
+            frames.assertPicture(0xffff0000.toInt())
+            frames.publish(latest, 0xff00ff00.toInt())
+            frames.publish(second)
+            frames.cleanup.invoke(second)
+            frames.display.invoke(first, first)
+            assertTrue(frames.displayed)
+            frames.assertPicture(0xff00ff00.toInt())
+            assertFalse(frames.failed)
         }
     }
 
@@ -120,6 +137,26 @@ class WindowsVlcEngineTest {
             assertEquals(PlaybackFailureKind.SourceUnavailable, engine.failureKind)
             assertTrue(engine.failure.isTransientSourceFailure)
         }
+    }
+
+    @Test
+    fun directMp4PassesOnlySupportedSingleLineMediaOptions() = runBlocking {
+        val url = "https://media.example.test/movie.mp4"
+        val vlc = SubtitlePlayer()
+        val headers = mapOf(
+            "User-Agent" to "Test Player", "referer" to "https://media.example.test/player",
+            "REFERER" to "invalid\nvalue", "user-agent" to "invalid\u0000value",
+        )
+        WindowsVlcEngine(VideoInput(url, headers)) { vlc.api }.use { engine ->
+            engine.play()
+            withTimeout(5_000) { engine.state.first { it.seekable } }
+            assertEquals(url, vlc.location)
+            assertEquals(
+                listOf(":http-user-agent=Test Player", ":http-referrer=https://media.example.test/player"),
+                vlc.transport.filter { it.startsWith(":http-") },
+            )
+        }
+        vlc.verifyCleanup()
     }
 
     @Test
@@ -231,6 +268,213 @@ class WindowsVlcEngineTest {
                 engine.state.first { it.bufferingPercent == 52 }
                 vlc.phase = 7
                 assertNull(engine.state.first { it.phase == VideoPhase.Failed }.bufferingPercent)
+            }
+        }
+        vlc.verifyCleanup()
+    }
+
+    @Test
+    fun slowBufferingBeforeTheFirstPictureIsNotADecoderFailure() = runBlocking {
+        val vlc = SubtitlePlayer(simulatePlayback = true).apply { timeMs = 100L }
+        val clock = java.util.concurrent.atomic.AtomicLong()
+        WindowsVlcEngine(VideoInput("offline.mp4"), nowMs = clock::get) { vlc.api }.use { engine ->
+            engine.play()
+            withTimeout(5_000) {
+                engine.state.first { it.positionMs == 100L }
+                for (percent in listOf(10, 25, 40, 55, 70)) {
+                    vlc.reportCache(percent.toFloat())
+                    clock.addAndGet(3_000)
+                    val state = engine.state.first { it.bufferingPercent == percent || it.phase == VideoPhase.Failed }
+                    assertFalse(state.phase == VideoPhase.Failed)
+                }
+                assertEquals(VideoPhase.Buffering, engine.state.value.phase)
+                assertEquals(listOf("play"), vlc.transport)
+                publishFrame(engine.frames)
+                vlc.timeMs = 350L
+                engine.state.first { it.phase == VideoPhase.Playing }
+            }
+        }
+        vlc.verifyCleanup()
+    }
+
+    @Test
+    fun advancingSoundWithoutPictureResynchronizesOnceEvenWithAnIncompleteCacheEvent() = runBlocking {
+        val vlc = SubtitlePlayer(simulatePlayback = true).apply { timeMs = 12_300L }
+        val input = VideoInput("offline.mp4", startMs = 12_000L, provider = PlaybackProvider.Cvh)
+        WindowsVlcEngine(input) { vlc.api }.use { engine ->
+            engine.play()
+            withTimeout(5_000) {
+                engine.state.first { it.positionMs == 12_300L }
+                vlc.reportCache(80f)
+                vlc.timeMs = 12_800L
+                engine.state.first { it.positionMs == 12_800L }
+                assertFalse(vlc.transport.any { it.startsWith("seek ") })
+                vlc.timeMs = 14_500L
+                engine.state.first { it.positionMs == 14_500L }
+                assertEquals(listOf("seek 14500"), vlc.transport.filter { it.startsWith("seek ") })
+                vlc.timeMs = 17_000L
+                engine.state.first { it.positionMs == 17_000L }
+                publishFrame(engine.frames)
+                vlc.timeMs = 17_250L
+                engine.state.first { it.phase == VideoPhase.Playing }
+                assertEquals(1, vlc.players)
+                assertEquals(1, vlc.transport.count { it.startsWith("seek ") })
+            }
+        }
+        vlc.verifyCleanup()
+    }
+
+    @Test
+    fun firstPictureDoesNotResetTheResumePointBeforeTheCvhClockStarts() = runBlocking {
+        val vlc = SubtitlePlayer(simulatePlayback = true)
+        val input = VideoInput("offline.mp4", startMs = 1_330_000, provider = PlaybackProvider.Cvh)
+        WindowsVlcEngine(input) { vlc.api }.use { engine ->
+            publishFrame(engine.frames)
+            engine.play()
+            withTimeout(5_000) {
+                val started = engine.state.first { it.phase == VideoPhase.Playing }
+                assertEquals(input.startMs, started.positionMs)
+                vlc.timeMs = 1_324_892
+                engine.state.first { it.positionMs == vlc.timeMs }
+                vlc.timeMs = 0
+                engine.seekTo(0)
+                engine.state.first { it.positionMs == 0L }
+                assertEquals("seek 0", vlc.transport.last())
+            }
+        }
+        vlc.verifyCleanup()
+    }
+
+    @Test
+    fun aLateVideoSizeIsReadOnTheNextPictureOfTheSameOutput() = runBlocking {
+        val vlc = SubtitlePlayer(simulatePlayback = true)
+        WindowsVlcEngine(VideoInput("offline.mp4")) { vlc.api }.use { engine ->
+            val output = engine.frames.negotiate()
+            engine.frames.publish(output)
+            engine.play()
+            withTimeout(5_000) {
+                assertNull(engine.state.first { it.phase == VideoPhase.Playing }.videoHeight)
+                vlc.mediaHeight = 720
+                engine.frames.publish(output)
+                vlc.timeMs = 800
+                assertEquals(720, engine.state.first { it.positionMs == 800L }.videoHeight)
+            }
+        }
+        vlc.verifyCleanup()
+    }
+
+    @Test
+    fun eachNewOutputGetsItsOwnAudioGraceButTheStreamGetsOnlyOneRecovery() = runBlocking {
+        val vlc = SubtitlePlayer(simulatePlayback = true).apply { timeMs = 10_000L; mediaHeight = 720 }
+        WindowsVlcEngine(VideoInput("offline.mp4")) { vlc.api }.use { engine ->
+            val frames = engine.frames
+            val initial = frames.negotiate()
+            frames.publish(initial)
+            engine.play()
+            withTimeout(5_000) {
+                suspend fun advanceTo(time: Long): VideoPhase {
+                    vlc.timeMs = time
+                    return engine.state.first { it.positionMs == time }.phase
+                }
+
+                engine.state.first { it.phase == VideoPhase.Playing }
+                assertEquals(VideoPhase.Playing, advanceTo(15_000L))
+                assertEquals(720, engine.state.value.videoHeight)
+                val intermediate = frames.negotiate()
+                vlc.mediaHeight = 480
+                assertEquals(VideoPhase.Opening, advanceTo(15_300L))
+                frames.publish(initial)
+                assertEquals(VideoPhase.Opening, advanceTo(17_000L))
+                assertNull(engine.state.value.videoHeight)
+                val latest = frames.negotiate()
+                frames.publish(intermediate)
+                assertEquals(VideoPhase.Opening, advanceTo(17_300L))
+                assertEquals(VideoPhase.Opening, advanceTo(19_299L))
+                assertEquals(listOf("play"), vlc.transport)
+                assertEquals(VideoPhase.Opening, advanceTo(19_300L))
+                assertEquals(listOf("play", "seek 19300"), vlc.transport)
+                frames.publish(latest)
+                assertEquals(VideoPhase.Playing, advanceTo(19_600L))
+                assertEquals(480, engine.state.value.videoHeight)
+
+                val next = frames.negotiate()
+                assertEquals(VideoPhase.Opening, advanceTo(20_000L))
+                assertEquals(VideoPhase.Opening, advanceTo(23_000L))
+                frames.publish(next)
+                assertEquals(VideoPhase.Playing, advanceTo(23_500L))
+                assertEquals(listOf("play", "seek 19300"), vlc.transport)
+                assertEquals(1, vlc.players)
+            }
+        }
+        vlc.verifyCleanup()
+    }
+
+    @Test
+    fun aManualSeekWhilePausedPreventsRecoveryAfterRenegotiation() = runBlocking {
+        val vlc = SubtitlePlayer(simulatePlayback = true).apply { timeMs = 1_000L }
+        WindowsVlcEngine(VideoInput("offline.mp4")) { vlc.api }.use { engine ->
+            publishFrame(engine.frames)
+            engine.play()
+            withTimeout(5_000) {
+                engine.state.first { it.phase == VideoPhase.Playing }
+                engine.pause()
+                engine.state.first { it.phase == VideoPhase.Paused }
+                val next = engine.frames.negotiate()
+                vlc.timeMs = 5_000L
+                engine.seekTo(5_000L)
+                assertEquals(VideoPhase.Paused, engine.state.first { it.positionMs == 5_000L }.phase)
+                engine.play()
+                vlc.timeMs = 5_300L
+                engine.state.first { it.phase == VideoPhase.Opening && it.positionMs == 5_300L }
+                vlc.timeMs = 8_000L
+                engine.state.first { it.positionMs == 8_000L }
+                engine.frames.publish(next)
+                engine.state.first { it.phase == VideoPhase.Playing }
+                assertEquals(listOf("play", "pause 1", "seek 5000", "play"), vlc.transport)
+            }
+        }
+        vlc.verifyCleanup()
+    }
+
+    @Test
+    fun aDeliveredBlackFrameDoesNotMaskStoppedVideoWhileSoundAdvances() = runBlocking {
+        val vlc = SubtitlePlayer(simulatePlayback = true).apply { timeMs = 1_000L }
+        val clock = java.util.concurrent.atomic.AtomicLong()
+        val input = VideoInput("offline.mp4", provider = PlaybackProvider.Cvh)
+        WindowsVlcEngine(input, nowMs = clock::get) { vlc.api }.use { engine ->
+            val output = engine.frames.negotiate()
+            fun blackFrame() = engine.frames.publish(output, 0xff000000.toInt())
+            blackFrame()
+            engine.play()
+            withTimeout(8_000) {
+                suspend fun advance(position: Long, elapsed: Long): VideoPhase {
+                    clock.addAndGet(elapsed)
+                    vlc.timeMs = position
+                    return engine.state.first { it.positionMs == position }.phase
+                }
+                engine.state.first { it.phase == VideoPhase.Playing }
+                // A dark shot with fresh frames is healthy, regardless of colour or elapsed time.
+                blackFrame()
+                assertEquals(VideoPhase.Playing, advance(6_000, 5_000))
+                engine.pause()
+                engine.state.first { it.phase == VideoPhase.Paused }
+                clock.addAndGet(25_000)
+                engine.play()
+                engine.state.first { it.phase == VideoPhase.Playing }
+                engine.seekTo(18_000)
+                engine.state.first { it.positionMs == 18_000L }
+                advance(18_250, 1_000)
+                advance(22_250, 4_000)
+                assertEquals(listOf("play", "pause 1", "play", "seek 18000"), vlc.transport)
+                vlc.reportCache(60f)
+                advance(23_250, 1_000)
+                assertEquals(VideoPhase.Opening, advance(26_250, 3_000))
+                advance(28_750, 2_500)
+                assertEquals(listOf("play", "pause 1", "play", "seek 18000", "seek 26250"), vlc.transport)
+                engine.frames.publish(output)
+                assertEquals(VideoPhase.Playing, advance(29_000, 250))
+                engine.frames.assertPicture(0xffff0000.toInt())
+                assertEquals(1, vlc.players)
             }
         }
         vlc.verifyCleanup()
@@ -398,6 +642,21 @@ class WindowsVlcEngineTest {
     }
 
     @Test
+    fun reachingTheEndDoesNotLeaveSubtitleSelectionPending() = runBlocking {
+        val vlc = SubtitlePlayer(select = false)
+        WindowsVlcEngine(VideoInput("offline.mp4")) { vlc.api }.use { engine ->
+            publishFrame(engine.frames)
+            engine.pause()
+            val request = async { assertFailsWith<IOException> { engine.attachSubtitle(caption, "srt") } }
+            withTimeout(5_000) { engine.state.first { it.subtitleTracks.any { track -> track.id == 42 } } }
+            vlc.phase = 6
+            withTimeout(3_000) { request.await() }
+            assertEquals(VideoPhase.Ended, engine.state.value.phase)
+        }
+        vlc.verifyCleanup()
+    }
+
+    @Test
     fun closingBeforeSelectionCompletesTheRequestAndDeletesTheFile() = runBlocking {
         val vlc = SubtitlePlayer(select = false)
         WindowsVlcEngine(VideoInput("offline.mp4")) { vlc.api }.use { engine ->
@@ -425,6 +684,7 @@ class WindowsVlcEngineTest {
         var location = ""
         @Volatile var phase = 4 // Paused
         @Volatile var timeMs = 0L
+        @Volatile var mediaHeight = 0
         var durationMs = 0L
         private lateinit var cacheEvent: WindowsVlcApi.Event
         private lateinit var errorEvent: WindowsVlcApi.Event
@@ -465,13 +725,18 @@ class WindowsVlcEngineTest {
                     files.add(File(URI(args[2] as String)))
                     if (reject || args[1] != 0 || args[3] != 1.toByte()) -1 else 0
                 }
+                "libvlc_video_get_size" -> {
+                    (args[3] as IntArray)[0] = mediaHeight
+                    if (mediaHeight == 0) -1 else 0
+                }
                 "libvlc_video_get_spu_description" -> Memory(24).apply {
                     clear()
                     setInt(0, if (files.isEmpty() || reject) 7 else 42)
                 }
                 "libvlc_track_description_list_release" -> (args[0] as Memory).close()
                 "libvlc_video_get_spu" -> {
-                    if (select && !reject && files.isNotEmpty() && ++polls == 2) selected = 42
+                    val awaitingSelection = select && !reject && files.isNotEmpty()
+                    if (awaitingSelection && ++polls == 2) selected = 42
                     selected
                 }
                 "libvlc_video_set_spu" -> {
@@ -573,26 +838,48 @@ class WindowsVlcEngineTest {
     }
 
     private fun publishFrame(frames: WindowsVlcFrames) {
-        Memory(48).use { fields ->
+        val opaque = frames.negotiate()
+        frames.publish(opaque)
+        assertTrue(frames.displayed)
+        frames.cleanup.invoke(opaque)
+    }
+
+    private fun WindowsVlcFrames.negotiate(): Pointer =
+        Memory(32).use { fields ->
             val width = fields.share(16)
             val height = fields.share(20)
             val pitch = fields.share(24)
             val lines = fields.share(28)
             width.setInt(0, 6)
             height.setInt(0, 3)
-            assertEquals(1, frames.format.invoke(fields, fields.share(8), width, height, pitch, lines))
+            assertEquals(1, format.invoke(fields, fields.share(8), width, height, pitch, lines))
             assertEquals("RV32", fields.getByteArray(8, 4).decodeToString())
             assertEquals(32, pitch.getInt(0))
             assertEquals(32, lines.getInt(0))
-            val opaque = fields.getPointer(0)
-            val picture = frames.lock.invoke(opaque, fields.share(32))
-            val pixels = fields.getPointer(32)
+            fields.getPointer(0)
+        }
+
+    private fun WindowsVlcFrames.publish(opaque: Pointer, color: Int = 0xffff0000.toInt()) {
+        Memory(8).use { planes ->
+            val picture = lock.invoke(opaque, planes)
+            val pixels = planes.getPointer(0)
             assertEquals(0L, Pointer.nativeValue(pixels) % 32)
-            for (y in 0..2) for (x in 0..5) pixels.setInt(y * 32L + x * 4, 0xffff0000.toInt())
-            frames.display.invoke(opaque, picture)
-            assertTrue(frames.displayed)
+            for (y in 0..2) for (x in 0..5) pixels.setInt(y * 32L + x * 4, color)
+            display.invoke(opaque, picture)
             pixels.clear(32 * 3L)
-            frames.cleanup.invoke(opaque)
+        }
+    }
+
+    private fun WindowsVlcFrames.assertPicture(color: Int) {
+        Bitmap().use { bitmap ->
+            assertTrue(bitmap.allocN32Pixels(64, 64, true))
+            Canvas(bitmap).use { canvas ->
+                canvas.clear(0xff000000.toInt())
+                draw(canvas, 64f, 64f)
+            }
+            assertEquals(0xff000000.toInt(), bitmap.getColor(32, 8))
+            assertEquals(color, bitmap.getColor(32, 32))
+            assertEquals(0xff000000.toInt(), bitmap.getColor(32, 56))
         }
     }
 }

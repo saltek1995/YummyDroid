@@ -130,7 +130,6 @@ internal fun ClientHelpDialog(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ClientDiagnosticsDialog(
     version: String,
@@ -162,40 +161,7 @@ private fun ClientDiagnosticsDialog(
                 }
                 if (recording.value) {
                     Text(version, style = MaterialTheme.typography.labelLarge)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        DialogActionButton(
-                            text = uiText(R.string.help_save),
-                            compact = true,
-                            enabled = lines.isNotEmpty(),
-                            loading = saving,
-                            onClick = {
-                                message = null
-                                tools.save(report)
-                            },
-                        )
-                        DialogActionButton(
-                            text = uiText(R.string.help_copy),
-                            compact = true,
-                            enabled = lines.isNotEmpty() && !saving,
-                            onClick = {
-                                message = try {
-                                    tools.copy(report)
-                                    R.string.help_copied
-                                } catch (_: RuntimeException) {
-                                    R.string.help_copy_error
-                                }
-                            },
-                        )
-                        DialogActionButton(
-                            text = uiText(R.string.ui_clear),
-                            compact = true,
-                            enabled = lines.isNotEmpty() && !saving,
-                            onClick = {
-                                tools.clear()
-                                message = null
-                            },
-                        )
-                    }
+                    DiagnosticsActions(tools, report) { message = it }
                     message?.let { Text(uiText(it), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     if (lines.isEmpty()) Text(uiText(R.string.help_empty))
                     else Text(
@@ -207,4 +173,46 @@ private fun ClientDiagnosticsDialog(
             }
         },
     )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DiagnosticsActions(tools: ClientDiagnostics, report: String, onMessage: (Int?) -> Unit) {
+    val saving = tools.saving
+    val hasLines = tools.lines.isNotEmpty()
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        DialogActionButton(
+            text = uiText(R.string.help_save),
+            compact = true,
+            enabled = hasLines,
+            loading = saving,
+            onClick = {
+                onMessage(null)
+                tools.save(report)
+            },
+        )
+        DialogActionButton(
+            text = uiText(R.string.help_copy),
+            compact = true,
+            enabled = hasLines && !saving,
+            onClick = {
+                val result = try {
+                    tools.copy(report)
+                    R.string.help_copied
+                } catch (_: RuntimeException) {
+                    R.string.help_copy_error
+                }
+                onMessage(result)
+            },
+        )
+        DialogActionButton(
+            text = uiText(R.string.ui_clear),
+            compact = true,
+            enabled = hasLines && !saving,
+            onClick = {
+                tools.clear()
+                onMessage(null)
+            },
+        )
+    }
 }

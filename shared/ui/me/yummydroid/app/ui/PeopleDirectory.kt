@@ -18,6 +18,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,20 +68,99 @@ internal fun PeopleDirectory(
     val directory = screen as? PeopleRoute.Search
     val contacts = screen as? PeopleRoute.Friends
     val nickname = directory?.nickname?.trim().orEmpty()
-    val group = contacts?.list
     val idle = directory != null && nickname.isBlank()
-    var pending by remember(screen, nickname, group) { mutableStateOf(if (screen.page == null && !idle) 0 else null) }
-    var failure by remember(screen, nickname, group) { mutableStateOf<Pair<Int, Exception>?>(null) }
-    var waitingForInput by remember(screen, nickname) { mutableStateOf(directory != null && pending != null) }
-    val offset = pending
-    LaunchedEffect(screen, nickname, group, offset, waitingForInput) {
+    val request = rememberDirectoryRequest(screen, nickname, contacts?.list, idle, search, friends)
+    val own = contacts != null && viewer == contacts.ownerId
+    val pane = title ?: directoryTitle(directory, contacts)
+    ShelfDialog(pane, dismiss, maxPanelWidth = 540.dp) {
+        if (directory != null) SearchField(directory, request::refresh) {
+            request.submit(directory)
+        } else ContactsHeader(checkNotNull(contacts), own, request::refresh)
+        DirectoryResults(screen, request, idle, own, onSelect)
+    }
+}
+
+@Composable
+private fun rememberDirectoryRequest(
+    screen: PeopleRoute.Directory,
+    nickname: String,
+    group: FriendList?,
+    idle: Boolean,
+    search: suspend (String, Int) -> PeoplePage,
+    friends: (suspend (Long, FriendList) -> List<CommunityUser>)?,
+): DirectoryRequest {
+    val waitingForInput = remember(screen, nickname) {
+        mutableStateOf(screen is PeopleRoute.Search && screen.page == null && !idle)
+    }
+    val request = remember(screen, nickname, group) {
+        DirectoryRequest(screen.page == null && !idle, waitingForInput)
+    }
+    val offset = request.pending
+    LaunchedEffect(screen, nickname, group, offset, request.waitingForInput) {
         if (offset == null || idle) return@LaunchedEffect
         // Enter and the timer release the same request. Neither can restart a search already in flight.
-        if (waitingForInput) {
+        if (request.waitingForInput) {
             delay(350)
-            waitingForInput = false
+            request.waitingForInput = false
             return@LaunchedEffect
         }
+        request.load(screen, offset, nickname, group, search, friends)
+    }
+    return request
+}
+
+@Composable
+private fun DirectoryResults(
+    screen: PeopleRoute.Directory,
+    request: DirectoryRequest,
+    idle: Boolean,
+    own: Boolean,
+    onSelect: (CommunityUser) -> Unit,
+) {
+    val page = screen.page
+    // Keep a restored lazy list's scroll anchor intact until its first page is available.
+    if (page == null) {
+        when {
+            idle -> ProfileListMessage(uiText(R.string.people_search_hint))
+            request.pending != null -> PeopleLoading(Modifier.height(YummySizes.actionSize))
+            else -> PeopleRetry(request.failure?.second, retry = request::refresh)
+        }
+        return
+    }
+    val entry = screen.selectedId ?: if (screen is PeopleRoute.Friends && !own) page.users.firstOrNull()?.id else null
+    ClientList(screen.scroll, Modifier.heightIn(max = 480.dp)) {
+        items(page.users, key = CommunityUser::id) { user ->
+            PersonSummary(user, Modifier.navigationEntryFocus(entry == user.id)) { onSelect(user) }
+        }
+        item { DirectoryFooter(page, request, screen is PeopleRoute.Search) }
+    }
+}
+
+private class DirectoryRequest(start: Boolean, waiting: MutableState<Boolean>) {
+    var waitingForInput by waiting
+    var pending by mutableStateOf(if (start) 0 else null)
+    var failure by mutableStateOf<Pair<Int, Exception>?>(null)
+        private set
+
+    fun submit(directory: PeopleRoute.Search) {
+        waitingForInput = false
+        if (directory.page == null) refresh()
+    }
+
+    fun refresh() {
+        if (pending == null) pending = 0
+    }
+
+    suspend fun load(
+        screen: PeopleRoute.Directory,
+        offset: Int,
+        nickname: String,
+        group: FriendList?,
+        search: suspend (String, Int) -> PeoplePage,
+        friends: (suspend (Long, FriendList) -> List<CommunityUser>)?,
+    ) {
+        val directory = screen as? PeopleRoute.Search
+        val contacts = screen as? PeopleRoute.Friends
         failure = null
         try {
             val next = if (contacts != null) {
@@ -89,17 +169,8 @@ internal fun PeopleDirectory(
                 search(nickname, offset)
             }
             currentCoroutineContext().ensureActive()
-            if (directory?.nickname?.trim().orEmpty() != nickname || contacts?.list != group) return@LaunchedEffect
-            if (offset == 0) {
-                if (next.users.none { it.id == screen.selectedId }) screen.selectedId = null
-                screen.page = next
-            } else {
-                val previous = screen.page?.users.orEmpty()
-                val users = (previous + next.users).distinctBy { it.id }
-                // The first new row replaces the focused "Show more" button.
-                screen.selectedId = users.getOrNull(previous.size)?.id
-                screen.page = next.copy(users = users)
-            }
+            if (directory?.nickname?.trim().orEmpty() != nickname || contacts?.list != group) return
+            screen.acceptPage(offset, next)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -107,50 +178,41 @@ internal fun PeopleDirectory(
         }
         pending = null
     }
-    val page = screen.page
-    val own = contacts != null && viewer == contacts.ownerId
-    val entry = screen.selectedId ?: if (contacts != null && !own) page?.users?.firstOrNull()?.id else null
-    val refresh = {
-        if (pending == null) pending = 0
+}
+
+private fun PeopleRoute.Directory.acceptPage(offset: Int, next: PeoplePage) {
+    if (offset == 0) {
+        if (next.users.none { it.id == selectedId }) selectedId = null
+        page = next
+    } else {
+        val previous = page?.users.orEmpty()
+        val users = (previous + next.users).distinctBy { it.id }
+        // The first new row replaces the focused "Show more" button.
+        selectedId = users.getOrNull(previous.size)?.id
+        page = next.copy(users = users)
     }
-    val pane = title ?: when {
-        directory != null -> uiText(R.string.people_search)
-        contacts?.name != null -> uiText(R.string.people_friends_of, contacts.name)
-        else -> uiText(R.string.people_friends)
-    }
-    ShelfDialog(pane, dismiss, maxPanelWidth = 540.dp) {
-        if (directory != null) SearchField(directory, refresh) {
-            waitingForInput = false
-            if (directory.page == null && pending == null) pending = 0
-        } else ContactsHeader(checkNotNull(contacts), own, refresh)
-        // Keep a restored lazy list's scroll anchor intact until its first page is available.
-        if (page == null) {
-            when {
-                idle -> ProfileListMessage(uiText(R.string.people_search_hint))
-                pending != null -> PeopleLoading(Modifier.height(YummySizes.actionSize))
-                else -> PeopleRetry(failure?.second, retry = refresh)
-            }
-            return@ShelfDialog
-        }
-        ClientList(screen.scroll, Modifier.heightIn(max = 480.dp)) {
-            items(page.users, key = CommunityUser::id) { user ->
-                PersonSummary(user, Modifier.navigationEntryFocus(entry == user.id)) { onSelect(user) }
-            }
-            item {
-                val failed = failure
-                when {
-                    pending != null -> PeopleLoading(Modifier.height(YummySizes.actionSize))
-                    failed != null -> PeopleRetry(failed.second) { pending = failed.first }
-                    page.nextOffset != null -> CenteredListAction(
-                        uiText(R.string.people_more), { pending = page.nextOffset },
-                    )
-                    page.users.isEmpty() && directory != null -> ProfileListMessage(
-                        uiText(R.string.people_none_found), icon = Icons.Default.Search,
-                    )
-                    page.users.isEmpty() -> ProfileListMessage(uiText(R.string.people_empty), icon = Icons.Default.Groups)
-                }
-            }
-        }
+}
+
+@Composable
+private fun directoryTitle(directory: PeopleRoute.Search?, contacts: PeopleRoute.Friends?) = when {
+    directory != null -> uiText(R.string.people_search)
+    contacts?.name != null -> uiText(R.string.people_friends_of, contacts.name)
+    else -> uiText(R.string.people_friends)
+}
+
+@Composable
+private fun DirectoryFooter(page: PeoplePage, request: DirectoryRequest, searching: Boolean) {
+    val failed = request.failure
+    when {
+        request.pending != null -> PeopleLoading(Modifier.height(YummySizes.actionSize))
+        failed != null -> PeopleRetry(failed.second) { request.pending = failed.first }
+        page.nextOffset != null -> CenteredListAction(
+            uiText(R.string.people_more), { request.pending = page.nextOffset },
+        )
+        page.users.isEmpty() && searching -> ProfileListMessage(
+            uiText(R.string.people_none_found), icon = Icons.Default.Search,
+        )
+        page.users.isEmpty() -> ProfileListMessage(uiText(R.string.people_empty), icon = Icons.Default.Groups)
     }
 }
 

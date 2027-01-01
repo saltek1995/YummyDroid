@@ -1,5 +1,6 @@
 package me.yummydroid.app.data
 
+import java.io.File
 import java.io.IOException
 import java.net.ServerSocket
 import java.nio.file.Files
@@ -8,13 +9,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
-import okhttp3.Protocol
 import okhttp3.Request
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -121,11 +120,10 @@ class YummyAnimeRepositoryTest {
         val requestedUrls = java.util.Collections.synchronizedList(mutableListOf<String>())
         val manifest = "#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"RU\",URI=\"subtitle.m3u8\"\n" +
             "#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720,SUBTITLES=\"subs\"\n720p.m3u8\n"
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
-            requestedUrls += chain.request().url.toString()
-            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
-                .code(200).message("OK").body(manifest.toResponseBody()).build()
-        }.build()
+        val client = interceptedTestClient { request ->
+            requestedUrls += request.url.toString()
+            request.fixtureResponse(manifest)
+        }
         val first = video(id = 1, episode = "1").copy(player = "CVH", url = "https://media.example.test/1/manifest")
         val next = first.copy(id = 2, episode = "2", url = "https://media.example.test/2/manifest")
         val unselected = first.copy(id = 3, dubbing = "Other", url = "https://media.example.test/3/manifest")
@@ -146,11 +144,10 @@ class YummyAnimeRepositoryTest {
         val next = video(id = 2, episode = "2").copy(player = "Alloha", dubbing = "Other voice")
         val alternative = first.copy(id = 3, player = "Kodik")
         var requests = 0
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
+        val client = interceptedTestClient { request ->
             requests += 1
-            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
-                .code(if (requests == 1) 403 else 200).message("test").body("payload".toResponseBody()).build()
-        }.build()
+            request.fixtureResponse("payload", code = if (requests == 1) 403 else 200, message = "test")
+        }
         suspend fun download(video: VideoVariant) = repository.withDownloadSource(video) {
             client.withCancellableResponse(Request.Builder().url("https://example.test/media").build()) { it.body.string() }
         }
@@ -199,8 +196,7 @@ class YummyAnimeRepositoryTest {
         lateinit var call: okhttp3.Call
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             call = chain.call()
-            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
-                .code(200).message("OK").body("complete".toResponseBody()).build()
+            chain.request().fixtureResponse("complete")
         }.build()
         val body = client.withCancellableResponse(Request.Builder().url("https://example.test/").build()) {
             it.body.string()
@@ -211,49 +207,58 @@ class YummyAnimeRepositoryTest {
 
     @Test
     fun lateCatalogResponsesCannotPopulateAnotherAccountLanguageOrClearedCache() = runBlocking {
-        for (change in listOf("logout", "login", "account", "language", "language-round-trip", "clear", "refresh")) {
-            val directory = Files.createTempDirectory("catalog-context").toFile()
-            val cache = AnimeContentCacheStorage(directory)
-            val storage = AuthStorage(InMemoryPlaybackPreferences())
-            if (change != "login") storage.saveSession("old", profile(42))
-            lateinit var repository: YummyAnimeRepository
-            var requests = 0
-            val api = accountApi { request ->
-                requests += 1
-                if (requests == 1) {
-                    assertEquals(if (change == "login") null else "Bearer old", request.header("Authorization"))
-                    assertEquals("ru", request.header("Lang"))
-                    when (change) {
-                        "logout" -> storage.clear()
-                        "login", "account" -> storage.saveSession("new", profile(84))
-                        "language" -> repository.updateContentLanguage(ContentLanguage.English)
-                        "language-round-trip" -> {
-                            repository.updateContentLanguage(ContentLanguage.English)
-                            repository.updateContentLanguage(ContentLanguage.Russian)
-                        }
-                        "clear" -> AnimeContentCacheStorage(directory).clear()
-                        "refresh" -> runBlocking { repository.invalidateContentCacheForRefresh() }
-                    }
-                }
-                200 to """{"response":[]}"""
+        assertLateResponseDiscarded("logout") { _, storage, _ -> storage.clear() }
+        assertLateResponseDiscarded("login", signedIn = false) { _, storage, _ -> storage.saveSession("new", profile(84)) }
+        assertLateResponseDiscarded("account") { _, storage, _ -> storage.saveSession("new", profile(84)) }
+        assertLateResponseDiscarded("language") { repository, _, _ ->
+            repository.updateContentLanguage(ContentLanguage.English)
+        }
+        assertLateResponseDiscarded("language-round-trip") { repository, _, _ ->
+            repository.updateContentLanguage(ContentLanguage.English)
+            repository.updateContentLanguage(ContentLanguage.Russian)
+        }
+        assertLateResponseDiscarded("clear") { _, _, directory -> AnimeContentCacheStorage(directory).clear() }
+        assertLateResponseDiscarded("refresh") { repository, _, _ ->
+            runBlocking { repository.invalidateContentCacheForRefresh() }
+        }
+    }
+
+    private suspend fun assertLateResponseDiscarded(
+        change: String,
+        signedIn: Boolean = true,
+        duringRequest: (YummyAnimeRepository, AuthStorage, File) -> Unit,
+    ) {
+        val directory = Files.createTempDirectory("catalog-context").toFile()
+        val cache = AnimeContentCacheStorage(directory)
+        val storage = AuthStorage(InMemoryPlaybackPreferences())
+        if (signedIn) storage.saveSession("old", profile(42))
+        lateinit var repository: YummyAnimeRepository
+        var requests = 0
+        val api = accountApi { request ->
+            requests += 1
+            if (requests == 1) {
+                assertEquals(if (signedIn) "Bearer old" else null, request.header("Authorization"))
+                assertEquals("ru", request.header("Lang"))
+                duringRequest(repository, storage, directory)
             }
-            repository = YummyAnimeRepository(api = api, authStorage = storage, contentCache = cache)
-            try {
-                assertEquals(emptyList(), repository.getFeatured(BrowseFilters()).value)
-                for (language in ContentLanguage.entries) {
-                    for (userId in listOf(null, 42L, 84L)) {
-                        assertNull(cache.readFeatured(language, userId, BrowseFilters(), 0, REPOSITORY_PAGE_SIZE), change)
-                    }
+            200 to """{"response":[]}"""
+        }
+        repository = YummyAnimeRepository(api = api, authStorage = storage, contentCache = cache)
+        try {
+            assertEquals(emptyList(), repository.getFeatured(BrowseFilters()).value)
+            for (language in ContentLanguage.entries) {
+                for (userId in listOf(null, 42L, 84L)) {
+                    assertNull(cache.readFeatured(language, userId, BrowseFilters(), 0, REPOSITORY_PAGE_SIZE), change)
                 }
-                assertEquals(emptyList(), repository.getFeatured(BrowseFilters()).value)
-                assertEquals(2, requests)
-                assertEquals(emptyList(), cache.readFeatured(repository.contentLanguage, storage.readProfile()?.id,
-                    BrowseFilters(), 0, REPOSITORY_PAGE_SIZE))
-            } finally {
-                cache.clear()
-                cache.awaitPersistence()
-                assertFalse(directory.exists(), change)
             }
+            assertEquals(emptyList(), repository.getFeatured(BrowseFilters()).value)
+            assertEquals(2, requests)
+            assertEquals(emptyList(), cache.readFeatured(repository.contentLanguage, storage.readProfile()?.id,
+                BrowseFilters(), 0, REPOSITORY_PAGE_SIZE))
+        } finally {
+            cache.clear()
+            cache.awaitPersistence()
+            assertFalse(directory.exists(), change)
         }
     }
 
@@ -281,53 +286,56 @@ class YummyAnimeRepositoryTest {
 
     @Test
     fun cancellationClosesAStalledHttpCallAndDrainsTheBodyReader() = runBlocking {
-        for (sendHeaders in listOf(false, true)) {
-            ServerSocket(0).use { server ->
-                val ready = CompletableDeferred<Unit>()
-                val release = CompletableDeferred<Unit>()
-                val reading = CompletableDeferred<Unit>()
-                val readerExited = AtomicBoolean(false)
-                val serverJob = launch(Dispatchers.IO) {
-                    server.accept().use { socket ->
-                        val input = socket.getInputStream().bufferedReader()
-                        while (!input.readLine().isNullOrEmpty()) { /* Drain request headers. */ }
-                        if (sendHeaders) {
-                            socket.getOutputStream().apply {
-                                write("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\na".toByteArray())
-                                flush()
-                            }
-                        }
-                        ready.complete(Unit)
-                        release.await()
+        ServerSocket(0).use { server ->
+            assertStalledCallCancellation(server, sendHeaders = false)
+            assertStalledCallCancellation(server, sendHeaders = true)
+        }
+    }
+
+    private suspend fun assertStalledCallCancellation(server: ServerSocket, sendHeaders: Boolean) = coroutineScope {
+        val ready = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val reading = CompletableDeferred<Unit>()
+        val readerExited = AtomicBoolean(false)
+        val serverJob = launch(Dispatchers.IO) {
+            server.accept().use { socket ->
+                val input = socket.getInputStream().bufferedReader()
+                while (!input.readLine().isNullOrEmpty()) { /* Drain request headers. */ }
+                if (sendHeaders) {
+                    socket.getOutputStream().apply {
+                        write("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\na".toByteArray())
+                        flush()
                     }
                 }
-                val client = OkHttpClient.Builder().readTimeout(10, TimeUnit.SECONDS).build()
-                val request = launch {
-                    client.withCancellableResponse(Request.Builder().url("http://127.0.0.1:${server.localPort}/").build()) {
-                        reading.complete(Unit)
-                        try {
-                            it.body.string()
-                        } finally {
-                            readerExited.set(true)
-                        }
-                    }
-                    error("Cancelled response was published")
-                }
+                ready.complete(Unit)
+                release.await()
+            }
+        }
+        val client = OkHttpClient.Builder().readTimeout(10, TimeUnit.SECONDS).build()
+        val request = launch {
+            client.withCancellableResponse(Request.Builder().url("http://127.0.0.1:${server.localPort}/").build()) {
+                reading.complete(Unit)
                 try {
-                    withTimeout(3_000) {
-                        ready.await()
-                        if (sendHeaders) reading.await()
-                        request.cancelAndJoin()
-                    }
-                    assertTrue(request.isCancelled)
-                    if (sendHeaders) assertTrue(readerExited.get())
+                    it.body.string()
                 } finally {
-                    release.complete(Unit)
-                    request.cancelAndJoin()
-                    serverJob.join()
-                    client.connectionPool.evictAll()
+                    readerExited.set(true)
                 }
             }
+            error("Cancelled response was published")
+        }
+        try {
+            withTimeout(3_000) {
+                ready.await()
+                if (sendHeaders) reading.await()
+                request.cancelAndJoin()
+            }
+            assertTrue(request.isCancelled)
+            if (sendHeaders) assertTrue(readerExited.get())
+        } finally {
+            release.complete(Unit)
+            request.cancelAndJoin()
+            serverJob.join()
+            client.connectionPool.evictAll()
         }
     }
 
@@ -560,17 +568,10 @@ class YummyAnimeRepositoryTest {
     }
 
     private fun accountApi(respond: (Request) -> Pair<Int, String>): YummyAnimeApi {
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
-            val request = chain.request()
+        val client = interceptedTestClient { request ->
             val (code, body) = respond(request)
-            Response.Builder()
-                .request(request)
-                .protocol(Protocol.HTTP_1_1)
-                .code(code)
-                .message("test")
-                .body(body.toResponseBody())
-                .build()
-        }.build()
+            request.fixtureResponse(body, code = code, message = "test")
+        }
         return YummyAnimeApi(client)
     }
 
@@ -718,10 +719,7 @@ class YummyAnimeRepositoryTest {
         val repository = YummyAnimeRepository()
         val candidate = video(id = 1, episode = "1").copy(url = "https://cdn.example.test/file.mp4?token=secret")
         val playbacks = repository.repositoryResolveDownloadPlaybacks(candidate, listOf(candidate), PreferredQuality.Auto)
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
-            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
-                .code(429).message("test").body("restricted".toResponseBody()).build()
-        }.build()
+        val client = interceptedTestClient { it.fixtureResponse("restricted", code = 429, message = "test") }
         val failure = assertFailsWith<DownloadTransferFailure> {
             transferDownloadPlaybacks(playbacks) { playback ->
                 repository.withDownloadSource(playback.video) {

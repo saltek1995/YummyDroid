@@ -121,7 +121,9 @@ private fun VideoVariant.sourceOptionFor(labelContext: SourceOptionLabelContext)
         video = this,
     )
 }
-fun VideoVariant.playbackSourceLabel(isLocalPlayback: Boolean = localPlaybackUrl.isNotBlank()): String {
+
+// A downloaded copy can coexist with an online stream. The caller knows which one is playing.
+fun VideoVariant.playbackSourceLabel(isLocalPlayback: Boolean): String {
     return if (isLocalPlayback) {
         "Local"
     } else {

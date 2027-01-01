@@ -56,28 +56,30 @@ internal fun WindowsWebSurface(engine: WindowsWebEngine, fullscreen: Boolean, co
         var attached: com.sun.jna.Pointer? = null
         var width = 0
         var height = 0
+        fun attachCanvas() {
+            // AWT bounds are logical. WebView2 takes physical client pixels.
+            val handle = Native.getComponentPointer(video)
+            val client = RECT()
+            if (!User32.INSTANCE.GetClientRect(HWND(handle), client) || client.right <= 0 || client.bottom <= 0) return
+            // The owner and canvas both report bounds changes. The WebView
+            // only needs one update per physical canvas size.
+            if (attached == handle && width == client.right && height == client.bottom) return
+            width = client.right
+            height = client.bottom
+            engine.attach(handle, width, height)
+            attached = handle
+        }
+
         fun sync() {
             floating = owner.placement == WindowPlacement.Floating
-            area = if (video.isShowing && !owner.isMinimized && video.width > 0 && video.height > 0) {
+            val visible = video.isShowing && !owner.isMinimized
+            area = if (visible && video.width > 0 && video.height > 0) {
                 Rectangle(video.locationOnScreen, video.size)
             } else null
             if (!video.isDisplayable) {
                 if (attached != null) engine.detach()
                 attached = null
-            } else if (area != null) {
-                // AWT bounds are logical. WebView2 takes physical client pixels.
-                val handle = Native.getComponentPointer(video)
-                val client = RECT()
-                if (User32.INSTANCE.GetClientRect(HWND(handle), client) && client.right > 0 && client.bottom > 0) {
-                    // The owner and canvas both report bounds changes. The WebView
-                    // only needs one update per physical canvas size.
-                    if (attached == handle && width == client.right && height == client.bottom) return
-                    width = client.right
-                    height = client.bottom
-                    engine.attach(handle, width, height)
-                    attached = handle
-                }
-            }
+            } else if (area != null) attachCanvas()
         }
         val changes = object : ComponentAdapter() {
             override fun componentMoved(event: ComponentEvent) = sync()

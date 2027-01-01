@@ -3,12 +3,15 @@ package me.yummydroid.app.ui
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import me.yummydroid.app.DownloadPlan
 import me.yummydroid.app.DownloadTaskState
 import me.yummydroid.app.DownloadBatchStatus
 import me.yummydroid.app.data.PreferredQuality
@@ -35,27 +38,55 @@ class DesktopResumeQueueTest {
         while (!check()) delay(5)
     }
 
+    private suspend fun CoroutineScope.persistMixedBatch(
+        plan: DownloadPlan,
+        candidates: List<VideoVariant>,
+    ): StateFlow<DownloadBatchStatus> {
+        val source = fixtureDownloads(this, folder.root) { item, directory, quality, _, _ ->
+            when (item.id) {
+                1L -> save(directory, item, quality)
+                3L -> throw java.io.IOException("local failure")
+                else -> awaitCancellation()
+            }
+        }
+        source.switchViewer(101)
+        source.savedTitlesFor(101)
+        val batch = source.enqueuePlan(plan, candidates)
+        source.pause(source.tasks.single { it.video.id == 2L })
+        source.cancel(source.tasks.single { it.video.id == 4L })
+        waitFor { batch.value == DownloadBatchStatus(4, 1, 1, 1, 1, DownloadTaskState.Paused) }
+        source.tasks.forEach { it.job.join() }
+        assertFalse(folder.root.walkTopDown().filter { it.isFile }.any { "private" in it.readText() })
+        return batch
+    }
+
+    private suspend fun DesktopDownloads.checkUnavailableRetry(
+        paused: DesktopDownloads.Task,
+        viewer: File,
+        writes: List<Long>,
+    ): DesktopDownloads.Task {
+        val row = paused.rowKey
+        val status = checkNotNull(paused.batch).status
+        val partial = viewer.resolve(paused.name + ".part").apply { writeText("original bytes") }
+        retry(paused)
+        val unavailable = tasks.single { it.video.id == 2L }
+        unavailable.job.join()
+        assertTrue(unavailable.failed)
+        assertTrue(writes.isEmpty())
+        assertEquals("original bytes", partial.readText())
+        assertEquals(row, unavailable.rowKey)
+        assertEquals(2, status.value.failed)
+        assertEquals(setOf(1L, 2L, 3L), DesktopDownloadTickets.read(viewer).map { it.video.id }.toSet())
+        return unavailable
+    }
+
     @Test
     fun restartedBatchKeepsItsOriginalVideosAcrossPauseFailureAndCatalogChanges() = runBlocking {
         withTimeout(10_000) {
             // A plain "Voice" is an unnamed track, scoped to its original player.
             val candidates = (1L..4L).map { video(it).copy(dubbing = "AniLibria") }
             val plan = fixturePlan(candidates, PreferredQuality.P720)
-            val source = fixtureDownloads(this, folder.root) { item, directory, quality, _, _ ->
-                when (item.id) {
-                    1L -> save(directory, item, quality)
-                    3L -> throw java.io.IOException("local failure")
-                    else -> awaitCancellation()
-                }
-            }
-            source.switchViewer(101)
-            source.savedTitlesFor(101)
-            val batch = source.enqueuePlan(plan, candidates)
-            source.pause(source.tasks.single { it.video.id == 2L })
-            source.cancel(source.tasks.single { it.video.id == 4L })
-            waitFor { batch.value == DownloadBatchStatus(4, 1, 1, 1, 1, DownloadTaskState.Paused) }
-            source.tasks.forEach { it.job.join() }
-            assertFalse(folder.root.walkTopDown().filter { it.isFile }.any { "private" in it.readText() })
+            val batch = persistMixedBatch(plan, candidates)
 
             val writes = mutableListOf<Long>()
             val restored = fixtureDownloads(this, folder.root) { item, directory, quality, _, _ ->
@@ -82,8 +113,7 @@ class DesktopResumeQueueTest {
             val paused = restored.tasks.single { it.paused }
             val failed = restored.tasks.single { it.failed }
             val status = checkNotNull(paused.batch).status
-            val row = paused.rowKey
-            assertTrue(row != failed.rowKey)
+            assertTrue(paused.rowKey != failed.rowKey)
             assertTrue(status === checkNotNull(failed.batch).status)
             assertEquals(batch.value, status.value)
             assertEquals(plan.id, paused.identity.planId)
@@ -94,16 +124,7 @@ class DesktopResumeQueueTest {
             assertTrue(102L in restored.queued(plan.animeId, refreshed))
             assertEquals(0, restored.enqueuePlan(fixturePlan(refreshed, PreferredQuality.P720), refreshed).value.total)
             val viewer = folder.root.resolve("viewer-101")
-            val partial = viewer.resolve(paused.name + ".part").apply { writeText("original bytes") }
-            restored.retry(paused)
-            val unavailable = restored.tasks.single { it.video.id == 2L }
-            unavailable.job.join()
-            assertTrue(unavailable.failed)
-            assertTrue(writes.isEmpty())
-            assertEquals("original bytes", partial.readText())
-            assertEquals(row, unavailable.rowKey)
-            assertEquals(2, status.value.failed)
-            assertEquals(setOf(1L, 2L, 3L), DesktopDownloadTickets.read(viewer).map { it.video.id }.toSet())
+            val unavailable = restored.checkUnavailableRetry(paused, viewer, writes)
             available = true
             restored.retry(unavailable)
             restored.retry(failed)

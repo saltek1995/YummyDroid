@@ -90,14 +90,9 @@ class ResolvedStreamPostProcessor(
     ): ResolvedVideoStream {
         // A session-bound master can only be opened by the engine after the session starts.
         val selectHls = playbackHeight != null && isHlsStream() && sessionDescriptor == null
-        val needsDownloadHeights = currentCoroutineContext()[HttpRequestPolicy] is DownloadSourceRequestPolicy &&
-            sessionDescriptor == null && selectedVideoHeight == null && availableQualities.none { it.height != null } &&
-            (isHlsStream() || isDashStream())
-        val manifest = if (!skipPlaybackProbe || selectHls || needsDownloadHeights) loadAdaptiveManifestOrNull() else null
+        val manifest = if (!skipPlaybackProbe || selectHls || needsDownloadHeights()) loadAdaptiveManifestOrNull() else null
         val manifestText = manifest?.text
-        val variant = if (selectHls && manifest != null && manifest.text.isHlsManifestBody()) {
-            manifest.text.hlsVariants(manifest.url).selectForQuality(PreferredQuality.Auto, playbackHeight)
-        } else null
+        val variant = if (selectHls) manifest?.hlsVariant(playbackHeight) else null
         val detectedQualities = detectSourceQualities(manifestText)
         val detectedHeight = detectedQualities.mapNotNull(SourceQuality::height).maxOrNull()
         val resolvedHeight = maxOfOrNull(maxVideoHeight, detectedHeight, url.detectVideoHeight())
@@ -106,7 +101,27 @@ class ResolvedStreamPostProcessor(
                 detectedQualities +
                 listOfNotNull(resolvedHeight?.let { SourceQuality(height = it) })
             ).normalizedSourceQualities()
-        val detectedSubtitles = detectSubtitleTracks(manifestText, manifest?.url ?: url)
+        // Subtitle request headers belong to the original stream, before selecting a standalone variant.
+        return withDetectedSubtitles(manifest, validateSubtitles, deferSubtitles).copy(
+            // A standalone video playlist cannot resolve external audio or subtitle groups.
+            url = variant?.url?.takeUnless { manifestText.orEmpty().requiresHlsMaster() } ?: url,
+            selectedVideoHeight = variant?.height ?: selectedVideoHeight,
+            maxVideoHeight = resolvedHeight,
+            availableQualities = resolvedQualities,
+        )
+    }
+
+    private suspend fun ResolvedVideoStream.needsDownloadHeights(): Boolean =
+        currentCoroutineContext()[HttpRequestPolicy] is DownloadSourceRequestPolicy &&
+            sessionDescriptor == null && selectedVideoHeight == null && availableQualities.none { it.height != null } &&
+            (isHlsStream() || isDashStream())
+
+    private suspend fun ResolvedVideoStream.withDetectedSubtitles(
+        manifest: Manifest?,
+        validateSubtitles: Boolean,
+        deferSubtitles: Boolean,
+    ): ResolvedVideoStream {
+        val detectedSubtitles = detectSubtitleTracks(manifest?.text, manifest?.url ?: url)
         val subtitleCandidates = (subtitles + detectedSubtitles.tracks).normalizedSubtitleTracks()
             .map { it.withSubtitleRequestHeaders(url, headers) }
         val validated = when {
@@ -116,11 +131,6 @@ class ResolvedStreamPostProcessor(
             else -> subtitleTrackMaterializer.prepareTracks(subtitleCandidates, emptyMap(), deferSubtitles)
         }
         return copy(
-            // A standalone video playlist cannot resolve external audio or subtitle groups.
-            url = variant?.url?.takeUnless { manifestText.orEmpty().requiresHlsMaster() } ?: url,
-            selectedVideoHeight = variant?.height ?: selectedVideoHeight,
-            maxVideoHeight = resolvedHeight,
-            availableQualities = resolvedQualities,
             subtitles = validated,
             subtitleValidationFailed = validateSubtitles && subtitleCandidates.isNotEmpty() && validated.isEmpty(),
             embeddedSubtitles = (embeddedSubtitles + detectedSubtitles.embeddedSubtitles)
@@ -168,7 +178,12 @@ class ResolvedStreamPostProcessor(
         )
     }
 
-    private data class Manifest(val url: String, val text: String)
+    private data class Manifest(val url: String, val text: String) {
+        fun hlsVariant(playbackHeight: Int?): HlsVariant? {
+            if (!text.isHlsManifestBody()) return null
+            return text.hlsVariants(url).selectForQuality(PreferredQuality.Auto, playbackHeight)
+        }
+    }
 
     private fun String.requiresHlsMaster() = lineSequence().any {
         it.trimStart().startsWith("#EXT-X-MEDIA:", ignoreCase = true) ||

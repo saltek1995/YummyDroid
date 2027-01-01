@@ -10,7 +10,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import me.yummydroid.app.PipPlayerHandle
 import me.yummydroid.app.data.AppSettings
-import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.ResolvedVideoStream
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -103,19 +102,7 @@ class NativePlayerLifecycleCacheTest {
             override fun pause() = Unit
         },
         metadataDurationSeconds = 90,
-        state = NativePlayerEventState(
-            settings = { AppSettings(autoplayNextEpisode = true) },
-            qualityOptions = { emptyList() },
-            selectedQualityKey = { null },
-            playbackPreferredQuality = { PreferredQuality.Auto },
-            streamSelectedQualityKey = { null },
-            fallbackSuppressedUntilMs = { 0L },
-            onFallbackSuppressedUntilChanged = {},
-            onPlaybackReady = {},
-            onTracksChanged = {},
-            onSelectedSubtitleKeyChanged = {},
-            onSelectedQualityKeyChanged = {},
-        ),
+        state = playerEventState { AppSettings(autoplayNextEpisode = true) },
         callbacks = NativePlayerEventCallbacks(
             onPlaybackStarted = {},
             onPlaybackEnded = { events += "ended:$videoId:$callbackVersion" },

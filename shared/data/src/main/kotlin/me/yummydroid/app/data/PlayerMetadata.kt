@@ -189,14 +189,12 @@ class PlayerMetadataInspector(
         val subtitles = (subtitleMetadataParser.extractTracks(body, url) + hlsSubtitles.tracks)
             .map { track -> track.withFallbackHeaders(subtitleHeaders) }
             .normalizedSubtitleTracks()
-        val runtimeEmbeddedSubtitles = subtitleMetadataParser.extractEmbeddedTracks(body)
+        val embedded = hlsSubtitles.embeddedSubtitles + dashEmbeddedSubtitles +
+            subtitleMetadataParser.extractEmbeddedTracks(body)
         return SubtitleDetection(
             tracks = subtitles,
-            embeddedSubtitles = (hlsSubtitles.embeddedSubtitles + dashEmbeddedSubtitles + runtimeEmbeddedSubtitles)
-                .normalizedEmbeddedSubtitleTracks(),
-            hasEmbeddedSubtitles = hlsSubtitles.hasEmbeddedSubtitles ||
-                dashEmbeddedSubtitles.isNotEmpty() ||
-                runtimeEmbeddedSubtitles.isNotEmpty(),
+            embeddedSubtitles = embedded.normalizedEmbeddedSubtitleTracks(),
+            hasEmbeddedSubtitles = hlsSubtitles.hasEmbeddedSubtitles || embedded.isNotEmpty(),
         )
     }
 

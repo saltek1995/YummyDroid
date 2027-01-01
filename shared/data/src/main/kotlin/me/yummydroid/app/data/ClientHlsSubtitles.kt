@@ -8,6 +8,7 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 
 private const val MAX_SUBTITLE_BYTES = 2 * 1024 * 1024
 private const val MAX_SUBTITLE_SEGMENTS = 2048
@@ -53,13 +54,7 @@ private class SubtitleResources(client: OkHttpClient, private val session: Playb
             !it.equals("Accepts-Controls", true) && !it.equals("Authorizations", true)
         }
         for (hop in 0..MAX_SUBTITLE_REDIRECTS) {
-            require(remainingBytes > 0 && publicWebUri(target.toString()) != null)
-            // Never persist live headers in the playlist or pass them on through a redirect.
-            val request = Request.Builder().url(target).headers(allowed.toOkHttpHeaders()).apply {
-                if (session != null && session.permitsMediaOrigin(target)) {
-                    for ((name, value) in session.requestHeaders(target.toString())) header(name, value)
-                }
-            }.build()
+            val request = requestFor(target, allowed)
             val document = transport.withCancellableResponse(request) { response ->
                 if (response.isRedirect) {
                     // Resolve relative segment names against the final URL. A redirect can only lose headers.
@@ -68,23 +63,45 @@ private class SubtitleResources(client: OkHttpClient, private val session: Playb
                     target = next
                     return@withCancellableResponse null
                 }
-                val body = response.body
-                require(response.code == 200 && body.contentLength() <= remainingBytes)
-                require(!body.source().request(remainingBytes + 1L))
-                val bytes = body.bytes()
-                require(bytes.isNotEmpty())
-                remainingBytes -= bytes.size
-                val text = bytes.decodeToString(throwOnInvalidSequence = true).removePrefix("\uFEFF").trimStart()
-                require('\u0000' !in text)
-                SubtitleResource(target, allowed, text)
+                SubtitleResource(target, allowed, readText(response))
             }
             if (document != null) return document
         }
         throw IllegalArgumentException("Too many subtitle redirects")
     }
+
+    private fun requestFor(target: HttpUrl, allowed: Map<String, String>): Request {
+        require(remainingBytes > 0 && publicWebUri(target.toString()) != null)
+        // Never persist live headers in the playlist or pass them on through a redirect.
+        val request = Request.Builder().url(target).headers(allowed.toOkHttpHeaders())
+        if (session != null && session.permitsMediaOrigin(target)) {
+            for ((name, value) in session.requestHeaders(target.toString())) request.header(name, value)
+        }
+        return request.build()
+    }
+
+    private fun readText(response: Response): String {
+        val body = response.body
+        require(response.code == 200 && body.contentLength() <= remainingBytes)
+        require(!body.source().request(remainingBytes + 1L))
+        val bytes = body.bytes()
+        require(bytes.isNotEmpty())
+        remainingBytes -= bytes.size
+        val text = bytes.decodeToString(throwOnInvalidSequence = true).removePrefix("\uFEFF").trimStart()
+        require('\u0000' !in text)
+        return text
+    }
 }
 
 private data class HlsSubtitleSegment(val url: HttpUrl, val offsetMs: Long, val durationMs: Long)
+
+private val unsupportedSubtitleTags = listOf("#EXT-X-STREAM-INF:", "#EXT-X-BYTERANGE:", "#EXT-X-MAP:", "#EXT-X-KEY:")
+
+private fun String.subtitleDurationMs(): Double {
+    val seconds = substringAfter(':').substringBefore(',').trim().toDouble()
+    require(seconds > 0 && seconds <= Int.MAX_VALUE / 1000.0)
+    return seconds * 1000
+}
 
 private fun SubtitleResource.hlsSubtitleSegments(): List<HlsSubtitleSegment> {
     require(text.lineSequence().first().trim().equals("#EXTM3U", ignoreCase = true))
@@ -96,12 +113,9 @@ private fun SubtitleResource.hlsSubtitleSegments(): List<HlsSubtitleSegment> {
         when {
             line.startsWith("#EXTINF:", ignoreCase = true) -> {
                 require(durationMs == null)
-                val seconds = line.substringAfter(':').substringBefore(',').trim().toDouble()
-                require(seconds > 0 && seconds <= Int.MAX_VALUE / 1000.0)
-                durationMs = seconds * 1000
+                durationMs = line.subtitleDurationMs()
             }
-            line.startsWith("#EXT-X-STREAM-INF:", true) || line.startsWith("#EXT-X-BYTERANGE:", true) ||
-                line.startsWith("#EXT-X-MAP:", true) || line.startsWith("#EXT-X-KEY:", true) ->
+            unsupportedSubtitleTags.any { line.startsWith(it, ignoreCase = true) } ->
                 throw IllegalArgumentException("Unsupported subtitle playlist")
             line.isNotBlank() && !line.startsWith('#') -> {
                 val duration = requireNotNull(durationMs)

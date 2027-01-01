@@ -1,13 +1,13 @@
 package me.yummydroid.app
 
-import android.media.MediaExtractor
-import android.media.MediaFormat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import me.yummydroid.app.data.remuxDash
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -26,39 +26,82 @@ class DashRemuxDeviceTest {
         val picture = materialize("video.part", "dash-video.mp4")
         val audio = materialize("audio.part", "provider-hls/init.mp4", "provider-hls/segment000.m4s")
         val output = folder.newFile("result.mp4")
-        val expected = samples(picture) + samples(audio)
+        val expected = sampleCounts(picture) + sampleCounts(audio)
         assertEquals(setOf("video/avc", "audio/mp4a-latm"), expected.keys)
         assertEquals(50, expected["video/avc"])
         assertTrue(expected.getValue("audio/mp4a-latm") > 0)
 
         remuxDash(picture, audio, output, height = 360, durationUs = 2_000_000L) { false }
 
-        assertEquals(expected, samples(output))
+        assertEquals(expected, sampleCounts(output))
+    }
+
+    @Test
+    fun rejectsIncorrectResolutionOrMissingAudioWithoutReplacingInputs() {
+        val picture = materialize("video.part", "dash-video.mp4")
+        val audio = materialize("audio.part", "provider-hls/init.mp4", "provider-hls/segment000.m4s")
+        val original = sampleCounts(picture)
+        val output = folder.newFile("output.mp4")
+        assertThrows(IOException::class.java) {
+            runBlocking { remuxDash(picture, audio, output, 720, null) { false } }
+        }
+        assertThrows(IOException::class.java) {
+            runBlocking { remuxDash(picture, null, output, 360, null) { false } }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking { remuxDash(picture, audio, picture, 360, null) { false } }
+        }
+        assertEquals(0L, output.length())
+        assertEquals(original, sampleCounts(picture))
+    }
+
+    @Test
+    fun interruptedRemuxPreservesCancellationAndAllowsRetry() {
+        val picture = materialize("video.part", "dash-video.mp4")
+        val audio = materialize("audio.part", "provider-hls/init.mp4", "provider-hls/segment000.m4s")
+        val output = folder.newFile("result.mp4")
+        var polls = 0
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { remuxDash(picture, audio, output, 360, null) { ++polls >= 10 } }
+        }
+        polls = 0
+        val cancellation = CancellationException("viewer left")
+        val actual = assertThrows(CancellationException::class.java) {
+            runBlocking {
+                remuxDash(picture, audio, output, 360, null) {
+                    if (++polls >= 10) throw cancellation
+                    false
+                }
+            }
+        }
+        assertEquals(cancellation.message, actual.message)
+        runBlocking { remuxDash(picture, audio, output, 360, null) { false } }
+        assertEquals(sampleCounts(picture) + sampleCounts(audio), sampleCounts(output))
+    }
+
+    @Test
+    fun unexpectedFailureDuringRemuxRetainsTheOriginalCause() {
+        val picture = materialize("video.part", "dash-video.mp4")
+        val audio = materialize("audio.part", "provider-hls/init.mp4", "provider-hls/segment000.m4s")
+        val output = folder.newFile("result.mp4")
+        val failure = IllegalStateException("download state unavailable")
+        var polls = 0
+
+        val reported = assertThrows(IOException::class.java) {
+            runBlocking {
+                remuxDash(picture, audio, output, 360, null) {
+                    if (++polls == 10) throw failure
+                    false
+                }
+            }
+        }
+        assertEquals(failure, reported.cause)
     }
 
     private fun materialize(name: String, vararg parts: String) = folder.newFile(name).also { file ->
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
         file.outputStream().use { output ->
             parts.forEach { path -> assets.open("media/$path").use { it.copyTo(output) } }
-        }
-    }
-
-    private fun samples(file: File): Map<String, Int> {
-        val extractor = MediaExtractor()
-        return try {
-            extractor.setDataSource(file.absolutePath)
-            val types = List(extractor.trackCount) { index ->
-                extractor.selectTrack(index)
-                extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME).orEmpty()
-            }
-            val counts = IntArray(types.size)
-            while (extractor.sampleTrackIndex >= 0) {
-                counts[extractor.sampleTrackIndex]++
-                if (!extractor.advance()) break
-            }
-            types.indices.associate { types[it] to counts[it] }
-        } finally {
-            extractor.release()
         }
     }
 }

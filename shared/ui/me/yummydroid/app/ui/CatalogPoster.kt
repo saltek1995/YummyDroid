@@ -33,38 +33,7 @@ internal fun PosterLandscape(animeId: Long, modifier: Modifier) {
             0.73f to palette.sky, 1f to Color(0xFF10131F),
         )
         val sun = Offset(w * (0.28f + (variant % 5) * 0.11f), h * (0.34f + (variant % 3) * 0.02f))
-        val peakX = w * (if (sun.x < w / 2f) 0.74f else 0.26f)
-        val peakY = h * (0.33f + (variant % 4) * 0.024f)
-        val ridge = Path().apply {
-            moveTo(0f, h * 0.525f)
-            lineTo(peakX - w * 0.22f, h * 0.5f)
-            lineTo(peakX, peakY)
-            lineTo(peakX + w * 0.21f, h * 0.49f)
-            lineTo(w, h * 0.52f)
-            lineTo(w, h * 0.58f)
-            lineTo(0f, h * 0.58f)
-            close()
-        }
-        val shadow = Path().apply {
-            moveTo(peakX, peakY)
-            lineTo(peakX + w * 0.21f, h * 0.49f)
-            lineTo(w, h * 0.52f)
-            lineTo(w, h * 0.58f)
-            lineTo(peakX - w * 0.07f, h * 0.58f)
-            close()
-        }
-        val shift = (variant % 5 - 2) * 0.024f
-        val shore = Path().apply {
-            moveTo(0f, h * (0.46f + shift))
-            lineTo(w * 0.23f, h * (0.505f + shift))
-            lineTo(w * (0.39f + shift), h * 0.5f)
-            lineTo(w * 0.6f, h * 0.56f)
-            lineTo(w * 0.84f, h * (0.51f - shift))
-            lineTo(w, h * (0.47f - shift))
-            lineTo(w, h * 0.6f)
-            lineTo(0f, h * 0.6f)
-            close()
-        }
+        val terrain = PosterTerrain(w, h, sun, variant)
         onDrawBehind {
             drawRect(sky)
             repeat(7) { i ->
@@ -75,9 +44,9 @@ internal fun PosterLandscape(animeId: Long, modifier: Modifier) {
             }
             drawCircle(Color(0x25FFDBA6), w * 0.15f, sun)
             drawCircle(Color(0xFFFFDAA8), w * 0.106f, sun)
-            drawPath(ridge, Color(0x95222B49))
-            drawPath(shadow, Color(0x401B2034))
-            drawPath(shore, Color(0xFF1B2034))
+            drawPath(terrain.ridge, Color(0x95222B49))
+            drawPath(terrain.shadow, Color(0x401B2034))
+            drawPath(terrain.shore, Color(0xFF1B2034))
             repeat(5) { i ->
                 val y = h * (0.61f + i * 0.014f)
                 val x = sun.x + if (i % 2 == 0) w * 0.014f else -w * 0.014f
@@ -86,6 +55,41 @@ internal fun PosterLandscape(animeId: Long, modifier: Modifier) {
             }
         }
     })
+}
+
+private class PosterTerrain(w: Float, h: Float, sun: Offset, variant: Int) {
+    private val peakX = w * (if (sun.x < w / 2f) 0.74f else 0.26f)
+    private val peakY = h * (0.33f + (variant % 4) * 0.024f)
+    val ridge = Path().apply {
+        moveTo(0f, h * 0.525f)
+        lineTo(peakX - w * 0.22f, h * 0.5f)
+        lineTo(peakX, peakY)
+        lineTo(peakX + w * 0.21f, h * 0.49f)
+        lineTo(w, h * 0.52f)
+        lineTo(w, h * 0.58f)
+        lineTo(0f, h * 0.58f)
+        close()
+    }
+    val shadow = Path().apply {
+        moveTo(peakX, peakY)
+        lineTo(peakX + w * 0.21f, h * 0.49f)
+        lineTo(w, h * 0.52f)
+        lineTo(w, h * 0.58f)
+        lineTo(peakX - w * 0.07f, h * 0.58f)
+        close()
+    }
+    private val shift = (variant % 5 - 2) * 0.024f
+    val shore = Path().apply {
+        moveTo(0f, h * (0.46f + shift))
+        lineTo(w * 0.23f, h * (0.505f + shift))
+        lineTo(w * (0.39f + shift), h * 0.5f)
+        lineTo(w * 0.6f, h * 0.56f)
+        lineTo(w * 0.84f, h * (0.51f - shift))
+        lineTo(w, h * (0.47f - shift))
+        lineTo(w, h * 0.6f)
+        lineTo(0f, h * 0.6f)
+        close()
+    }
 }
 
 private class PosterSky(val sky: Color, val horizon: Color)

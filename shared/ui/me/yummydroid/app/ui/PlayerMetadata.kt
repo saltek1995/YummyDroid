@@ -30,5 +30,5 @@ internal fun VideoVariant.playerMetadataParts(
             else -> "$current (${coverage.ranges})"
         }
     }
-    return PlayerMetadataParts(dubbing.cleanVideoSourceLabel(), source, episodeText)
+    return PlayerMetadataParts(matchingDubbingTitle, source, episodeText)
 }

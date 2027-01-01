@@ -98,37 +98,40 @@ internal fun OfflineExportHost(
             }
         }
     }
-    status?.let { state ->
-        ShelfDialog(
-            maxPanelWidth = 460.dp,
-            scrollBody = true,
-            onDismissRequest = model::close,
-            paneTitle = uiText(R.string.export_video),
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(state.name)
-                    when {
-                        state.percent != null -> {
-                            LinearProgressIndicator(
-                                progress = { state.percent / 100f },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Text("${state.percent}%")
-                        }
-                        state.problem != null -> InlineErrorMessage(uiText(state.problem.messageId()))
-                        else -> Text(uiText(R.string.export_finished))
+    status?.let { state -> OfflineExportDialog(state, model::close) }
+}
+
+@Composable
+private fun OfflineExportDialog(state: OfflineExportStatus, close: () -> Unit) {
+    ShelfDialog(
+        maxPanelWidth = 460.dp,
+        scrollBody = true,
+        onDismissRequest = close,
+        paneTitle = uiText(R.string.export_video),
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(state.name)
+                when {
+                    state.percent != null -> {
+                        LinearProgressIndicator(
+                            progress = { state.percent / 100f },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text("${state.percent}%")
                     }
+                    state.problem != null -> InlineErrorMessage(uiText(state.problem.messageId()))
+                    else -> Text(uiText(R.string.export_finished))
                 }
-            },
-            confirmButton = if (state.percent == null) null else ({
-                DialogActionButton(
-                    uiText(UiStringKey.Cancel),
-                    model::close,
-                    modifier = Modifier.navigationEntryFocus(true),
-                )
-            }),
-        )
-    }
+            }
+        },
+        confirmButton = if (state.percent == null) null else ({
+            DialogActionButton(
+                uiText(UiStringKey.Cancel),
+                close,
+                modifier = Modifier.navigationEntryFocus(true),
+            )
+        }),
+    )
 }
 
 private fun ExportProblem.messageId(): Int = when (this) {

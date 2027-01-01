@@ -206,19 +206,19 @@ internal open class ClientAccountNavigation(
             if (enter(page)) stack.add(page)
             return
         }
-        // A directory may now show a different user, and an inbox can be inside a conversation.
-        // Match what is actually visible there, not the ID that first opened the window.
-        val index = stack.indexOfLast { entry ->
-            when {
-                entry is ClientAccountPage.Person && page is ClientAccountPage.Person && page.id != null ->
-                    entry.currentUser == page.id
-                entry is ClientAccountPage.Chat && page is ClientAccountPage.Chat && page.id != null ->
-                    entry.currentPeer == page.id
-                else -> entry == page
-            }
-        }
+        val index = stack.indexOfLast { it.shows(page) }
         if (index < 0) stack.add(page)
         else popTo(index)
+    }
+
+    // A directory may now show a different user, and an inbox can be inside a conversation.
+    // Match what is actually visible there, not the ID that first opened the window.
+    private fun ClientAccountPage.shows(page: ClientAccountPage): Boolean = when {
+        this is ClientAccountPage.Person && page is ClientAccountPage.Person && page.id != null ->
+            currentUser == page.id
+        this is ClientAccountPage.Chat && page is ClientAccountPage.Chat && page.id != null ->
+            currentPeer == page.id
+        else -> this == page
     }
 
     fun reveal(page: ClientAccountPage) {

@@ -132,6 +132,19 @@ class ClientAccountFormTest {
     }
 
     @Test
+    fun losingTheSessionAfterOpeningThePasswordFormClearsTheDraftWithoutSendingIt() = runBlocking {
+        val form = passwordForm()
+        assertTrue(form.canSubmit)
+        val service = api { error("A missing session cannot authorize a password change") }
+        form.submit(ClientAccountRequests(service) { null })
+        assertEquals(R.string.change_password_session_unavailable, form.completionResource)
+        assertTrue(listOf(form.fields.current, form.fields.password, form.fields.confirmation).all { it.text.isEmpty() })
+        assertFalse(form.canSubmit)
+        form.submit(accountRequests(service, token = "other-viewer"))
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test
     fun passwordChangePreservesWhitespaceAndAppliesReplacementAfterSuccess() = runBlocking {
         val form = passwordForm()
         val replacements = mutableListOf<String?>()

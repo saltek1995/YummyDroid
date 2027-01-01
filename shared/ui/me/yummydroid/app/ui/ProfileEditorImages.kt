@@ -27,7 +27,6 @@ import me.yummydroid.app.ui.theme.YummySpacing
 @Composable
 internal fun ProfileEditorImages(state: ProfileEditorState, picker: ProfileImagePicker) {
     val profile = checkNotNull(state.draft)
-    val keyboard = LocalSoftwareKeyboardController.current
     val enabled = state.preparing == null && !state.writing && !picker.busy
     SettingsGroup(uiText(R.string.profile_images)) {
         for (kind in ProfileImageKind.entries) {
@@ -44,40 +43,7 @@ internal fun ProfileEditorImages(state: ProfileEditorState, picker: ProfileImage
                 } else {
                     ProfileImagePreview(kind, state, url)
                 }
-                ProfileEditorActions { compact ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm, Alignment.CenterHorizontally),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        DialogActionButton(
-                            text = uiText(if (avatar) R.string.profile_choose_avatar else R.string.profile_choose_banner),
-                            modifier = Modifier.weight(1f, fill = compact),
-                            enabled = enabled,
-                            compact = compact,
-                            onClick = {
-                                keyboard?.hide()
-                                state.clearImageError()
-                                picker.choose(kind)
-                            },
-                        )
-                        if (kind in state.images) {
-                            DialogActionIconButton(
-                                icon = Icons.AutoMirrored.Filled.Undo,
-                                label = uiText(if (avatar) R.string.profile_avatar_undo else R.string.profile_banner_undo),
-                                enabled = enabled,
-                                onClick = { state.undoImage(kind) },
-                            )
-                        } else if (url.isNotBlank()) {
-                            DialogActionIconButton(
-                                icon = Icons.Default.Delete,
-                                label = uiText(if (avatar) R.string.profile_delete_avatar else R.string.profile_delete_banner),
-                                enabled = enabled,
-                                onClick = { state.changeImage(kind, null) },
-                            )
-                        }
-                    }
-                }
+                ProfileImageActions(kind, state, picker, enabled, url)
                 if (state.imageError == kind) {
                     ProfileEditorError(
                         if (state.pickerUnavailable) uiText(R.string.profile_image_picker_unavailable)
@@ -90,20 +56,78 @@ internal fun ProfileEditorImages(state: ProfileEditorState, picker: ProfileImage
 }
 
 @Composable
+private fun ProfileImageActions(
+    kind: ProfileImageKind,
+    state: ProfileEditorState,
+    picker: ProfileImagePicker,
+    enabled: Boolean,
+    url: String,
+) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    val avatar = kind == ProfileImageKind.Avatar
+    ProfileEditorActions { compact ->
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            DialogActionButton(
+                text = uiText(if (avatar) R.string.profile_choose_avatar else R.string.profile_choose_banner),
+                modifier = Modifier.weight(1f, fill = compact),
+                enabled = enabled,
+                compact = compact,
+                onClick = {
+                    keyboard?.hide()
+                    state.clearImageError()
+                    picker.choose(kind)
+                },
+            )
+            if (kind in state.images) {
+                DialogActionIconButton(
+                    icon = Icons.AutoMirrored.Filled.Undo,
+                    label = uiText(if (avatar) R.string.profile_avatar_undo else R.string.profile_banner_undo),
+                    enabled = enabled,
+                    onClick = { state.undoImage(kind) },
+                )
+            } else if (url.isNotBlank()) {
+                DialogActionIconButton(
+                    icon = Icons.Default.Delete,
+                    label = uiText(if (avatar) R.string.profile_delete_avatar else R.string.profile_delete_banner),
+                    enabled = enabled,
+                    onClick = { state.changeImage(kind, null) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun ProfileImagePreview(kind: ProfileImageKind, state: ProfileEditorState, url: String? = null) {
     val avatar = kind == ProfileImageKind.Avatar
     val label = uiText(if (avatar) R.string.profile_avatar else R.string.profile_banner)
-    val width = if (avatar) Modifier.width(96.dp) else Modifier.fillMaxWidth()
-    val bounds = width.aspectRatio(kind.width.toFloat() / kind.height).clip(YummyRadii.actionShape)
     val picture = state.images[kind]
     val description = if (url == null && picture != null) {
         val action = if (avatar) R.string.profile_upload_avatar else R.string.profile_upload_banner
         uiText(action, kind.width, kind.height)
     } else "$label · ${kind.width} × ${kind.height}"
     Text(description, style = MaterialTheme.typography.titleSmall)
+    ProfileImageContent(kind, picture, kind in state.images, url, label)
+}
+
+@Composable
+private fun ProfileImageContent(
+    kind: ProfileImageKind,
+    picture: SelectedProfileImage?,
+    changed: Boolean,
+    url: String?,
+    label: String,
+) {
+    val avatar = kind == ProfileImageKind.Avatar
+    val width = if (avatar) Modifier.width(96.dp) else Modifier.fillMaxWidth()
+    val bounds = width.aspectRatio(kind.width.toFloat() / kind.height).clip(YummyRadii.actionShape)
     when {
         picture != null -> Image(profileImageBitmap(picture), label, bounds)
-        kind in state.images -> Text(
+        changed -> Text(
             uiText(if (avatar) R.string.profile_avatar_removed else R.string.profile_banner_removed),
             color = MaterialTheme.colorScheme.error,
         )

@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -24,8 +23,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import kotlin.enums.enumEntries
 import kotlinx.coroutines.CancellationException
@@ -95,42 +92,6 @@ internal fun Modifier.desktopPageInset() = padding(horizontal = shelfHorizontalP
 internal fun DesktopListHeader(content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().padding(bottom = YummySpacing.sm),
         verticalArrangement = Arrangement.spacedBy(YummySpacing.sm), content = content)
-}
-
-@Composable
-internal fun <T> CommunityTabs(
-    values: List<T>, current: T, label: (T) -> String,
-    modifier: Modifier = Modifier, motion: TabMotion? = null, focusCurrent: Boolean = false,
-    onStep: ((Int) -> Boolean)? = null, compact: Boolean = false, onSelect: (T) -> Unit,
-) {
-    val index = values.indexOf(current)
-    val indicator = motion ?: rememberTabMotion(index, values.size)
-    val focus = remember(values) { List(values.size) { FocusRequester() } }
-    // Local sort strips have no page to slide. They still use the same keyboard,
-    // drag and indicator as the main sections, without moving the parent page.
-    val step: (Int) -> Boolean = onStep ?: { direction ->
-        val target = index + direction
-        if (target in values.indices) onSelect(values[target])
-        target in values.indices
-    }
-    val tabs = Modifier.tabSwipe(motion = indicator, onStep = step).tabEdge { direction ->
-        if (!step(direction)) return@tabEdge false
-        focus.getOrNull(index + direction)?.requestFocus()
-        true
-    }
-    Row(modifier.then(tabs).then(if (compact) Modifier else Modifier.fillMaxWidth()),
-        horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
-        values.forEachIndexed { slot, value ->
-            val active = current == value
-            val tabModifier = (if (compact) Modifier else Modifier.weight(1f))
-                .then(if (focusCurrent && active) Modifier.navigationEntryFocus(true) else Modifier)
-                .focusRequester(focus[slot])
-            CatalogListTab(
-                label(value), active, { onSelect(value) }, tabModifier, indicator, slot,
-                compact = !compact && values.size > 2,
-            )
-        }
-    }
 }
 
 @Composable

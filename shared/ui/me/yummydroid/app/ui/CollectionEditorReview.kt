@@ -69,30 +69,7 @@ internal fun CollectionConflictReview(
                 val versions = listOf(R.string.collection_my_version to mine, R.string.collection_latest to latest)
                 for ((title, version) in versions) {
                     item {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                uiText(title), Modifier.semantics { heading() },
-                                style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
-                            )
-                            if (mine.title != latest.title) ReviewField(uiText(R.string.collection_title), version.title)
-                            if (mine.description != latest.description) {
-                                ReviewField(uiText(R.string.collection_description), version.description)
-                            }
-                            if (mine.isPublic != latest.isPublic) {
-                                ReviewField(uiText(R.string.collection_public), when (version.isPublic) {
-                                    true -> uiText(R.string.collection_visible)
-                                    false -> uiText(R.string.collection_private)
-                                    null -> uiText(R.string.collection_unspecified_visibility)
-                                })
-                            }
-                            if (mine.language != latest.language || mine.unknownLanguage != latest.unknownLanguage) {
-                                ReviewField(
-                                    uiText(R.string.collection_language),
-                                    version.language?.collectionLabel() ?: version.unknownLanguage.orEmpty(),
-                                )
-                            }
-                            if (differentEntries) Text(uiText(R.string.collection_size, version.entries.size))
-                        }
+                        CollectionVersion(title, version, mine, latest, differentEntries)
                     }
                     if (differentEntries) itemsIndexed(version.entries) { index, entry ->
                         Text("${index + 1}. ${entry.title} (#${entry.id})")
@@ -132,4 +109,37 @@ internal fun CollectionConflictReview(
 private fun ReviewField(label: String, value: String) {
     Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Text(value.ifBlank { "—" })
+}
+
+@Composable
+private fun CollectionVersion(
+    title: Int, version: CollectionDraft, mine: CollectionDraft, latest: CollectionDraft, differentEntries: Boolean,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            uiText(title), Modifier.semantics { heading() },
+            style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
+        )
+        if (mine.title != latest.title) ReviewField(uiText(R.string.collection_title), version.title)
+        if (mine.description != latest.description) {
+            ReviewField(uiText(R.string.collection_description), version.description)
+        }
+        if (mine.isPublic != latest.isPublic) {
+            ReviewField(uiText(R.string.collection_public), version.visibilityLabel())
+        }
+        if (mine.language != latest.language || mine.unknownLanguage != latest.unknownLanguage) {
+            ReviewField(
+                uiText(R.string.collection_language),
+                version.language?.collectionLabel() ?: version.unknownLanguage.orEmpty(),
+            )
+        }
+        if (differentEntries) Text(uiText(R.string.collection_size, version.entries.size))
+    }
+}
+
+@Composable
+private fun CollectionDraft.visibilityLabel() = when (isPublic) {
+    true -> uiText(R.string.collection_visible)
+    false -> uiText(R.string.collection_private)
+    null -> uiText(R.string.collection_unspecified_visibility)
 }

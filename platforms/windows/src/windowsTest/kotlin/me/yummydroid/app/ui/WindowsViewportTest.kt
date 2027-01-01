@@ -168,6 +168,17 @@ class WindowsViewportTest {
                     assertEquals(before, window.bounds)
                     normalWindow()
                 }
+                // If native frame hooks failed to install, the AWT fallback must be switchable too.
+                val restored = window.bounds
+                pinPeer()
+                val leave = window.expandToMonitor()
+                delay(120)
+                normalWindow()
+                pinPeer()
+                leave()
+                delay(120)
+                normalWindow()
+                assertEquals(restored, window.bounds)
             } finally {
                 other.dispose()
                 window.dispose()

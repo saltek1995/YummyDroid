@@ -37,14 +37,13 @@ private fun BloggerHost(
     val context = LocalContext.current
     val error = uiText(R.string.ui_could_not_open_the_site)
     val state = remember(session) {
-        fun create() = BloggerState(
+        fun create() = bloggerStateForViewer(
             animeId = animeId,
-            bloggers = { repository.getBloggers(profileId, it) },
-            authorVideos = { id, offset -> repository.getBloggerVideos(id, offset, profileId) },
-            animeVideos = { id, offset -> repository.getAnimeBloggerVideos(id, offset, profileId) },
-            subscribe = if (profileId == null) null else { id, subscribed ->
-                repository.setBloggerSubscription(profileId, id, subscribed)
-            },
+            viewer = profileId,
+            bloggers = repository::getBloggers,
+            authorVideos = repository::getBloggerVideos,
+            animeVideos = repository::getAnimeBloggerVideos,
+            subscribe = repository::setBloggerSubscription,
         )
         session?.bloggers(::create) ?: create()
     }

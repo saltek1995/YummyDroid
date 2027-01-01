@@ -34,6 +34,9 @@ data class AccountEditState(
     val canRetry: Boolean get() = !loading && !syncing && (failed || pending.isNotEmpty())
 }
 
+val AccountEditState.blocksLibraryImport: Boolean
+    get() = loading || syncing || failed || pending.isNotEmpty()
+
 data class AccountEditSession(val owner: Long, val revision: Long, val online: Boolean)
 
 // Reads and edits share a lock. Network requests never hold it, so a newer tap can supersede an in-flight write.
@@ -68,31 +71,9 @@ class ClientAccountEditRuntime(
             requests.collect { request ->
                 var replaying = false
                 try {
-                    val pending = lock.withLock { refresh(session) }
-                    if (!session.online || pending.isEmpty() || session != currentSession()) return@collect
-                    disconnected = !connected()
-                    if (disconnected) return@collect
+                    if (!readyForReplay(session)) return@collect
                     replaying = true
-                    publish(session) { it.copy(syncing = true, failed = false) }
-                    // New taps now enter the queue. Let earlier direct writes settle without holding its lock.
-                    awaitDirectEdits()
-                    if (session != currentSession()) return@collect
-                    // A brief outage can start while waiting, before the application enters offline mode.
-                    disconnected = !connected()
-                    if (disconnected) {
-                        publish(session) { it.copy(syncing = false) }
-                        return@collect
-                    }
-                    storage.flush(session.owner) { action, confirmed ->
-                        withContext(uiDispatcher) {
-                            lock.withLock {
-                                if (!session.isCurrent()) return@withLock
-                                applied(session.owner, action, confirmed)
-                                publish(session) { it.copy(pending = it.pending - action) }
-                            }
-                        }
-                    }
-                    lock.withLock { refresh(session, attempted = true) }
+                    if (!replay(session)) return@collect
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -101,17 +82,50 @@ class ClientAccountEditRuntime(
                     if (replaying) onReplayFinished()
                 }
 
-                // Network events and manual refresh interrupt the wait. Hosts without a
-                // connectivity callback also recover after a prolonged outage.
-                if (replaying && storage.waitingForNetwork && edits().pending.isNotEmpty()) {
-                    val interrupted = withTimeoutOrNull(retryMs) { requests.first { it != request } }
-                    if (interrupted == null && currentSession() == session && edits().canRetry) {
-                        retryMs = (retryMs * 2).coerceAtMost(300_000L)
-                        retry()
-                    } else retryMs = initialRetryMs
-                } else retryMs = initialRetryMs
+                retryMs = if (replaying) awaitRetry(session, request, retryMs) else initialRetryMs
             }
         }
+    }
+
+    private suspend fun readyForReplay(session: AccountEditSession): Boolean {
+        val pending = lock.withLock { refresh(session) }
+        if (!session.online || pending.isEmpty() || session != currentSession()) return false
+        disconnected = !connected()
+        return !disconnected
+    }
+
+    private suspend fun replay(session: AccountEditSession): Boolean {
+        publish(session) { it.copy(syncing = true, failed = false) }
+        // New taps now enter the queue. Let earlier direct writes settle without holding its lock.
+        awaitDirectEdits()
+        if (session != currentSession()) return false
+        // A brief outage can start while waiting, before the application enters offline mode.
+        disconnected = !connected()
+        if (disconnected) {
+            publish(session) { it.copy(syncing = false) }
+            return false
+        }
+        storage.flush(session.owner) { action, confirmed ->
+            withContext(uiDispatcher) {
+                lock.withLock {
+                    if (!session.isCurrent()) return@withLock
+                    applied(session.owner, action, confirmed)
+                    publish(session) { it.copy(pending = it.pending - action) }
+                }
+            }
+        }
+        lock.withLock { refresh(session, attempted = true) }
+        return true
+    }
+
+    // Network events and manual refresh interrupt the wait. Hosts without a
+    // connectivity callback also recover after a prolonged outage.
+    private suspend fun awaitRetry(session: AccountEditSession, request: Long, retryMs: Long): Long {
+        if (!storage.waitingForNetwork || edits().pending.isEmpty()) return initialRetryMs
+        val interrupted = withTimeoutOrNull(retryMs) { requests.first { it != request } }
+        if (interrupted != null || currentSession() != session || !edits().canRetry) return initialRetryMs
+        retry()
+        return (retryMs * 2).coerceAtMost(300_000L)
     }
 
     fun retry() = requests.update { it + 1 }
@@ -135,6 +149,11 @@ class ClientAccountEditRuntime(
         update { if (session.isCurrent()) change(it) else it }
     }
 
+    private val AccountEditState.readyForDirectEdit: Boolean
+        get() = !loading && !syncing && !failed && pending.isEmpty()
+
+    private fun AccountEditState.canSendNow() = readyForDirectEdit && !lock.isLocked && connected()
+
     fun deferIfNeeded(
         id: Long,
         baseline: UserAnimeMark,
@@ -143,10 +162,7 @@ class ClientAccountEditRuntime(
     ): Boolean {
         val session = currentSession() ?: return false
         val current = edits()
-        if (!force && session.online && !current.loading && !current.syncing && !current.failed &&
-            current.pending.isEmpty() && !lock.isLocked && connected()) {
-            return false
-        }
+        if (!force && session.online && current.canSendNow()) return false
         enqueue(session) { pending -> create(id, pending.overlayMark(id, baseline) ?: UserAnimeMark()) }
         return true
     }

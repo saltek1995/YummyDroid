@@ -75,24 +75,42 @@ class ClientCatalogPage private constructor(
         }
         currentCoroutineContext().ensureActive()
         val target = current()?.takeIf { it.matches() } ?: return null
-        val content = response.getOrNull()
-        val fallback = content?.offlineFallback == true && !request.filters.offlineOnly
+        return resolveResponse(target, response)
+    }
+
+    private fun resolveResponse(
+        target: CatalogPageTarget,
+        response: Result<RepositoryContent<List<Anime>>>,
+    ): CatalogPageUpdate? {
         val latest = if (pending.items is LoadState.Ready) pending.copy(items = target.items) else pending
+        val content = response.getOrNull() ?: return latest.failed(response.exceptionOrNull())
+        val fallback = content.offlineFallback && !request.filters.offlineOnly
         // A failed site request may seed a new list from downloads. Never replace
         // a retained list or append downloaded titles at a site cursor.
-        if (content == null || fallback && (!reset || latest.paging.retainedRefresh || content.value.isEmpty())) {
-            val error = response.exceptionOrNull()?.message?.takeIf { it.isNotBlank() } ?: "Не удалось загрузить данные."
-            val stopped = latest.complete(AnimePageResult.Failure(error), reset, isCurrent = true) ?: return null
-            return CatalogPageUpdate(stopped, cache = null)
-        }
+        val canSeedFromDownloads = reset && !latest.paging.retainedRefresh && content.value.isNotEmpty()
+        if (fallback && !canSeedFromDownloads) return latest.failed(null)
+        return latest.loaded(content, fallback, target.visible)
+    }
+
+    private fun AnimePageState.failed(failure: Throwable?): CatalogPageUpdate? {
+        val error = failure?.message?.takeIf { it.isNotBlank() } ?: "Не удалось загрузить данные."
+        val stopped = complete(AnimePageResult.Failure(error), reset, isCurrent = true) ?: return null
+        return CatalogPageUpdate(stopped, cache = null)
+    }
+
+    private fun AnimePageState.loaded(
+        content: RepositoryContent<List<Anime>>,
+        fallback: Boolean,
+        visible: Boolean,
+    ): CatalogPageUpdate? {
         val result = AnimePageResult.Success(content.value, request.limit, content.page)
-        val merged = latest.complete(result, reset, isCurrent = true) ?: return null
+        val merged = complete(result, reset, isCurrent = true) ?: return null
         val page = if (fallback || request.filters.offlineOnly) {
             merged.copy(paging = merged.paging.copy(savedTitles = true))
         } else merged
         val cache = CatalogRouteCache(page.items.readyListOrEmpty(), page.paging, context)
         val notice = when {
-            !reset || !target.visible -> null
+            !reset || !visible -> null
             content.unsupportedOfflineFilters.isNotEmpty() -> CatalogNotice.UnsupportedFilters
             fallback -> CatalogNotice.SavedTitles
             else -> null

@@ -39,23 +39,7 @@ internal fun rememberAnimeCardInput(enabled: Boolean, onClick: () -> Unit): Anim
     var held by remember { mutableStateOf(false) }
     val highlighted = enabled && focused && device.showsFocus(mode)
     val expanded = animeCardExpanded(highlighted, enabled && (hovered || held))
-    val hold = if (enabled && device.touchHold) {
-        Modifier.pointerInput(Unit) {
-            try {
-                awaitEachGesture {
-                    val down = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.pressed }
-                        ?: return@awaitEachGesture
-                    held = true
-                    while (awaitPointerEvent(PointerEventPass.Initial).changes.any { it.id == down.id && it.pressed }) {
-                        // Observe the press without consuming the surrounding pager or grid gesture.
-                    }
-                    held = false
-                }
-            } finally {
-                held = false
-            }
-        }.then(device.bindTouchFocus(Modifier, false))
-    } else Modifier
+    val hold = Modifier.observeCardHold(device, enabled) { held = it }
     return AnimeCardInput(
         modifier = Modifier.navigationFocusTarget(enabled)
             .then(if (expanded) Modifier.zIndex(8f) else Modifier)
@@ -65,6 +49,25 @@ internal fun rememberAnimeCardInput(enabled: Boolean, onClick: () -> Unit): Anim
         focused = highlighted,
         expanded = expanded,
     )
+}
+
+private fun Modifier.observeCardHold(device: ClientInput, enabled: Boolean, onHeld: (Boolean) -> Unit): Modifier {
+    if (!enabled || !device.touchHold) return this
+    return pointerInput(Unit) {
+        try {
+            awaitEachGesture {
+                val down = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.pressed }
+                    ?: return@awaitEachGesture
+                onHeld(true)
+                while (awaitPointerEvent(PointerEventPass.Initial).changes.any { it.id == down.id && it.pressed }) {
+                    // Observe the press without consuming the surrounding pager or grid gesture.
+                }
+                onHeld(false)
+            }
+        } finally {
+            onHeld(false)
+        }
+    }.then(device.bindTouchFocus(Modifier, false))
 }
 
 @Composable

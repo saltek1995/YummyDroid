@@ -9,6 +9,7 @@ import me.yummydroid.app.data.withOfflineDownloads
 import me.yummydroid.app.data.forOfflineQuality
 import me.yummydroid.app.PlaybackPosition
 import me.yummydroid.app.data.Anime
+import me.yummydroid.app.data.animeReference
 import me.yummydroid.app.data.PlaybackProgress
 import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.VideoVariant
@@ -23,10 +24,7 @@ import me.yummydroid.app.ui.DesktopDownloads.Recording
 
 internal fun List<Recording>.savedTitles(): List<OfflineTitle> =
     filter { it.ticket != null }.groupBy { checkNotNull(it.ticket).video.animeId }.map { (id, recordings) ->
-        val anime = Anime(
-            id = id, title = recordings.first().displayTitle, description = "", posterUrl = "", animeUrl = "",
-            year = null, rating = null, views = 0, status = "", type = "", genres = emptyList(), blockedIn = emptyList(),
-        )
+        val anime = animeReference(id, recordings.first().displayTitle)
         val videos = recordings.mapNotNull { it.offlineVideo() }.groupBy { it.withoutLocalPlayback() }
         OfflineTitle(anime, videos.map { (video, copies) ->
             copies.fold(video) { result, copy -> result.withOfflineFile(copy.offlineFiles.single()) }

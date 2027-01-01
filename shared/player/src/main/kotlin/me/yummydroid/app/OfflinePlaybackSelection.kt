@@ -6,16 +6,19 @@ import me.yummydroid.app.data.*
 private fun VideoVariant.sameRecordingSource(other: VideoVariant): Boolean {
     if (!hasSamePlaybackContextAs(other)) return false
     if (id > 0 && other.id > 0 && id != other.id) return false
-    // Saved tickets deliberately omit the URL. Old tickets may also lack a provider label or ID.
-    if (url.isBlank() || other.url.isBlank()) {
-        if (playerId > 0 && other.playerId > 0 && playerId != other.playerId) return false
-        if (matchingPlayerKey.isNotBlank() && other.matchingPlayerKey.isNotBlank()) {
-            return matchingPlayerKey == other.matchingPlayerKey
-        }
-        return id > 0 && id == other.id || playerId > 0 && playerId == other.playerId
-    }
+    if (url.isBlank() || other.url.isBlank()) return matchesSavedTicket(other)
     if (!hasSamePlaybackProviderAs(other)) return false
     return withoutLocalPlayback().hasSamePlaybackSourceAs(other.withoutLocalPlayback())
+}
+
+// Saved tickets deliberately omit the URL. Old tickets may also lack a provider label or ID.
+private fun VideoVariant.matchesSavedTicket(other: VideoVariant): Boolean {
+    val knownPlayer = playerId > 0 && other.playerId > 0
+    if (knownPlayer && playerId != other.playerId) return false
+    if (matchingPlayerKey.isNotBlank() && other.matchingPlayerKey.isNotBlank()) {
+        return matchingPlayerKey == other.matchingPlayerKey
+    }
+    return knownPlayer || (id > 0 && id == other.id)
 }
 
 fun VideoVariant.offlinePlaybackCandidates(
@@ -39,15 +42,18 @@ fun VideoVariant.episodePlaybackSource(
 ): VideoVariant {
     val local = offlinePlaybackCandidates(videos, quality, screenHeightPx = screenHeightPx)
     if (offlineOnly || manualSource == "local") return local.firstOrNull() ?: this
-    if (manualSource == null && isOfflineAvailable) {
+    if (!isOfflineAvailable) return this
+    if (manualSource == null) {
         local.firstOrNull { it.primaryOfflineFile()?.matchesPreferredQuality(quality) == true }?.let { return it }
     }
-    if (!isOfflineAvailable) return this
-    // Separate records keep the provider metadata. A merged record carries its own online URL.
+    return onlineRecording(videos) ?: local.firstOrNull() ?: this
+}
+
+// Separate records keep the provider metadata. A merged record carries its own online URL.
+private fun VideoVariant.onlineRecording(videos: List<VideoVariant>): VideoVariant? {
     return videos.firstOrNull {
         !it.isOfflineAvailable && it.url.isNotBlank() && !it.isExternalVideo && it.id == id && it.sameRecordingSource(this)
     } ?: withoutLocalPlayback().takeIf { it.url.isNotBlank() && !it.isExternalVideo }
-        ?: local.firstOrNull() ?: this
 }
 
 /** Preserve engine track metadata when the same resolution also has a downloaded file. */
@@ -76,6 +82,7 @@ fun VideoVariant.playbackQualityChoices(
     videos: List<VideoVariant>,
     online: List<SourceQuality>,
     offlineOnly: Boolean,
+    active: PreferredQuality? = null,
 ): List<PlaybackQualityChoice> {
     val networkVideo = if (isOfflineAvailable) {
         videos.firstOrNull { !it.isOfflineAvailable && it.id == id && it.sameRecordingSource(this) }
@@ -91,7 +98,12 @@ fun VideoVariant.playbackQualityChoices(
                 PlaybackQualityChoice(quality, candidate.forOfflineQuality(quality))
             }
         }
+    // Keep an active network stream selectable if its download finishes during playback.
+    fun identity(choice: PlaybackQualityChoice): String =
+        if (!isOfflineAvailable && choice.quality == active && !choice.video.isOfflineAvailable) {
+            "playing:" + choice.quality.name
+        } else choice.quality.name
     return mergePlaybackQualities(
-        network, local, offlineOnly, { it.quality.name }, { it.quality.height ?: 0 }, { it.quality.title },
+        network, local, offlineOnly, ::identity, { it.quality.height ?: 0 }, { it.quality.title },
     ) { _, downloaded -> downloaded }
 }

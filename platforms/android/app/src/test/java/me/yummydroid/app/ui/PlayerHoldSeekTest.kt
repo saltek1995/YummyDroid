@@ -3,7 +3,9 @@ package me.yummydroid.app.ui
 import androidx.activity.ComponentActivity
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.SemanticsActions
@@ -41,7 +43,9 @@ class PlayerHoldSeekTest {
     fun showButton() {
         compose.setContent {
             timeout = LocalViewConfiguration.current.longPressTimeoutMillis
-            PlaybackIcon(Icons.Default.PlayArrow, "Seek", enabled = enabled.value, repeatOnHold = true) { steps++ }
+            CompositionLocalProvider(LocalAppNavigationController provides remember { AppNavigationController() }) {
+                PlaybackIcon(Icons.Default.PlayArrow, "Seek", enabled = enabled.value, repeatOnHold = true) { steps++ }
+            }
         }
         compose.runOnIdle {
             val decor = compose.activity.window.decorView

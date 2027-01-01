@@ -9,11 +9,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import me.yummydroid.app.PipPlayerHandle
-import me.yummydroid.app.data.AppSettings
 import me.yummydroid.app.data.PlaybackProvider
 import me.yummydroid.app.data.PlayerBufferPreset
-import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.ResolvedVideoStream
 import me.yummydroid.app.data.defaultVideoPlaybackClient
 import me.yummydroid.app.data.defaultVideoResolveClient
@@ -48,12 +45,6 @@ class RealDecoderBufferingTest {
 
     @Test fun tripleSpeedResumesWithRealDecoders() = exercise(false, speed = 3f)
 
-    private fun <T> onMain(block: () -> T): T {
-        var result: Result<T>? = null
-        InstrumentationRegistry.getInstrumentation().runOnMainSync { result = runCatching(block) }
-        return requireNotNull(result).getOrThrow()
-    }
-
     private fun exercise(
         earlierTransport: Boolean,
         preset: PlayerBufferPreset = PlayerBufferPreset.Standard,
@@ -69,23 +60,7 @@ class RealDecoderBufferingTest {
         val clientTls = HandshakeCertificates.Builder().addTrustedCertificate(certificate.certificate).build()
         MockWebServer().use { server ->
             server.useHttps(serverTls.sslSocketFactory(), false)
-            server.dispatcher = object : Dispatcher() {
-                override fun dispatch(request: RecordedRequest): MockResponse {
-                    val offset = request.getHeader("Range")?.substringAfter("bytes=")
-                        ?.substringBefore('-')?.toLongOrNull() ?: 0L
-                    requests += offset to SystemClock.elapsedRealtime()
-                    val response = MockResponse().setHeader("Content-Type", "video/mp4")
-                        .setHeader("Accept-Ranges", "bytes")
-                    if (offset == 0L) {
-                        // Server closes a partial response while the player can pause with a full buffer.
-                        return response.setBody(Buffer().write(media, 0, media.size * 3 / 4))
-                            .setHeader("Content-Length", media.size).setSocketPolicy(SocketPolicy.DISCONNECT_AT_END)
-                    }
-                    return response.setResponseCode(206)
-                        .setHeader("Content-Range", "bytes $offset-${media.lastIndex}/${media.size}")
-                        .setBody(Buffer().write(media, offset.toInt(), media.size - offset.toInt()))
-                }
-            }
+            server.dispatcher = partialVideoDispatcher(media, requests)
             server.start()
             val base = if (earlierTransport) defaultVideoResolveClient() else defaultVideoPlaybackClient()
             val client = base.newBuilder().sslSocketFactory(clientTls.sslSocketFactory(), clientTls.trustManager).build()
@@ -94,16 +69,55 @@ class RealDecoderBufferingTest {
                 provider = if (earlierTransport) PlaybackProvider.Unknown else PlaybackProvider.Cvh)
             val reusable = onMain { createVideoPlayer(instrumentation.targetContext, stream, client,
                 YummyRenderersFactory(instrumentation.targetContext), preset.toLoadControl()) }
-            val player = reusable.player
-            val failures = Collections.synchronizedList(mutableListOf<String>())
-            val decoders = Collections.synchronizedList(mutableListOf<String>())
-            val loadingStarts = AtomicInteger()
-            val transitions = AtomicInteger()
-            val rebufferings = AtomicInteger()
-            val underruns = AtomicInteger()
-            var started = false
-            var initialBuffer = 0L
-            val startAt = SystemClock.elapsedRealtime()
+            val playback = DecoderPlayback(reusable, preset)
+            playback.observe()
+            try {
+                playback.loadAndPlay(stream, durationSeconds, speed)
+                assertTrue("No Range continuation: $requests", requests.any { it.first > 0 })
+                assertTrue("Unexpected request loop: $requests", requests.size <= 15)
+            } finally {
+                playback.release(earlierTransport, requests)
+                client.connectionPool.evictAll()
+                client.dispatcher.executorService.shutdownNow()
+            }
+        }
+    }
+
+    private fun partialVideoDispatcher(media: ByteArray, requests: MutableList<Pair<Long, Long>>) =
+        object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val offset = request.getHeader("Range")?.substringAfter("bytes=")
+                    ?.substringBefore('-')?.toLongOrNull() ?: 0L
+                requests += offset to SystemClock.elapsedRealtime()
+                val response = MockResponse().setHeader("Content-Type", "video/mp4")
+                    .setHeader("Accept-Ranges", "bytes")
+                if (offset == 0L) {
+                    // Server closes a partial response while the player can pause with a full buffer.
+                    return response.setBody(Buffer().write(media, 0, media.size * 3 / 4))
+                        .setHeader("Content-Length", media.size).setSocketPolicy(SocketPolicy.DISCONNECT_AT_END)
+                }
+                return response.setResponseCode(206)
+                    .setHeader("Content-Range", "bytes $offset-${media.lastIndex}/${media.size}")
+                    .setBody(Buffer().write(media, offset.toInt(), media.size - offset.toInt()))
+            }
+        }
+
+    private inner class DecoderPlayback(
+        private val reusable: ReusableVideoPlayer,
+        private val preset: PlayerBufferPreset,
+    ) {
+        private val player = reusable.player
+        private val failures = Collections.synchronizedList(mutableListOf<String>())
+        private val decoders = Collections.synchronizedList(mutableListOf<String>())
+        private val loadingStarts = AtomicInteger()
+        private val transitions = AtomicInteger()
+        private val rebufferings = AtomicInteger()
+        private val underruns = AtomicInteger()
+        private var started = false
+        private var initialBuffer = 0L
+        private val startAt = SystemClock.elapsedRealtime()
+
+        fun observe() {
             onMain {
                 player.addListener(object : Player.Listener {
                     override fun onIsLoadingChanged(isLoading: Boolean) {
@@ -122,77 +136,70 @@ class RealDecoderBufferingTest {
                     override fun onAudioUnderrun(eventTime: AnalyticsListener.EventTime, bufferSize: Int, bufferSizeMs: Long, elapsedSinceLastFeedMs: Long) { if (started) underruns.incrementAndGet() }
                 })
             }
-            try {
-                compose.setContent {
-                    AndroidView(factory = { context -> inflateYummyPlayerView(context).apply {
-                        this.player = player
-                        useController = false
-                        keepScreenOn = true
-                    } })
-                    NativePlayerLifecycle(NativePlayerLifecycleBinding(
-                        player = player, localPlayer = player, stream = stream, videoId = 1,
-                        pipPlayerHandle = object : PipPlayerHandle {
-                            override val isPlaying get() = player.isPlaying
-                            override fun play() { player.play() }
-                            override fun pause() { player.pause() }
-                        }, metadataDurationSeconds = durationSeconds,
-                        state = NativePlayerEventState(
-                            settings = { AppSettings(playerBufferPreset = preset) },
-                            qualityOptions = { emptyList() }, selectedQualityKey = { null },
-                            playbackPreferredQuality = { PreferredQuality.Auto }, streamSelectedQualityKey = { null },
-                            fallbackSuppressedUntilMs = { 0L }, onFallbackSuppressedUntilChanged = {},
-                            onPlaybackReady = {}, onTracksChanged = {}, onSelectedSubtitleKeyChanged = {}, onSelectedQualityKeyChanged = {}),
-                        callbacks = NativePlayerEventCallbacks(
-                            onPlaybackStarted = {}, onPlaybackEnded = {}, onBufferingTimeout = { failures += "watchdog@$it" },
-                            onAutoAdvance = {}, onPlaybackError = { position, error -> failures += "${error.errorCodeName}@$position" },
-                            onProgressSnapshot = { _, _ -> }, onDispose = {}),
-                        receivedNetworkBytes = { reusable.networkProgress.receivedBytes }))
-                }
-                onMain { reusable.load(player, stream, MediaMetadata.EMPTY, "real-buffer-fixture", 0, false) }
-                compose.waitUntil(30_000) { onMain {
-                    failures.isNotEmpty() || (player.totalBufferedDuration >= preset.maxBufferMs && !player.isLoading)
-                } }
-                onMain {
-                    assertTrue(failures.toString(), failures.isEmpty())
-                    initialBuffer = player.totalBufferedDuration
-                    player.setPlaybackSpeed(speed)
-                    started = true
-                    player.play()
-                }
-                compose.waitUntil(durationSeconds * 1_000L + 50_000L) { onMain { player.playbackState == Player.STATE_ENDED || failures.isNotEmpty() } }
-                onMain {
-                    assertTrue(failures.toString(), failures.isEmpty())
-                    assertEquals(Player.STATE_ENDED, player.playbackState)
-                    assertEquals(1, transitions.get())
-                    if (speed > 1f) {
-                        assertTrue("Decoder stalled at $speed", SystemClock.elapsedRealtime() - startAt < 100_000L)
-                        assertEquals(speed, player.playbackParameters.speed, 0.01f)
-                        assertEquals("Unexpected rebuffer at $speed", 0, rebufferings.get())
-                    }
-                    assertTrue("Loading never resumed", loadingStarts.get() >= 2)
-                    if (preset == PlayerBufferPreset.Maximum) {
-                        assertTrue("Need repeated refill cycles", loadingStarts.get() >= 3)
-                        assertEquals("Playback must stay uninterrupted", 0, rebufferings.get())
-                    }
-                    assertTrue("No actual video decoder: $decoders", decoders.any { it.startsWith("video:") })
-                    assertTrue("No actual audio decoder: $decoders", decoders.any { it.startsWith("audio:") })
-                    assertTrue("Video frames were not rendered", (player.videoDecoderCounters?.renderedOutputBufferCount ?: 0) > 1_000)
-                    assertTrue("Audio buffers were not rendered", (player.audioDecoderCounters?.renderedOutputBufferCount ?: 0) > 1_000)
-                }
-                assertTrue("No Range continuation: $requests", requests.any { it.first > 0 })
-                assertTrue("Unexpected request loop: $requests", requests.size <= 15)
-            } finally {
-                onMain {
-                    android.util.Log.i("RealDecoderBufferingTest", "preset=$preset earlier=$earlierTransport elapsed=${SystemClock.elapsedRealtime()-startAt} " +
-                        "initialBuffer=$initialBuffer loading=${loadingStarts.get()} rebuffer=${rebufferings.get()} underruns=${underruns.get()} " +
-                        "transitions=${transitions.get()} decoders=$decoders requests=$requests failures=$failures " +
-                        "videoFrames=${player.videoDecoderCounters?.renderedOutputBufferCount} audioBuffers=${player.audioDecoderCounters?.renderedOutputBufferCount} " +
-                        player.playbackLoadDiagnosticsText())
-                    reusable.closeProviderSession()
-                    player.release()
-                }
-                client.connectionPool.evictAll()
-                client.dispatcher.executorService.shutdownNow()
+        }
+
+        fun loadAndPlay(stream: ResolvedVideoStream, durationSeconds: Int, speed: Float) {
+            compose.setContent {
+                AndroidView(factory = { context -> inflateYummyPlayerView(context).apply {
+                    this.player = this@DecoderPlayback.player
+                    useController = false
+                    keepScreenOn = true
+                } })
+                NativePlayerLifecycle(bufferingLifecycle(
+                    reusable, stream, videoId = 1, durationSeconds = durationSeconds, preset = preset,
+                    callbacks = NativePlayerEventCallbacks(
+                        onPlaybackStarted = {}, onPlaybackEnded = {},
+                        onBufferingTimeout = { failures += "watchdog@$it" },
+                        onAutoAdvance = {},
+                        onPlaybackError = { position, error -> failures += "${error.errorCodeName}@$position" },
+                        onProgressSnapshot = { _, _ -> }, onDispose = {},
+                    ),
+                ))
+            }
+            onMain { reusable.load(player, stream, MediaMetadata.EMPTY, "real-buffer-fixture", 0, false) }
+            compose.waitUntil(30_000) { onMain {
+                failures.isNotEmpty() || (player.totalBufferedDuration >= preset.maxBufferMs && !player.isLoading)
+            } }
+            onMain {
+                assertTrue(failures.toString(), failures.isEmpty())
+                initialBuffer = player.totalBufferedDuration
+                player.setPlaybackSpeed(speed)
+                started = true
+                player.play()
+            }
+            compose.waitUntil(durationSeconds * 1_000L + 50_000L) { onMain { player.playbackState == Player.STATE_ENDED || failures.isNotEmpty() } }
+            onMain { assertPlayback(speed) }
+        }
+
+        private fun assertPlayback(speed: Float) {
+            assertTrue(failures.toString(), failures.isEmpty())
+            assertEquals(Player.STATE_ENDED, player.playbackState)
+            assertEquals(1, transitions.get())
+            if (speed > 1f) {
+                assertTrue("Decoder stalled at $speed", SystemClock.elapsedRealtime() - startAt < 100_000L)
+                assertEquals(speed, player.playbackParameters.speed, 0.01f)
+                assertEquals("Unexpected rebuffer at $speed", 0, rebufferings.get())
+            }
+            assertTrue("Loading never resumed", loadingStarts.get() >= 2)
+            if (preset == PlayerBufferPreset.Maximum) {
+                assertTrue("Need repeated refill cycles", loadingStarts.get() >= 3)
+                assertEquals("Playback must stay uninterrupted", 0, rebufferings.get())
+            }
+            assertTrue("No actual video decoder: $decoders", decoders.any { it.startsWith("video:") })
+            assertTrue("No actual audio decoder: $decoders", decoders.any { it.startsWith("audio:") })
+            assertTrue("Video frames were not rendered", (player.videoDecoderCounters?.renderedOutputBufferCount ?: 0) > 1_000)
+            assertTrue("Audio buffers were not rendered", (player.audioDecoderCounters?.renderedOutputBufferCount ?: 0) > 1_000)
+        }
+
+        fun release(earlierTransport: Boolean, requests: List<Pair<Long, Long>>) {
+            onMain {
+                android.util.Log.i("RealDecoderBufferingTest", "preset=$preset earlier=$earlierTransport elapsed=${SystemClock.elapsedRealtime()-startAt} " +
+                    "initialBuffer=$initialBuffer loading=${loadingStarts.get()} rebuffer=${rebufferings.get()} underruns=${underruns.get()} " +
+                    "transitions=${transitions.get()} decoders=$decoders requests=$requests failures=$failures " +
+                    "videoFrames=${player.videoDecoderCounters?.renderedOutputBufferCount} audioBuffers=${player.audioDecoderCounters?.renderedOutputBufferCount} " +
+                    player.playbackLoadDiagnosticsText())
+                reusable.closeProviderSession()
+                player.release()
             }
         }
     }

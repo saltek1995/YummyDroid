@@ -30,18 +30,7 @@ internal fun ActionHint(
     var hovered by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
     Box(
-        modifier.onFocusChanged { focused = it.hasFocus }.pointerInput(Unit) {
-            awaitPointerEventScope {
-                while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                    when (event.type) {
-                        PointerEventType.Exit, PointerEventType.Press -> hovered = false
-                        PointerEventType.Enter, PointerEventType.Move -> hovered =
-                            event.changes.any { it.type == PointerType.Mouse && !it.pressed }
-                    }
-                }
-            }
-        },
+        modifier.onFocusChanged { focused = it.hasFocus }.observeHintHover { hovered = it },
         propagateMinConstraints = true,
     ) {
         content()
@@ -52,6 +41,19 @@ internal fun ActionHint(
                 var ready by remember { mutableStateOf(false) }
                 LaunchedEffect(Unit) { delay(400); ready = true }
                 if (ready) ActionHintPopup(label)
+            }
+        }
+    }
+}
+
+private fun Modifier.observeHintHover(onHover: (Boolean) -> Unit): Modifier = pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            when (event.type) {
+                PointerEventType.Exit, PointerEventType.Press -> onHover(false)
+                PointerEventType.Enter, PointerEventType.Move ->
+                    onHover(event.changes.any { it.type == PointerType.Mouse && !it.pressed })
             }
         }
     }

@@ -8,12 +8,14 @@ import java.nio.file.StandardOpenOption.CREATE_NEW
 import kotlin.test.assertFailsWith
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import me.yummydroid.app.data.AllohaHttpTelemetryDescriptor
 import me.yummydroid.app.data.AllohaSessionDescriptor
 import me.yummydroid.app.data.PlaybackProvider
 import me.yummydroid.app.data.ResolvedVideoStream
 import me.yummydroid.app.data.DownloadBandwidthLimiter
+import me.yummydroid.app.data.HlsCheckpoint
 import me.yummydroid.app.data.NoOpDownloadBandwidthLimiter
 import me.yummydroid.app.data.PreferredQuality
 import okhttp3.MediaType.Companion.toMediaType
@@ -55,6 +57,28 @@ class DesktopHlsTransferTest {
         #EXT-X-ENDLIST
     """.trimIndent()
     private val mp4 = ByteBuffer.allocate(24).putInt(16).put("ftypisom".encodeToByteArray()).array()
+
+    @Test
+    fun resumeAcceptsOnlyPlausibleCheckpointsAndLeavesThePartialFileIntact() {
+        partial.writeText("first")
+        val identity = folder.root.resolve("episode.mp4.hls.identity")
+        val saved = HlsCheckpoint(1, "sha256:" + "a".repeat(64), completed = 1, bytes = 5, total = -1)
+        fun progress(checkpoint: HlsCheckpoint): Pair<Long, Long>? {
+            identity.writeText(Json.encodeToString(checkpoint))
+            return desktopHlsPartialProgress(target)
+        }
+
+        assertEquals(5L to -1L, progress(saved))
+        assertEquals(5L to 5L, progress(saved.copy(total = 5)))
+        assertNull(progress(saved.copy(version = 2)))
+        assertNull(progress(saved.copy(signature = "unknown")))
+        assertNull(progress(saved.copy(completed = 0)))
+        assertNull(progress(saved.copy(bytes = 0)))
+        assertNull(progress(saved.copy(bytes = 6)))
+        assertNull(progress(saved.copy(total = 4)))
+        assertNull(progress(saved.copy(total = downloadLimit + 1)))
+        assertEquals("first", partial.readText())
+    }
 
     @Test
     fun interruptedPartRestartsAtItsBoundaryWithoutPersistingUrls() = runBlocking {
@@ -153,40 +177,48 @@ class DesktopHlsTransferTest {
         assertFailsWith<IOException> { transfer(client, quality = PreferredQuality.P480) }
         assertEquals(listOf("/video/main.m3u8"), requests)
         assertFalse(Files.exists(target))
-        for ((quality, playlist) in listOf(PreferredQuality.P720 to "/video/720.m3u8", PreferredQuality.Auto to "/video/1080.m3u8")) {
+        suspend fun checkSelection(quality: PreferredQuality, playlist: String) {
+            requests.clear()
             transfer(client, quality = quality) { data, _, _ ->
                 assertEquals("part", data)
                 mp4
             }
             assertEquals(playlist, requests[requests.lastIndex - 1])
-            Files.delete(target)
+            assertTrue(Files.isRegularFile(target))
         }
+        checkSelection(PreferredQuality.P720, "/video/720.m3u8")
+        Files.delete(target)
+        checkSelection(PreferredQuality.Auto, "/video/1080.m3u8")
     }
 
     @Test
     fun changedPlanOrTruncatedInputCannotReuseTheCheckpoint() = runBlocking {
-        for (changePlan in listOf(true, false)) {
-            var retry = false
-            val client = offlineClient { request ->
-                when (request.url.encodedPath) {
-                    "/video/main.m3u8" -> response(request, if (retry && changePlan) media.replace("private", "new") else media)
-                    "/video/a.ts" -> response(request, if (retry) "new" else "old")
-                    else -> if (retry) response(request, "end") else throw IOException("offline interruption")
-                }
-            }
-            assertFailsWith<IOException> { transfer(client) }
-            assertEquals(3L to -1L, desktopHlsPartialProgress(target))
-            if (!changePlan) {
-                partial.writeText("x")
-                assertNull(desktopHlsPartialProgress(target))
-            }
-            retry = true
-            transfer(client) { data, _, _ ->
-                assertEquals("newend", data)
-                mp4
-            }
-            Files.delete(target)
+        checkCheckpointRestart(media.replace("private", "new"))
+        Files.delete(target)
+        checkCheckpointRestart(media) {
+            partial.writeText("x")
+            assertNull(desktopHlsPartialProgress(target))
         }
+    }
+
+    private suspend fun checkCheckpointRestart(retryPlaylist: String, beforeRetry: () -> Unit = {}) {
+        var retry = false
+        val client = offlineClient { request ->
+            when (request.url.encodedPath) {
+                "/video/main.m3u8" -> response(request, if (retry) retryPlaylist else media)
+                "/video/a.ts" -> response(request, if (retry) "new" else "old")
+                else -> if (retry) response(request, "end") else throw IOException("offline interruption")
+            }
+        }
+        assertFailsWith<IOException> { transfer(client) }
+        assertEquals(3L to -1L, desktopHlsPartialProgress(target))
+        beforeRetry()
+        retry = true
+        transfer(client) { data, _, _ ->
+            assertEquals("newend", data)
+            mp4
+        }
+        assertTrue(Files.isRegularFile(target))
     }
 
     @Test

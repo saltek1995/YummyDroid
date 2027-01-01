@@ -19,19 +19,24 @@ internal fun ReadingRoute.heading(article: Boolean) = uiText(when {
 
 @Composable
 internal fun ReadingRoute.emptyLabel(category: PostCategory?, status: ReviewStatus) =
-    uiText(when {
-        news && category != null -> R.string.reading_empty_category
-        news && ownerId != null -> R.string.reading_empty_posts
-        news -> R.string.reading_empty_news
-        animeId != null -> R.string.reading_reviews_empty
-        ownReviews -> when (status) {
-            ReviewStatus.Approved -> R.string.reading_empty_approved
-            ReviewStatus.Waiting -> R.string.reading_empty_waiting
-            ReviewStatus.Declined -> R.string.reading_empty_declined
+    uiText(if (news) {
+        when {
+            category != null -> R.string.reading_empty_category
+            ownerId != null -> R.string.reading_empty_posts
+            else -> R.string.reading_empty_news
         }
-        ownerId != null && status == ReviewStatus.Approved -> R.string.reading_user_empty
-        else -> R.string.reading_no_reviews
-    })
+    } else emptyReviewsLabel(status))
+
+private fun ReadingRoute.emptyReviewsLabel(status: ReviewStatus) = when {
+    animeId != null -> R.string.reading_reviews_empty
+    ownReviews -> when (status) {
+        ReviewStatus.Approved -> R.string.reading_empty_approved
+        ReviewStatus.Waiting -> R.string.reading_empty_waiting
+        ReviewStatus.Declined -> R.string.reading_empty_declined
+    }
+    ownerId != null && status == ReviewStatus.Approved -> R.string.reading_user_empty
+    else -> R.string.reading_no_reviews
+}
 
 @Composable
 internal fun ReadingRoute.entryTitle(entry: ReadingSummary): String {

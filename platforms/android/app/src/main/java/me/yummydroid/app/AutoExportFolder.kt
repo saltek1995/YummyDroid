@@ -71,40 +71,45 @@ internal class AutoExportFolder(
                     remove(nameKey)
                 }
             } else {
-                require(uri.scheme == ContentResolver.SCHEME_CONTENT && !uri.authority.isNullOrBlank())
-                require(DocumentsContract.isTreeUri(uri))
-                val missing = ACCESS and grants.permissions(uri).inv()
-                try {
-                    if (missing != 0) grants.take(uri, missing)
-                    check(hasAccess(uri))
-                    val name = grants.directoryName(uri)
-                    val owned = preferences.getInt("grant:$uri", 0) or missing
-                    preferences.edit {
-                        putString(key, uri.toString())
-                        putString(nameKey, name)
-                        putInt("grant:$uri", owned)
-                    }
-                } catch (failure: Exception) {
-                    if (missing != 0) runCatching { grants.release(uri, missing) }
-                    throw failure
-                }
+                acquireAndSave(uri)
             }
             old
         }
         // Stop publishing immediately, but retain access until the writer has removed its .part file.
         if (previous != null && previous != uri) withContext(NonCancellable) {
             autoExportMutex.withLock {
-                synchronized(grantLock) {
-                    val shared = preferences.all.any { (key, value) ->
-                        key.startsWith(FOLDER_PREFIX) && value == previous.toString()
-                    }
-                    if (!shared) {
-                        val owned = preferences.getInt("grant:$previous", 0)
-                        if (owned != 0) runCatching { grants.release(previous, owned) }
-                        preferences.edit { remove("grant:$previous") }
-                    }
-                }
+                synchronized(grantLock) { releaseIfUnused(previous) }
             }
         }
+    }
+
+    private fun acquireAndSave(uri: Uri) {
+        require(uri.scheme == ContentResolver.SCHEME_CONTENT && !uri.authority.isNullOrBlank())
+        require(DocumentsContract.isTreeUri(uri))
+        val missing = ACCESS and grants.permissions(uri).inv()
+        try {
+            if (missing != 0) grants.take(uri, missing)
+            check(hasAccess(uri))
+            val name = grants.directoryName(uri)
+            val owned = preferences.getInt("grant:$uri", 0) or missing
+            preferences.edit {
+                putString(key, uri.toString())
+                putString(nameKey, name)
+                putInt("grant:$uri", owned)
+            }
+        } catch (failure: Exception) {
+            if (missing != 0) runCatching { grants.release(uri, missing) }
+            throw failure
+        }
+    }
+
+    private fun releaseIfUnused(uri: Uri) {
+        val shared = preferences.all.any { (key, value) ->
+            key.startsWith(FOLDER_PREFIX) && value == uri.toString()
+        }
+        if (shared) return
+        val owned = preferences.getInt("grant:$uri", 0)
+        if (owned != 0) runCatching { grants.release(uri, owned) }
+        preferences.edit { remove("grant:$uri") }
     }
 }

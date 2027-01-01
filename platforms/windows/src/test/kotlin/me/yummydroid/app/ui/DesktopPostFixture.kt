@@ -34,39 +34,9 @@ internal class DesktopPostFixture {
     fun response(request: Request): String {
         val path = request.url.encodedPath
         fun requireSession() = assertEquals("Bearer offline-session", request.header("Authorization"))
-        fun post() = """{"id":61,"title":${json("title")},"category":{"id":${categoryId()},"title":"${categoryTitle()}","uri":"${categoryUri()}"},
-            "user":{"id":42,"nickname":"Юки"},"created_at":1735689600,
-            "content_preview":"${preview()}","content":${json("text")},"commentable":true,
-            "animes":[${animeIds().joinToString { "{\"anime_id\":$it,\"title\":\"Тихий город\"}" }}]}"""
-
         return when ("${request.method} $path") {
-            "GET /posts/categories" -> {
-                assertNull(request.header("Authorization"))
-                if (failNextCategories) {
-                    failNextCategories = false
-                    throw IOException("Offline")
-                }
-                """[{"id":1,"title":"Новости аниме","uri":"anime_news"},
-                    {"id":3,"title":"Статьи","uri":"articles"},
-                    {"id":4,"title":"Интервью","uri":"interview"}]"""
-            }
-            "GET /posts" -> {
-                assertNull(request.header("Authorization"))
-                feedReads++
-                val category = request.url.queryParameter("category")
-                val animeId = request.url.queryParameter("anime_id")
-                val userId = request.url.queryParameter("user_id")
-                lastOwner = userId
-                lastAnime = animeId
-                lastCategory = category
-                lastOrder = request.url.queryParameter("sort")
-                festivalCover?.let { return festivalFeed(it, category) }
-                val matches = written && !deleted &&
-                    (category == null || category == categoryUri()) &&
-                    (animeId == null || animeId.toLong() in animeIds()) &&
-                    (userId == null || userId == "42")
-                if (matches) "[${post()}]" else "[]"
-            }
+            "GET /posts/categories" -> categories(request)
+            "GET /posts" -> feed(request)
             "GET /posts/7" -> {
                 requireSession()
                 """{"id":7,"content":"<p>В субботу состоится премьера нового фильма студии. После показа режиссёр ответит на вопросы зрителей.</p>",
@@ -76,15 +46,7 @@ internal class DesktopPostFixture {
                 requireSession()
                 """{"likes":13,"dislikes":4}"""
             }
-            "GET /posts/8" -> {
-                assertNull(request.header("Authorization"))
-                val programme = (1..8).joinToString("") { day ->
-                    "<h3>День $day. Вечер у моря</h3>" +
-                        "<p>Короткометражные фильмы покажут под открытым небом. К началу сеанса из порта отправится последний трамвай.</p>" +
-                        "<p>После титров режиссёр и художники расскажут, как перенесли на экран старые кварталы прибрежного города.</p>"
-                }
-                """{"id":8,"user":{"id":18,"nickname":"Александра"},"content":"<h2>Показы на набережной</h2><p>Вход на вечерние сеансы свободный.</p>$programme<p>До встречи на фестивале!</p>"}"""
-            }
+            "GET /posts/8" -> programmeArticle(request)
             "POST /posts" -> {
                 requireSession()
                 created = request.bodyText()
@@ -116,6 +78,52 @@ internal class DesktopPostFixture {
             }
             else -> throw AssertionError("Unexpected post request: ${request.method} $path")
         }
+    }
+
+    private fun post() = """{"id":61,"title":${json("title")},"category":{"id":${categoryId()},"title":"${categoryTitle()}","uri":"${categoryUri()}"},
+        "user":{"id":42,"nickname":"Юки"},"created_at":1735689600,
+        "content_preview":"${preview()}","content":${json("text")},"commentable":true,
+        "animes":[${animeIds().joinToString { "{\"anime_id\":$it,\"title\":\"Тихий город\"}" }}]}"""
+
+    private fun categories(request: Request): String {
+        assertNull(request.header("Authorization"))
+        if (failNextCategories) {
+            failNextCategories = false
+            throw IOException("Offline")
+        }
+        return """[{"id":1,"title":"Новости аниме","uri":"anime_news"},
+            {"id":3,"title":"Статьи","uri":"articles"},
+            {"id":4,"title":"Интервью","uri":"interview"}]"""
+    }
+
+    private fun feed(request: Request): String {
+        assertNull(request.header("Authorization"))
+        feedReads++
+        val category = request.url.queryParameter("category")
+        val animeId = request.url.queryParameter("anime_id")
+        val userId = request.url.queryParameter("user_id")
+        lastOwner = userId
+        lastAnime = animeId
+        lastCategory = category
+        lastOrder = request.url.queryParameter("sort")
+        festivalCover?.let { return festivalFeed(it, category) }
+        return if (matchesPost(category, animeId, userId)) "[${post()}]" else "[]"
+    }
+
+    private fun matchesPost(category: String?, animeId: String?, userId: String?): Boolean =
+        written && !deleted &&
+            (category == null || category == categoryUri()) &&
+            (animeId == null || animeId.toLong() in animeIds()) &&
+            (userId == null || userId == "42")
+
+    private fun programmeArticle(request: Request): String {
+        assertNull(request.header("Authorization"))
+        val programme = (1..8).joinToString("") { day ->
+            "<h3>День $day. Вечер у моря</h3>" +
+                "<p>Короткометражные фильмы покажут под открытым небом. К началу сеанса из порта отправится последний трамвай.</p>" +
+                "<p>После титров режиссёр и художники расскажут, как перенесли на экран старые кварталы прибрежного города.</p>"
+        }
+        return """{"id":8,"user":{"id":18,"nickname":"Александра"},"content":"<h2>Показы на набережной</h2><p>Вход на вечерние сеансы свободный.</p>$programme<p>До встречи на фестивале!</p>"}"""
     }
 
     val programmeTitle = "Как устроен фестиваль анимации у моря и какие фильмы покажут в его основной программе"

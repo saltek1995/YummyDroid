@@ -125,22 +125,35 @@ internal fun <T> BrowsePosterPrefetch(
     val currentOnNeedMoreItems by rememberUpdatedState(onNeedMoreItems)
     LaunchedEffect(gridState, columnsCount, posterWidthPx, active, leadingItemCount, networkPolicy) {
         if (!active) return@LaunchedEffect
-        val loader = context.imageLoader
-        val limit = posterPrefetchLimit(posterWidthPx, loader.memoryCache?.maxSize ?: 0)
-        val failedUrls = mutableSetOf<String>()
+        val worker = PosterPrefetchWorker(context, posterWidthPx, networkPolicy)
         val prefetch = PosterPrefetchWindow(columnsCount, leadingItemCount)
         fun currentRange() = prefetch.range(gridState.layoutInfo, currentItems.size)
         snapshotFlow { currentRange() to currentItems }.collect { (range, visibleItems) ->
             if (!range.isEmpty() && range.last >= visibleItems.size) currentOnNeedMoreItems()
-            // One worker warms the same decoded cache as visible cards. A scroll does not
-            // restart an overlapping HTTP request; obsolete queued work is skipped instead.
-            for (index in range) {
-                if (index - range.first >= limit || index !in currentRange()) break
-                val item = currentItems.getOrNull(index) ?: continue
-                val url = currentPosterUrl(item).takeIf(String::isNotBlank) ?: continue
-                if (url in failedUrls) continue
-                if (!loader.prefetchPoster(context, url, posterWidthPx, networkPolicy)) failedUrls += url
+            worker.prefetch(range, ::currentRange) { index ->
+                currentItems.getOrNull(index)?.let { currentPosterUrl(it) }
             }
+        }
+    }
+}
+
+// A scroll does not restart an overlapping HTTP request. Recheck the window and
+// the corresponding item before each request so obsolete work is skipped.
+private class PosterPrefetchWorker(
+    private val context: Context,
+    private val widthPx: Int,
+    private val networkPolicy: CachePolicy,
+) {
+    private val loader = context.imageLoader
+    private val limit = posterPrefetchLimit(widthPx, loader.memoryCache?.maxSize ?: 0)
+    private val failedUrls = mutableSetOf<String>()
+
+    suspend fun prefetch(range: IntRange, currentRange: () -> IntRange, posterAt: (Int) -> String?) {
+        for (index in range) {
+            if (index - range.first >= limit || index !in currentRange()) break
+            val url = posterAt(index)?.takeIf(String::isNotBlank) ?: continue
+            if (url in failedUrls) continue
+            if (!loader.prefetchPoster(context, url, widthPx, networkPolicy)) failedUrls += url
         }
     }
 }

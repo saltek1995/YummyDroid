@@ -18,6 +18,7 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 
 class PasskeyUnavailableException : IOException()
 class PasskeyExpiredException : IOException()
@@ -82,37 +83,45 @@ class PasskeySignIn(
         associatedAt = null
         val request = Request.Builder().url(ASSET_LINKS).header("Accept", "application/json").build()
         val linked = client.withCancellableResponse(request) { response ->
-            val body = response.body
-            val type = body.contentType()
-            if (response.code != 200 || response.request.url != request.url || response.priorResponse != null ||
-                type?.type != "application" || type.subtype != "json" || body.source().request(MAX_ASSET_LINKS_BYTES + 1)
-            ) return@withCancellableResponse false
-            val statements = try {
-                YUMMY_ANIME_API_JSON.parseToJsonElement(body.string()) as? JsonArray
-            } catch (_: IllegalArgumentException) {
-                null
-            }
-            statements.orEmpty().any { statement ->
-                val link = statement as? JsonObject ?: return@any false
-                val target = link["target"] as? JsonObject ?: return@any false
-                val relations = link["relation"] as? JsonArray ?: return@any false
-                val fingerprints = target["sha256_cert_fingerprints"] as? JsonArray ?: return@any false
-                JsonPrimitive(CREDENTIAL_RELATION) in relations &&
-                    target["namespace"] == JsonPrimitive("android_app") &&
-                    target["package_name"] == JsonPrimitive(packageName) &&
-                    fingerprints.any { it is JsonPrimitive && it.isString && it.content.equals(fingerprint, true) }
-            }
+            response.assetLinkStatements(request).orEmpty().any(::grantsCredentialAccess)
         }
         if (!linked) throw PasskeyUnavailableException()
         associatedAt = elapsedRealtime()
     }
+
+    private fun grantsCredentialAccess(statement: JsonElement): Boolean {
+        val link = statement as? JsonObject ?: return false
+        val target = link["target"] as? JsonObject ?: return false
+        val relations = link["relation"] as? JsonArray ?: return false
+        val fingerprints = target["sha256_cert_fingerprints"] as? JsonArray ?: return false
+        return JsonPrimitive(CREDENTIAL_RELATION) in relations &&
+            target["namespace"] == JsonPrimitive("android_app") &&
+            target["package_name"] == JsonPrimitive(packageName) &&
+            fingerprints.any { it is JsonPrimitive && it.isString && it.content.equals(fingerprint, true) }
+    }
+}
+
+private fun Response.assetLinkStatements(expected: Request): JsonArray? {
+    val type = body.contentType()
+    if (code != 200 || request.url != expected.url || priorResponse != null ||
+        type?.type != "application" || type.subtype != "json" || body.source().request(MAX_ASSET_LINKS_BYTES + 1)
+    ) return null
+    return try {
+        YUMMY_ANIME_API_JSON.parseToJsonElement(body.string()) as? JsonArray
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+}
+
+private fun JsonObject.requireExpectedRelyingParty() {
+    // Fail closed if the service starts specifying a different RP for authentication.
+    val expected = JsonPrimitive(RP_ID)
+    if ("rpId" in this && this["rpId"] != expected) throw PasskeyUnavailableException()
+    if ("rp" in this && (this["rp"] as? JsonObject)?.get("id") != expected) throw PasskeyUnavailableException()
 }
 
 private fun JsonObject.requestOptions(): JsonObject {
-    // Fail closed if the service starts specifying a different RP for authentication.
-    if (("rpId" in this && this["rpId"] != JsonPrimitive(RP_ID)) ||
-        ("rp" in this && (this["rp"] as? JsonObject)?.get("id") != JsonPrimitive(RP_ID))
-    ) throw PasskeyUnavailableException()
+    requireExpectedRelyingParty()
     val id = this["id"] as? JsonPrimitive
     require(id != null && !id.isString && (id.longOrNull ?: 0L) > 0L)
     val encoded = string("challenge")

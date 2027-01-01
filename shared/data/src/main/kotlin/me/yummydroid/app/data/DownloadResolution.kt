@@ -130,9 +130,12 @@ private fun ResolvedVideoStream.supportsDownloadQuality(preferredQuality: Prefer
     }
     if (downloadQualityInfo().contains(height)) return true
     // A manifest without metadata is validated by the exact representation/variant selector at transfer.
-    return manifest && selectedVideoHeight == null && maxVideoHeight == null &&
-        availableQualities.isEmpty() && url.detectDownloadQualityHeight() == null
+    return manifest && hasNoQualityMetadata()
 }
+
+private fun ResolvedVideoStream.hasNoQualityMetadata(): Boolean =
+    selectedVideoHeight == null && maxVideoHeight == null &&
+        availableQualities.isEmpty() && url.detectDownloadQualityHeight() == null
 
 private suspend fun List<VideoVariant>.resolveCandidates(
     quality: PreferredQuality,
@@ -164,7 +167,10 @@ internal suspend fun VideoVariant.resolveDownloadStream(
         resolved.mimeType?.substringBefore(';')?.trim().equals("text/html", ignoreCase = true) ||
         PlaybackUrlPolicy.isAdvertising(resolved.url, declaredMedia = true)
     ) throw IOException("Source did not return downloadable media")
-    val stream = resolved.withoutDownloadMirrors()
+    return applyDownloadQualities(resolved.withoutDownloadMirrors())
+}
+
+private fun VideoVariant.applyDownloadQualities(stream: ResolvedVideoStream): ResolvedVideoStream {
     if (stream.availableQualities.isNotEmpty() || stream.maxVideoHeight != null || cachedDownloadQualities.isEmpty()) return stream
     // A page listing several heights does not establish which fixed file its resolver returned.
     val known = cachedDownloadQualities.bestSourceQualityPerHeight()

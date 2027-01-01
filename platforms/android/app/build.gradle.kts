@@ -1,8 +1,6 @@
-import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
-import java.util.zip.ZipOutputStream
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
-import org.objectweb.asm.ClassReader
+import me.yummydroid.buildlogic.MaterialIconArchive
 
 val castReceiverAppId = providers.gradleProperty("yummydroid.castReceiverAppId")
     .orElse(providers.environmentVariable("YUMMYDROID_CAST_RECEIVER_APP_ID"))
@@ -36,7 +34,7 @@ android {
         manifestPlaceholders["verifyLinks"] = (!uiPreview).toString()
         minSdk = 24
         targetSdk = 37
-        versionCode = 538
+        versionCode = 539
         versionName = providers.gradleProperty("clientVersion").get()
         buildConfigField("String", "CAST_RECEIVER_APP_ID", "\"$castReceiverAppId\"")
     }
@@ -65,6 +63,8 @@ android {
         }
     }
 
+    sourceSets.getByName("test").kotlin.directories.add(rootProject.file("platforms/android/shared/src/test/kotlin").absolutePath)
+
     compileOptions {
         isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_21
@@ -77,6 +77,7 @@ android {
     }
     sourceSets.getByName("main").res.directories.add(rootProject.file("shared/resources").absolutePath)
     sourceSets.getByName("androidTest").assets.directories.add("src/test/resources")
+    sourceSets.getByName("androidTest").assets.directories.add(rootProject.file("shared/test-resources").absolutePath)
 }
 
 androidComponents.onVariants { variant ->
@@ -96,6 +97,8 @@ androidComponents.onVariants { variant ->
 val runRealtimePlaybackTests = providers.gradleProperty("runRealtimePlaybackTests")
     .map(String::toBoolean).orElse(false)
 tasks.withType<Test>().configureEach {
+    // The full Robolectric suite keeps Android sandboxes alongside large episode catalogs.
+    maxHeapSize = "1g"
     if (!runRealtimePlaybackTests.get()) {
         exclude("**/RealTimeBufferingIntegrationTest.class")
     }
@@ -128,36 +131,39 @@ abstract class PackageDebugIcons : DefaultTask() {
         return ZipFile(jar)
     }
 
-    private fun select(core: ZipFile, extended: ZipFile): Set<String>? {
+    private fun importedIcons(): ArrayDeque<String>? {
         val iconImport = Regex("""\s*import\s+(androidx\.compose\.material\.icons\.[\w.]+)(?:\s+as\s+\w+)?\s*;?\s*(?://.*)?""")
-        val pending = ArrayDeque<String>()
-        for (source in sources) {
-            source.useLines { lines ->
+        val pending = linkedSetOf<String>()
+        // Source sets overlap. Read each file once and stop traversing the tree
+        // as soon as a wildcard or an unsupported reference requires the full AAR.
+        val visited = hashSetOf<File>()
+        var supported = true
+        sources.asFileTree.visit {
+            if (!supported || isDirectory || !visited.add(file)) return@visit
+            open().bufferedReader().useLines { lines ->
                 for (line in lines) {
                     if ("androidx.compose.material.icons" !in line) continue
-                    // Wildcards and unsupported references require the full library.
-                    val name = iconImport.matchEntire(line)?.groupValues?.get(1) ?: return null
-                    if (name != "androidx.compose.material.icons.Icons") {
-                        pending.add(name.replace('.', '/') + "Kt.class")
+                    val name = iconImport.matchEntire(line)?.groupValues?.get(1)
+                    if (name == null) {
+                        supported = false
+                        stopVisiting()
+                        break
                     }
+                    if (name != "androidx.compose.material.icons.Icons") pending.add(name.replace('.', '/') + "Kt.class")
                 }
             }
         }
+        return if (supported) ArrayDeque(pending) else null
+    }
 
+    private fun select(core: ZipFile, extended: ZipFile): Set<String>? {
+        val pending = importedIcons() ?: return null
         val selected = mutableSetOf<String>()
         while (pending.isNotEmpty()) {
             val name = pending.removeFirst()
             if (core.getEntry(name) != null || !selected.add(name)) continue
             val entry = extended.getEntry(name) ?: return null
-            // Follow getter references, including delegates to AutoMirrored icons.
-            val reader = extended.getInputStream(entry).use { ClassReader(it) }
-            val buffer = CharArray(reader.maxStringLength)
-            for (index in 1 until reader.itemCount) {
-                val offset = reader.getItem(index)
-                if (offset == 0 || reader.readByte(offset - 1) != 7) continue
-                val owner = reader.readUTF8(offset, buffer)
-                if (owner.startsWith("androidx/compose/material/icons/")) pending.add("$owner.class")
-            }
+            MaterialIconArchive.collectReferences(extended, entry, pending)
         }
         return selected
     }
@@ -172,15 +178,7 @@ abstract class PackageDebugIcons : DefaultTask() {
                 File(extended.name).copyTo(output, overwrite = true)
                 return
             }
-            ZipOutputStream(output.outputStream().buffered()).use { jar ->
-                for (entry in extended.entries()) {
-                    if (entry.isDirectory || entry.name.endsWith(".kotlin_module")) continue
-                    if (entry.name.endsWith(".class") && entry.name !in selected) continue
-                    jar.putNextEntry(ZipEntry(entry.name).apply { time = 0L })
-                    extended.getInputStream(entry).use { it.copyTo(jar) }
-                    jar.closeEntry()
-                }
-            }
+            MaterialIconArchive.writeSelected(extended, output, selected)
             logger.lifecycle("Packaged ${selected.size} extended Material icon classes for debug")
         }
     }

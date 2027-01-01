@@ -17,20 +17,22 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
-import okhttp3.ResponseBody.Companion.asResponseBody
-import okio.ByteString.Companion.decodeHex
-import okio.ByteString.Companion.encodeUtf8
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.asResponseBody
+import okio.BufferedSource
+import okio.ByteString.Companion.decodeHex
+import okio.ByteString.Companion.encodeUtf8
 
 const val MAX_IMAGE_BYTES = 12 * 1024 * 1024
 private const val MAX_IMAGE_REDIRECTS = 4
 private const val IMAGE_ACCEPT = "image/webp,image/jpeg,image/png,image/*;q=0.8,application/octet-stream;q=0.5"
 
+private val localImageHostSuffixes = listOf(".local", ".localhost", ".internal", ".home.arpa")
+
 private fun HttpUrl.isPublicImageUrl(): Boolean =
     isHttps && username.isEmpty() && password.isEmpty() && '.' in host && host.last().isLetter() &&
-        !host.endsWith(".local") && !host.endsWith(".localhost") && !host.endsWith(".internal") &&
-        !host.endsWith(".home.arpa")
+        localImageHostSuffixes.none { host.endsWith(it) }
 
 /** API fields can contain protocol-relative or site-relative links. Never pass a local URI to a decoder. */
 internal fun String.imageUrlOrNull(): String? {
@@ -46,14 +48,18 @@ internal fun String.imageUrlOrNull(): String? {
 
 // Filter the addresses OkHttp actually connects to, including the result of every redirected lookup.
 internal fun Dns.publicMediaDns(): Dns = object : Dns {
-    override fun lookup(hostname: String): List<InetAddress> = this@publicMediaDns.lookup(hostname).filterNot {
-        val bytes = it.address
-        it.isAnyLocalAddress || it.isLoopbackAddress || it.isLinkLocalAddress ||
-            it.isSiteLocalAddress || it.isMulticastAddress ||
-            (bytes.size == 16 && (bytes[0].toInt() and 0xfe) == 0xfc) ||
-            (bytes.size == 4 && (bytes[0].toInt() == 0 ||
-                (bytes[0].toInt() == 100 && (bytes[1].toInt() and 0xc0) == 0x40)))
-    }
+    override fun lookup(hostname: String): List<InetAddress> =
+        this@publicMediaDns.lookup(hostname).filterNot(InetAddress::isNonPublicMediaAddress)
+}
+
+private fun InetAddress.isNonPublicMediaAddress(): Boolean =
+    isAnyLocalAddress || isLoopbackAddress || isLinkLocalAddress || isSiteLocalAddress ||
+        isMulticastAddress || address.isReservedMediaSubnet()
+
+private fun ByteArray.isReservedMediaSubnet(): Boolean = when (size) {
+    16 -> (this[0].toInt() and 0xfe) == 0xfc // IPv6 unique local addresses
+    4 -> this[0].toInt() == 0 || (this[0].toInt() == 100 && (this[1].toInt() and 0xc0) == 0x40)
+    else -> false
 }
 
 private class RejectedImageRequest : IOException("Invalid image URL or redirect")
@@ -101,10 +107,24 @@ fun imageHttpClient(
 
 private val avifBrand = "ftypavif".encodeUtf8()
 private val avifSequenceBrand = "ftypavis".encodeUtf8()
+private val pngSignature = "89504e470d0a1a0a".decodeHex()
+private val jpegSignature = "ffd8ff".decodeHex()
+private val gifSignatures = listOf("GIF87a".encodeUtf8(), "GIF89a".encodeUtf8())
+private val riffSignature = "RIFF".encodeUtf8()
+private val webpSignature = "WEBP".encodeUtf8()
 
 fun ByteArray.isAvifImage(): Boolean = size >= 12 &&
     (avifBrand.rangeEquals(0, this, 4, avifBrand.size) ||
         avifSequenceBrand.rangeEquals(0, this, 4, avifSequenceBrand.size))
+
+private fun BufferedSource.detectImageType(): String = when {
+    rangeEquals(4, avifBrand) || rangeEquals(4, avifSequenceBrand) -> "image/avif"
+    rangeEquals(0, pngSignature) -> "image/png"
+    rangeEquals(0, jpegSignature) -> "image/jpeg"
+    gifSignatures.any { rangeEquals(0, it) } -> "image/gif"
+    rangeEquals(0, riffSignature) && rangeEquals(8, webpSignature) -> "image/webp"
+    else -> throw RejectedImageRequest()
+}
 
 // Run after decompression. Some screenshot servers send valid images as text/html.
 // The network cache must still see the original, untrusted MIME type.
@@ -114,14 +134,7 @@ private fun Response.forImageDecoder(): Response {
     try {
         if (body.contentLength() > MAX_IMAGE_BYTES) throw RejectedImageRequest()
         val source = body.source()
-        val type = when {
-            source.rangeEquals(4, avifBrand) || source.rangeEquals(4, avifSequenceBrand) -> "image/avif"
-            source.rangeEquals(0, "89504e470d0a1a0a".decodeHex()) -> "image/png"
-            source.rangeEquals(0, "ffd8ff".decodeHex()) -> "image/jpeg"
-            source.rangeEquals(0, "GIF87a".encodeUtf8()) || source.rangeEquals(0, "GIF89a".encodeUtf8()) -> "image/gif"
-            source.rangeEquals(0, "RIFF".encodeUtf8()) && source.rangeEquals(8, "WEBP".encodeUtf8()) -> "image/webp"
-            else -> throw RejectedImageRequest()
-        }
+        val type = source.detectImageType()
         if (body.contentLength() < 0 && source.request(MAX_IMAGE_BYTES + 1L)) throw RejectedImageRequest()
         return newBuilder()
             .header("Cache-Control", "no-store")
@@ -155,11 +168,13 @@ private fun Response.forImageCache(): Response {
     for (name in headers.names()) {
         if (name.lowercase() !in imageHeaders) result.removeHeader(name)
     }
-    if (request.cacheControl.noStore || cacheControl.isPrivate || header("Set-Cookie") != null ||
-        header("Location") != null || !acceptableImageBody()
-    ) result.header("Cache-Control", "no-store")
+    if (!allowsImageCaching()) result.header("Cache-Control", "no-store")
     return result.build()
 }
+
+private fun Response.allowsImageCaching(): Boolean =
+    !request.cacheControl.noStore && !cacheControl.isPrivate && header("Set-Cookie") == null &&
+        header("Location") == null && acceptableImageBody()
 
 /** One instance per visible load. Never shorten a server-requested pause to fit the retry budget. */
 class ImageRetryPolicy(
@@ -169,12 +184,7 @@ class ImageRetryPolicy(
     private var retries = 0
 
     suspend fun retry(error: Throwable? = null, response: Response? = null): Boolean {
-        if (retries == 2) return false
-        if (response != null) {
-            if (response.code != 408 && response.code != 429 && response.code !in 500..599) return false
-        } else if (error !is IOException || error is SSLHandshakeException ||
-            error is SSLPeerUnverifiedException || error is RejectedImageRequest
-        ) return false
+        if (retries == 2 || !isRetryable(error, response)) return false
         val now = clock.millis().coerceAtLeast(0)
         val deadline = response?.let { httpRetryAfterEpochMs(it.headers.toMultimap(), now) }
         val wait = maxOf(3_000L * (retries + 1), (deadline ?: now) - now)
@@ -184,5 +194,11 @@ class ImageRetryPolicy(
         pause(wait)
         currentCoroutineContext().ensureActive()
         return true
+    }
+
+    private fun isRetryable(error: Throwable?, response: Response?): Boolean {
+        if (response != null) return response.code == 408 || response.code == 429 || response.code in 500..599
+        return error is IOException && error !is SSLHandshakeException &&
+            error !is SSLPeerUnverifiedException && error !is RejectedImageRequest
     }
 }

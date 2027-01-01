@@ -75,9 +75,7 @@ internal fun LibraryScreen(
     var transferOpen by rememberSaveable(access?.context) { mutableStateOf(false) }
     val index = order.indexOf(section)
     val motion = rememberTabMotion(index, order.size)
-    val settled by remember(motion, index) {
-        derivedStateOf { motion.index == index && motion.frame.left == index && motion.frame.right == index }
-    }
+    val settled by remember(motion, index) { derivedStateOf { motion.isSettledAt(index) } }
     fun step(delta: Int, enterGrid: Boolean): Boolean {
         val target = order.getOrNull(index + delta) ?: return false
         onSelect(target)
@@ -99,18 +97,25 @@ internal fun LibraryScreen(
         }
     }
     if (transferOpen && access != null) {
-        access.dialog { imported ->
-            transferOpen = false
-            if (imported) {
-                access.pages.clear()
-                onRefresh()
-            }
-        }
+        LibraryTransfer(access, onRefresh) { transferOpen = false }
     }
     if (optionsOpen && section in settings.order) LibraryOptionsDialog(
         settings, section, { onApply(it); optionsOpen = false }, { optionsOpen = false },
     )
 }
+
+@Composable
+private fun LibraryTransfer(access: LibraryTransferAccess, onRefresh: () -> Unit, close: () -> Unit) {
+    access.dialog { imported ->
+        close()
+        if (imported) {
+            access.pages.clear()
+            onRefresh()
+        }
+    }
+}
+
+private fun TabMotion.isSettledAt(index: Int) = this.index == index && frame.left == index && frame.right == index
 
 private enum class LibraryMenu { Actions, Sections }
 
@@ -163,33 +168,46 @@ private fun LibraryTabs(
             },
         )
     }
+    LibraryMenuDialog(
+        menu, section, order, unfinishedOnly, onUnfinishedChange, onOptions, onTransfer, onRefresh, onSelect,
+        show = { menu = it },
+    )
+}
+
+@Composable
+private fun LibraryMenuDialog(
+    menu: LibraryMenu?, section: LibrarySection, order: List<LibrarySection>,
+    unfinishedOnly: Boolean, onUnfinishedChange: (Boolean) -> Unit, onOptions: () -> Unit,
+    onTransfer: (() -> Unit)?, onRefresh: () -> Unit, onSelect: (LibrarySection) -> Unit,
+    show: (LibraryMenu?) -> Unit,
+) {
     when (menu) {
         LibraryMenu.Actions -> ShelfDialog(
             maxPanelWidth = 360.dp,
             paneTitle = uiText(R.string.library_actions),
-            onDismissRequest = { menu = null },
+            onDismissRequest = { show(null) },
             scrollBody = true,
             confirmButton = null,
             text = {
                 Column {
                     DialogMenuRow(Icons.AutoMirrored.Filled.ViewList, uiText(R.string.library_sections), preferred = true) {
-                        menu = LibraryMenu.Sections
+                        show(LibraryMenu.Sections)
                     }
                     DialogMenuRow(Icons.Default.Refresh, uiText(R.string.ui_refresh)) {
-                        menu = null
+                        show(null)
                         onRefresh()
                     }
                     if (section == LibrarySection.OfflineHistory) {
                         SettingsSwitchRow(uiText(R.string.history_unfinished), unfinishedOnly, onUnfinishedChange)
                     } else {
                         DialogMenuRow(Icons.Default.Tune, uiText(R.string.library_options)) {
-                            menu = null
+                            show(null)
                             onOptions()
                         }
                     }
                     if (onTransfer != null) {
                         DialogMenuRow(Icons.Default.ImportExport, uiText(R.string.library_transfer)) {
-                            menu = null
+                            show(null)
                             onTransfer()
                         }
                     }
@@ -202,7 +220,7 @@ private fun LibraryTabs(
             selected = section,
             optionTitle = { it.title() },
             onSelected = onSelect,
-            onDismiss = { menu = null },
+            onDismiss = { show(null) },
             compact = true,
         )
         null -> Unit

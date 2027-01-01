@@ -1,5 +1,6 @@
 package me.yummydroid.app.ui
 
+import me.yummydroid.app.AnimeOpenTarget
 import me.yummydroid.app.InputActionEvent
 
 internal fun noOpActions(
@@ -8,14 +9,18 @@ internal fun noOpActions(
     register: (((InputActionEvent) -> Boolean)?) -> Unit = {},
     exit: () -> Unit = {},
     repository: me.yummydroid.app.data.YummyAnimeRepository? = null,
+    openAnime: (Long) -> Unit = {},
+    openAnimeTarget: (AnimeOpenTarget) -> Unit = {},
+    refreshOfflineDownloads: () -> Unit = {},
+    selection: (me.yummydroid.app.player.PlayerSelection) -> Unit = {},
     back: () -> Unit = {},
 ) = YummyDroidAppActions(
     communityRepository = repository,
     onQueryChange = {}, onSearchSubmitted = {}, onSearchHistorySelected = {}, onRefresh = refresh, onResumeFromShelf = resume, onRefreshFilterCatalog = {}, onLoadMoreAnime = {},
-    onBrowseSectionChange = {}, onFiltersChange = {}, onResetFilters = {}, onSettingsChange = {}, onOpenAnime = {}, onOpenAnimeTarget = {},
+    onBrowseSectionChange = {}, onFiltersChange = {}, onResetFilters = {}, onSettingsChange = {}, onOpenAnime = openAnime, onOpenAnimeTarget = openAnimeTarget,
     onTitleCatalog = { _, _ -> null },
     onSelectVideoGroup = {}, onPlayVideo = {}, onPlayVideoAt = { _, _ -> },
-    onSelection = {}, onChoosePlayerResumePosition = {}, onRetryVideo = {},
+    onSelection = selection, onChoosePlayerResumePosition = {}, onRetryVideo = {},
     onPlaybackFailed = { _, _, _ -> }, onPlaybackStarted = {}, onPlaybackEnded = {}, onPlaybackProgress = { _, _, _ -> },
     onResetAnimeWatchProgress = {}, onEnterPictureInPicture = {}, onLogin = { _, _, _ -> }, onCaptchaSolved = {}, onCaptchaCanceled = {},
     onLogout = {}, onGuestHistoryAnswer = { _, _ -> }, onSelectAnimeListMark = {},
@@ -23,7 +28,7 @@ internal fun noOpActions(
     onTogglePlayerVideoSubscription = {}, onUnsubscribeVideoSubscription = {}, onRefreshVideoSubscriptions = {}, onRefreshProfileNotifications = {},
     onMarkProfileNotificationRead = {}, onMarkAllProfileNotificationsRead = {}, onDeleteProfileNotification = {},
     onResolveSampledDownloadQualities = { _, _ -> emptyMap() }, onDownloadAllVideos = {}, onDeleteOfflineVideo = { _, _, _ -> },
-    onDeleteOfflineAnime = {}, onClearAppContentCache = {}, onRefreshAppContentCacheSize = {}, onRefreshOfflineDownloads = {},
+    onDeleteOfflineAnime = {}, onClearAppContentCache = {}, onRefreshAppContentCacheSize = {}, onRefreshOfflineDownloads = refreshOfflineDownloads,
     onClearDownloadHistory = {}, onCancelDownload = {}, onPauseDownload = {}, onResumeDownload = {}, onCheckForUpdates = {},
     onConsumePlayerNotice = {}, onBack = back, onExitApp = exit, onProfileNotificationsRequestConsumed = {}, registerInputActionHandler = register,
 )

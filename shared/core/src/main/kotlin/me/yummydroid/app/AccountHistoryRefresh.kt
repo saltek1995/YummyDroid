@@ -29,10 +29,14 @@ suspend fun refreshAccountHistory(
         return refresh.isCurrent && active()
     }
 
-    if (!current()) return false
-    val remote = fetch(::current)
-    if (!current() || remote == null) return false
-    val prepared = resolvePending(remote, ::current)
+    suspend fun prepareSnapshot(): ReconciledHistory? {
+        if (!current()) return null
+        val remote = fetch(::current)
+        if (!current() || remote == null) return null
+        return resolvePending(remote, ::current)
+    }
+
+    val prepared = prepareSnapshot() ?: return false
     if (!current()) return false
     val rows = refresh.reconcile(
         remote = prepared.rows,

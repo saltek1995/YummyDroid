@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import java.io.InputStream
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -28,6 +29,7 @@ import kotlinx.coroutines.withContext
 import me.yummydroid.app.LibraryExportPreview
 import me.yummydroid.app.LibraryImportPreview
 import me.yummydroid.app.R
+import me.yummydroid.app.data.LibraryChange
 import me.yummydroid.app.data.LibraryFormat
 import me.yummydroid.app.data.LibraryTransferClient
 import me.yummydroid.app.data.UserAnimeMark
@@ -58,42 +60,84 @@ internal fun LibraryTransferDialog(
 ): Unit = key(profile.id) {
     val blockedNow by rememberUpdatedState(importBlocked)
     val markChanged by rememberUpdatedState(onMarkChanged)
-    val scope = rememberCoroutineScope()
-    var incoming by remember { mutableStateOf<LibraryImportPreview?>(null) }
-    var outgoing by remember { mutableStateOf<LibraryExportPreview?>(null) }
-    var replace by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
-    var applied by remember { mutableIntStateOf(0) }
-    var skippedAfterPreview by remember { mutableIntStateOf(0) }
-    var finished by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
-    var stoppedForSync by remember { mutableStateOf(false) }
-    var stopRequested by remember { mutableStateOf(false) }
+    val state = remember { LibraryTransferState() }
+    val transfer = LibraryTransferOperations(
+        state, rememberCoroutineScope(), client, profile, files, hasPendingEdits, { blockedNow },
+        { animeId, mark -> markChanged(profile.id, animeId, mark) },
+    )
     val close = {
-        if (busy && incoming != null) stopRequested = true else onDismiss(applied > 0)
+        if (state.busy && state.incoming != null) state.stopRequested = true else onDismiss(state.applied > 0)
     }
+    val preview = state.incoming
+    val export = state.outgoing
+    val terminal = state.terminal
+    val awaitingImport = !terminal && export == null
+    ShelfDialog(
+        maxPanelWidth = 540.dp,
+        onDismissRequest = close,
+        scrollBody = true,
+        paneTitle = uiText(R.string.library_transfer),
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(profile.nickname, style = MaterialTheme.typography.titleSmall)
+                if (state.stoppedForSync || (importBlocked && awaitingImport)) {
+                    Text(uiText(R.string.library_sync_required))
+                    editNotice()
+                }
+                LibraryTransferContent(transfer, preview, export, importBlocked)
+            }
+        },
+        confirmButton = if (terminal) null else ({
+            LibraryTransferButtons(transfer, preview, export, importBlocked, close)
+        }),
+    )
+}
 
-    fun runTransfer(operation: suspend () -> Unit) {
-        if (busy) return
-        busy = true
+private class LibraryTransferState {
+    var incoming by mutableStateOf<LibraryImportPreview?>(null)
+    var outgoing by mutableStateOf<LibraryExportPreview?>(null)
+    var replace by mutableStateOf(false)
+    var busy by mutableStateOf(false)
+    var applied by mutableIntStateOf(0)
+    var skippedAfterPreview by mutableIntStateOf(0)
+    var finished by mutableStateOf(false)
+    var failed by mutableStateOf(false)
+    var stoppedForSync by mutableStateOf(false)
+    var stopRequested by mutableStateOf(false)
+    val terminal get() = finished || failed || stoppedForSync
+}
+
+private class LibraryTransferOperations(
+    val state: LibraryTransferState,
+    private val scope: CoroutineScope,
+    private val client: LibraryTransferClient,
+    private val profile: UserProfile,
+    private val files: LibraryTransferFiles,
+    private val hasPendingEdits: suspend (Long) -> Boolean,
+    private val blocked: () -> Boolean,
+    private val markChanged: (Long, UserAnimeMark) -> Unit,
+) {
+    private fun runTransfer(operation: suspend () -> Unit) {
+        if (state.busy) return
+        state.busy = true
         scope.launch {
             try {
                 operation()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: PendingLibraryEdits) {
-                stoppedForSync = true
+                state.stoppedForSync = true
             } catch (_: Exception) {
-                failed = true
+                state.failed = true
             } finally {
-                busy = false
+                state.busy = false
             }
         }
     }
 
     fun importFile() = runTransfer {
         val open = files.pickImport() ?: return@runTransfer
-        incoming = withContext(Dispatchers.IO) {
+        state.incoming = withContext(Dispatchers.IO) {
             check(client.isLibraryOwner(profile.id))
             currentCoroutineContext().ensureActive()
             val file = open().use(::readLibraryFile)
@@ -113,115 +157,127 @@ internal fun LibraryTransferDialog(
             currentCoroutineContext().ensureActive()
             write(bytes)
         }
-        finished = true
+        state.finished = true
     }
 
-    val preview = incoming
-    val export = outgoing
-    val terminal = finished || failed || stoppedForSync
-    ShelfDialog(
-        maxPanelWidth = 540.dp,
-        onDismissRequest = close,
-        scrollBody = true,
-        paneTitle = uiText(R.string.library_transfer),
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(profile.nickname, style = MaterialTheme.typography.titleSmall)
-                if (stoppedForSync || (importBlocked && !terminal && export == null)) {
-                    Text(uiText(R.string.library_sync_required))
-                    editNotice()
-                }
-                when {
-                    stoppedForSync -> Text(uiText(R.string.library_applied_count, applied))
-                    failed -> ProfileError(uiText(R.string.library_transfer_failed, applied))
-                    finished && export != null -> Text(uiText(R.string.library_exported, export.entries.size))
-                    finished && stopRequested -> Text(uiText(R.string.library_stopped, applied))
-                    finished -> Text(uiText(R.string.library_imported, applied, skippedAfterPreview))
-                    busy -> {
-                        LoadingIndicator()
-                        if (preview != null) Text(uiText(R.string.library_applied_count, applied))
-                    }
-                    preview != null -> LibraryImportSummary(preview, replace) { replace = it }
-                    export != null -> {
-                        Text(export.format.label())
-                        Text(uiText(R.string.library_export_summary, export.entries.size, export.skipped))
-                        Text(uiText(R.string.library_transfer_scope))
-                    }
-                    else -> {
-                        Text(uiText(R.string.library_transfer_scope))
-                        DialogActionButton(
-                            text = uiText(R.string.library_import),
-                            enabled = !importBlocked,
-                            modifier = Modifier.fillMaxWidth().navigationEntryFocus(!importBlocked)
-                                .semantics { if (importBlocked) disabled() },
-                            onClick = ::importFile,
-                        )
-                        LibraryFormat.entries.forEach { format ->
-                            DialogActionButton(
-                                text = uiText(R.string.library_export, format.label()),
-                                modifier = Modifier.fillMaxWidth()
-                                    .navigationEntryFocus(importBlocked && format == LibraryFormat.MyAnimeList),
-                                onClick = {
-                                    runTransfer {
-                                        outgoing = withContext(Dispatchers.IO) {
-                                            libraryExportPreview(format, client.libraryForExport(profile.id, format))
-                                        }
-                                    }
-                                },
-                            )
-                        }
-                    }
-                }
+    fun export(format: LibraryFormat) = runTransfer {
+        state.outgoing = withContext(Dispatchers.IO) {
+            libraryExportPreview(format, client.libraryForExport(profile.id, format))
+        }
+    }
+
+    fun applyChanges(changes: List<LibraryChange>) = runTransfer {
+        state.skippedAfterPreview = client.applyLibraryChanges(
+            profile.id, changes,
+            beforeWrite = {
+                // A queued edit can arrive after the preview, before the next PUT.
+                if (blocked() || hasPendingEdits(profile.id)) throw PendingLibraryEdits()
+            },
+            shouldStop = { state.stopRequested },
+        ) { animeId, mark ->
+            withContext(Dispatchers.Main.immediate) {
+                markChanged(animeId, mark)
+                state.applied++
             }
+        }
+        state.finished = true
+    }
+}
+
+@Composable
+private fun LibraryTransferContent(
+    transfer: LibraryTransferOperations, preview: LibraryImportPreview?, export: LibraryExportPreview?, importBlocked: Boolean,
+) {
+    val state = transfer.state
+    when {
+        state.terminal -> LibraryTransferResult(state, export)
+        state.busy -> {
+            LoadingIndicator()
+            if (preview != null) Text(uiText(R.string.library_applied_count, state.applied))
+        }
+        preview != null -> LibraryImportSummary(preview, state.replace) { state.replace = it }
+        export != null -> {
+            Text(export.format.label())
+            Text(uiText(R.string.library_export_summary, export.entries.size, export.skipped))
+            Text(uiText(R.string.library_transfer_scope))
+        }
+        else -> LibraryTransferMenu(transfer, importBlocked)
+    }
+}
+
+@Composable
+private fun LibraryTransferResult(state: LibraryTransferState, export: LibraryExportPreview?) {
+    when {
+        state.stoppedForSync -> Text(uiText(R.string.library_applied_count, state.applied))
+        state.failed -> ProfileError(uiText(R.string.library_transfer_failed, state.applied))
+        export != null -> Text(uiText(R.string.library_exported, export.entries.size))
+        state.stopRequested -> Text(uiText(R.string.library_stopped, state.applied))
+        else -> Text(uiText(R.string.library_imported, state.applied, state.skippedAfterPreview))
+    }
+}
+
+@Composable
+private fun LibraryTransferMenu(transfer: LibraryTransferOperations, importBlocked: Boolean) {
+    Text(uiText(R.string.library_transfer_scope))
+    DialogActionButton(
+        text = uiText(R.string.library_import),
+        enabled = !importBlocked,
+        modifier = Modifier.fillMaxWidth().navigationEntryFocus(!importBlocked)
+            .semantics { if (importBlocked) disabled() },
+        onClick = transfer::importFile,
+    )
+    LibraryFormat.entries.forEach { format ->
+        DialogActionButton(
+            text = uiText(R.string.library_export, format.label()),
+            modifier = Modifier.fillMaxWidth()
+                .navigationEntryFocus(importBlocked && format == LibraryFormat.MyAnimeList),
+            onClick = { transfer.export(format) },
+        )
+    }
+}
+
+@Composable
+private fun LibraryTransferButtons(
+    transfer: LibraryTransferOperations, preview: LibraryImportPreview?, export: LibraryExportPreview?,
+    importBlocked: Boolean, close: () -> Unit,
+) {
+    val state = transfer.state
+    DialogActionGroup {
+        LibraryTransferClose(state, preview, export, close)
+        if (!state.busy && preview != null) {
+            val changes = remember(preview, state.replace) { preview.changes(state.replace) }
+            val available = !importBlocked && changes.isNotEmpty()
+            DialogActionButton(
+                text = uiText(R.string.library_apply, changes.size),
+                enabled = available,
+                modifier = Modifier.semantics { if (!available) disabled() },
+                primary = true,
+                onClick = { transfer.applyChanges(changes) },
+            )
+        }
+        if (!state.busy && export != null && export.entries.isNotEmpty()) {
+            DialogActionButton(
+                text = uiText(R.string.library_save_file),
+                primary = true,
+                onClick = { transfer.saveFile(export) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun LibraryTransferClose(
+    state: LibraryTransferState, preview: LibraryImportPreview?, export: LibraryExportPreview?, close: () -> Unit,
+) {
+    DialogActionButton(
+        text = when {
+            state.stopRequested -> uiText(R.string.library_stopping)
+            state.busy && preview != null -> uiText(R.string.library_stop)
+            else -> uiText(R.string.ui_cancel)
         },
-        confirmButton = if (terminal) null else ({
-            DialogActionGroup {
-                DialogActionButton(
-                    text = when {
-                        stopRequested -> uiText(R.string.library_stopping)
-                        busy && preview != null -> uiText(R.string.library_stop)
-                        else -> uiText(R.string.ui_cancel)
-                    },
-                    enabled = !stopRequested,
-                    modifier = Modifier.navigationEntryFocus(busy || preview != null || export != null),
-                    onClick = close,
-                )
-                if (!busy && preview != null) {
-                    val changes = remember(preview, replace) { preview.changes(replace) }
-                    DialogActionButton(
-                        text = uiText(R.string.library_apply, changes.size),
-                        enabled = !importBlocked && changes.isNotEmpty(),
-                        modifier = Modifier.semantics { if (importBlocked || changes.isEmpty()) disabled() },
-                        primary = true,
-                        onClick = {
-                            runTransfer {
-                                skippedAfterPreview = client.applyLibraryChanges(
-                                    profile.id, changes,
-                                    beforeWrite = {
-                                        // A queued edit can arrive after the preview, before the next PUT.
-                                        if (blockedNow || hasPendingEdits(profile.id)) throw PendingLibraryEdits()
-                                    },
-                                    shouldStop = { stopRequested },
-                                ) { animeId, mark ->
-                                    withContext(Dispatchers.Main.immediate) {
-                                        markChanged(profile.id, animeId, mark)
-                                        applied++
-                                    }
-                                }
-                                finished = true
-                            }
-                        },
-                    )
-                }
-                if (!busy && export != null && export.entries.isNotEmpty()) {
-                    DialogActionButton(
-                        text = uiText(R.string.library_save_file),
-                        primary = true,
-                        onClick = { saveFile(export) },
-                    )
-                }
-            }
-        }),
+        enabled = !state.stopRequested,
+        modifier = Modifier.navigationEntryFocus(state.busy || preview != null || export != null),
+        onClick = close,
     )
 }
 

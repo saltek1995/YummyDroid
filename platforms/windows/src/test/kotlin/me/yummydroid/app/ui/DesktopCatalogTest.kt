@@ -2,6 +2,7 @@ package me.yummydroid.app.ui
 
 import me.yummydroid.app.data.CatalogPageRequest
 import me.yummydroid.app.data.CaptchaRequiredException
+import me.yummydroid.app.data.ClientAuthSession
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
@@ -27,6 +28,7 @@ import org.junit.Test
 
 class DesktopCatalogTest {
     private val viewer = UserProfile(42, "Viewer", "")
+    private val libraryViewer = ClientAuthSession("session", viewer)
 
     private fun catalog(code: Int = 200, reply: (Request) -> String): DesktopCatalog {
         val client = OkHttpClient.Builder().addInterceptor { chain ->
@@ -202,7 +204,8 @@ class DesktopCatalogTest {
                 else -> throw AssertionError("Unexpected endpoint")
             }
         }
-        assertEquals(listOf(7L, 9L), catalog.libraryPage(viewer, "session", checkNotNull(LibrarySection.All.filters), 0, 36).value.map { it.id })
+        val page = catalog.libraryPage(libraryViewer, checkNotNull(LibrarySection.All.filters), 0, 36)
+        assertEquals(listOf(7L, 9L), page.value.map { it.id })
     }
 
     @Test
@@ -232,7 +235,7 @@ class DesktopCatalogTest {
             assertEquals("/users/42/lists", request.url.encodedPath)
             "[]"
         }
-        assertTrue(empty.libraryPage(viewer, "session", checkNotNull(LibrarySection.All.filters), 0, 36).value.isEmpty())
+        assertTrue(empty.libraryPage(libraryViewer, checkNotNull(LibrarySection.All.filters), 0, 36).value.isEmpty())
         val unrelated = catalog { request ->
             if (request.url.encodedPath == "/users/42/lists") {
                 """[{"anime_id":7,"user":{"list":{"is_fav":true}}}]"""
@@ -240,7 +243,8 @@ class DesktopCatalogTest {
                 """[{"anime_id":99,"title":"Unrelated"}]"""
             }
         }
-        assertTrue(runCatching { unrelated.libraryPage(viewer, "session", checkNotNull(LibrarySection.All.filters), 0, 36) }.exceptionOrNull() is IOException)
+        val failure = runCatching { unrelated.libraryPage(libraryViewer, checkNotNull(LibrarySection.All.filters), 0, 36) }
+        assertTrue(failure.exceptionOrNull() is IOException)
     }
 
     @Test

@@ -74,34 +74,27 @@ internal fun ClientBrowsePane(
 ) {
     val target = remember { FocusRequester() }
     val canEnter = status.canEnter(empty.action != null)
-    val entry = tab?.entry
-    if (active && LocalUiControlEffectsEnabled.current && !status.loading &&
-        tab != null && entry != null && LocalClientInput.current.windowOwnsInput()
-    ) {
-        val latestFallback by rememberUpdatedState(fallback)
-        LaunchedEffect(tab.focus, entry, canEnter) {
-            val focused = canEnter && restoreBrowseFocusAfterLayout(4, { tab.entry === entry }) {
-                target.requestFocusSafely()
-            }
-            if (tab.entry === entry) {
-                if (!focused) latestFallback()
-                if (tab.entry === entry) tab.focus.cancel()
-            }
-        }
+    if (active && LocalUiControlEffectsEnabled.current && !status.loading) {
+        tab?.RestoreStatusFocus(target, canEnter, fallback)
     }
 
-    @Composable
-    fun Body(area: Modifier) {
+    BrowsePaneLayout(modifier, lead, gutter) { area ->
         if (status.loading) LoadingPane(area)
         else BrowseStatus(
             empty, status.error, onRetry, area,
             actionModifier = if (canEnter) Modifier.focusRequester(target).then(action()) else Modifier,
         )
     }
+}
+
+@Composable
+private fun BrowsePaneLayout(
+    modifier: Modifier, lead: BrowseLead?, gutter: Dp, body: @Composable (Modifier) -> Unit,
+) {
     BoxWithConstraints(modifier.fillMaxSize()) {
         if (!constraints.hasBoundedHeight) {
             // The scrolling grid already hosts the lead and owns scrolling.
-            Body(Modifier.fillMaxWidth().padding(vertical = BrowseGridVerticalGap))
+            body(Modifier.fillMaxWidth().padding(vertical = BrowseGridVerticalGap))
             return@BoxWithConstraints
         }
         val compact = lead != null && maxHeight < 240.dp
@@ -109,8 +102,26 @@ internal fun ClientBrowsePane(
         Column(Modifier.fillMaxSize().then(scroll)) {
             if (lead != null) Box(Modifier.padding(horizontal = gutter)) { lead.content() }
             Box(if (compact) Modifier.height(136.dp) else Modifier.weight(1f)) {
-                Body(Modifier.fillMaxSize())
+                body(Modifier.fillMaxSize())
             }
+        }
+    }
+}
+
+@Composable
+private fun GridTabPage.RestoreStatusFocus(
+    target: FocusRequester, canEnter: Boolean, fallback: () -> Boolean,
+) {
+    val pending = entry ?: return
+    if (!LocalClientInput.current.windowOwnsInput()) return
+    val latestFallback by rememberUpdatedState(fallback)
+    LaunchedEffect(focus, pending, canEnter) {
+        val focused = canEnter && restoreBrowseFocusAfterLayout(4, { entry === pending }) {
+            target.requestFocusSafely()
+        }
+        if (entry === pending) {
+            if (!focused) latestFallback()
+            if (entry === pending) focus.cancel()
         }
     }
 }

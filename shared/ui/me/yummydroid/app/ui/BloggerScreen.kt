@@ -35,6 +35,22 @@ internal val BloggerVideo.voteTarget get() = VoteTarget(VoteKind.BloggerVideo, i
 
 internal enum class BloggerFailure { Subscription, Browser }
 
+// Android resolves a profile on every request. Desktop supplies the token for this visit.
+internal fun <Viewer : Any> bloggerStateForViewer(
+    animeId: Long?,
+    viewer: Viewer?,
+    bloggers: suspend (Viewer?, Int) -> BloggerPage<Blogger>,
+    authorVideos: suspend (Long, Int, Viewer?) -> BloggerPage<BloggerVideo>,
+    animeVideos: suspend (Long, Int, Viewer?) -> BloggerPage<BloggerVideo>,
+    subscribe: suspend (Viewer, Long, Boolean) -> Long,
+) = BloggerState(
+    animeId = animeId,
+    bloggers = { offset -> bloggers(viewer, offset) },
+    authorVideos = { id, offset -> authorVideos(id, offset, viewer) },
+    animeVideos = { id, offset -> animeVideos(id, offset, viewer) },
+    subscribe = if (viewer == null) null else { id, subscribed -> subscribe(viewer, id, subscribed) },
+)
+
 // Each entry point owns its feeds for the lifetime of the viewer's session.
 internal class BloggerState(
     animeId: Long?,

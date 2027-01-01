@@ -39,8 +39,6 @@ internal fun FeaturedTitle(
     visibility: ResumeVisibility, beforeHide: () -> Unit, onOpen: () -> Unit,
 ) {
     val viewer = LocalViewerId.current
-    val subtitle = featuredEpisodeLabel(progress.episode)
-    val fraction = cardProgressFraction(progress.positionMs, progress.durationMs)
     val label = featuredContinueLabel()
     val colors = MaterialTheme.colorScheme
     val shape = YummyRadii.actionShape
@@ -59,48 +57,63 @@ internal fun FeaturedTitle(
                 if (showThumb) {
                     PosterImage(progress.posterUrl, null, Modifier.size(40.dp, 56.dp), cornerRadius = 8.dp)
                 }
-                Column(Modifier.weight(1f).heightIn(min = 48.dp), verticalArrangement = Arrangement.Center) {
-                    if (progress.animeTitle.isNotBlank()) {
-                        Text(progress.animeTitle, fontSize = 16.sp, lineHeight = 20.sp,
-                            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Spacer(Modifier.height(3.dp))
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (inlineLabel) {
-                            Text(label, style = MaterialTheme.typography.labelMedium, color = colors.primary,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("·", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                        }
-                        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (wide && fraction != null) {
-                            Text("·", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                            Text(formatPlaybackTime(progress.positionMs) + " / " + formatPlaybackTime(progress.durationMs),
-                                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1)
-                        }
-                    }
-                    if (fraction != null) {
-                        Spacer(Modifier.height(5.dp))
-                        Box(Modifier.widthIn(max = 360.dp).fillMaxWidth().height(3.dp)
-                            .semantics { progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f) }
-                            .background(colors.onSurface.copy(alpha = 0.14f), RoundedCornerShape(2.dp))) {
-                            Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(colors.primary, RoundedCornerShape(2.dp)))
-                        }
-                    }
-                }
-                Row(Modifier.background(colors.primary, shape)
-                    .padding(horizontal = if (wide) 14.dp else 8.dp, vertical = if (wide) 10.dp else 8.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Default.PlayArrow, featuredResumeHint(), Modifier.size(24.dp), tint = colors.onPrimary)
-                    if (wide) Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
-                        color = colors.onPrimary, maxLines = 1)
-                }
+                FeaturedCaption(progress, label, inlineLabel, wide)
+                FeaturedPlayLabel(label, wide)
                 DialogHeaderAction(Icons.Default.VisibilityOff, uiText(R.string.home_continue_hide), {
                     beforeHide()
                     visibility.hide(viewer, progress)
                 })
             }
         }
+    }
+}
+
+@Composable
+private fun RowScope.FeaturedCaption(progress: PlaybackProgress, label: String, inlineLabel: Boolean, wide: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    val subtitle = featuredEpisodeLabel(progress.episode)
+    val fraction = cardProgressFraction(progress.positionMs, progress.durationMs)
+    Column(Modifier.weight(1f).heightIn(min = 48.dp), verticalArrangement = Arrangement.Center) {
+        if (progress.animeTitle.isNotBlank()) {
+            Text(progress.animeTitle, fontSize = 16.sp, lineHeight = 20.sp,
+                fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(3.dp))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (inlineLabel) {
+                Text(label, style = MaterialTheme.typography.labelMedium, color = colors.primary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("·", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (wide && fraction != null) {
+                Text("·", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                Text(formatPlaybackTime(progress.positionMs) + " / " + formatPlaybackTime(progress.durationMs),
+                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1)
+            }
+        }
+        if (fraction != null) {
+            Spacer(Modifier.height(5.dp))
+            Box(Modifier.widthIn(max = 360.dp).fillMaxWidth().height(3.dp)
+                .semantics { progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f) }
+                .background(colors.onSurface.copy(alpha = 0.14f), RoundedCornerShape(2.dp))) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(colors.primary, RoundedCornerShape(2.dp)))
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeaturedPlayLabel(label: String, wide: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    val shape = YummyRadii.actionShape
+    Row(Modifier.background(colors.primary, shape)
+        .padding(horizontal = if (wide) 14.dp else 8.dp, vertical = if (wide) 10.dp else 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Icon(Icons.Default.PlayArrow, featuredResumeHint(), Modifier.size(24.dp), tint = colors.onPrimary)
+        if (wide) Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+            color = colors.onPrimary, maxLines = 1)
     }
 }
 

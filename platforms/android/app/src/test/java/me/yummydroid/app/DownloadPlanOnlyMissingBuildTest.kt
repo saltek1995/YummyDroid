@@ -3,24 +3,20 @@ package me.yummydroid.app
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import me.yummydroid.app.data.OfflineVideoFile
-import me.yummydroid.app.data.PreferredQuality
-import me.yummydroid.app.data.matchingVoiceKey
 
 class DownloadPlanOnlyMissingBuildTest {
     @Test
     fun anotherVideoCannotReplaceThePlannedVideoDuringExecution() {
-        val requested = downloadPlanTestVideo(id = 1, player = "CVH", dubbing = "Voice A", episode = "1", quality = 1080)
+        val requested = planEpisode(1)
         val other = requested.copy(
             id = 2,
             dubbing = "Voice B",
             localFiles = listOf(OfflineVideoFile(playbackUrl = "file:///b.mp4", bytes = 1L, qualityTitle = "1080p")),
         )
         val videos = listOf(other, requested)
-        val result = buildDownloadPlan(
-            animeId = 100, animeTitle = "Anime", videos = videos,
-            acceptableQualities = listOf(PreferredQuality.P1080),
-            selectedVoiceKeys = setOf(requested.matchingVoiceKey),
-            voiceOrder = listOf(requested.matchingVoiceKey),
+        val result = testDownloadPlan(
+            videos = videos,
+            voices = listOf(requested),
             onlyMissing = true,
         )
         assertEquals(0, result.alreadyDownloaded)
@@ -32,25 +28,16 @@ class DownloadPlanOnlyMissingBuildTest {
 
     @Test
     fun downloadedEpisodeInSelectedQualityIsSkipped() {
-        val downloaded = downloadPlanTestVideo(id = 1, player = "CVH", dubbing = "Voice A", episode = "1", quality = 1080)
-            .copy(
-                localFiles = listOf(
-                    OfflineVideoFile(
-                        playbackUrl = "file:///episode-1.m3u8",
-                        bytes = 1L,
-                        qualityTitle = "1080p",
-                    ),
-                ),
-            )
-        val pending = downloadPlanTestVideo(id = 2, player = "CVH", dubbing = "Voice A", episode = "2", quality = 1080)
+        val downloaded = planEpisode(1).copy(
+            localFiles = listOf(
+                OfflineVideoFile(playbackUrl = "file:///episode-1.m3u8", bytes = 1L, qualityTitle = "1080p"),
+            ),
+        )
+        val pending = planEpisode(2, episode = "2")
 
-        val result = buildDownloadPlan(
-            animeId = 100,
-            animeTitle = "Anime",
+        val result = testDownloadPlan(
             videos = listOf(downloaded, pending),
-            acceptableQualities = listOf(PreferredQuality.P1080),
-            selectedVoiceKeys = setOf(downloaded.matchingVoiceKey),
-            voiceOrder = listOf(downloaded.matchingVoiceKey),
+            voices = listOf(downloaded),
             onlyMissing = true,
         )
 

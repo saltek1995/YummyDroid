@@ -4,6 +4,8 @@ import java.nio.ByteBuffer
 import java.util.HexFormat
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
@@ -96,6 +98,74 @@ class TransportStreamTest {
     }
 
     @Test
+    fun repeatedZeroCountersDoNotForceAnOtherwiseContinuousSegmentToRestart() {
+        val tables = arrayOf(packet(0, pat), packet(4096, videoMap))
+        val first = packet(256, picture(0, 0), 5)
+        val next = packet(256, picture(3000, 3000), 6)
+        val boundary = setOf(3 * 188L)
+        val sink = read(*tables, first, *tables, next, segmentStarts = boundary)
+        assertEquals(listOf(0L, 3000L), sink.videoDts)
+        assertFailsWith<MalformedTransportStream> {
+            read(*tables, first, *tables, tables.first(), next, segmentStarts = boundary)
+        }
+    }
+
+    @Test
+    fun explicitlyMappedPidsTakePrecedenceOverReservedSystemPids() {
+        val tables = TsTables()
+        // Network information followed by one program on PID 17 with AVC, AAC and ID3.
+        val programs = hex("0000b0110001c100000000e0100001e011046f638d")
+        val streams = hex("0002b01c0001c10000e012f0001be012f0000fe013f00015e100f00037be4f24")
+        assertTrue(tables.ignored(17))
+        tables.packet(tablePacket(0, programs))
+        assertFalse(tables.ignored(17))
+        tables.packet(tablePacket(17, streams))
+        tables.finish()
+        assertEquals(18, tables.videoPid)
+        assertEquals(19, tables.audioPid)
+        for (pid in listOf(0, 17, 18, 19, 257)) assertFalse(tables.ignored(pid))
+        for (pid in listOf(1, 16, 20, 31, 256, 0x1fff)) assertTrue(tables.ignored(pid))
+        assertFailsWith<MalformedTransportStream> { tables.packet(tablePacket(0, pat)) }
+    }
+
+    @Test
+    fun rejectsNetworksWithoutAProgramAndPidCollisionsEvenWithValidCrc() {
+        for (programs in listOf(
+            "0000b0110001c100000001f0000002f00120827a4d", // Multiple programs.
+            "0000b00d0001c100000000e0107729e856", // Network information only.
+        )) {
+            assertFailsWith<MalformedTransportStream> { TsTables().packet(tablePacket(0, hex(programs))) }
+        }
+        for (map in listOf(
+            "0002b0170001c10000e012f0001be012f0000fe012f00020e415ca", // Reused AVC PID.
+            "0002b0120001c10000e012f0001be011f0003d19072f", // Program map PID.
+        )) {
+            val tables = TsTables()
+            tables.packet(tablePacket(0, hex("0000b0110001c100000000e0100001e011046f638d")))
+            assertFailsWith<MalformedTransportStream> { tables.packet(tablePacket(17, hex(map))) }
+        }
+    }
+
+    @Test
+    fun assemblesEverySplitOfTheHeaderAndBodyAndChecksContinuationStuffing() {
+        for (split in 2 until pat.size) {
+            val tables = TsTables()
+            tables.packet(tablePacket(0, pat.copyOf(split)))
+            val tail = pat.copyOfRange(split, pat.size)
+            tables.packet(tablePacket(0, tail + byteArrayOf(-1, -1), start = false))
+            assertEquals(4096, tables.pmtPid)
+        }
+        val tables = TsTables()
+        tables.packet(tablePacket(0, pat.copyOf(2)))
+        assertFailsWith<MalformedTransportStream> {
+            tables.packet(tablePacket(0, pat.copyOfRange(2, pat.size) + byteArrayOf(-1, 0), start = false))
+        }
+    }
+
+    private fun tablePacket(pid: Int, data: ByteArray, start: Boolean = true) =
+        TsPacket(packet(pid, data, start = start)).apply { validate(seen = false) }
+
+    @Test
     fun acceptsOnlyPureTrailingStuffingThatAdvancesTheTrackCounterToFifteen() {
         val first = arrayOf(packet(0, pat), packet(4096, videoMap), packet(256, picture(0, 0), 13))
         val pad14 = packet(256, byteArrayOf(), start = false).apply { this[3] = 0x3e }
@@ -131,6 +201,13 @@ class TransportStreamTest {
             second.clone().apply { this[5] = 0x80.toByte() }, // discontinuity
         )) {
             assertFailsWith<MalformedTransportStream> { read(packet(0, pat), packet(4096, videoMap), first, invalid) }
+        }
+    }
+
+    @Test
+    fun rejectsAProgramMapOnAnUnannouncedPidEvenWhenTheExpectedMapFollows() {
+        assertFailsWith<MalformedTransportStream> {
+            read(packet(0, pat), packet(4097, videoMap), packet(4096, videoMap), packet(256, picture(0, 0)))
         }
     }
 

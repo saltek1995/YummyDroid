@@ -84,9 +84,11 @@ internal class DesktopCatalog(
     }
 
     suspend fun libraryPage(
-        profile: UserProfile, token: String, filters: BrowseFilters, offset: Int, limit: Int,
+        session: ClientAuthSession, filters: BrowseFilters, offset: Int, limit: Int,
     ): RepositoryContent<List<Anime>> = request(R.string.session_library_load_failed) {
-        api.viewerCatalogPage(CatalogPageRequest(null, filters, offset, limit), token, profile.id, restrictToMarks = true)
+        api.viewerCatalogPage(
+            CatalogPageRequest(null, filters, offset, limit), session.token, session.profile.id, restrictToMarks = true,
+        )
     }
 
     suspend fun siteHistory(

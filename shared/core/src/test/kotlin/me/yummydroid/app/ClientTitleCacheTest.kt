@@ -64,6 +64,9 @@ class ClientTitleCacheTest {
         val catalog = ClientCatalogView(first, BrowseCriteria(), page)
         val home = NavigationEntry(AppRoute.Home, BrowseSection.Catalog, BrowseFilters(), "", null)
         assertTrue(home.canOpenSavedTitle(saved, saved, catalog))
+        for (section in listOf(BrowseSection.History, BrowseSection.Schedule)) {
+            assertFalse(home.copy(homeSection = section).canOpenSavedTitle(saved, saved, catalog))
+        }
         assertFalse(home.canOpenSavedTitle(saved, otherViewer, catalog))
         assertFalse(home.canOpenSavedTitle(saved, null, catalog))
         assertFalse(home.canOpenSavedTitle(saved, saved, catalog.copy(visible = false)))

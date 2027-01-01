@@ -3,7 +3,6 @@ package me.yummydroid.app.data
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import okhttp3.OkHttpClient
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** Both playback engines ask this runtime to resolve the selected episode.
  * A browser is a source of requests and metadata, not a second player UI.
@@ -12,10 +11,7 @@ class BrowserStreamRuntime(
     private val host: PlaybackBrowserHost?,
     client: OkHttpClient,
     siteDomainResolver: SiteDomainResolver? = null,
-    cookieProvider: PlaybackCookieProvider = PlaybackCookieProvider { url ->
-        url.toHttpUrlOrNull()?.let { client.cookieJar.loadForRequest(it) }
-            ?.joinToString("; ") { "${it.name}=${it.value}" }
-    },
+    cookieProvider: PlaybackCookieProvider = client.playbackCookieProvider(),
     subtitleTrackMaterializer: CapturedSubtitleCache? = null,
     nativeTrackSelection: Boolean = false,
 ) : PlaybackBrowser {

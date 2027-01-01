@@ -1,20 +1,84 @@
 package me.yummydroid.app.data
 
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.test.assertFalse
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 
 class AsyncContentCacheTest {
+    @Test
+    fun immediateWriterCanFinishTheBarrierBeforeTheCallerWaits() = runBlocking {
+        var signals = 0
+        val writer = CacheDiskWriter { write ->
+            write()
+            signals++
+        }
+        val finished = async(start = CoroutineStart.UNDISPATCHED) { writer.awaitIdle() }
+        assertTrue(finished.isCompleted)
+        finished.await()
+        assertEquals(1, signals)
+    }
+
+    @Test
+    fun idleBarrierWaitsForEarlierWritesWithoutBlockingOnLaterOnes() = runBlocking {
+        val writer = ManualWriter()
+        val completed = mutableListOf<Int>()
+        writer.enqueue { completed += 1 }
+        val barrier = async(start = CoroutineStart.UNDISPATCHED) { writer.awaitIdle() }
+        writer.enqueue { completed += 2 }
+        assertFalse(barrier.isCompleted)
+        writer.runNext()
+        assertFalse(barrier.isCompleted)
+        writer.runNext()
+        withTimeout(5_000) { barrier.await() }
+        assertEquals(listOf(1), completed)
+        writer.runAll()
+        assertEquals(listOf(1, 2), completed)
+    }
+
+    @Test
+    fun failedDeletionReachesTheWaitingCallerAndAllowsAnotherClear() = runBlocking {
+        val directory = Files.createTempDirectory("quality-clear-blocker").toFile()
+        val writer = ManualWriter()
+        val cache = SourceQualityCacheStorage(directory, nowMs = { 1L }, diskWriter = writer)
+        try {
+            val blocker = directory.resolve("unrelated").apply { writeText("keep") }
+            val failed = cache.clearAsync()
+            assertFalse(failed.isCompleted)
+            assertFailsWith<IOException> { writer.runAll() }
+            assertFailsWith<IOException> { failed.await() }
+            assertEquals("keep", blocker.readText())
+            assertTrue(blocker.delete())
+            val retry = cache.clearAsync()
+            writer.runAll()
+            retry.await()
+            assertFalse(directory.exists())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun cleanupReportsAnExceptionEvenIfTheBackgroundExecutorHandlesIt() = runBlocking {
+        val writer = ManualWriter()
+        val pending = writer.removeAsync { throw SecurityException("Lost storage permission") }
+        assertFailsWith<SecurityException> { writer.runNext() }
+        assertFailsWith<SecurityException> { pending.await() }
+        Unit
+    }
+
     @Test
     fun explicitMaintenanceBarrierWaitsForDeletion() = runBlocking {
         val directory = Files.createTempDirectory("async-clear-barrier").toFile()
@@ -41,8 +105,7 @@ class AsyncContentCacheTest {
         val writer = ManualWriter()
         val preferences = InMemoryPlaybackPreferences()
         val cache = HistoryAnimeCacheStorage(preferences, writer)
-        val anime = Anime(id = animeId, title = "Test", posterUrl = "", description = "", year = null, rating = null,
-            genres = emptyList(), status = "", type = "", animeUrl = "", views = 0L, blockedIn = emptyList())
+        val anime = cacheAnimeSummary(animeId)
         cache.save(anime)
         assertEquals(anime, cache.read(animeId))
         assertTrue(preferences.all.isEmpty())
@@ -71,7 +134,7 @@ class AsyncContentCacheTest {
             // Emulate an unwritable replacement target after deletion.
             assertTrue(file.mkdir())
             File(file, "blocker").writeText("cannot replace a nonempty directory")
-            writer.runAll()
+            assertFailsWith<IOException> { writer.runAll() }
             assertTrue(file.isDirectory)
             assertEquals(listOf(SourceQuality(720)), cache.applyTo(listOf(video(1))).single().sourceQualities)
         } finally {
@@ -188,7 +251,7 @@ class AsyncContentCacheTest {
         val saved = listOf(video(1))
         try {
             cache.saveVideos(language, null, animeId, saved)
-            writer.runAll()
+            assertFailsWith<IOException> { writer.runAll() }
 
             assertTrue(rootFile.isFile)
             assertEquals(saved, cache.readVideos(language, null, animeId))
@@ -262,14 +325,7 @@ class AsyncContentCacheTest {
         availableQualities = listOf(SourceQuality(height = height)),
     )
 
-    private fun details() = AnimeDetails(
-        id = animeId, title = "Anime", otherTitles = emptyList(), description = "", posterUrl = "",
-        backdropUrl = null, year = null, rating = null, views = 0L, status = "ongoing", type = "TV",
-        minAge = "", genreTags = emptyList(), genres = emptyList(), episodeSummary = "", episodeAired = 1,
-        episodeCount = 12, nextEpisodeText = "", durationSeconds = 0, ratingDetails = RatingDetails(),
-        studios = emptyList(), creators = emptyList(), original = "", commentsCount = 0L, listsCount = 0L,
-        translations = emptyList(), relatedAnime = emptyList(), screenshots = emptyList(), blockedIn = emptyList(),
-    )
+    private fun details() = cacheAnimeDetails(animeId, episodeAired = 1)
 
     private class ManualWriter : CacheDiskWriter {
         private val pending = ArrayDeque<() -> Unit>()
@@ -285,7 +341,7 @@ class AsyncContentCacheTest {
         }
 
         fun runNext() {
-            try { pending.removeFirst().invoke() } catch (_: Exception) { }
+            pending.removeFirst().invoke()
         }
     }
 

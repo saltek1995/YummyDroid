@@ -96,21 +96,36 @@ internal class GuestHistoryTransfer(private val profileId: Long) {
         val consent = if (approval != null) approval.consume(this) ?: return remote else null
         if (consent == null && finished) return remote
         val guest = readGuest()
-        if (!current(profileId) || (consent == null && finished) || prompt != null) return remote
-        val rows = eligible(guest, remote).filter { consent == null || it in consent }
-        if (rows.isEmpty()) {
-            finished = true
-        } else if (consent == null) {
-            prompt = LocalWatchHistoryMergePrompt(profileId, rows.size, rows)
-        } else {
-            val accepted = mutableListOf<PlaybackProgress>()
-            for (row in rows) {
-                if (!current(profileId) || !save(row)) break
-                accepted += row
-            }
-            return remote + accepted
+        if (!current(profileId)) return remote
+        val rows = approvedRows(guest, remote, consent) ?: return remote
+        return remote + sendApproved(rows, current, save)
+    }
+
+    private suspend fun sendApproved(
+        rows: List<PlaybackProgress>,
+        current: (Long) -> Boolean,
+        save: suspend (PlaybackProgress) -> Boolean,
+    ): List<PlaybackProgress> {
+        val accepted = mutableListOf<PlaybackProgress>()
+        for (row in rows) {
+            if (!current(profileId) || !save(row)) break
+            accepted += row
         }
-        return remote
+        return accepted
+    }
+
+    private fun approvedRows(
+        guest: List<PlaybackProgress>,
+        remote: List<PlaybackProgress>,
+        consent: Set<PlaybackProgress>?,
+    ): List<PlaybackProgress>? {
+        // Another refresh may have finished or published a prompt while reading the guest snapshot.
+        if ((consent == null && finished) || prompt != null) return null
+        val rows = eligible(guest, remote).filter { consent == null || it in consent }
+        if (rows.isEmpty()) finished = true
+        else if (consent == null) prompt = LocalWatchHistoryMergePrompt(profileId, rows.size, rows)
+        else return rows
+        return null
     }
 
     private fun eligible(guest: List<PlaybackProgress>, remote: List<PlaybackProgress>): List<PlaybackProgress> {

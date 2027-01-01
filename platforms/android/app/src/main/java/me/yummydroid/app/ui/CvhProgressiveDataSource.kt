@@ -30,6 +30,16 @@ internal class CvhProgressiveDataSource(
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
+        checkResponseFreshness()
+        return delegate.read(buffer, offset, length).also { count ->
+            if (count > 0) {
+                lastReadAtMs = elapsedRealtime()
+                if (remaining != C.LENGTH_UNSET.toLong()) remaining -= count
+            } else if (count == C.RESULT_END_OF_INPUT) remaining = 0L
+        }
+    }
+
+    private fun checkResponseFreshness() {
         val spec = openedSpec
         val lastRead = lastReadAtMs
         if (spec != null && remaining != 0L && lastRead != null &&
@@ -42,12 +52,6 @@ internal class CvhProgressiveDataSource(
                 spec,
                 HttpDataSource.HttpDataSourceException.TYPE_READ,
             )
-        }
-        return delegate.read(buffer, offset, length).also { count ->
-            if (count > 0) {
-                lastReadAtMs = elapsedRealtime()
-                if (remaining != C.LENGTH_UNSET.toLong()) remaining -= count
-            } else if (count == C.RESULT_END_OF_INPUT) remaining = 0L
         }
     }
 

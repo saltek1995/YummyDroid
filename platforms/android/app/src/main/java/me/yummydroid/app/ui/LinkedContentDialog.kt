@@ -1,5 +1,6 @@
 package me.yummydroid.app.ui
 
+import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -7,6 +8,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -53,45 +55,58 @@ internal fun LinkedContentProvider(
 ) {
     val overlay: (@Composable (() -> Unit) -> Unit)? = if (request?.linkedContent == null) null else ({ closeDialogs ->
         key(request) {
-            val activity = LocalContext.current
-            when (val target = request.linkedContent) {
-                is LinkedContent.Section -> {
-                    val context = activity.applicationContext
-                    LaunchedEffect(request) {
-                        openSectionLink(
-                            target = target,
-                            state = state,
-                            readLatest = context::latestContinueAnimeId,
-                            consume = { consume(request) },
-                            closeDialogs = closeDialogs,
-                            selectSection = actions.onBrowseSectionChange,
-                            openAnime = actions.onOpenAnime,
-                        )
-                    }
-                }
-                is LinkedContent.Dialog -> LinkedContentDialog(
-                    target = target,
-                    state = state,
-                    repository = LocalCommunity.current?.repository ?: actions.communityRepository,
-                    openAnime = {
-                        if (consume(request)) {
-                            closeDialogs()
-                            actions.onOpenAnime(it)
-                        }
-                    },
-                    play = { video, title, positionMs ->
-                        if (consume(request)) {
-                            closeDialogs()
-                            if (video.isExternalVideo) activity.openExternalVideo(video)
-                            else play(video, title, positionMs)
-                        }
-                    },
-                    dismiss = { consume(request) },
-                )
-            }
+            LinkedContentOverlay(request, request.linkedContent, state, actions, closeDialogs, { consume(request) }, play)
         }
     })
     CompositionLocalProvider(LocalLinkedContent provides overlay, content = content)
+}
+
+@Composable
+private fun LinkedContentOverlay(
+    request: MainActivityRequest,
+    target: LinkedContent,
+    state: StateFlow<YummyDroidUiState>,
+    actions: YummyDroidAppActions,
+    closeDialogs: () -> Unit,
+    consume: () -> Boolean,
+    play: (VideoVariant, String, Long) -> Unit,
+) {
+    val activity = LocalContext.current
+    when (target) {
+        is LinkedContent.Section -> {
+            val context = activity.applicationContext
+            LaunchedEffect(request) {
+                openSectionLink(
+                    target = target,
+                    state = state,
+                    readLatest = context::latestContinueAnimeId,
+                    consume = consume,
+                    closeDialogs = closeDialogs,
+                    selectSection = actions.onBrowseSectionChange,
+                    openAnime = actions.onOpenAnime,
+                )
+            }
+        }
+        is LinkedContent.Dialog -> LinkedContentDialog(
+            target = target,
+            state = state,
+            repository = LocalCommunity.current?.repository ?: actions.communityRepository,
+            openAnime = {
+                if (consume()) {
+                    closeDialogs()
+                    actions.onOpenAnime(it)
+                }
+            },
+            play = { video, title, positionMs ->
+                if (consume()) {
+                    closeDialogs()
+                    if (video.isExternalVideo) activity.openExternalVideo(video)
+                    else play(video, title, positionMs)
+                }
+            },
+            dismiss = { consume() },
+        )
+    }
 }
 
 @Composable
@@ -122,28 +137,39 @@ private fun LinkedContentDialog(
         )
         return
     }
+    when (target) {
+        is LinkedContent.User -> CommunityPeople(repository, viewer, target.id, friends = false, onDismiss = dismiss)
+        is LinkedContent.Collection -> LinkedCollection(target, repository, viewer, openAnime, dismiss)
+        is LinkedContent.Episode -> LinkedEpisodeDialog(repository, target, state, offline, openAnime, play, dismiss)
+    }
+}
+
+@Composable
+private fun LinkedCollection(
+    target: LinkedContent.Collection,
+    repository: YummyAnimeRepository,
+    viewer: Long?,
+    openAnime: (Long) -> Unit,
+    dismiss: () -> Unit,
+) {
     val pages = LocalCatalogNavigation.current
-    if (target is LinkedContent.Collection && pages != null) {
+    if (pages != null) {
         LaunchedEffect(target) {
             dismiss()
             pages.open(ClientCatalogRoute.collection(target.id))
         }
         return
     }
-    when (target) {
-        is LinkedContent.User -> CommunityPeople(repository, viewer, target.id, friends = false, onDismiss = dismiss)
-        is LinkedContent.Collection -> CollectionDialog(
-            id = target.id,
-            initialTitle = uiText(R.string.community_collections),
-            repository = repository,
-            viewerId = viewer,
-            onVoted = {},
-            onChanged = {},
-            onOpenAnime = openAnime,
-            onDismiss = dismiss,
-        )
-        is LinkedContent.Episode -> LinkedEpisodeDialog(repository, target, state, offline, openAnime, play, dismiss)
-    }
+    CollectionDialog(
+        id = target.id,
+        initialTitle = uiText(R.string.community_collections),
+        repository = repository,
+        viewerId = viewer,
+        onVoted = {},
+        onChanged = {},
+        onOpenAnime = openAnime,
+        onDismiss = dismiss,
+    )
 }
 
 private data class LinkedEpisode(
@@ -151,6 +177,50 @@ private data class LinkedEpisode(
     val variants: List<VideoVariant>,
     val history: List<PlaybackProgress>,
 )
+
+private suspend fun loadLinkedEpisode(
+    context: Context,
+    repository: YummyAnimeRepository,
+    target: LinkedContent.Episode,
+    viewer: Long?,
+    offline: Boolean,
+): LinkedEpisode {
+    val page = if (offline) repository.getOfflineAnimeWithVideos(target.animeId)
+    else repository.getAnimeWithVideos(target.animeId, deferOfflineCache = true)
+    val (details, videos) = page.value
+    check(details.id == target.animeId)
+    val variants = target.resolveVariants(videos, offline || page.offlineFallback)
+    val history = if (target.positionMs == null && variants.isNotEmpty()) withContext(Dispatchers.IO) {
+        PlaybackProgressStorage(context).readForProfile(viewer, target.animeId)
+    } else emptyList()
+    return LinkedEpisode(details.title, variants, history)
+}
+
+@Composable
+private fun rememberLinkedEpisode(
+    repository: YummyAnimeRepository,
+    target: LinkedContent.Episode,
+    viewer: Long?,
+    offline: Boolean,
+    restoring: Boolean,
+    failure: String,
+): MutableState<LoadState<LinkedEpisode>> {
+    val context = LocalContext.current.applicationContext
+    val result = remember(repository, target, offline, viewer, restoring) {
+        mutableStateOf<LoadState<LinkedEpisode>>(LoadState.Loading)
+    }
+    LaunchedEffect(repository, target, offline, viewer, restoring, result.value is LoadState.Loading) {
+        if (restoring || result.value !is LoadState.Loading) return@LaunchedEffect
+        result.value = try {
+            LoadState.Ready(loadLinkedEpisode(context, repository, target, viewer, offline))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            LoadState.Error(failure)
+        }
+    }
+    return result
+}
 
 @Composable
 private fun LinkedEpisodeDialog(
@@ -162,32 +232,11 @@ private fun LinkedEpisodeDialog(
     play: (VideoVariant, String, Long) -> Unit,
     dismiss: () -> Unit,
 ) {
-    val context = LocalContext.current.applicationContext
     val viewer = LocalViewerId.current
     val current by state.collectAsState()
     val restoring = current.auth.loading || current.auth.profile?.id != viewer
-    var result by remember(repository, target, offline, viewer, restoring) {
-        mutableStateOf<LoadState<LinkedEpisode>>(LoadState.Loading)
-    }
     val failure = uiText(R.string.deep_link_episode_load_error)
-    LaunchedEffect(repository, target, offline, viewer, restoring, result is LoadState.Loading) {
-        if (restoring || result !is LoadState.Loading) return@LaunchedEffect
-        result = try {
-            val page = if (offline) repository.getOfflineAnimeWithVideos(target.animeId)
-            else repository.getAnimeWithVideos(target.animeId, deferOfflineCache = true)
-            val (details, videos) = page.value
-            check(details.id == target.animeId)
-            val variants = target.resolveVariants(videos, offline || page.offlineFallback)
-            val history = if (target.positionMs == null && variants.isNotEmpty()) withContext(Dispatchers.IO) {
-                PlaybackProgressStorage(context).readForProfile(viewer, target.animeId)
-            } else emptyList()
-            LoadState.Ready(LinkedEpisode(details.title, variants, history))
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            LoadState.Error(failure)
-        }
-    }
+    var result by rememberLinkedEpisode(repository, target, viewer, offline, restoring, failure)
     val episode = result.readyDataOrNull()
     val variants = episode?.variants.orEmpty()
     var choice by remember(episode) { mutableStateOf(variants.singleOrNull()) }
@@ -206,50 +255,71 @@ private fun LinkedEpisodeDialog(
         onDismissRequest = dismiss,
         paneTitle = episode?.title ?: uiText(UiStringKey.Episode),
         scrollBody = true,
-        text = {
-            when {
-                result is LoadState.Loading -> LoadingPane(Modifier.fillMaxWidth())
-                result is LoadState.Error -> InlineErrorMessage(failure)
-                variants.isEmpty() -> Text(uiText(R.string.deep_link_episode_missing))
-                else -> Column(verticalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
-                    val first = variants.first()
-                    Text(listOfNotNull(episode?.title, first.episodeTitle(uiText(UiStringKey.Episode))).joinToString(" · "))
-                    if (variants.size == 1) {
-                        if (first.groupTitle.isNotBlank()) Text(first.groupTitle)
-                    } else {
-                        Text(uiText(UiStringKey.ChooseVoice))
-                        variants.forEachIndexed { index, candidate ->
-                            DialogActionButton(
-                                text = candidate.groupTitle.ifBlank { uiText(UiStringKey.Voice) },
-                                onClick = { choice = candidate },
-                                modifier = Modifier.fillMaxWidth().navigationEntryFocus(index == 0)
-                                    .semantics { selected = candidate == video },
-                                primary = candidate == video,
-                            )
-                        }
-                    }
-                }
-            }
-        },
+        text = { LinkedEpisodeOptions(result, failure, video) { choice = it } },
         confirmButton = {
-            DialogActionGroup {
-                DialogActionButton(uiText(R.string.deep_link_open_title), { openAnime(target.animeId) })
-                if (video != null) {
-                    if (positionMs != null) DialogActionButton(uiText(UiStringKey.FromStart), { confirm(0L) })
-                    DialogActionButton(
-                        text = when {
-                            video.isExternalVideo -> uiText(R.string.blogger_watch, video.externalVideoService.orEmpty())
-                            positionMs != null -> uiText(R.string.deep_link_watch_from, formatPlaybackTime(positionMs))
-                            else -> uiText(UiStringKey.Watch5af041)
-                        },
-                        onClick = { confirm(positionMs ?: 0L) },
-                        modifier = Modifier.navigationEntryFocus(variants.size == 1),
-                        primary = true,
-                    )
-                } else if (result is LoadState.Error) {
-                    DialogActionButton(uiText(UiStringKey.Retry), { result = LoadState.Loading }, primary = true)
-                }
-            }
+            LinkedEpisodeActions(
+                video, positionMs, single = variants.size == 1, failed = result is LoadState.Error,
+                openTitle = { openAnime(target.animeId) }, confirm = ::confirm, retry = { result = LoadState.Loading },
+            )
         },
     )
+}
+
+@Composable
+private fun LinkedEpisodeOptions(
+    result: LoadState<LinkedEpisode>,
+    failure: String,
+    video: VideoVariant?,
+    select: (VideoVariant) -> Unit,
+) {
+    val episode = result.readyDataOrNull()
+    val variants = episode?.variants.orEmpty()
+    when {
+        result is LoadState.Loading -> LoadingPane(Modifier.fillMaxWidth())
+        result is LoadState.Error -> InlineErrorMessage(failure)
+        variants.isEmpty() -> Text(uiText(R.string.deep_link_episode_missing))
+        else -> Column(verticalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
+            val first = variants.first()
+            Text(listOfNotNull(episode?.title, first.episodeTitle(uiText(UiStringKey.Episode))).joinToString(" · "))
+            if (variants.size == 1) {
+                if (first.groupTitle.isNotBlank()) Text(first.groupTitle)
+            } else {
+                Text(uiText(UiStringKey.ChooseVoice))
+                variants.forEachIndexed { index, candidate ->
+                    DialogActionButton(
+                        text = candidate.groupTitle.ifBlank { uiText(UiStringKey.Voice) },
+                        onClick = { select(candidate) },
+                        modifier = Modifier.fillMaxWidth().navigationEntryFocus(index == 0)
+                            .semantics { selected = candidate == video },
+                        primary = candidate == video,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LinkedEpisodeActions(
+    video: VideoVariant?, positionMs: Long?, single: Boolean, failed: Boolean,
+    openTitle: () -> Unit, confirm: (Long) -> Unit, retry: () -> Unit,
+) {
+    DialogActionGroup {
+        DialogActionButton(uiText(R.string.deep_link_open_title), openTitle)
+        if (video != null) {
+            if (positionMs != null) DialogActionButton(uiText(UiStringKey.FromStart), { confirm(0L) })
+            DialogActionButton(
+                text = when {
+                    video.isExternalVideo -> uiText(R.string.blogger_watch, video.externalVideoService.orEmpty())
+                    positionMs != null -> uiText(R.string.deep_link_watch_from, formatPlaybackTime(positionMs))
+                    else -> uiText(UiStringKey.Watch5af041)
+                },
+                onClick = { confirm(positionMs ?: 0L) },
+                modifier = Modifier.navigationEntryFocus(single),
+                primary = true,
+            )
+        } else if (failed) {
+            DialogActionButton(uiText(UiStringKey.Retry), retry, primary = true)
+        }
+    }
 }

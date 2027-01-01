@@ -170,6 +170,7 @@ class ClientDownloadSelectionTest {
         val voice = downloadVoiceChoices(listOf(first, second, more), null, emptySet()).single()
         val providers = voice.providers(emptySet(), emptySet(), true, PreferredQuality.P720)
         assertEquals(listOf("Kodik · 11", "Kodik · 12"), providers.map { it.sourceTitle(providers) })
+        assertEquals("Kodik", providers.last().sourceTitle(providers.takeLast(1)))
         val state = DownloadPlanDialogMutableState(voice, PreferredQuality.P720, second.downloadProvider)
         state.enterRange("2")
         state.selectProvider(providers.last())

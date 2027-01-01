@@ -1,6 +1,7 @@
 package me.yummydroid.app.data
 
 import java.io.File
+import java.nio.file.AccessDeniedException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -44,16 +45,43 @@ fun File.writeTextAtomically(text: String) {
     try {
         temporary.writeText(text)
         target.replaceAtomicallyWith(temporary)
-    } finally {
-        temporary.delete()
+    } catch (failure: Throwable) {
+        runCatching { Files.deleteIfExists(temporary.toPath()) }.onFailure(failure::addSuppressed)
+        throw failure
     }
 }
 
-fun File.replaceAtomicallyWith(temporary: File) = synchronized(StorageFilePublicationLock) {
+fun File.replaceAtomicallyWith(temporary: File) {
+    if (File.separatorChar == '\\') retryWindowsRename { publish(temporary) }
+    else publish(temporary)
+}
+
+private fun File.publish(temporary: File) = synchronized(StorageFilePublicationLock) {
     try {
         Files.move(temporary.toPath(), toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     } catch (_: AtomicMoveNotSupportedException) {
         Files.move(temporary.toPath(), toPath(), StandardCopyOption.REPLACE_EXISTING)
     }
     Unit
+}
+
+// Windows may briefly deny replacement while a file handle is closing. Only retry
+// the rename of already staged bytes, outside the global publication lock.
+fun retryWindowsRename(rename: () -> Unit) {
+    var delayMs = 5L
+    while (true) {
+        try {
+            rename()
+            return
+        } catch (failure: AccessDeniedException) {
+            if (delayMs > 40L) throw failure
+            try {
+                Thread.sleep(delayMs)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw failure
+            }
+            delayMs *= 2
+        }
+    }
 }

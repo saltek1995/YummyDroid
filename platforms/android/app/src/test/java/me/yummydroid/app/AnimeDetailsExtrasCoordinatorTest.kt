@@ -18,10 +18,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import me.yummydroid.app.data.Anime
 import me.yummydroid.app.data.AnimeComment
-import me.yummydroid.app.data.AnimeDetails
 import me.yummydroid.app.data.AnimeRatingBucket
 import me.yummydroid.app.data.AnimeRatingSummary
-import me.yummydroid.app.data.RatingDetails
 import me.yummydroid.app.data.TitleRatingActions
 import me.yummydroid.app.data.UserProfile
 
@@ -149,7 +147,7 @@ class AnimeDetailsExtrasCoordinatorTest {
         val coordinator = coordinator(
             fetchRecommendations = { id ->
                 if (++requests == 1) error("temporary")
-                listOf(anime(id), anime(0), anime(21).copy(title = " "), anime(20), anime(20))
+                listOf(hostAnime(id), hostAnime(0), hostAnime(21).copy(title = " "), hostAnime(20), hostAnime(20))
             },
             fetchRatingSummary = { ratings++; AnimeRatingSummary() },
         )
@@ -166,7 +164,7 @@ class AnimeDetailsExtrasCoordinatorTest {
     fun recommendationsAndRatingLoadIndependentlyOfComments() = runBlocking {
         val ratingStarted = CompletableDeferred<Unit>()
         val coordinator = coordinator(
-            fetchRecommendations = { ratingStarted.await(); listOf(anime(20)) },
+            fetchRecommendations = { ratingStarted.await(); listOf(hostAnime(20)) },
             fetchRatingSummary = { ratingStarted.complete(Unit); AnimeRatingSummary() },
         )
         val result = withTimeout(2_000) { coordinator.load(request()) }
@@ -180,7 +178,7 @@ class AnimeDetailsExtrasCoordinatorTest {
         val coordinator = coordinator(
             fetchRecommendations = {
                 events += "recommendations"
-                listOf(anime(20))
+                listOf(hostAnime(20))
             },
             resolveEffectiveRating = { animeId, remoteRating, trustRemote ->
                 events += "effective:$animeId:$remoteRating:$trustRemote"
@@ -268,14 +266,14 @@ class AnimeDetailsExtrasCoordinatorTest {
             route = AppRoute.Details(10),
             details = LoadState.Ready(animeDetails().copy(commentsCount = 8)),
             detailsExtras = LoadState.Ready(AnimeDetailsExtras(
-                comments = listOf(comment(1)), similar = SimilarTitlesResult(listOf(anime(27))),
+                comments = listOf(comment(1)), similar = SimilarTitlesResult(listOf(hostAnime(27))),
             )),
         )
         val updated = initial.withPostedComment(10, comment(2)).withPostedComment(10, comment(2, "edited"))
         assertEquals(9L, updated.details.readyDataOrNull()?.commentsCount)
         val extras = requireNotNull(updated.detailsExtras.readyDataOrNull())
         assertEquals(listOf(comment(2, "edited"), comment(1)), extras.comments)
-        assertEquals(listOf(anime(27)), extras.recommendations)
+        assertEquals(listOf(hostAnime(27)), extras.recommendations)
         assertEquals(initial, initial.withPostedComment(11, comment(2)))
         val acknowledged = initial.withPostedComment(10, null)
         assertEquals(9L, acknowledged.details.readyDataOrNull()?.commentsCount)
@@ -317,57 +315,7 @@ class AnimeDetailsExtrasCoordinatorTest {
         )
     }
 
-    private fun animeDetails(): AnimeDetails {
-        return AnimeDetails(
-            id = 10,
-            title = "Anime 10",
-            otherTitles = emptyList(),
-            description = "",
-            posterUrl = "poster-10",
-            backdropUrl = null,
-            year = 2026,
-            rating = null,
-            userRating = 6,
-            views = 0,
-            status = "",
-            type = "",
-            minAge = "",
-            genreTags = emptyList(),
-            genres = emptyList(),
-            episodeSummary = "",
-            episodeAired = 0,
-            episodeCount = 0,
-            nextEpisodeText = "",
-            durationSeconds = 0,
-            ratingDetails = RatingDetails(),
-            studios = emptyList(),
-            creators = emptyList(),
-            original = "",
-            commentsCount = 0,
-            listsCount = 0,
-            translations = emptyList(),
-            relatedAnime = emptyList(),
-            screenshots = emptyList(),
-            blockedIn = emptyList(),
-        )
-    }
-
-    private fun anime(id: Long): Anime {
-        return Anime(
-            id = id,
-            title = "Anime $id",
-            description = "",
-            posterUrl = "",
-            animeUrl = "",
-            year = 2026,
-            rating = null,
-            views = 0,
-            status = "",
-            type = "",
-            genres = emptyList(),
-            blockedIn = emptyList(),
-        )
-    }
+    private fun animeDetails() = hostAnimeDetails().copy(posterUrl = "poster-10", userRating = 6)
 
     private fun comment(id: Long, text: String = "Comment $id"): AnimeComment {
         return AnimeComment(

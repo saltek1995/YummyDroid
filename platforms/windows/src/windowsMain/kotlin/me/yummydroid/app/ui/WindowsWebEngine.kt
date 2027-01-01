@@ -15,15 +15,18 @@ import me.yummydroid.app.PlaybackFailureKind
 import me.yummydroid.app.data.PlaybackProvider
 import me.yummydroid.app.data.PlaybackUrlPolicy
 import me.yummydroid.app.data.PreferredQuality
+import me.yummydroid.app.data.VideoVariant
+import me.yummydroid.app.player.PlayerSelection
 import me.yummydroid.app.player.VideoEngine
 import me.yummydroid.app.player.VideoInput
 import me.yummydroid.app.player.VideoPhase
 import me.yummydroid.app.player.YummyFrameProtocol
 import me.yummydroid.app.player.YummyFrameSession
+import me.yummydroid.app.player.yummyVoiceSwitch
 
 /** One browser per attempt. Native callbacks never wait for the UI or ydClose. */
 internal class WindowsWebEngine(
-    private val input: VideoInput,
+    input: VideoInput,
     provider: PlaybackProvider,
     quality: PreferredQuality,
     siteBase: String,
@@ -54,6 +57,9 @@ internal class WindowsWebEngine(
         Thread(task, "YummyDroid-WebView2").apply { isDaemon = true }
     }.apply { setExecuteExistingDelayedTasksAfterShutdownPolicy(false) }
     @Volatile private var closed = false
+    private var frameUrl = input.location
+    @Volatile private var selectableFrame: String? = null
+    @Volatile private var audioQueued = false
     private var parent: Pointer? = null
     private var handle: Pointer? = null
     private var listener: WindowsWebApi.Listener? = null
@@ -66,6 +72,7 @@ internal class WindowsWebEngine(
         worker.execute {
             if (!closed && state.value.phase != VideoPhase.Failed) {
                 runCatching(action).onFailure { fail() }
+                selectableFrame = frameUrl.takeIf { session.canSelectAudio }
             }
         }
     }
@@ -73,7 +80,7 @@ internal class WindowsWebEngine(
     fun attach(hwnd: Pointer, width: Int, height: Int) = submit {
         if (parent != hwnd) {
             release()
-            val url = requireNotNull(desktopWebUri(input.location)).toASCIIString()
+            val url = requireNotNull(desktopWebUri(frameUrl)).toASCIIString()
             val html = YummyFrameProtocol.frameHtml(session.frameUrl(url))
             val currentGeneration = generation
             val callback = WindowsWebApi.Listener { value ->
@@ -115,6 +122,27 @@ internal class WindowsWebEngine(
     override fun setSpeed(speed: Float) = submit { session.setSpeed(speed) }
     override fun setVolume(percent: Int) = submit { session.setVolume(percent) }
 
+    fun selectQuality(quality: PreferredQuality): Boolean {
+        if (closed || state.value.phase == VideoPhase.Failed || state.value.phase == VideoPhase.Ended) return false
+        submit { session.selectQuality(quality) }
+        return true
+    }
+
+    @Synchronized
+    fun selectVoice(current: VideoVariant, change: PlayerSelection): Boolean {
+        if (closed || audioQueued) return false
+        val studio = yummyVoiceSwitch(current, selectableFrame ?: return false, change) ?: return false
+        // Reserve the slot before dispatch. Only the worker touches the frame session.
+        audioQueued = true
+        submit {
+            selectableFrame = null
+            if (session.selectAudio(studio)) frameUrl = change.video.url
+            else fail(PlaybackFailureKind.SourceUnavailable)
+            audioQueued = false
+        }
+        return true
+    }
+
     private fun send(script: String) {
         handle?.let { api.ydEval(it, WString(script)) }
     }
@@ -124,7 +152,10 @@ internal class WindowsWebEngine(
             val dimensions = message.removePrefix("yd-video-size:")
             val width = dimensions.substringBefore(':').toIntOrNull() ?: return
             val height = dimensions.substringAfter(':', "").toIntOrNull() ?: return
-            if (width in 1..16384 && height in 1..16384) videoAspect.complete(width.toDouble() / height)
+            if (width in 1..16384 && height in 1..16384) {
+                session.observeVideoHeight(height)
+                videoAspect.complete(width.toDouble() / height)
+            }
             return
         }
         session.receive(message)
@@ -194,14 +225,23 @@ private fun yummyBridge(siteOrigin: String, volume: Int) = """
         });
         document.addEventListener('loadedmetadata', event => applyVolume(event.target), true);
         document.addEventListener('playing', event => applyVolume(event.target), true);
+        let reportedWidth = 0, reportedHeight = 0;
         const reportSize = event => {
             const v = event.target;
-            if (v instanceof HTMLVideoElement && v.videoWidth && v.videoHeight)
-                window.parent.postMessage({type:'yd-video-size', width:v.videoWidth, height:v.videoHeight}, '*');
+            if (!(v instanceof HTMLVideoElement) || v.readyState < v.HAVE_CURRENT_DATA) return;
+            const width = v.videoWidth, height = v.videoHeight;
+            if (!width || !height) return;
+            // A rendition can change in place without replacing the element or firing "playing".
+            if (event.type === 'timeupdate' && reportedWidth === width && reportedHeight === height) return;
+            // The page can preload another, hidden rendition while the visible one keeps playing.
+            if (!v.isConnected || v.hidden || !v.clientWidth || !v.clientHeight) return;
+            if (v.checkVisibility && !v.checkVisibility({checkOpacity:true, checkVisibilityCSS:true})) return;
+            reportedWidth = width;
+            reportedHeight = height;
+            window.parent.postMessage({type:'yd-video-size', width, height}, '$siteOrigin');
         };
-        document.addEventListener('loadedmetadata', reportSize, true);
-        document.addEventListener('playing', reportSize, true);
-        document.addEventListener('resize', reportSize, true);
+        for (const type of ['loadeddata','playing','resize','seeked','timeupdate'])
+            document.addEventListener(type, reportSize, true);
     }
 """.trimIndent()
 

@@ -53,27 +53,7 @@ internal fun ProfileIdentity(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .size(if (compact) 48.dp else 72.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (avatarUrl.isBlank()) {
-                Icon(
-                    Icons.Default.AccountCircle,
-                    contentDescription = null,
-                    modifier = Modifier.size(if (compact) 30.dp else 44.dp),
-                )
-            } else {
-                PosterImage(
-                    url = avatarUrl,
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-        }
+        ProfileAvatar(avatarUrl, compact)
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(if (compact) 1.dp else 4.dp),
@@ -94,18 +74,48 @@ internal fun ProfileIdentity(
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
                 identifier()
             }
-            if (lastOnline != null) Text(
-                lastOnline, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (description.isNotBlank()) Text(
-                description, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
-                color = if (compact) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-            )
-            if (actionCaption != null && onOpen != null) {
-                Text(actionCaption, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            }
+            ProfileDetails(lastOnline, description, compact, actionCaption.takeIf { onOpen != null })
         }
         if (onOpen != null) Icon(Icons.Default.ChevronRight, openLabel, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun ProfileAvatar(avatarUrl: String, compact: Boolean) {
+    Box(
+        modifier = Modifier
+            .size(if (compact) 48.dp else 72.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (avatarUrl.isBlank()) {
+            Icon(
+                Icons.Default.AccountCircle,
+                contentDescription = null,
+                modifier = Modifier.size(if (compact) 30.dp else 44.dp),
+            )
+        } else {
+            PosterImage(
+                url = avatarUrl,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProfileDetails(lastOnline: String?, description: String, compact: Boolean, actionCaption: String?) {
+    if (lastOnline != null) Text(
+        lastOnline, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    if (description.isNotBlank()) Text(
+        description, maxLines = 2, overflow = TextOverflow.Ellipsis,
+        style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+        color = if (compact) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+    )
+    if (actionCaption != null) {
+        Text(actionCaption, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
     }
 }

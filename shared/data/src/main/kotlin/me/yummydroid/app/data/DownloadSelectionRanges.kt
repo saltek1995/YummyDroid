@@ -8,6 +8,7 @@ data class DownloadEpisodeSlot(
 )
 
 /** A plain count describes availability only for the uninterrupted sequence 1..count. */
+@ConsistentCopyVisibility
 data class EpisodeCoverage internal constructor(
     val count: Int,
     val segments: List<String>,

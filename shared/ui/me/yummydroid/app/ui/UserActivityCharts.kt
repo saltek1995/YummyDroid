@@ -118,20 +118,7 @@ private fun ActivityCalendar(activity: UserWatchActivity, daysOnline: Int?, labe
         selected = index
         return true
     }
-    // Let up/down move between profile sections. The calendar is one remote and accessibility stop.
-    val browse = Modifier.onPreviewKeyEvent {
-        if (it.type != KeyEventType.KeyDown || it.isCtrlPressed || it.isAltPressed || it.isMetaPressed ||
-            it.isShiftPressed) return@onPreviewKeyEvent false
-        when (it.key) {
-            Key.DirectionLeft -> select(selected - 1)
-            Key.DirectionRight -> select(selected + 1)
-            else -> false
-        }
-    }.semantics(mergeDescendants = true) {
-        stateDescription = caption
-        progressBarRangeInfo = ProgressBarRangeInfo(selected.toFloat(), 0f..days.lastIndex.toFloat(), days.size - 2)
-        setProgress { select(it.roundToInt()) }
-    }
+    val browse = Modifier.calendarNavigation(days.size, { selected }, caption, ::select)
     ChartPanel(labels.activity, browse) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             if (daysOnline == null) {
@@ -171,6 +158,22 @@ private fun ActivityCalendar(activity: UserWatchActivity, daysOnline: Int?, labe
             color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
+
+// Let up/down move between profile sections. The calendar is one remote and accessibility stop.
+private fun Modifier.calendarNavigation(dayCount: Int, selected: () -> Int, caption: String, select: (Int) -> Boolean): Modifier =
+    onPreviewKeyEvent {
+        if (it.type != KeyEventType.KeyDown || it.isCtrlPressed || it.isAltPressed || it.isMetaPressed ||
+            it.isShiftPressed) return@onPreviewKeyEvent false
+        when (it.key) {
+            Key.DirectionLeft -> select(selected() - 1)
+            Key.DirectionRight -> select(selected() + 1)
+            else -> false
+        }
+    }.semantics(mergeDescendants = true) {
+        stateDescription = caption
+        progressBarRangeInfo = ProgressBarRangeInfo(selected().toFloat(), 0f..(dayCount - 1).toFloat(), dayCount - 2)
+        setProgress { select(it.roundToInt()) }
+    }
 
 private const val CalendarColumns = 14
 

@@ -37,6 +37,29 @@ class ClientBackTest {
         assertEquals(listOf("input", "page"), dispatch(page = true, title = true, scrolled = true))
     }
 
+    @Test fun holdingBackAfterHidingPlayerControlsDoesNotLeavePlayback() {
+        val events = mutableListOf<String>()
+        var visible = true
+        val hide: () -> Unit = {
+            visible = false
+            events += "hide controls"
+        }
+        fun back(repeated: Boolean = false) = dispatchClientBack(
+            hasModal = false, hasPage = false, hasParent = true,
+            home = ClientHomeBack(BrowseSection.Downloads, HomeBackAction.None, offline = true),
+            closeModal = { error("No modal") },
+            leavePage = { error("No page") },
+            navigateBack = { events += "return to title" },
+            hidePlayerControls = hide.takeIf { visible },
+            repeated = repeated,
+        )
+        assertEquals(true, back())
+        assertEquals(true, back(repeated = true))
+        assertEquals(listOf("hide controls"), events)
+        assertEquals(true, back())
+        assertEquals(listOf("hide controls", "return to title"), events)
+    }
+
     @Test fun titleReturnsToTopThenItsListBeforeLeaving() {
         assertEquals(listOf("input", "scroll title"), dispatch(title = true, scrolled = true, source = true))
         assertEquals(listOf("input", "restore source"), dispatch(title = true, source = true))

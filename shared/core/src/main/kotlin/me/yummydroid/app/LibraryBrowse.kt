@@ -36,7 +36,6 @@ data class LibraryPage(
         // Rehydrate just enough rows for the saved grid position after returning from details.
         do {
             currentCoroutineContext().ensureActive()
-            val existing = page.items.readyListOrEmpty()
             val reset = page.items !is LoadState.Ready
             val request = animePageRequest(page.items, page.paging, reset) ?: return page
             val response = try {
@@ -44,44 +43,67 @@ data class LibraryPage(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                // A validated network can still lose DNS or disconnect before the host reports
-                // it. With no downloads, the repository propagates this instead of a fallback.
                 currentCoroutineContext().ensureActive()
-                if (generateSequence<Throwable>(failure) { it.cause }.take(12).any {
-                        it is UnknownHostException || it is SocketException || it is SocketTimeoutException
-                    }) {
-                    return page.failed(offlineMessage).copy(offlineFallback = true)
-                }
-                return page.failed(failure.message?.takeIf { it.isNotBlank() } ?: offlineMessage)
+                return page.failed(failure, offlineMessage)
             }
             currentCoroutineContext().ensureActive()
             // Offline catalog fallback ignores account filters and can contain unrelated downloads.
             if (response.offlineFallback || OfflineFilterField.UserMarks in response.unsupportedOfflineFilters) {
                 return page.failed(offlineMessage).copy(offlineFallback = true)
             }
-            val merged = mergeAnimePage(existing, response.value, reset, LIBRARY_PAGE_SIZE, response.page)
-            // A changing list can put an entire page of duplicates at the cursor. Skip it,
-            // but stop if the server cycles through old pages, even in a different order.
-            val duplicate = merged.items.size == existing.size
-            if (!duplicate) skippedPages.clear()
-            val advanced = (merged.paging.nextOffset ?: merged.items.size) > request.offset &&
-                (!duplicate || skippedPages.add(response.value.mapTo(hashSetOf(), Anime::id)))
-            val more = advanced && merged.paging.canLoadMore
-            val index = response.libraryMarks
-            // Only a complete, default-ranked page set can stand in for every tab.
-            // A changing account must never put a removed title in a different list.
-            val complete = index != null && !more && filters.sort == AnimeSort.Top &&
-                filters.effectiveSortForward == AnimeSort.Top.forward && merged.items.all { it.id in index }
-            page = LibraryPage(
-                LoadState.Ready(merged.items),
-                merged.paging.copy(canLoadMore = more),
-                truncated = !advanced && merged.paging.canLoadMore ||
-                    (!more && (index?.size ?: 0) > merged.items.size),
-                snapshot = if (complete) LibraryTitles(merged.items, checkNotNull(index)) else null,
-                marks = index,
-            )
+            page = page.merge(filters, request, reset, response, skippedPages)
         } while (page.paging.canLoadMore && (skippedPages.isNotEmpty() || page.items.readyListOrEmpty().size <= restoreThrough))
         return page
+    }
+
+    private fun merge(
+        filters: BrowseFilters,
+        request: AnimePageRequest,
+        reset: Boolean,
+        response: RepositoryContent<List<Anime>>,
+        skippedPages: MutableSet<Set<Long>>,
+    ): LibraryPage {
+        val existing = items.readyListOrEmpty()
+        val merged = mergeAnimePage(existing, response.value, reset, LIBRARY_PAGE_SIZE, response.page)
+        // A changing list can put an entire page of duplicates at the cursor. Skip it,
+        // but stop if the server cycles through old pages, even in a different order.
+        val duplicate = merged.items.size == existing.size
+        if (!duplicate) skippedPages.clear()
+        val advanced = (merged.paging.nextOffset ?: merged.items.size) > request.offset &&
+            (!duplicate || skippedPages.add(response.value.mapTo(hashSetOf(), Anime::id)))
+        val more = advanced && merged.paging.canLoadMore
+        val index = response.libraryMarks
+        return LibraryPage(
+            LoadState.Ready(merged.items),
+            merged.paging.copy(canLoadMore = more),
+            truncated = !advanced && merged.paging.canLoadMore ||
+                (!more && (index?.size ?: 0) > merged.items.size),
+            snapshot = merged.completeSnapshot(filters, index, more),
+            marks = index,
+        )
+    }
+
+    // Only a complete, default-ranked page set can stand in for every tab.
+    // A changing account must never put a removed title in a different list.
+    private fun AnimePageMerge.completeSnapshot(
+        filters: BrowseFilters,
+        index: Map<Long, UserAnimeMark>?,
+        more: Boolean,
+    ): LibraryTitles? {
+        if (index == null || more) return null
+        if (filters.sort != AnimeSort.Top || filters.effectiveSortForward != AnimeSort.Top.forward) return null
+        if (items.any { it.id !in index }) return null
+        return LibraryTitles(items, index)
+    }
+
+    private fun failed(failure: Exception, offlineMessage: String): LibraryPage {
+        // A validated network can still lose DNS or disconnect before the host reports
+        // it. With no downloads, the repository propagates this instead of a fallback.
+        val disconnected = generateSequence<Throwable>(failure) { it.cause }.take(12).any {
+            it is UnknownHostException || it is SocketException || it is SocketTimeoutException
+        }
+        if (disconnected) return failed(offlineMessage).copy(offlineFallback = true)
+        return failed(failure.message?.takeIf { it.isNotBlank() } ?: offlineMessage)
     }
 
     private fun failed(message: String): LibraryPage =

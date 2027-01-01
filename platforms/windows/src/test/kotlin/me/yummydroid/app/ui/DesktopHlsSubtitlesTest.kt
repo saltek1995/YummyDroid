@@ -13,18 +13,18 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 class DesktopHlsSubtitlesTest {
     @Test
     fun selectedRemotePlaylistAttachesAsTimedWebVttBytes() = runBlocking {
-        val track = ResolvedSubtitleTrack(
-            "https://cdn.test/subs/en.m3u8", headers = mapOf("Referer" to "https://player.test/watch"),
+        val referrer = "https://player.test/watch"
+        val track = ResolvedSubtitleTrack("https://cdn.test/subs/en.m3u8", headers = mapOf("Referer" to referrer))
+        val cue = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n"
+        val resources = mapOf(
+            "/subs/en.m3u8" to "#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXTINF:5,\na.vtt\n#EXTINF:5,\nb.vtt\n#EXT-X-ENDLIST",
+            "/subs/a.vtt" to cue + "First",
+            "/subs/b.vtt" to cue + "Second",
         )
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
-            assertEquals("https://player.test/watch", request.header("Referer"))
-            val body = when (request.url.encodedPath) {
-                "/subs/en.m3u8" -> "#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXTINF:5,\na.vtt\n#EXTINF:5,\nb.vtt\n#EXT-X-ENDLIST"
-                "/subs/a.vtt" -> "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nFirst"
-                "/subs/b.vtt" -> "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nSecond"
-                else -> error("Unexpected subtitle request")
-            }
+            assertEquals(referrer, request.header("Referer"))
+            val body = resources.getValue(request.url.encodedPath)
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                 .body(body.toResponseBody()).build()
         }.build()

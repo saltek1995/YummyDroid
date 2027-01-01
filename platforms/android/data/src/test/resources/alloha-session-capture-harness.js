@@ -46,8 +46,20 @@ window.fetch = () => {
     captureHarness.fetchPromise = Promise.resolve(new Response(JSON.stringify({ time: 9876543210123, pnr: 'fetch-route', pnk: 'fetch-key' })));
     return captureHarness.fetchPromise;
 };
-window.runCaptureHarness = async () => {
-    const check = (condition, message) => { if (!condition) throw new Error(message); };
+
+const check = (condition, message) => { if (!condition) throw new Error(message); };
+
+function expectCaptureError(action, expected) {
+    try {
+        action();
+    } catch (error) {
+        if (!expected(error)) throw error;
+        return;
+    }
+    throw new Error('Expected the original transport or parser to throw');
+}
+
+function checkSocketCapture() {
     const url = 'wss://socket.test/stream?sid=one&v=2.1&t=10';
     const ws = new WebSocket(url, ['example']);
     check(WebSocket.OPEN === 1 && ws instanceof WebSocket, 'constructor compatibility');
@@ -56,9 +68,8 @@ window.runCaptureHarness = async () => {
     check(ws.send(template) === 'sent' && ws.sent === template, 'send must be transparent');
     const reportsBeforeFailedSend = captureHarness.reports.length;
     ws.failSend = true;
-    let sendThrew = false;
-    try { ws.send(JSON.stringify({ type: 'init' })); } catch (_) { sendThrew = true; }
-    check(sendThrew && captureHarness.reports.length === reportsBeforeFailedSend, 'failed send must not be captured as initialized');
+    expectCaptureError(() => ws.send(JSON.stringify({ type: 'init' })), error => error.message === 'not open');
+    check(captureHarness.reports.length === reportsBeforeFailedSend, 'failed send must not be captured as initialized');
     ws.failSend = false;
     ws.send(JSON.stringify({ type: 'init' }));
     check(captureHarness.reports.at(-1).startupEvent === 'init', 'successful init must be captured');
@@ -75,6 +86,23 @@ window.runCaptureHarness = async () => {
     window.player = { reloadManifestQuery: { query: 'fallback', guard: 'guard', getStreamToken: () => 'dynamic' } };
     captureHarness.timers.forEach(fn => fn());
     check(captureHarness.reports.at(-1).token === 'dynamic', 'getter must be called, not cloned');
+    return template;
+}
+
+function checkPlayerConfig() {
+    const unrelatedConfig = JSON.parse('{"ads":{"enabled":true},"value":3}', (key, value) => key === 'value' ? 4 : value);
+    check(unrelatedConfig.ads.enabled && unrelatedConfig.value === 4, 'unrelated JSON and reviver semantics preserved');
+    expectCaptureError(() => JSON.parse('{invalid'), error => error instanceof SyntaxError);
+    const hookedParse = JSON.parse;
+    player.config = JSON.parse(JSON.stringify({debug:false,mediaMetadata:{title:'fixture'},poster:'',
+        controls:['play-large','play','progress'],settings:['quality','audio','captions'],
+        ads:{enabled:true,replace:{keep:'value'},preroll:'fixture-ad',postroll:'',midroll:[]},session:{keep:'identity'}}));
+    check(player.config.ads.enabled === false && player.config.ads.replace.keep === 'value' &&
+        player.config.session.keep === 'identity', 'only the player advertising switch changes');
+    check(JSON.parse !== hookedParse, 'one-shot JSON wrapper is restored');
+}
+
+function checkPlayerStartup() {
     const container = document.createElement('div');
     container.innerHTML = '<video></video><button class="allplay__control--overlaid" data-allplay="play">Play</button>' +
         '<button class="allplay__control--overlaid" data-allplay="play-large-ads">Ad</button>';
@@ -103,22 +131,14 @@ window.runCaptureHarness = async () => {
     player.eventListeners = [{type:'playing',element:container,callback:function() { return renamedHelper(); }}];
     captureHarness.timers.forEach(fn => fn());
     check(normalClicks === 0, 'ad-enabled or unknown configuration must not start');
-    const unrelatedConfig = JSON.parse('{"ads":{"enabled":true},"value":3}', (key, value) => key === 'value' ? 4 : value);
-    check(unrelatedConfig.ads.enabled && unrelatedConfig.value === 4, 'unrelated JSON and reviver semantics preserved');
-    let badJsonThrew = false;
-    try { JSON.parse('{invalid'); } catch (_) { badJsonThrew = true; }
-    check(badJsonThrew, 'parse exceptions preserved');
-    const hookedParse = JSON.parse;
-    player.config = JSON.parse(JSON.stringify({debug:false,mediaMetadata:{title:'fixture'},poster:'',
-        controls:['play-large','play','progress'],settings:['quality','audio','captions'],
-        ads:{enabled:true,replace:{keep:'value'},preroll:'fixture-ad',postroll:'',midroll:[]},session:{keep:'identity'}}));
-    check(player.config.ads.enabled === false && player.config.ads.replace.keep === 'value' &&
-        player.config.session.keep === 'identity', 'only the player advertising switch changes');
-    check(JSON.parse !== hookedParse, 'one-shot JSON wrapper is restored');
+    checkPlayerConfig();
     captureHarness.timers.forEach(fn => fn());
     captureHarness.timers.forEach(fn => fn());
     check(normalClicks === 1 && adClicks === 0, 'discovery starts only exact normal player control once');
     check(player.volume === 0 && player.media.muted, 'hidden content startup is silent');
+}
+
+async function checkFetchCapture() {
     const beforeAdProbe = captureHarness.fetches;
     let advertisingBlocked = false;
     try { await fetch('https://imasdk.googleapis.com/cekh8i', {method:'HEAD',mode:'no-cors'}); }
@@ -134,6 +154,9 @@ window.runCaptureHarness = async () => {
     check(!fetchResponse.bodyUsed, 'capture must only consume a cloned fetch body');
     check((await fetchResponse.json()).pnk === 'fetch-key', 'original fetch response remains readable');
     check(captureHarness.fetches === 1, 'capture must not repeat HTTP requests');
+}
+
+function checkXhrCapture(template) {
     const xhr = new XMLHttpRequest();
     xhr.responseURL = new URL('/bnsi/movies/123', location.href).href;
     xhr.responseType = 'json'; xhr.response = { time: 9876543210999, pnr: 'xhr-route', pnk: 'xhr-key' };
@@ -149,6 +172,9 @@ window.runCaptureHarness = async () => {
     check(captureHarness.reports.at(-1).pnr === 'text-route' && captureHarness.reports.at(-1).pnk === 'text-key', 'text XHR advertised session capture without time');
     check(textXhr.responseText === originalText, 'text XHR body unchanged');
     check(captureHarness.reports.some(value => value.startTemplate === template), 'session template capture');
+}
+
+function checkTelemetryCapture() {
     const providerEvents = new URL('/events', location.href).href;
     const providerStat = new URL('/stat', location.href).href;
     const envelope = {token:'http-token', domain:'site.test', clientSessionId:'http-view', clientRequestId:'request',
@@ -159,7 +185,10 @@ window.runCaptureHarness = async () => {
     check(captureHarness.reports.at(-1).telemetry.envelope.clientSessionId === 'http-view', 'HTTP view preserved');
     const failed = new XMLHttpRequest(); failed.open('POST', providerStat); failed.failSend = true;
     const failedCount = captureHarness.reports.length;
-    try { failed.send('id=file&token=http-token&domain=site.test&percent=97'); } catch (_) {}
+    expectCaptureError(
+        () => failed.send('id=file&token=http-token&domain=site.test&percent=97'),
+        error => error.message === 'xhr failed',
+    );
     check(captureHarness.reports.length === failedCount, 'failed XHR cannot claim a sent milestone');
     const stat = new XMLHttpRequest(); stat.open('POST', providerStat);
     stat.send('id=file&token=http-token&domain=site.test&type=mgpo&info[wasm]=true&info[resolution][screenWidth]=1280');
@@ -171,12 +200,20 @@ window.runCaptureHarness = async () => {
     const beforeCrossOrigin = captureHarness.reports.length;
     fetch('https://unrelated.test/events', {method:'POST',body});
     check(captureHarness.reports.length === beforeCrossOrigin, 'cross-origin telemetry excluded');
+    return { providerEvents, providerStat, body, stat, beaconBody };
+}
+
+async function checkFailedDelivery({ providerEvents, body }) {
     await Promise.resolve();
     captureHarness.rejectFetch = true;
     const failedFetchCount = captureHarness.fetches;
-    await fetch(providerEvents, {method:'POST',body}).catch(() => {});
+    const failure = await fetch(providerEvents, {method:'POST',body}).catch(error => error);
+    check(failure.message === 'offline failure', 'original fetch failure must reach the caller');
     check(captureHarness.fetches === failedFetchCount + 1, 'failed telemetry is never retried by capture');
     check(captureHarness.reports.at(-1).telemetry.deliveryFailed === true, 'failure retained as diagnostic only');
+}
+
+async function checkSessionHandoff({ providerEvents, providerStat, body, stat, beaconBody }) {
     captureHarness.deferFetch = true;
     const deferred = fetch(providerEvents, {method:'POST',body});
     const deferredXhr = new XMLHttpRequest(); deferredXhr.open('POST', providerStat); deferredXhr.deferEnd = true;
@@ -197,4 +234,14 @@ window.runCaptureHarness = async () => {
     check(JSON.stringify(counts) === JSON.stringify([captureHarness.fetches,captureHarness.sends,captureHarness.beacons]), 'retired provider sends suppressed');
     fetch('https://unrelated.test/events', {method:'POST',body});
     check(captureHarness.fetches === counts[0]+1, 'unrelated transport survives handoff');
+}
+
+window.runCaptureHarness = async () => {
+    const template = checkSocketCapture();
+    checkPlayerStartup();
+    await checkFetchCapture();
+    checkXhrCapture(template);
+    const telemetry = checkTelemetryCapture();
+    await checkFailedDelivery(telemetry);
+    await checkSessionHandoff(telemetry);
 };

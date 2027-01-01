@@ -34,31 +34,47 @@ class WatchHistoryRuntimeTest {
     private suspend fun assertStaleHistoryRejected(reset: Boolean, singleAnime: Boolean = false) = kotlinx.coroutines.coroutineScope {
         val old = watchHistoryProgress(1, 10, positionMs = 100, updatedAtMs = 100)
         val newer = old.copy(positionMs = 900, updatedAtMs = 900)
-        val stored = mutableListOf(old)
-        var revision = 0L
+        val history = PendingHistoryRefresh(old)
+        val coordinator = history.coordinator
+        val load = async(start = CoroutineStart.UNDISPATCHED) {
+            if (singleAnime) {
+                val expected = coordinator.readHistoryRevision()
+                val remote = coordinator.fetchRemoteHistory().getOrThrow()
+                coordinator.storeRemoteAnimeHistory(1L, remote.filter { it.animeId == 1L }, expected)
+            } else {
+                coordinator.load(WatchHistoryRefreshPlan(false), { true }, {}, { false })
+            }
+        }
+        history.requested.await()
+        val local = if (reset) emptyList() else listOf(newer)
+        history.editLocally(local)
+        history.response.complete(listOf(old))
+
+        val result = load.await()
+        if (singleAnime) {
+            assertNull(result)
+        } else {
+            val resolution = result as WatchHistoryResolution.Ready
+            assertEquals(if (reset) emptyList() else listOf(1L), resolution.anime.map { it.id })
+        }
+        assertEquals(0, history.replacements)
+        assertEquals(local, history.stored)
+    }
+
+    private class PendingHistoryRefresh(initial: PlaybackProgress) {
+        val stored = mutableListOf(initial)
         val response = CompletableDeferred<List<PlaybackProgress>>()
         val requested = CompletableDeferred<Unit>()
         var replacements = 0
+            private set
+        private var revision = 0L
+
         val coordinator = WatchHistoryCoordinator(
             readProgress = { stored.toList() },
             saveProgressIfNewer = {},
             readHistoryRevision = { revision },
-            replaceHistoryIfRevision = { entries, expected ->
-                if (expected != revision) null else {
-                    replacements++
-                    stored.clear()
-                    stored.addAll(entries)
-                    ++revision
-                }
-            },
-            replaceAnimeHistoryIfRevision = { animeId, entries, expected ->
-                if (expected != revision) null else {
-                    replacements++
-                    stored.removeAll { it.animeId == animeId }
-                    stored.addAll(entries)
-                    ++revision
-                }
-            },
+            replaceHistoryIfRevision = { entries, expected -> replace(entries, expected) },
+            replaceAnimeHistoryIfRevision = { animeId, entries, expected -> replace(entries, expected, animeId) },
             readCachedAnime = { emptyMap() },
             saveCachedAnime = {},
             fetchHistoryPage = { _, offset ->
@@ -70,30 +86,20 @@ class WatchHistoryRuntimeTest {
             fetchAnimeSummary = ::watchHistoryAnime,
             ioDispatcher = Dispatchers.Unconfined,
         )
-        val load = async(start = CoroutineStart.UNDISPATCHED) {
-            if (singleAnime) {
-                val expected = coordinator.readHistoryRevision()
-                val remote = coordinator.fetchRemoteHistory().getOrThrow()
-                coordinator.storeRemoteAnimeHistory(1L, remote.filter { it.animeId == 1L }, expected)
-            } else {
-                coordinator.load(WatchHistoryRefreshPlan(false), { true }, {}, { false })
-            }
-        }
-        requested.await()
-        stored.clear()
-        if (!reset) stored.add(newer)
-        revision++
-        response.complete(listOf(old))
 
-        val result = load.await()
-        if (singleAnime) {
-            assertNull(result)
-        } else {
-            val resolution = result as WatchHistoryResolution.Ready
-            assertEquals(if (reset) emptyList() else listOf(1L), resolution.anime.map { it.id })
+        fun editLocally(entries: List<PlaybackProgress>) {
+            stored.clear()
+            stored.addAll(entries)
+            revision++
         }
-        assertEquals(0, replacements)
-        assertEquals(if (reset) emptyList() else listOf(newer), stored)
+
+        private fun replace(entries: List<PlaybackProgress>, expected: Long, animeId: Long? = null): Long? {
+            if (expected != revision) return null
+            replacements++
+            if (animeId == null) stored.clear() else stored.removeAll { it.animeId == animeId }
+            stored.addAll(entries)
+            return ++revision
+        }
     }
 
     @Test

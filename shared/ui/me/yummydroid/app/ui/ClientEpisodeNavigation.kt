@@ -119,37 +119,10 @@ internal fun EpisodeJumpDialog(
                     maxOf(YummySizes.actionSize, labelHeight.toDp() * 2 + YummySpacing.xs * 2)
                 }
                 Layout(modifier = input.navigationVerticalScroll(scroll), content = {
-                    OutlinedTextField(
-                        colors = shelfFieldColors(),
-                        shape = YummyRadii.actionShape,
-                        value = query,
-                        onValueChange = { query = it },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                            .navigationEntryFocus(!television)
-                            .onFocusChanged { if (it.hasFocus) focusRange = false }
-                            .episodeActionKeys({ it == Key.Enter || it == Key.NumPadEnter }, choose)
-                            .navigationFocusTarget(textInput = true),
-                        label = { Text(uiText(R.string.ux_episode_number)) },
-                        trailingIcon = {
-                            val hint = uiText(R.string.ux_jump_episode)
-                            ActionHint(hint) {
-                                IconButton(
-                                    onClick = choose,
-                                    enabled = query.isNotBlank(),
-                                    shape = YummyRadii.actionShape,
-                                    modifier = Modifier.navigationFocusTarget(enabled = query.isNotBlank()),
-                                ) {
-                                    Icon(Icons.AutoMirrored.Filled.ArrowForward, hint)
-                                }
-                            }
-                        },
-                        isError = missing,
-                        supportingText = if (missing) {
-                            { Text(uiText(R.string.client_episode_missing)) }
-                        } else null,
-                        keyboardActions = KeyboardActions(onGo = { choose() }),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Go),
+                    EpisodeJumpField(
+                        query, missing, television, choose,
+                        onQuery = { query = it },
+                        onFocus = { focusRange = false },
                     )
                     EpisodeRangeGrid(videos, layout, grid, focusRange, rowHeight, gap, onSelect)
                 }) { children, constraints ->
@@ -179,6 +152,49 @@ internal fun EpisodeJumpDialog(
             }
         },
         confirmButton = null,
+    )
+}
+
+@Composable
+private fun EpisodeJumpField(
+    query: String,
+    missing: Boolean,
+    television: Boolean,
+    choose: () -> Unit,
+    onQuery: (String) -> Unit,
+    onFocus: () -> Unit,
+) {
+    OutlinedTextField(
+        colors = shelfFieldColors(),
+        shape = YummyRadii.actionShape,
+        value = query,
+        onValueChange = onQuery,
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth()
+            .navigationEntryFocus(!television)
+            .onFocusChanged { if (it.hasFocus) onFocus() }
+            .episodeActionKeys({ it == Key.Enter || it == Key.NumPadEnter }, choose)
+            .navigationFocusTarget(textInput = true),
+        label = { Text(uiText(R.string.ux_episode_number)) },
+        trailingIcon = {
+            val hint = uiText(R.string.ux_jump_episode)
+            ActionHint(hint) {
+                IconButton(
+                    onClick = choose,
+                    enabled = query.isNotBlank(),
+                    shape = YummyRadii.actionShape,
+                    modifier = Modifier.navigationFocusTarget(enabled = query.isNotBlank()),
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, hint)
+                }
+            }
+        },
+        isError = missing,
+        supportingText = if (missing) {
+            { Text(uiText(R.string.client_episode_missing)) }
+        } else null,
+        keyboardActions = KeyboardActions(onGo = { choose() }),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Go),
     )
 }
 

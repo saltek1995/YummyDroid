@@ -143,7 +143,7 @@ class ProgressiveMp4Test {
     }
 
     @Test
-    fun rejectsMalformedTracksAndDecodeTimelines() {
+    fun rejectsMalformedTracksAndDecodeTimelines() = withStagingChannel {
         reject { configure(video.copy(entry = entry("encv", 86, "avcC"))) }
         reject { configure(video.copy(entry = ByteArray(1_048_577))) }
         reject { configure(video.copy(timescale = 0)) }
@@ -156,7 +156,7 @@ class ProgressiveMp4Test {
     }
 
     @Test
-    fun rejectsIncompleteVideoAndMissingTruncatedOrShiftedAudio() {
+    fun rejectsIncompleteVideoAndMissingTruncatedOrShiftedAudio() = withStagingChannel {
         reject { finish(1000) }
         reject { oneSecond(); finish(2000) }
         reject { configure(audio); oneSecond(); finish(1000) }
@@ -178,8 +178,20 @@ class ProgressiveMp4Test {
         repeat(25) { i -> sample(VIDEO, packet(i), i * 40L, i * 40L, 40, i == 0) }
     }
 
-    private fun reject(block: ProgressiveMp4.() -> Unit) {
-        assertFailsWith<IllegalArgumentException> { writeMovie { configure(video); block() } }
+    private fun withStagingChannel(checks: FileChannel.() -> Unit) {
+        val path = Files.createTempFile("reject", ".mp4")
+        try {
+            FileChannel.open(path, WRITE).use(checks)
+        } finally {
+            Files.deleteIfExists(path)
+        }
+    }
+
+    private fun FileChannel.reject(block: ProgressiveMp4.() -> Unit) {
+        // A fresh muxer needs an empty channel. Reuse the open file for the next invalid input.
+        truncate(0)
+        val movie = ProgressiveMp4(this).apply { configure(video) }
+        assertFailsWith<IllegalArgumentException> { movie.block() }
     }
 
     private fun writeMovie(block: ProgressiveMp4.() -> Unit): ByteBuffer {

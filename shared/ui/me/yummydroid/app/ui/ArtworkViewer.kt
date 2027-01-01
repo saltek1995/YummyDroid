@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -99,29 +100,40 @@ internal fun ArtworkViewer(
                 val label = description ?: uiText(R.string.ui_screenshot_position, index + 1, urls.size)
                 ArtworkImage(urls[index], label, if (pager.currentPage == index) ArtworkPage.Current else ArtworkPage.Adjacent)
             }
-            Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(YummySpacing.sm)) {
-                if (mouse) {
-                    ViewerAction(Icons.Default.Close, uiText(R.string.ui_close), Modifier.align(Alignment.TopEnd), close)
-                    if (pager.currentPage > 0) {
-                        ViewerAction(Icons.Default.ChevronLeft, uiText(R.string.gallery_previous), Modifier.align(Alignment.CenterStart)) {
-                            command(ScreenshotViewerCommand.Previous)
-                        }
-                    }
-                    if (pager.currentPage < urls.lastIndex) {
-                        ViewerAction(Icons.Default.ChevronRight, uiText(R.string.gallery_next), Modifier.align(Alignment.CenterEnd)) {
-                            command(ScreenshotViewerCommand.Next)
-                        }
-                    }
-                }
-                if (urls.size > 1) {
-                    Text(
-                        uiText(R.string.gallery_position, pager.currentPage + 1, urls.size),
-                        Modifier.align(Alignment.BottomCenter).background(ViewerScrim, CircleShape)
-                            .padding(horizontal = YummySpacing.md, vertical = YummySpacing.xs),
-                        color = Color.White, style = MaterialTheme.typography.labelMedium,
-                    )
+            ArtworkControls(mouse, pager, urls.size, close, ::command)
+        }
+    }
+}
+
+@Composable
+private fun ArtworkControls(
+    mouse: Boolean,
+    pager: PagerState,
+    count: Int,
+    close: () -> Unit,
+    command: (ScreenshotViewerCommand) -> Boolean,
+) {
+    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(YummySpacing.sm)) {
+        if (mouse) {
+            ViewerAction(Icons.Default.Close, uiText(R.string.ui_close), Modifier.align(Alignment.TopEnd), close)
+            if (pager.currentPage > 0) {
+                ViewerAction(Icons.Default.ChevronLeft, uiText(R.string.gallery_previous), Modifier.align(Alignment.CenterStart)) {
+                    command(ScreenshotViewerCommand.Previous)
                 }
             }
+            if (pager.currentPage < count - 1) {
+                ViewerAction(Icons.Default.ChevronRight, uiText(R.string.gallery_next), Modifier.align(Alignment.CenterEnd)) {
+                    command(ScreenshotViewerCommand.Next)
+                }
+            }
+        }
+        if (count > 1) {
+            Text(
+                uiText(R.string.gallery_position, pager.currentPage + 1, count),
+                Modifier.align(Alignment.BottomCenter).background(ViewerScrim, CircleShape)
+                    .padding(horizontal = YummySpacing.md, vertical = YummySpacing.xs),
+                color = Color.White, style = MaterialTheme.typography.labelMedium,
+            )
         }
     }
 }

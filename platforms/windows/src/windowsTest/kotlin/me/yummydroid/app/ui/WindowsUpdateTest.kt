@@ -2,6 +2,7 @@ package me.yummydroid.app.ui
 
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Path
@@ -21,12 +22,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import me.yummydroid.app.data.AppUpdateInfo
+import me.yummydroid.app.data.HttpRequestPolicy
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.asResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
@@ -45,6 +50,79 @@ class WindowsUpdateTest {
     private val stages: List<File>
         get() = root.listFiles().orEmpty().filter { it.name.startsWith(".yd-") }
 
+    private val launcher get() = root.resolve("YummyDroid.exe").toPath()
+
+    @Test
+    fun packagedRetryRechecksTheInstalledVersionAfterNetworkLoss() = runBlocking {
+        val offer = release(zip(image()))
+        val progress = mutableListOf<Int>()
+        val offline = object : HttpRequestPolicy() {
+            override fun beforeRequest(): Unit = throw IOException("offline")
+            override fun onResponse(statusCode: Int) = error("No request should leave the test")
+        }
+        withContext(offline) {
+            withProperty("os.arch", "amd64") {
+                withProperty("jpackage.app-path", launcher.toString()) {
+                    withProperty("jpackage.app-version", "1.0.0") {
+                        assertFailsWith<IOException> { prepareWindowsUpdate(offer) { progress.add(it) } }
+                    }
+                    assertEquals(listOf(0), progress)
+                    assertTrue(stages.isEmpty())
+                    withProperty("jpackage.app-version", "2.0.0") {
+                        assertFailsWith<IllegalArgumentException> { prepareWindowsUpdate(offer) { progress.add(it) } }
+                    }
+                    assertEquals(listOf(0), progress)
+                    assertTrue(stages.isEmpty())
+                }
+            }
+        }
+    }
+
+    @Test
+    fun truncatedStreamCanBeRetriedButAnIncompleteStagedImageCannotRestart() = runBlocking {
+        val bytes = zip(image())
+        val offer = release(bytes)
+        val progress = mutableListOf<Int>()
+        var attempts = 0
+        val client = OkHttpClient.Builder().followRedirects(false).addInterceptor { chain ->
+            val payload = if (++attempts == 1) bytes.copyOf(bytes.size / 2) else bytes
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("fixture").body(Buffer().write(payload).asResponseBody()).build()
+        }.build()
+        suspend fun prepare() = stageWindowsUpdate(offer, launcher, "1.0.0", client) { progress.add(it) }
+
+        assertFailsWith<IllegalStateException> { prepare() }
+        assertTrue(progress.last() in 1..99)
+        assertTrue(stages.isEmpty())
+        progress.clear()
+        val prepared = prepare()
+        prepared.use {
+            assertEquals(2, attempts)
+            assertEquals(0, progress.first())
+            assertEquals(100, progress.last())
+            val stage = stages.single()
+            val replacement = stage.resolve("YummyDroid")
+            checkWindowsImage(replacement.toPath(), "2.0.0")
+            assertTrue(replacement.resolve("app/client-player.jar").delete())
+            assertFailsWith<IllegalStateException> { it.installOnExit() }
+            assertTrue(stage.isDirectory)
+            assertFalse(stage.resolve("ready").exists())
+        }
+        assertTrue(stages.isEmpty())
+        assertFailsWith<IllegalStateException> { prepared.installOnExit() }
+        checkWindowsImage(root.toPath(), "1.0.0")
+        assertEquals("1.0.0", launcher.toFile().readText())
+    }
+
+    private inline fun withProperty(name: String, value: String, block: () -> Unit) {
+        val previous = System.setProperty(name, value)
+        try {
+            block()
+        } finally {
+            if (previous == null) System.clearProperty(name) else System.setProperty(name, previous)
+        }
+    }
+
     @Test
     fun signedRedirectAndDotNetArchivePrepareWithoutReplacingAnythingUntilConfirmed() = runBlocking {
         val progress = mutableListOf<Int>()
@@ -62,6 +140,35 @@ class WindowsUpdateTest {
             assertFalse(stage.resolve("update.zip").exists())
             checkWindowsImage(root.toPath(), "1.0.0")
         }
+        assertTrue(stages.isEmpty())
+    }
+
+    @Test
+    fun unpackingHandlesImplicitParentsAndLateDirectoryEntriesPerArchive() = runBlocking {
+        val files = linkedMapOf(
+            "app/assets/icons/first.png" to "first",
+            "app/assets/" to "",
+            "app/assets/empty/" to "",
+            "app/assets/icons/" to "",
+            "app/assets/icons/second.png" to "second",
+        )
+        val bytes = zip(files + image())
+        repeat(2) {
+            prepare(bytes).use {
+                val assets = stages.single().resolve("YummyDroid/app/assets")
+                assertEquals("first", assets.resolve("icons/first.png").readText())
+                assertEquals("second", assets.resolve("icons/second.png").readText())
+                assertTrue(assets.resolve("empty").isDirectory)
+            }
+        }
+        assertTrue(stages.isEmpty())
+    }
+
+    @Test
+    fun cachedDirectoriesStillRejectAliasesAndNonemptyDirectoryEntries() = runBlocking {
+        val files = image() + ("app/" to "")
+        assertFailsWith<IllegalArgumentException> { prepare(zip(files + ("app\\" to ""))) }
+        assertFailsWith<IllegalArgumentException> { prepare(zip(files + ("app/" to "payload"))) }
         assertTrue(stages.isEmpty())
     }
 
@@ -96,6 +203,30 @@ class WindowsUpdateTest {
     }
 
     @Test
+    fun replacingTheInstalledClientBeforeRestartInvalidatesThePendingUpdate() = runBlocking {
+        prepare(zip(image())).use { prepared ->
+            val stage = stages.single()
+            for ((file, content) in image("3.0.0")) root.resolve(file).writeText(content)
+            assertFailsWith<IllegalStateException> { prepared.installOnExit() }
+            assertFalse(stage.resolve("ready").exists())
+            checkWindowsImage(stage.resolve("YummyDroid").toPath(), "2.0.0")
+        }
+        assertTrue(stages.isEmpty())
+        checkWindowsImage(root.toPath(), "3.0.0")
+        assertEquals("3.0.0", launcher.toFile().readText())
+    }
+
+    @Test
+    fun anIncompleteImageNeverReportsOneHundredPercent() = runBlocking {
+        val progress = mutableListOf<Int>()
+        val incomplete = zip(image() - "app/client-player.jar")
+        assertFails { prepare(incomplete) { progress.add(it) } }
+        assertEquals(99, progress.last())
+        assertTrue(stages.isEmpty())
+        checkWindowsImage(root.toPath(), "1.0.0")
+    }
+
+    @Test
     fun rejectsTraversalAliasesAndIncompleteOrWrongImages() = runBlocking {
         for (path in listOf("../outside", "app/../../outside", "app/..\\..\\outside", "app/C:/file",
             "app/nul.jar", "app/DESKTOP.jar", "app/a:stream", "app/.. /escape", "unknown/file")) {
@@ -124,7 +255,7 @@ class WindowsUpdateTest {
     }
 
     @Test
-    fun cancellationDuringTransferAndBeforeUnpackingRemovesStaging() = runBlocking {
+    fun cancellationDuringTransferAndAfterVerificationRemovesStaging() = runBlocking {
         for (cancelAt in listOf(99, 100)) {
             assertFailsWith<CancellationException> {
                 coroutineScope {
@@ -136,23 +267,68 @@ class WindowsUpdateTest {
     }
 
     @Test
+    fun aPreviousReadyMarkerCannotAuthorizeARestart() = runBlocking {
+        prepare(zip(image())).use { prepared ->
+            val marker = stages.single().resolve("ready")
+            marker.writeText("stale")
+            assertFailsWith<IllegalStateException> { prepared.installOnExit() }
+            assertEquals("stale", marker.readText())
+            assertTrue(marker.delete())
+            assertTrue(marker.mkdir())
+            assertFailsWith<IllegalStateException> { prepared.installOnExit() }
+        }
+        assertTrue(stages.isEmpty())
+        checkWindowsImage(root.toPath(), "1.0.0")
+    }
+
+    @Test
+    fun helperConfirmsOnlyAfterOpeningTheCurrentProcess() {
+        assumeTrue(System.getProperty("os.name").startsWith("Windows"))
+        val blocker = temporary.newFile("blocked")
+        blocker.writeText("keep")
+        assertFailsWith<IllegalStateException> { launchWindowsUpdateHelper(blocker.toPath()) }
+        assertEquals("keep", blocker.readText())
+
+        val stage = temporary.newFolder("stage")
+        val helper = launchWindowsUpdateHelper(stage.toPath())
+        try {
+            assertTrue(helper.isAlive)
+            assertTrue(stage.resolve("ready").isFile)
+            assertFalse(stage.resolve("backup").exists())
+        } finally {
+            helper.destroyForcibly()
+            assertTrue(helper.waitFor(10, java.util.concurrent.TimeUnit.SECONDS))
+        }
+    }
+
+    @Test
     fun helperRestoresOriginalOnBackupMoveOrStartupFailureAndKeepsCleanExit() = runBlocking {
         assumeTrue(System.getProperty("os.name").startsWith("Windows"))
-        for (failure in listOf("backup", "move", "startup", "none")) {
-            prepare(zip(image())).use {
-                val stage = stages.single()
-                if (failure == "backup") stage.resolve("backup").writeText("blocked")
-                if (failure == "move") check(stage.resolve("YummyDroid/vlc").renameTo(stage.resolve("missing-vlc")))
-                val launches = root.resolve("restart.txt")
-                launches.writeText("")
-                runHelperWithProcess(stage, failStartup = failure == "startup")
-                val version = if (failure == "none") "2.0.0" else "1.0.0"
-                for ((file, content) in image(version)) assertEquals(content, root.resolve(file).readText())
-                val expected = if (failure == "startup") listOf("2.0.0", "1.0.0") else listOf(version)
-                assertEquals(expected, launches.readLines())
-                assertEquals("keep", root.resolve("личный файл.txt").readText())
-                assertFalse(stage.exists())
+        checkHelperInstall(listOf("1.0.0")) { stage ->
+            stage.resolve("backup").writeText("blocked")
+        }
+        checkHelperInstall(listOf("1.0.0")) { stage ->
+            check(stage.resolve("YummyDroid/vlc").renameTo(stage.resolve("missing-vlc")))
+        }
+        checkHelperInstall(listOf("2.0.0", "1.0.0"), failStartup = true)
+        checkHelperInstall(listOf("2.0.0"))
+    }
+
+    private suspend fun checkHelperInstall(
+        expectedLaunches: List<String>, failStartup: Boolean = false, changeStage: (File) -> Unit = {},
+    ) {
+        prepare(zip(image())).use {
+            val stage = stages.single()
+            changeStage(stage)
+            val launches = root.resolve("restart.txt")
+            launches.writeText("")
+            runHelperWithProcess(stage, failStartup)
+            for ((file, content) in image(expectedLaunches.last())) {
+                assertEquals(content, root.resolve(file).readText(), file)
             }
+            assertEquals(expectedLaunches, launches.readLines())
+            assertEquals("keep", root.resolve("личный файл.txt").readText())
+            assertFalse(stage.exists())
         }
     }
 

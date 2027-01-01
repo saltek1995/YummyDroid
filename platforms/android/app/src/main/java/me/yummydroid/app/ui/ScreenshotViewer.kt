@@ -13,6 +13,7 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
 import coil.size.Scale
+import coil.size.Size
 import kotlin.math.sqrt
 import me.saket.telephoto.zoomable.rememberZoomableState
 import me.saket.telephoto.zoomable.zoomable
@@ -66,7 +67,7 @@ internal fun ScreenshotImage(url: String, label: String?, modifier: Modifier, ar
         val cacheBytes = remember(context) { context.imageLoader.memoryCache?.maxSize ?: 0 }
         val edge = viewerDecodeEdge(maxOf(window.width, window.height), cacheBytes, artwork.page == ArtworkPage.Current)
         remember(context, imageUrl, networkPolicy, artwork.attempt, edge) {
-            viewerImageRequest(context, imageUrl, edge, networkPolicy, artwork.attempt)
+            viewerImageRequest(context, imageUrl, Size(edge, edge), networkPolicy, artwork.attempt)
         }
     }
     var load by remember(request) { mutableStateOf(ArtworkLoad.Loading) }
@@ -94,13 +95,13 @@ internal fun viewerDecodeEdge(screenEdge: Int, cacheBytes: Int, current: Boolean
 internal fun viewerImageRequest(
     context: android.content.Context,
     url: String,
-    edge: Int,
+    size: Size,
     networkPolicy: CachePolicy,
     retry: Int,
 ): ImageRequest = ImageRequest.Builder(context)
     .data(url)
     .networkCachePolicy(networkPolicy)
-    .size(edge, edge)
+    .size(size)
     .scale(Scale.FIT)
     .precision(Precision.INEXACT)
     .memoryCacheKey("viewer:$url")

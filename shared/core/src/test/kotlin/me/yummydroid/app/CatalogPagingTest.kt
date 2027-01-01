@@ -286,6 +286,7 @@ class CatalogPagingTest {
         assertNull(loader.load(CatalogLoad.Enter))
         assertEquals(LoadState.Ready(emptyList()), visible.items)
         assertFalse(visible.paging.canLoadMore)
+        assertNull(loader.load(CatalogLoad.More))
         assertEquals(listOf(40, 0), offsets)
     }
 

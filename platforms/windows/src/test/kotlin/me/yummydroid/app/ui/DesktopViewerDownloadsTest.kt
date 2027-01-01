@@ -5,6 +5,7 @@ import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -193,7 +194,7 @@ class DesktopViewerDownloadsTest {
                 resolved += owner
                 listOf(video(item.id))
             }
-            DesktopDownloadTickets.updatesFor(directory).withLock {
+            DesktopDownloadLocks.updatesFor(directory).withLock {
                 downloads.switchViewer(41)
                 yield()
                 assertTrue(downloads.tasks.isEmpty())
@@ -218,22 +219,29 @@ class DesktopViewerDownloadsTest {
         }
     }
 
+    private fun seedGuestTickets() {
+        fun ticket(id: Long, state: DownloadTaskState?) {
+            DesktopDownloadTickets.save(folder.root, DesktopDownloadTicket(video(id), "Title", id, pendingState = state))
+        }
+        // The first three are eligible for automatic resume until the guest switches away.
+        ticket(1, DownloadTaskState.Queued)
+        ticket(2, DownloadTaskState.Running)
+        ticket(3, DownloadTaskState.Interrupted)
+        ticket(4, DownloadTaskState.Failed)
+        ticket(5, DownloadTaskState.Paused)
+        ticket(6, null) // Legacy ticket
+        ticket(7, DownloadTaskState.Running) // A completed file already exists for this ticket.
+    }
+
     @Test
     fun replacementQueueWaitsForGuestPauseEvenWhenTheInitialScanWasBlocked() = runBlocking {
         withTimeout(5_000) {
-            val states = listOf(
-                DownloadTaskState.Queued, DownloadTaskState.Running, DownloadTaskState.Interrupted,
-                DownloadTaskState.Failed, DownloadTaskState.Paused, null, DownloadTaskState.Running,
-            )
-            states.forEachIndexed { index, state ->
-                val id = index + 1L
-                DesktopDownloadTickets.save(folder.root, DesktopDownloadTicket(video(id), "Title", id, pendingState = state))
-            }
+            seedGuestTickets()
             val published = save(folder.root, video(7), "published")
             val downloads = DesktopDownloads(this, folder.root)
             val reopened = fixtureDownloads(this, folder.root) { _, _, _, _, _ -> throw AssertionError("Unexpected transfer") }
             reopened.resolveVideos = { _, _ -> throw AssertionError("Unexpected resolution") }
-            DesktopDownloadTickets.updatesFor(folder.root).withLock {
+            DesktopDownloadLocks.updatesFor(folder.root).withLock {
                 downloads.refresh()
                 yield()
                 downloads.switchViewer(41)
@@ -246,10 +254,42 @@ class DesktopViewerDownloadsTest {
             assertEquals(4L, reopened.tasks.single { it.failed }.video.id)
             assertTrue(reopened.tasks.none { it.autoResume })
             assertEquals(
-                List(3) { DownloadTaskState.Paused } + states.drop(3),
+                listOf(
+                    DownloadTaskState.Paused, DownloadTaskState.Paused, DownloadTaskState.Paused,
+                    DownloadTaskState.Failed, DownloadTaskState.Paused, null, DownloadTaskState.Running,
+                ),
                 DesktopDownloadTickets.read(folder.root).map { it.pendingState },
             )
         }
+    }
+
+    @Test
+    fun incompleteScanRecoversOnlyTheTicketThatWasPreviouslyUnreadable() = runBlocking {
+        val missing = folder.root.resolve(desktopMp4FileName(video(2)) + ".info")
+        val directory = object : File(folder.root.path) {
+            override fun listFiles(): Array<File> {
+                val listed = checkNotNull(super.listFiles())
+                // A directory listing can outlive a file during a replacement.
+                return if (missing.exists()) listed else listed + missing
+            }
+        }
+        fun pause(id: Long) = DesktopDownloadTickets.save(
+            directory, DesktopDownloadTicket(video(id), "Title", id, pendingState = DownloadTaskState.Paused),
+        )
+        val downloads = fixtureDownloads(this, directory) { _, _, _, _, _ -> error("Unexpected transfer") }
+        suspend fun refresh() {
+            val done = CompletableDeferred<Unit>()
+            downloads.refresh { done.complete(Unit) }
+            withTimeout(5_000) { done.await() }
+        }
+        pause(1)
+        refresh()
+        val first = downloads.tasks.single()
+        pause(2)
+        refresh()
+        assertEquals(listOf(1L, 2L), downloads.tasks.map { it.video.id })
+        assertTrue(downloads.tasks.first() === first)
+        assertTrue(downloads.tasks.all { it.paused })
     }
 
     @Test
@@ -262,7 +302,7 @@ class DesktopViewerDownloadsTest {
             downloads.savedTitlesFor(41)
             assertNull(downloads.recordings)
             downloads.switchViewer(52)
-            val updates = DesktopDownloadTickets.updatesFor(directory)
+            val updates = DesktopDownloadLocks.updatesFor(directory)
             updates.withLock {
                 assertTrue(directory.delete())
                 assertTrue(directory.mkdir())
@@ -401,34 +441,40 @@ class DesktopViewerDownloadsTest {
         }
     }
 
+    private inner class DelayedCleanup {
+        val started = mutableListOf<File>()
+        val first = CompletableDeferred<(Long, Long) -> Unit>()
+        val finishCleanup = CompletableDeferred<Unit>()
+
+        fun queue(scope: CoroutineScope) = fixtureDownloads(scope, folder.root) { item, directory, _, _, progress ->
+            started.add(directory)
+            if (started.size == 1) {
+                val partial = directory.resolve("YummyDroid-test.part").apply { writeText("partial") }
+                progress(12, 100)
+                first.complete(progress)
+                try {
+                    awaitCancellation()
+                } finally {
+                    withContext(NonCancellable) {
+                        withTimeout(5_000) { finishCleanup.await() }
+                        partial.delete()
+                    }
+                }
+            }
+            assertFalse(directory.resolve("YummyDroid-test.part").exists())
+            save(directory, item, "complete")
+        }
+    }
+
     @Test
     fun switchingPausesActiveAndWaitingTasksAndDoesNotBlockAnotherViewerDuringCleanup() = runBlocking {
         withTimeout(5_000) {
-            val started = mutableListOf<File>()
-            val first = CompletableDeferred<(Long, Long) -> Unit>()
-            val finishCleanup = CompletableDeferred<Unit>()
-            val downloads = fixtureDownloads(this, folder.root) { item, directory, _, _, progress ->
-                started.add(directory)
-                if (started.size == 1) {
-                    val partial = directory.resolve("YummyDroid-test.part").apply { writeText("partial") }
-                    progress(12, 100)
-                    first.complete(progress)
-                    try {
-                        awaitCancellation()
-                    } finally {
-                        withContext(NonCancellable) {
-                            withTimeout(5_000) { finishCleanup.await() }
-                            partial.delete()
-                        }
-                    }
-                }
-                assertFalse(directory.resolve("YummyDroid-test.part").exists())
-                save(directory, item, "complete")
-            }
+            val cleanup = DelayedCleanup()
+            val downloads = cleanup.queue(this)
             downloads.switchViewer(1)
             downloads.enqueue(video(1))
             downloads.enqueue(video(2))
-            val oldProgress = first.await()
+            val oldProgress = cleanup.first.await()
             val previous = downloads.tasks
             downloads.switchViewer(1)
             assertEquals(2, downloads.activeCount)
@@ -442,8 +488,8 @@ class DesktopViewerDownloadsTest {
                 assertTrue(downloads.tasks.isEmpty())
                 downloads.enqueue(video(1))
                 val second = downloads.savedFile()
-                assertEquals(started.last(), second.parentFile)
-                assertTrue(started.first() != second.parentFile)
+                assertEquals(cleanup.started.last(), second.parentFile)
+                assertTrue(cleanup.started.first() != second.parentFile)
                 downloads.switchViewer(1)
                 assertEquals(previous, downloads.tasks)
                 assertEquals(0, downloads.activeCount)
@@ -455,11 +501,11 @@ class DesktopViewerDownloadsTest {
                 assertEquals(1, downloads.activeCount)
                 assertNull(downloads.tasks.single().progress)
             } finally {
-                finishCleanup.complete(Unit)
+                cleanup.finishCleanup.complete(Unit)
             }
             val restarted = downloads.savedFile()
-            assertEquals(started.first(), restarted.parentFile)
-            assertEquals(3, started.size)
+            assertEquals(cleanup.started.first(), restarted.parentFile)
+            assertEquals(3, cleanup.started.size)
             assertTrue(downloads.tasks.isEmpty())
         }
     }

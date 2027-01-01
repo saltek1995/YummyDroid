@@ -23,13 +23,13 @@ suspend fun SiteNotification.destination(
 }
 
 /** Returns false when the inbox should display the notification text. */
-inline fun SiteNotification.openClientNotification(
+fun SiteNotification.openClientNotification(
     viewerId: Long,
     target: NotificationLink? = notificationLink(viewerId),
     onUser: (Long) -> Unit,
     onMessage: (Long) -> Unit,
     onAnime: (NotificationLink.Anime) -> Unit,
-    noinline onCollection: ((Long) -> Unit)?,
+    onCollection: ((Long) -> Unit)?,
     onSite: (url: String, link: NotificationLink?) -> Boolean,
 ): Boolean {
     val anime = target.directAnime

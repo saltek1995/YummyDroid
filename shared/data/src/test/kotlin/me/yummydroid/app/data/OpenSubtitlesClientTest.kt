@@ -87,6 +87,15 @@ class OpenSubtitlesClientTest {
         )
         val page = service.search(OpenSubtitleQuery(" Шоу + & ", "uk", 2, 5), 2)
         val request = requests.single()
+        assertSearchRequest(request)
+        assertEpisodeParameters(request)
+        assertTrue(page.hasNext)
+        assertEquals(listOf(12, 15), page.matches.map { it.fileId })
+        assertEquals("B.srt", page.matches.last().name)
+        assertEquals(101, page.matches.last().downloads)
+    }
+
+    private fun assertSearchRequest(request: Request) {
         assertEquals("api.opensubtitles.com", request.url.host)
         assertEquals("/api/v1/subtitles", request.url.encodedPath)
         assertEquals("GET", request.method)
@@ -94,6 +103,9 @@ class OpenSubtitlesClientTest {
         assertEquals("YummyDroid v1.2", request.header("User-Agent"))
         assertNull(request.header("Cookie"))
         assertNull(request.header("Authorization"))
+    }
+
+    private fun assertEpisodeParameters(request: Request) {
         assertEquals(
             listOf("episode_number", "languages", "page", "query", "season_number", "type"),
             request.url.queryParameterNames.toList(),
@@ -104,10 +116,6 @@ class OpenSubtitlesClientTest {
         assertEquals("2", request.url.queryParameter("season_number"))
         assertEquals("episode", request.url.queryParameter("type"))
         assertEquals("2", request.url.queryParameter("page"))
-        assertTrue(page.hasNext)
-        assertEquals(listOf(12, 15), page.matches.map { it.fileId })
-        assertEquals("B.srt", page.matches.last().name)
-        assertEquals(101, page.matches.last().downloads)
     }
 
     @Test

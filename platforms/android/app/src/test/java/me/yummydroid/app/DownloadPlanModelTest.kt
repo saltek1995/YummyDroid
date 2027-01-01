@@ -2,11 +2,35 @@ package me.yummydroid.app
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import java.io.IOException
 import java.nio.file.Files
 import me.yummydroid.app.data.PreferredQuality
+import kotlinx.coroutines.runBlocking
+import me.yummydroid.app.data.OfflineTitleUnavailableException
+import me.yummydroid.app.data.matchingEpisodeKey
 
 class DownloadPlanModelTest {
+    @Test
+    fun episodeDeletionReadsOnlyTheRequestedTitleAndIncludesItsOtherVoices() = runBlocking {
+        val selected = planEpisode(10)
+        val reads = mutableListOf<Long>()
+        val removal = downloadRemovalTarget(selected.animeId, selected.id) { id ->
+            reads += id
+            listOf(selected, planEpisode(11, dubbing = "Voice B"), planEpisode(12, episode = "2"))
+        }
+        assertEquals(listOf(selected.animeId), reads)
+        assertEquals(DownloadRemoval(selected.animeId, setOf(10L, 11L), setOf(selected.matchingEpisodeKey)), removal)
+    }
+
+    @Test
+    fun missingOfflineTitleStillAllowsCancellingAQueuedEpisode() = runBlocking {
+        val queued = downloadRemovalTarget(1, 10) { throw OfflineTitleUnavailableException() }
+        assertEquals(DownloadRemoval(1, setOf(10L)), queued)
+        assertEquals(DownloadRemoval(1), downloadRemovalTarget(1, null) { error("Unexpected title lookup") })
+    }
+
     @Test
     fun cancellingAPausedChildBeforeTheQueueWriteCannotResurrectItOnImmediateRetry() {
         val directory = Files.createTempDirectory("download-plan-cancel").toFile()
@@ -94,6 +118,49 @@ class DownloadPlanModelTest {
         assertEquals(listOf(10L), partial.targets.map { it.video.id })
         assertEquals(listOf(second), partial.unavailable)
         assertEquals(2, selected.resolveExecution(emptyList()).unavailable.size)
+    }
+
+    @Test
+    fun missingPlanDirectoryIsEmptyButAnUnreadableDirectoryCannotReportSuccess() {
+        val root = Files.createTempDirectory("download-plan-maintenance").toFile()
+        try {
+            val directory = root.resolve("plans")
+            val storage = DownloadPlanStorage(directory)
+            val target = DownloadRemoval(1L)
+            assertEquals(emptySet(), storage.removeTargets(target))
+            storage.clear()
+
+            directory.writeText("unexpected content")
+            assertFailsWith<IOException> { storage.removeTargets(target) }
+            assertFailsWith<IOException> { storage.clear() }
+            assertEquals("unexpected content", directory.readText())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun removingSeveralEpisodesPreservesCompletedResultsUntilTheSummaryCommits() {
+        val directory = Files.createTempDirectory("download-checkpoints").toFile()
+        try {
+            val storage = DownloadPlanStorage(directory)
+            val items = (1L..500L).map { DownloadPlanItem(it.toString(), "Episode $it", it, "voice", "Voice", "group") }
+            val batch = plan(PreferredQuality.P720.name).copy(items = items)
+            storage.save(batch)
+            storage.record(batch.id, items.first().slot, DownloadTaskState.Completed)
+            val removal = DownloadRemoval(batch.animeId, (2L..498L).toSet(), setOf("499"))
+            assertEquals(emptySet(), storage.removeTargets(removal))
+            val saved = checkNotNull(storage.read(batch.id))
+            assertEquals(listOf(items.last()), saved.items)
+            assertEquals(setOf(items.first().slot), saved.results.completed)
+            assertEquals(items.subList(1, 499).map { it.slot }.toSet(), saved.results.cancelled)
+            val completed = storage.record(batch.id, items.last().slot, DownloadTaskState.Completed)
+            assertEquals(emptySet(), storage.removeTargets(removal))
+            assertEquals(completed, storage.read(batch.id))
+            assertEquals(setOf(batch.id), storage.removeTargets(DownloadRemoval(batch.animeId)))
+        } finally {
+            directory.deleteRecursively()
+        }
     }
 
     @Test

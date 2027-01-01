@@ -1,0 +1,3 @@
+# Match .editorconfig across Windows and Unix without converting binary assets.
+* text=auto eol=lf
+*.bat text eol=crlf

@@ -141,56 +141,16 @@ internal fun SubscriptionsScreen(
     var pending by remember { mutableStateOf<VideoSubscription?>(null) }
     var removing by remember(track, query) { mutableStateOf<Pair<VideoSubscription, Int>?>(null) }
     val restored = remember(browser, query, track) { browser.lastOpenedAnime }
-    // Move the remote only after the data source confirms that the selected track is gone.
-    val removedIndex = removing?.takeIf { (row, _) -> rows != null && row !in rows }?.second
-    val focusId = if (removedIndex == null) restored?.takeIf { id -> titles.any { it.id == id } }
-        else titles.getOrNull(removedIndex.coerceAtMost(titles.lastIndex))?.id
+    val focusId = subscriptionFocus(rows, titles, restored, removing)
     val focus = rememberShelfGridFocus(scroll, titles, focusId, gridTab)
-    val tabs = remember { SubscriptionTrack.entries.map { FocusRequester() } }
-    val search = remember { FocusRequester() }
-    val filtering = browser.searchField.visible
-    val choose = { next: SubscriptionTrack ->
-        browser.lastOpenedAnime = null
-        browser.track = next
-        // A second gesture or tap can arrive before recomposition observes the first one.
-        motion.select(next.ordinal)
-    }
-    val step = fun(direction: Int): Boolean {
-        if (pending != null) return false
-        val next = SubscriptionTrack.entries.getOrNull(browser.track.ordinal + direction) ?: return false
-        choose(next)
-        return true
-    }
+    val navigation = SubscriptionNavigation(
+        browser, track, scroll, motion, gridTab,
+        tabs = remember { SubscriptionTrack.entries.map { FocusRequester() } },
+        search = remember { FocusRequester() },
+        hasDialog = { pending != null },
+    )
     ShelfOverlay(Modifier.fillMaxSize().cancelGridTabEntryOnInput(gridTabs), header = {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(bottom = YummySpacing.sm),
-            verticalArrangement = Arrangement.spacedBy(YummySpacing.sm),
-        ) {
-            if (rows != null) ListTools(
-                browser.searchField.takeIf { rows.isNotEmpty() },
-                uiText(R.string.subscriptions_search), uiText(R.string.subscriptions_search_hint), inset,
-                fieldModifier = Modifier.focusRequester(search).navigationFocusTarget(textInput = true)
-                    .downToGridResults(groups.isNotEmpty()),
-                start = {
-                    if (rows.isEmpty()) Text(uiText(R.string.ui_no_subscriptions))
-                    else SubscriptionTabs(track, tabs, motion, step, choose)
-                },
-                end = {
-                    if (busy) LoadingIndicator()
-                    else CatalogListAction(
-                        Icons.Default.Refresh, uiText(R.string.ui_refresh), {
-                            browser.lastOpenedAnime = null
-                            onRefresh()
-                        },
-                        Modifier.navigationEntryFocus(focusId == null && !browser.searchField.visible),
-                    )
-                },
-            )
-            if (feedback != null) Text(
-                feedback, inset.semantics { liveRegion = LiveRegionMode.Polite },
-                style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
-            )
-        }
+        navigation.Header(rows, groups.isNotEmpty(), focusId, busy, feedback, inset, onRefresh)
     }) {
         if (rows == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -198,37 +158,7 @@ internal fun SubscriptionsScreen(
                 else DialogActionButton(uiText(R.string.ui_retry), onRefresh, Modifier.navigationEntryFocus(true))
             }
         } else if (rows.isNotEmpty()) {
-            Box(Modifier.fillMaxSize().tabSwipe(motion = motion, onStep = step).tabPage(motion)) {
-                if (groups.isEmpty()) Text(
-                    uiText(R.string.subscriptions_no_results),
-                    inset.tabEdge(onStep = step).navigationEntryFocus(gridTab.entry != null).focusable(),
-                ) else ShelfGrid(scroll, Modifier.fillMaxSize()) { grid, posterWidth ->
-                    itemsIndexed(groups, key = { _, group -> group.first().animeId }) { index, group ->
-                        val title = titles[index]
-                        SubscriptionGroup(
-                            title = title,
-                            group = group,
-                            posterWidth = posterWidth,
-                            enabled = !busy,
-                            modifier = Modifier.tabEdge(
-                                left = index % grid.columns == 0,
-                                right = (index + 1) % grid.columns == 0 || index == groups.lastIndex,
-                                onStep = { delta ->
-                                    gridTabs.step(track.ordinal, delta, scroll, index, step)
-                                    true
-                                },
-                            ),
-                            requester = focus.requester(index),
-                            above = if (index >= grid.columns) null else if (filtering) search else tabs[track.ordinal],
-                            onAnime = {
-                                browser.lastOpenedAnime = title.id
-                                onOpenAnime(title.id)
-                            },
-                            onRemove = { pending = it },
-                        )
-                    }
-                }
-            }
+            navigation.Results(groups, titles, focus, busy, inset, onOpenAnime) { pending = it }
         }
     }
     val row = pending
@@ -242,6 +172,114 @@ internal fun SubscriptionsScreen(
             onUnsubscribe(row)
         },
     )
+}
+
+// Capture the displayed track and scroll state together. A rapid second
+// gesture still steps from the latest selection on the browser.
+private class SubscriptionNavigation(
+    val browser: SubscriptionBrowser, val track: SubscriptionTrack, val scroll: LazyGridState,
+    val motion: TabMotion, val gridTab: GridTabPage,
+    val tabs: List<FocusRequester>, val search: FocusRequester,
+    private val hasDialog: () -> Boolean,
+) {
+    val above = if (browser.searchField.visible) search else tabs[track.ordinal]
+
+    fun choose(next: SubscriptionTrack) {
+        browser.lastOpenedAnime = null
+        browser.track = next
+        // A second gesture or tap can arrive before recomposition observes the first one.
+        motion.select(next.ordinal)
+    }
+
+    fun step(direction: Int): Boolean {
+        if (hasDialog()) return false
+        val next = SubscriptionTrack.entries.getOrNull(browser.track.ordinal + direction) ?: return false
+        choose(next)
+        return true
+    }
+}
+
+private fun subscriptionFocus(
+    rows: List<VideoSubscription>?, titles: List<Anime>, restored: Long?, removing: Pair<VideoSubscription, Int>?,
+): Long? {
+    // Move the remote only after the data source confirms that the selected track is gone.
+    val removedIndex = removing?.takeIf { (row, _) -> rows != null && row !in rows }?.second
+    return if (removedIndex == null) restored?.takeIf { id -> titles.any { it.id == id } }
+        else titles.getOrNull(removedIndex.coerceAtMost(titles.lastIndex))?.id
+}
+
+@Composable
+private fun SubscriptionNavigation.Header(
+    rows: List<VideoSubscription>?, hasResults: Boolean, focusId: Long?, busy: Boolean,
+    feedback: String?, modifier: Modifier, onRefresh: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(bottom = YummySpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(YummySpacing.sm),
+    ) {
+        if (rows != null) ListTools(
+            browser.searchField.takeIf { rows.isNotEmpty() },
+            uiText(R.string.subscriptions_search), uiText(R.string.subscriptions_search_hint), modifier,
+            fieldModifier = Modifier.focusRequester(search).navigationFocusTarget(textInput = true)
+                .downToGridResults(hasResults),
+            start = {
+                if (rows.isEmpty()) Text(uiText(R.string.ui_no_subscriptions))
+                else SubscriptionTabs(track, tabs, motion, ::step, ::choose)
+            },
+            end = {
+                if (busy) LoadingIndicator()
+                else CatalogListAction(
+                    Icons.Default.Refresh, uiText(R.string.ui_refresh), {
+                        browser.lastOpenedAnime = null
+                        onRefresh()
+                    },
+                    Modifier.navigationEntryFocus(focusId == null && !browser.searchField.visible),
+                )
+            },
+        )
+        if (feedback != null) Text(
+            feedback, modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun SubscriptionNavigation.Results(
+    groups: List<List<VideoSubscription>>, titles: List<Anime>, focus: ShelfGridFocus,
+    busy: Boolean, modifier: Modifier, onOpenAnime: (Long) -> Unit, onRemove: (VideoSubscription) -> Unit,
+) {
+    Box(Modifier.fillMaxSize().tabSwipe(motion = motion, onStep = ::step).tabPage(motion)) {
+        if (groups.isEmpty()) Text(
+            uiText(R.string.subscriptions_no_results),
+            modifier.tabEdge(onStep = ::step).navigationEntryFocus(gridTab.entry != null).focusable(),
+        ) else ShelfGrid(scroll, Modifier.fillMaxSize()) { grid, posterWidth ->
+            itemsIndexed(groups, key = { _, group -> group.first().animeId }) { index, group ->
+                val title = titles[index]
+                SubscriptionGroup(
+                    title = title,
+                    group = group,
+                    posterWidth = posterWidth,
+                    enabled = !busy,
+                    modifier = Modifier.tabEdge(
+                        left = index % grid.columns == 0,
+                        right = (index + 1) % grid.columns == 0 || index == groups.lastIndex,
+                        onStep = { delta ->
+                            gridTab.step(scroll, index, delta, ::step)
+                            true
+                        },
+                    ),
+                    requester = focus.requester(index),
+                    above = if (index >= grid.columns) null else above,
+                    onAnime = {
+                        browser.lastOpenedAnime = title.id
+                        onOpenAnime(title.id)
+                    },
+                    onRemove = onRemove,
+                )
+            }
+        }
+    }
 }
 
 @Composable

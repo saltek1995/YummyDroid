@@ -30,20 +30,24 @@ data class WatchHistoryRefreshPlan(
     val showCachedSnapshot: Boolean,
 )
 
+data class WatchHistoryRefreshRequest(
+    val force: Boolean,
+    val hasReadyHistory: Boolean,
+    val canUseRemote: Boolean,
+    val loadActive: Boolean,
+)
+
 fun watchHistoryRefreshPlan(
-    force: Boolean,
-    hasReadyHistory: Boolean,
-    canUseRemote: Boolean,
-    loadActive: Boolean,
+    request: WatchHistoryRefreshRequest,
     cacheInitialized: Boolean,
     remoteRefreshDue: Boolean,
 ): WatchHistoryRefreshPlan? {
-    if (loadActive && !force) return null
-    if (force) return WatchHistoryRefreshPlan(showCachedSnapshot = true)
+    if (request.force) return WatchHistoryRefreshPlan(showCachedSnapshot = true)
+    if (request.loadActive) return null
 
-    val cachedSnapshotMissing = !cacheInitialized || !hasReadyHistory
+    val cachedSnapshotMissing = !cacheInitialized || !request.hasReadyHistory
     if (cachedSnapshotMissing) return WatchHistoryRefreshPlan(showCachedSnapshot = true)
-    if (canUseRemote && remoteRefreshDue) return WatchHistoryRefreshPlan(showCachedSnapshot = false)
+    if (request.canUseRemote && remoteRefreshDue) return WatchHistoryRefreshPlan(showCachedSnapshot = false)
     return null
 }
 
@@ -79,23 +83,41 @@ class WatchHistoryRefreshState(
         onStart(plan.showCachedSnapshot && !ready)
         if (!current()) return false
         operations.launchLatest(scope) { operation ->
-            val job = currentCoroutineContext()[Job]
-            val lease = StateOperationLease { operation.isCurrent && job?.isCancelled != true && current() }
-            if (!lease.isCurrent) return@launchLatest
-            val visit = HistoryRefreshVisit(plan, lease, { remote && canReceive() }, this)
-            try {
-                load(visit)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                currentCoroutineContext().ensureActive()
-                if (lease.isCurrent) {
-                    reset(localReady = ready)
-                    onError(error)
-                }
-            }
+            val visit = beginVisit(plan, operation, current) { remote && canReceive() } ?: return@launchLatest
+            loadHistory(visit, ready, onError, load)
         }
         return true
+    }
+
+    private suspend fun beginVisit(
+        plan: WatchHistoryRefreshPlan,
+        operation: StateOperationLease,
+        current: () -> Boolean,
+        permitted: () -> Boolean,
+    ): HistoryRefreshVisit? {
+        val job = currentCoroutineContext()[Job]
+        val lease = StateOperationLease { operation.isCurrent && job?.isCancelled != true && current() }
+        if (!lease.isCurrent) return null
+        return HistoryRefreshVisit(plan, lease, permitted, this)
+    }
+
+    private suspend fun loadHistory(
+        visit: HistoryRefreshVisit,
+        ready: Boolean,
+        onError: (Exception) -> Unit,
+        load: suspend (HistoryRefreshVisit) -> Unit,
+    ) {
+        try {
+            load(visit)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            currentCoroutineContext().ensureActive()
+            if (visit.lease.isCurrent) {
+                reset(localReady = ready)
+                onError(error)
+            }
+        }
     }
 
     fun beginRefresh(
@@ -105,10 +127,7 @@ class WatchHistoryRefreshState(
         loadActive: Boolean,
     ): WatchHistoryRefreshPlan? {
         val plan = watchHistoryRefreshPlan(
-            force = force,
-            hasReadyHistory = hasReadyHistory,
-            canUseRemote = canUseRemote,
-            loadActive = loadActive,
+            request = WatchHistoryRefreshRequest(force, hasReadyHistory, canUseRemote, loadActive),
             cacheInitialized = cacheInitialized,
             remoteRefreshDue = canUseRemote && remoteRefreshDue(),
         ) ?: return null

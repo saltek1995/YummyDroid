@@ -5,6 +5,13 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class AllohaBrowserHeadersTest {
+    @Test fun enforcesLanguageCountBeforeCaseInsensitiveDeduplication() {
+        val languages = List(20) { if (it % 2 == 0) "en-GB" else "EN-gb" }
+        assertEquals("en-GB,EN;q=0.9", allohaBrowserAcceptLanguage(languages, "120"))
+        assertNull(allohaBrowserAcceptLanguage(languages + "fr", "120"))
+        assertNull(allohaBrowserAcceptLanguage(languages, "unknown"))
+    }
+
     @Test fun expandsTheBrowsersLanguagePreferences() {
         assertEquals("en-US,en;q=0.9", allohaBrowserAcceptLanguage(listOf("en-US"), "151.0.7922.199"))
         assertEquals("ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",

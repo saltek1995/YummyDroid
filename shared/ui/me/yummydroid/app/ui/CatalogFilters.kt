@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -64,112 +65,37 @@ internal fun CatalogFiltersDialog(
     forcedOfflineMode: Boolean = false,
 ) {
     val isAuthorized = viewer != null && !forcedOfflineMode
-    val layout = currentWindowLayout()
     val initial = remember(filters, isAuthorized, forcedOfflineMode, isHistory) {
         filters.normalizedForFiltersDialog(isAuthorized, forcedOfflineMode, isHistory)
     }
-    var draft by remember(initial, isHistory) { mutableStateOf(initial) }
-    var ranges by remember(initial, isHistory) { mutableStateOf(CatalogFilterRanges(initial)) }
-    val result = ranges.applyTo(draft)
-    var expanded by remember(initial, isHistory) { mutableStateOf("") }
-    var advanced by remember(initial, isHistory, isAuthorized, forcedOfflineMode) {
-        val lockedCount = if (forcedOfflineMode) 1 else 0
-        val revealSelection = layout.phone || layout.hardwareKeyboard && !layout.television
-        mutableStateOf(revealSelection && initial.advancedFilterCount(isAuthorized) > lockedCount)
-    }
-    val local = forcedOfflineMode || draft.offlineOnly
-    val catalog = if (local || errorMessage != null && savedEntries.isNotEmpty()) {
-        remember(savedEntries) { savedEntries.toOfflineFilterCatalog() }
-    } else remoteCatalog
-    val options = remember(catalog, initial, genreTags) {
-        (catalog ?: FilterCatalog.Empty).withSelections(initial, genreTags)
+    val editor = remember(initial, isHistory) { FilterDraft(initial) }
+    val result = editor.ranges.applyTo(editor.draft)
+    val advanced = rememberAdvancedFilters(initial, isHistory, isAuthorized, forcedOfflineMode)
+    val source = filterSource(forcedOfflineMode || editor.draft.offlineOnly, savedEntries, remoteCatalog,
+        errorMessage, loadOnDemand, onRequestCatalog)
+    val options = remember(source.catalog, initial, genreTags) {
+        (source.catalog ?: FilterCatalog.Empty).withSelections(initial, genreTags)
     }
     val sortChoices = catalogSortChoices(isHistory, uiText(R.string.filter_history_order)) {
         uiText(it.catalogSortLabel())
     }
-    val sections = draft.catalogFilterSections(options, isHistory, sortChoices, ranges, isAuthorized)
+    val sections = editor.draft.catalogFilterSections(options, isHistory, sortChoices, editor.ranges, isAuthorized)
     val applyFocus = remember { FocusRequester() }
     val moveToApply = remember { { applyFocus.requestFocusSafely() } }
-    val expand: (String) -> Unit = { expanded = it }
 
     ShelfDialog(
         maxPanelWidth = 640.dp,
         onDismissRequest = onDismiss,
         paneTitle = uiText(if (isHistory) R.string.history_filters else R.string.ui_filters),
         text = {
-            Column(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 620.dp).dialogVerticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(YummySpacing.sm),
-            ) {
-                if (isHistory) {
-                    SettingsSwitchRow(
-                        title = uiText(R.string.history_unfinished),
-                        checked = draft.unfinishedOnly,
-                        onCheckedChange = { draft = draft.copy(unfinishedOnly = it) },
-                    )
-                }
-                for (section in sections) {
-                    if (section.advanced && !advanced) break
-                    key(section.id) {
-                        when (section) {
-                            is CatalogFilterGroup -> FilterAccordionSection(
-                                id = section.id,
-                                title = uiText(section.title),
-                                options = section.options,
-                                selected = section.selected,
-                                expandedSection = expanded,
-                                onExpandedChange = expand,
-                                onToggle = { draft = section.toggle(it) },
-                                onSideExit = moveToApply,
-                                searchable = section.searchable,
-                                active = section.active,
-                                deferred = section.remote && catalog == null,
-                                onRequestCatalog = onRequestCatalog.takeIf { section.remote && loadOnDemand && !local },
-                                errorMessage = errorMessage,
-                            )
-                            is CatalogFilterRange -> CatalogRangeSection(
-                                range = section,
-                                expanded = expanded,
-                                onExpand = expand,
-                                onChange = { ranges = ranges.update(it) },
-                                onSideExit = moveToApply,
-                            )
-                        }
-                    }
-                }
-                when {
-                    !advanced -> AdvancedFiltersButton(result.advancedFilterCount(isAuthorized)) { advanced = true }
-                    forcedOfflineMode -> OfflineFilterNotice()
-                    else -> SettingsSwitchRow(
-                        title = uiText(R.string.ui_available_offline),
-                        checked = draft.offlineOnly,
-                        onCheckedChange = { draft = draft.copy(offlineOnly = it) },
-                    )
-                }
-                if (!local && catalog != null && errorMessage != null) {
-                    if (errorMessage.isNotBlank()) {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth().padding(top = YummySpacing.xs),
-                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.34f),
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                            shape = YummyRadii.smallShape,
-                        ) {
-                            Text(
-                                readableLoadError(errorMessage),
-                                modifier = Modifier.padding(YummySpacing.sm),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    }
-                    DialogActionButton(uiText(R.string.ui_retry), onRequestCatalog, primary = true)
-                }
-            }
+            editor.Fields(sections, source, advanced.value, result.advancedFilterCount(isAuthorized),
+                isHistory, forcedOfflineMode, moveToApply, onShowAdvanced = { advanced.value = true })
         },
         confirmButton = {
             FiltersDialogActions(
                 activeCount = result.activeCount,
                 applyFocusRequester = applyFocus,
-                enabled = ranges.valid,
+                enabled = editor.ranges.valid,
                 onReset = {
                     onReset()
                     onDismiss()
@@ -182,6 +108,129 @@ internal fun CatalogFiltersDialog(
             )
         },
     )
+}
+
+private class FilterDraft(initial: BrowseFilters) {
+    var draft by mutableStateOf(initial)
+    var ranges by mutableStateOf(CatalogFilterRanges(initial))
+    var expanded by mutableStateOf("")
+}
+
+private class FilterSource(
+    val catalog: FilterCatalog?,
+    val errorMessage: String?,
+    val local: Boolean,
+    val loadOnDemand: Boolean,
+    val onRequestCatalog: () -> Unit,
+)
+
+@Composable
+private fun filterSource(
+    local: Boolean, savedEntries: List<OfflineAnimeEntry>, remoteCatalog: FilterCatalog?,
+    errorMessage: String?, loadOnDemand: Boolean, onRequestCatalog: () -> Unit,
+): FilterSource {
+    val catalog = if (local || errorMessage != null && savedEntries.isNotEmpty()) {
+        remember(savedEntries) { savedEntries.toOfflineFilterCatalog() }
+    } else remoteCatalog
+    return FilterSource(catalog, errorMessage, local, loadOnDemand, onRequestCatalog)
+}
+
+@Composable
+private fun rememberAdvancedFilters(
+    initial: BrowseFilters, isHistory: Boolean, isAuthorized: Boolean, forcedOfflineMode: Boolean,
+): MutableState<Boolean> {
+    val layout = currentWindowLayout()
+    return remember(initial, isHistory, isAuthorized, forcedOfflineMode) {
+        val lockedCount = if (forcedOfflineMode) 1 else 0
+        val revealSelection = layout.phone || layout.hardwareKeyboard && !layout.television
+        mutableStateOf(revealSelection && initial.advancedFilterCount(isAuthorized) > lockedCount)
+    }
+}
+
+@Composable
+private fun FilterDraft.Fields(
+    sections: List<CatalogFilterSection>, source: FilterSource, advanced: Boolean, advancedCount: Int,
+    isHistory: Boolean, forcedOfflineMode: Boolean, moveToApply: () -> Boolean, onShowAdvanced: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth().heightIn(max = 620.dp).dialogVerticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(YummySpacing.sm),
+    ) {
+        if (isHistory) {
+            SettingsSwitchRow(
+                title = uiText(R.string.history_unfinished),
+                checked = draft.unfinishedOnly,
+                onCheckedChange = { draft = draft.copy(unfinishedOnly = it) },
+            )
+        }
+        for (section in sections) {
+            if (section.advanced && !advanced) break
+            key(section.id) {
+                Section(section, source, moveToApply)
+            }
+        }
+        when {
+            !advanced -> AdvancedFiltersButton(advancedCount, onShowAdvanced)
+            forcedOfflineMode -> OfflineFilterNotice()
+            else -> SettingsSwitchRow(
+                title = uiText(R.string.ui_available_offline),
+                checked = draft.offlineOnly,
+                onCheckedChange = { draft = draft.copy(offlineOnly = it) },
+            )
+        }
+        source.RetryNotice()
+    }
+}
+
+@Composable
+private fun FilterDraft.Section(
+    section: CatalogFilterSection, source: FilterSource, moveToApply: () -> Boolean,
+) {
+    val expand: (String) -> Unit = { expanded = it }
+    when (section) {
+        is CatalogFilterGroup -> FilterAccordionSection(
+            id = section.id,
+            title = uiText(section.title),
+            options = section.options,
+            selected = section.selected,
+            expandedSection = expanded,
+            onExpandedChange = expand,
+            onToggle = { draft = section.toggle(it) },
+            onSideExit = moveToApply,
+            searchable = section.searchable,
+            active = section.active,
+            deferred = section.remote && source.catalog == null,
+            onRequestCatalog = source.onRequestCatalog.takeIf { section.remote && source.loadOnDemand && !source.local },
+            errorMessage = source.errorMessage,
+        )
+        is CatalogFilterRange -> CatalogRangeSection(
+            range = section,
+            expanded = expanded,
+            onExpand = expand,
+            onChange = { ranges = ranges.update(it) },
+            onSideExit = moveToApply,
+        )
+    }
+}
+
+@Composable
+private fun FilterSource.RetryNotice() {
+    if (local || catalog == null || errorMessage == null) return
+    if (errorMessage.isNotBlank()) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(top = YummySpacing.xs),
+            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.34f),
+            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            shape = YummyRadii.smallShape,
+        ) {
+            Text(
+                readableLoadError(errorMessage),
+                modifier = Modifier.padding(YummySpacing.sm),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+    DialogActionButton(uiText(R.string.ui_retry), onRequestCatalog, primary = true)
 }
 
 @Composable

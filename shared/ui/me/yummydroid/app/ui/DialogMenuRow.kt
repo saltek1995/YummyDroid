@@ -80,31 +80,12 @@ internal fun DialogMenuRow(
     onClick: () -> Unit,
 ) {
     val availability = resolveDialogActionAvailability(enabled, loading)
-    val colors = MaterialTheme.colorScheme
-    val secondary = if (availability.actionable) colors.onSurfaceVariant else disabledActionText(0.48f)
-    val tint = iconTint?.let { if (availability.actionable) it else it.copy(alpha = 0.48f) } ?: secondary
+    val colors = dialogMenuColors(availability.actionable, iconTint)
     val tight = LocalCompactProfileMenu.current
-    val target = modifier.fillMaxWidth().heightIn(min = YummySizes.actionSize)
-        .then(if (preferred && availability.focusable) Modifier.navigationEntryFocus(true) else Modifier)
-        .dpadClickable(YummyRadii.actionShape, availability.focusable) {
-            if (availability.actionable) onClick()
-        }
-        .semantics(mergeDescendants = true) {
-            role = Role.Button
-            if (!availability.actionable) disabled()
-        }
+    val target = modifier.dialogMenuButton(availability, preferred, onClick)
         .padding(horizontal = if (tight) YummySpacing.xs else YummySpacing.sm, vertical = YummySpacing.sm)
     if (LocalStackedProfileAction.current && badge == null && trailing == null) {
-        Column(target, horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(YummySpacing.xs, Alignment.CenterVertically)) {
-            if (loading) LoadingIndicator(Modifier.size(20.dp))
-            else Icon(if (checked) Icons.Default.Check else icon, null, Modifier.size(21.dp),
-                tint = if (checked) colors.primary else tint)
-            Text(label, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
-                color = if (availability.actionable) colors.onSurface else secondary)
-            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall,
-                color = secondary, textAlign = TextAlign.Center)
-        }
+        StackedDialogMenuRow(target, colors, icon, label, subtitle, loading, checked)
         return
     }
     Row(
@@ -112,26 +93,93 @@ internal fun DialogMenuRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (tight) YummySpacing.xs else YummySpacing.md),
     ) {
-        Icon(icon, null, Modifier.size(21.dp), tint = tint)
-        Column(Modifier.weight(1f)) {
-            Text(
-                label, style = MaterialTheme.typography.bodyMedium,
-                color = if (availability.actionable) colors.onSurface else secondary,
-                autoSize = if (tight && badge != null) TextAutoSize.StepBased(12.sp, 14.sp) else null,
-                maxLines = if (tight && badge != null) 1 else Int.MAX_VALUE,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (subtitle != null) {
-                Text(
-                    subtitle, style = MaterialTheme.typography.bodySmall, color = secondary,
-                    maxLines = if (tight) Int.MAX_VALUE else subtitleMaxLines, overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
+        Icon(icon, null, Modifier.size(21.dp), tint = colors.icon)
+        DialogMenuLabels(label, subtitle, subtitleMaxLines, colors, tight, badge != null)
+        DialogMenuTrailing(loading, checked, trailing, badge)
+    }
+}
+
+private data class DialogMenuColors(val label: Color, val secondary: Color, val icon: Color)
+
+@Composable
+private fun dialogMenuColors(actionable: Boolean, iconTint: Color?): DialogMenuColors {
+    val colors = MaterialTheme.colorScheme
+    val secondary = if (actionable) colors.onSurfaceVariant else disabledActionText(0.48f)
+    val tint = iconTint?.let { if (actionable) it else it.copy(alpha = 0.48f) } ?: secondary
+    return DialogMenuColors(if (actionable) colors.onSurface else secondary, secondary, tint)
+}
+
+private fun Modifier.dialogMenuButton(
+    availability: DialogActionAvailability,
+    preferred: Boolean,
+    onClick: () -> Unit,
+): Modifier = fillMaxWidth().heightIn(min = YummySizes.actionSize)
+    .then(if (preferred && availability.focusable) Modifier.navigationEntryFocus(true) else Modifier)
+    .dpadClickable(YummyRadii.actionShape, availability.focusable) {
+        if (availability.actionable) onClick()
+    }
+    .semantics(mergeDescendants = true) {
+        role = Role.Button
+        if (!availability.actionable) disabled()
+    }
+
+@Composable
+private fun StackedDialogMenuRow(
+    modifier: Modifier,
+    colors: DialogMenuColors,
+    icon: ImageVector,
+    label: String,
+    subtitle: String?,
+    loading: Boolean,
+    checked: Boolean,
+) {
+    Column(
+        modifier, horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(YummySpacing.xs, Alignment.CenterVertically),
+    ) {
         if (loading) LoadingIndicator(Modifier.size(20.dp))
-        else if (checked) Icon(Icons.Default.Check, null, Modifier.size(21.dp), tint = colors.primary)
-        else if (trailing != null) trailing()
-        else if (badge != null) Text(
+        else Icon(if (checked) Icons.Default.Check else icon, null, Modifier.size(21.dp),
+            tint = if (checked) MaterialTheme.colorScheme.primary else colors.icon)
+        Text(label, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center, color = colors.label)
+        if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall,
+            color = colors.secondary, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+private fun RowScope.DialogMenuLabels(
+    label: String,
+    subtitle: String?,
+    subtitleMaxLines: Int,
+    colors: DialogMenuColors,
+    tight: Boolean,
+    hasBadge: Boolean,
+) {
+    val singleLine = tight && hasBadge
+    Column(Modifier.weight(1f)) {
+        Text(
+            label, style = MaterialTheme.typography.bodyMedium, color = colors.label,
+            autoSize = if (singleLine) TextAutoSize.StepBased(12.sp, 14.sp) else null,
+            maxLines = if (singleLine) 1 else Int.MAX_VALUE,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (subtitle != null) {
+            Text(
+                subtitle, style = MaterialTheme.typography.bodySmall, color = colors.secondary,
+                maxLines = if (tight) Int.MAX_VALUE else subtitleMaxLines, overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DialogMenuTrailing(loading: Boolean, checked: Boolean, trailing: (@Composable () -> Unit)?, badge: String?) {
+    val colors = MaterialTheme.colorScheme
+    when {
+        loading -> LoadingIndicator(Modifier.size(20.dp))
+        checked -> Icon(Icons.Default.Check, null, Modifier.size(21.dp), tint = colors.primary)
+        trailing != null -> trailing()
+        badge != null -> Text(
             text = badge,
             modifier = Modifier.widthIn(min = 18.dp).background(colors.error, CircleShape)
                 .padding(horizontal = 4.dp, vertical = 1.dp),

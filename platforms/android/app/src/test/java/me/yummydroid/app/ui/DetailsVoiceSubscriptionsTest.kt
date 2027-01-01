@@ -2,6 +2,7 @@ package me.yummydroid.app.ui
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.input.InputMode
@@ -10,8 +11,10 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -20,6 +23,11 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import me.yummydroid.app.AuthUiState
 import me.yummydroid.app.LoadState
 import me.yummydroid.app.YummyDroidUiState
@@ -58,6 +66,9 @@ class DetailsVoiceSubscriptionsTest {
     )
     private val current = mutableStateOf(signedIn)
     private val action = "New episode subscriptions"
+    private val screen = DetailsScreenUiState()
+    private val restoreRequest = mutableLongStateOf(0L)
+    private var recoverFocus: (() -> Boolean)? = null
 
     private fun show(toggle: (VideoVariant) -> Unit = {}) {
         compose.setContent {
@@ -69,7 +80,8 @@ class DetailsVoiceSubscriptionsTest {
             ) {
                 ShelfTheme {
                     DetailsScreenModern(
-                        current.value, remember { DetailsScreenUiState() }, interactive = true, activeFocusRequestNonce = 0L,
+                        current.value, screen, interactive = true, activeFocusRequestNonce = 0L,
+                        retainedFocusRequestNonce = restoreRequest.longValue,
                         onRefresh = {}, onOpenAnime = {}, onOpenLogin = {},
                         onTitleCatalog = { _, _ -> },
                         onSelectVideoGroup = {}, onPlayVideo = {}, onPlayVideoAt = { _, _ -> },
@@ -78,9 +90,97 @@ class DetailsVoiceSubscriptionsTest {
                         onToggleVideoSubscription = toggle,
                         onResolveSampledDownloadQualities = { _, _ -> emptyMap() },
                         onDownloadAllVideos = {}, onResetAnimeWatchProgress = {}, onRegisterModalInputActionHandler = {},
+                        onRegisterDpadFocusRecoveryHandler = { recoverFocus = it },
                     )
                 }
             }
+        }
+    }
+
+    private fun requestRecovery() = assertNotNull(recoverFocus).invoke()
+
+    @Test fun dpadRecoveryReclaimsTheSubscriptionActionOnlyWhenFocusIsMissing() {
+        show()
+        val opener = compose.onNodeWithContentDescription(action)
+        opener.performSemanticsAction(SemanticsActions.RequestFocus)
+        opener.assertIsFocused()
+        compose.runOnIdle {
+            assertFalse(requestRecovery())
+            assertNotNull(screen.retainedFocusKey)
+            current.value = signedIn.copy(details = LoadState.Loading)
+        }
+        opener.assertDoesNotExist()
+        compose.runOnIdle {
+            assertNull(recoverFocus)
+            screen.suppressInitialFocusOnReactivation = true
+            current.value = signedIn
+        }
+        opener.assertIsNotFocused()
+        compose.runOnIdle { assertTrue(requestRecovery()) }
+        opener.assertIsFocused()
+        compose.runOnIdle {
+            assertFalse(screen.suppressInitialFocusOnReactivation)
+            assertFalse(requestRecovery())
+        }
+    }
+
+    @Test fun returningFromQuickPlayWithoutAPreviousButtonFocusesAVisibleAction() {
+        screen.suppressInitialFocusOnReactivation = true
+        restoreRequest.longValue++
+        show()
+        compose.onNode(isFocused()).assertIsDisplayed()
+        compose.runOnIdle {
+            assertFalse(screen.suppressInitialFocusOnReactivation)
+            assertFalse(requestRecovery())
+        }
+    }
+
+    @Test fun returningAsGuestRecoversAVisibleControlWhenSubscriptionsDisappear() {
+        show()
+        val opener = compose.onNodeWithContentDescription(action)
+        opener.performSemanticsAction(SemanticsActions.RequestFocus)
+        opener.assertIsFocused()
+        val previous = compose.runOnIdle {
+            current.value = signedIn.copy(details = LoadState.Loading)
+            assertNotNull(screen.retainedFocusKey)
+        }
+        opener.assertDoesNotExist()
+        compose.runOnIdle {
+            screen.suppressInitialFocusOnReactivation = true
+            restoreRequest.longValue++
+            current.value = signedIn.copy(auth = AuthUiState())
+        }
+        opener.assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(previous, screen.retainedFocusKey)
+            assertTrue(screen.suppressInitialFocusOnReactivation)
+            assertTrue(requestRecovery())
+        }
+        compose.onNode(isFocused()).assertIsDisplayed()
+        compose.runOnIdle {
+            assertNotEquals(previous, assertNotNull(screen.retainedFocusKey))
+            assertFalse(screen.suppressInitialFocusOnReactivation)
+            assertFalse(requestRecovery())
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w390dp-h260dp-mdpi")
+    fun keyboardBackFromAScrolledTitleReturnsFocusToTheTop() {
+        show()
+        val opener = compose.onNodeWithContentDescription(action)
+        opener.performSemanticsAction(SemanticsActions.RequestFocus)
+        opener.assertIsFocused()
+        compose.runOnIdle {
+            screen.scrollState.dispatchRawDelta(screen.scrollState.maxValue.toFloat())
+            assertTrue(screen.scrollState.value > 0)
+            assertTrue(assertNotNull(screen.onBackToTop).invoke(true))
+        }
+        compose.onNode(isFocused()).assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(0, screen.scrollState.value)
+            assertFalse(requestRecovery())
+            assertFalse(assertNotNull(screen.onBackToTop).invoke(true))
         }
     }
 

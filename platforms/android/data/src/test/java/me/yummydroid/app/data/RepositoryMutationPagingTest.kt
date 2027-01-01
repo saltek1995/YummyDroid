@@ -1,6 +1,5 @@
 package me.yummydroid.app.data
 
-import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
 import kotlin.test.*
 import okhttp3.OkHttpClient
@@ -232,9 +231,7 @@ class RepositoryMutationPagingTest {
     }
 
     @Test
-    fun excludedPagesAdvanceByRawRecordsAndCachedPagesApplyFreshMembership() = runBlocking {
-        val directory = Files.createTempDirectory("raw-pages").toFile()
-        val cache = AnimeContentCacheStorage(directory)
+    fun excludedPagesAdvanceByRawRecordsAndCachedPagesApplyFreshMembership() = withTemporaryContentCache { cache, _ ->
         val auth = AuthStorage(InMemoryPlaybackPreferences()).apply { saveSession("a", UserProfile(1, "A", "")) }
         var excluded = listOf(1, 2, 3)
         val offsets = mutableListOf<Int>()
@@ -246,45 +243,39 @@ class RepositoryMutationPagingTest {
                 200 to records(when (offset) { 0 -> listOf(1, 2); 2 -> listOf(3, 4); else -> listOf(5) })
             }
         })
-        try {
-            val filters = BrowseFilters(excludedUserMarks = setOf("0"))
-            val first = repository.getFeatured(filters, offset = 0, limit = 2)
-            assertEquals(listOf(4L), first.value.map { it.id })
-            assertEquals(AnimePageCursor(4, true), first.page)
-            val second = repository.getFeatured(filters, offset = first.page!!.nextOffset, limit = 2)
-            assertEquals(listOf(5L), second.value.map { it.id })
-            assertEquals(AnimePageCursor(5, false), second.page)
-            excluded = emptyList()
-            val fresh = repository.getFeatured(filters, offset = 0, limit = 2)
-            assertEquals(listOf(1L, 2L), fresh.value.map { it.id })
-            assertEquals(listOf(0, 2, 4), offsets)
-        } finally { cache.clear(); directory.deleteRecursively() }
+        val filters = BrowseFilters(excludedUserMarks = setOf("0"))
+        val first = repository.getFeatured(filters, offset = 0, limit = 2)
+        assertEquals(listOf(4L), first.value.map { it.id })
+        assertEquals(AnimePageCursor(4, true), first.page)
+        val second = repository.getFeatured(filters, offset = first.page!!.nextOffset, limit = 2)
+        assertEquals(listOf(5L), second.value.map { it.id })
+        assertEquals(AnimePageCursor(5, false), second.page)
+        excluded = emptyList()
+        val fresh = repository.getFeatured(filters, offset = 0, limit = 2)
+        assertEquals(listOf(1L, 2L), fresh.value.map { it.id })
+        assertEquals(listOf(0, 2, 4), offsets)
     }
 
     @Test
-    fun acknowledgedMarkWriteWithFailedRefreshPreservesUnrelatedCaches() = runBlocking {
-        val directory = Files.createTempDirectory("mutation-cache").toFile()
-        val cache = AnimeContentCacheStorage(directory)
+    fun acknowledgedMarkWriteWithFailedRefreshPreservesUnrelatedCaches() = withTemporaryContentCache { cache, directory ->
         val other = AnimeContentCacheStorage(directory)
         val auth = AuthStorage(InMemoryPlaybackPreferences()).apply { saveSession("a", UserProfile(1, "A", "")) }
         val repository = YummyAnimeRepository(authStorage = auth, contentCache = cache, api = api { request ->
             if (request.method == "PUT") 200 to "{\"response\":{}}" else 503 to "unavailable"
         })
-        try {
-            cache.saveSchedule(ContentLanguage.Russian, emptyList())
-            cache.saveVideos(ContentLanguage.Russian, 1L, 10L, emptyList())
-            assertEquals(emptyList(), other.readVideos(ContentLanguage.Russian, 1L, 10L))
-            val generation = cache.generation()
-            assertFailsWith<CommittedMutationRefreshException> { repository.setFavorite(10, true) }
-            assertEquals(emptyList(), cache.readVideos(ContentLanguage.Russian, 1L, 10L))
-            assertEquals(emptyList(), other.readVideos(ContentLanguage.Russian, 1L, 10L))
-            assertEquals(emptyList(), other.readSchedule(ContentLanguage.Russian))
-            var published = false
-            cache.publishIfCurrent(generation) { published = true }
-            assertTrue(published)
-            assertEquals(0L, repository.accountContentChanges.value)
-            assertTrue(repository.animeMarksChanges.value.revision > 0)
-        } finally { cache.clear(); directory.deleteRecursively() }
+        cache.saveSchedule(ContentLanguage.Russian, emptyList())
+        cache.saveVideos(ContentLanguage.Russian, 1L, 10L, emptyList())
+        assertEquals(emptyList(), other.readVideos(ContentLanguage.Russian, 1L, 10L))
+        val generation = cache.generation()
+        assertFailsWith<CommittedMutationRefreshException> { repository.setFavorite(10, true) }
+        assertEquals(emptyList(), cache.readVideos(ContentLanguage.Russian, 1L, 10L))
+        assertEquals(emptyList(), other.readVideos(ContentLanguage.Russian, 1L, 10L))
+        assertEquals(emptyList(), other.readSchedule(ContentLanguage.Russian))
+        var published = false
+        cache.publishIfCurrent(generation) { published = true }
+        assertTrue(published)
+        assertEquals(0L, repository.accountContentChanges.value)
+        assertTrue(repository.animeMarksChanges.value.revision > 0)
     }
 
     private fun records(ids: List<Int>): String = "{\"response\":[" + ids.joinToString(",") { "{\"anime_id\":$it,\"title\":\"Anime $it\"}" } + "]}"

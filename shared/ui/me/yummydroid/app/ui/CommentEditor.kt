@@ -19,6 +19,43 @@ import me.yummydroid.app.ui.theme.YummyRadii
 import me.yummydroid.app.ui.theme.YummySpacing
 
 @Composable
+private fun commentEditorLabels(form: DiscussionEditor) = when (form.action) {
+    DiscussionAction.Reply -> uiText(R.string.social_reply_to, form.target.authorName()) to R.string.ui_send
+    DiscussionAction.Edit -> uiText(R.string.client_comment_edit) to R.string.social_save
+    DiscussionAction.Delete -> uiText(R.string.social_remove) to R.string.ui_delete
+}
+
+@Composable
+private fun CommentTextField(
+    form: DiscussionEditor,
+    title: String,
+    text: String,
+    spoiler: Boolean,
+    enabled: Boolean,
+    draftError: Boolean,
+    change: (String) -> Unit,
+) {
+    val label = when {
+        form.action == DiscussionAction.Reply && spoiler ->
+            uiText(R.string.client_comment_reply_spoiler, form.target.authorName())
+        form.action == DiscussionAction.Reply -> title
+        else -> uiText(R.string.ui_comment)
+    }
+    OutlinedTextField(
+        shape = YummyRadii.actionShape,
+        colors = shelfFieldColors(),
+        value = text, onValueChange = change,
+        enabled = enabled, minLines = 2, maxLines = 7,
+        label = { Text(label) },
+        modifier = Modifier.fillMaxWidth().navigationEntryFocus(enabled)
+            .navigationFocusTarget(enabled, textInput = true),
+    )
+    if (draftError) {
+        Text(uiText(R.string.social_draft_failed), color = MaterialTheme.colorScheme.error)
+    }
+}
+
+@Composable
 internal fun CommentEditor(
     discussion: AnimeDiscussionState,
     form: DiscussionEditor,
@@ -29,16 +66,7 @@ internal fun CommentEditor(
     val deleting = form.action == DiscussionAction.Delete
     val cancelFocus = remember { FocusRequester() }
     val enabled = !discussion.sending && draft?.ready != false
-    val title = when (form.action) {
-        DiscussionAction.Reply -> uiText(R.string.social_reply_to, form.target.authorName())
-        DiscussionAction.Edit -> uiText(R.string.client_comment_edit)
-        DiscussionAction.Delete -> uiText(R.string.social_remove)
-    }
-    val action = when (form.action) {
-        DiscussionAction.Edit -> R.string.social_save
-        DiscussionAction.Delete -> R.string.ui_delete
-        else -> R.string.ui_send
-    }
+    val (title, action) = commentEditorLabels(form)
     var local by rememberSaveable { mutableStateOf(form.draft) }
     var spoiler by rememberSaveable { mutableStateOf(form.spoiler) }
     val text = draft?.text ?: local
@@ -57,26 +85,9 @@ internal fun CommentEditor(
                         else uiText(R.string.client_comment_contains_spoiler),
                     )
                 } else {
-                    val label = when {
-                        form.action == DiscussionAction.Reply && spoiler ->
-                            uiText(R.string.client_comment_reply_spoiler, form.target.authorName())
-                        form.action == DiscussionAction.Reply -> title
-                        else -> uiText(R.string.ui_comment)
-                    }
-                    OutlinedTextField(
-                        shape = YummyRadii.actionShape,
-                        colors = shelfFieldColors(),
-                        value = text, onValueChange = {
-                            form.draft = it
-                            if (draft == null) local = it else draft.change(it)
-                        },
-                        enabled = enabled, minLines = 2, maxLines = 7,
-                        label = { Text(label) },
-                        modifier = Modifier.fillMaxWidth().navigationEntryFocus(enabled)
-                            .navigationFocusTarget(enabled, textInput = true),
-                    )
-                    if (draft?.error == true) {
-                        Text(uiText(R.string.social_draft_failed), color = MaterialTheme.colorScheme.error)
+                    CommentTextField(form, title, text, spoiler, enabled, draft?.error == true) {
+                        form.draft = it
+                        if (draft == null) local = it else draft.change(it)
                     }
                 }
                 CommentError(discussion)

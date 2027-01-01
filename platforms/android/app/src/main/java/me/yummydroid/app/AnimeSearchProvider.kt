@@ -101,10 +101,8 @@ internal fun animeSuggestions(
     search: suspend (String, Int) -> List<Anime>,
 ): Cursor = suggestionCursor { cursor ->
     if (!uri.isSuggestionUri(packageName)) return@suggestionCursor
-    val query = (uri.pathSegments.getOrNull(1) ?: selectionArgs?.singleOrNull())?.trim() ?: return@suggestionCursor
-    if (query.length !in 2..128 || query.any(Char::isISOControl)) return@suggestionCursor
-    val requested = uri.getQueryParameter(SearchManager.SUGGEST_PARAMETER_LIMIT)
-    val limit = if (requested == null) MAX_RESULTS else requested.toIntOrNull()?.coerceAtMost(MAX_RESULTS) ?: 0
+    val query = uri.suggestionQuery(selectionArgs) ?: return@suggestionCursor
+    val limit = uri.suggestionLimit()
     if (limit <= 0) return@suggestionCursor
     signal?.throwIfCanceled()
     val titles = try {
@@ -120,17 +118,29 @@ internal fun animeSuggestions(
         signal?.setOnCancelListener(null)
     }
     signal?.throwIfCanceled()
-    titles.asSequence().filter { it.id > 0 && it.title.isNotBlank() }.distinctBy { it.id }.take(limit).forEach { anime ->
-        // A selected result always targets the app's validated catalog route. Never forward a server URL as an intent.
-        val link = "${DEFAULT_SITE_BASE_URL.trimEnd('/')}/catalog/item/${anime.id}"
-        val poster = anime.posterUrl.toHttpUrlOrNull()?.takeIf {
-            it.isHttps && it.username.isEmpty() && it.password.isEmpty() && it.query == null && it.fragment == null
-        }
-        cursor.addRow(
-            arrayOf<Any?>(
-                anime.id, anime.title, anime.meta, Intent.ACTION_VIEW, link, anime.title, anime.year,
-                poster?.toString(), SearchManager.SUGGEST_NEVER_MAKE_SHORTCUT,
-            ),
-        )
+    titles.asSequence().filter { it.id > 0 && it.title.isNotBlank() }.distinctBy { it.id }.take(limit).forEach {
+        cursor.addRow(it.suggestionRow())
     }
+}
+
+private fun Uri.suggestionQuery(selectionArgs: Array<out String>?): String? {
+    val query = (pathSegments.getOrNull(1) ?: selectionArgs?.singleOrNull())?.trim() ?: return null
+    return query.takeIf { it.length in 2..128 && it.none(Char::isISOControl) }
+}
+
+private fun Uri.suggestionLimit(): Int {
+    val requested = getQueryParameter(SearchManager.SUGGEST_PARAMETER_LIMIT) ?: return MAX_RESULTS
+    return requested.toIntOrNull()?.coerceAtMost(MAX_RESULTS) ?: 0
+}
+
+private fun Anime.suggestionRow(): Array<Any?> {
+    // A selected result always targets the app's validated catalog route. Never forward a server URL as an intent.
+    val link = "${DEFAULT_SITE_BASE_URL.trimEnd('/')}/catalog/item/$id"
+    val poster = posterUrl.toHttpUrlOrNull()?.takeIf {
+        it.isHttps && it.username.isEmpty() && it.password.isEmpty() && it.query == null && it.fragment == null
+    }
+    return arrayOf(
+        id, title, meta, Intent.ACTION_VIEW, link, title, year,
+        poster?.toString(), SearchManager.SUGGEST_NEVER_MAKE_SHORTCUT,
+    )
 }

@@ -11,7 +11,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PictureInPictureAlt
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -48,7 +61,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import me.yummydroid.app.R
-import me.yummydroid.app.PlaybackQualityChoice
 import me.yummydroid.app.data.*
 import me.yummydroid.app.player.*
 import me.yummydroid.app.safePlaybackMessage
@@ -94,6 +106,31 @@ private fun sourceName(video: VideoVariant): String =
     if (video.isOfflineAvailable) uiText(R.string.ui_downloaded) else video.playbackSourceLabel(false)
 
 @Composable
+private fun PlaybackMenu.tool(icon: ImageVector, pick: (PlaybackMenu) -> Unit, value: String? = null): PlayerTool {
+    val label = label()
+    return PlayerTool(label, icon, value ?: label, compactText = this == PlaybackMenu.Quality && value != null, menu = this) { pick(this) }
+}
+
+@Composable
+private fun engineTools(
+    state: VideoSnapshot,
+    events: PlayerEvents,
+    platformTools: List<PlayerTool>,
+    pick: (PlaybackMenu) -> Unit,
+): List<PlayerTool> = buildList {
+    if (events.subtitles != null) add(PlaybackMenu.Subtitles.tool(Icons.Default.Subtitles, pick))
+    add(PlaybackMenu.Speed.tool(Icons.Default.Speed, pick, "${state.speed}×"))
+    if (state.canSetVolume) {
+        val icon = if (state.volume == 0) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp
+        add(PlaybackMenu.Volume.tool(icon, pick))
+    }
+    addAll(platformTools)
+    events.pictureInPicture?.let { pip ->
+        add(PlayerTool(uiText(R.string.player_pip), Icons.Default.PictureInPictureAlt) { pip() })
+    }
+}
+
+@Composable
 internal fun BoxScope.PlayerOverlay(
     item: PlayerItem,
     events: PlayerEvents,
@@ -122,26 +159,17 @@ internal fun BoxScope.PlayerOverlay(
     val metadata = remember(item.video, item.videos, source, episode, fallback, of) {
         item.video.playerMetadataParts(item.videos, source, episode, fallback, of)
     }
-    val quality = item.qualityChoices().isNotEmpty()
+    val quality = item.qualityMenu(state)
     val platformTools = events.platformActions()
     val tools = buildList {
-        fun tool(menu: PlaybackMenu, icon: ImageVector, label: String, value: String = label) {
-            add(PlayerTool(label, icon, value, compactText = menu == PlaybackMenu.Quality, menu = menu) { pick(menu) })
-        }
         if (queue.episodes.size > 1) {
-            tool(PlaybackMenu.Episodes, Icons.AutoMirrored.Filled.PlaylistPlay, PlaybackMenu.Episodes.label())
+            add(PlaybackMenu.Episodes.tool(Icons.AutoMirrored.Filled.PlaylistPlay, pick))
         }
-        if (!failed && quality) tool(PlaybackMenu.Quality, Icons.Default.HighQuality, PlaybackMenu.Quality.label(), item.preferredQuality.title)
-        if (choices.sources.size > 1) tool(PlaybackMenu.Sources, Icons.Default.Dns, PlaybackMenu.Sources.label(), source)
-        if (choices.voices.size > 1) tool(PlaybackMenu.Voices, Icons.Default.RecordVoiceOver, PlaybackMenu.Voices.label(), item.video.matchingVoiceTitle)
+        if (!failed && quality.options.size > 1) add(PlaybackMenu.Quality.tool(Icons.Default.HighQuality, pick, quality.title))
+        if (choices.sources.size > 1) add(PlaybackMenu.Sources.tool(Icons.Default.Dns, pick, source))
+        if (choices.voices.size > 1) add(PlaybackMenu.Voices.tool(Icons.Default.RecordVoiceOver, pick, item.video.matchingVoiceTitle))
         if (engine != null && !failed) {
-            if (events.subtitles != null) tool(PlaybackMenu.Subtitles, Icons.Default.Subtitles, PlaybackMenu.Subtitles.label())
-            tool(PlaybackMenu.Speed, Icons.Default.Speed, PlaybackMenu.Speed.label(), "${state.speed}×")
-            if (state.canSetVolume) tool(PlaybackMenu.Volume,
-                if (state.volume == 0) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                PlaybackMenu.Volume.label())
-            addAll(platformTools)
-            events.pictureInPicture?.let { pip -> add(PlayerTool(uiText(R.string.player_pip), Icons.Default.PictureInPictureAlt) { pip() }) }
+            addAll(engineTools(state, events, platformTools, pick))
         }
     }
     fun targetFor(tool: PlayerTool) = if (tool.menu == targetMenu) modifier else Modifier
@@ -228,7 +256,8 @@ internal fun BoxScope.PlayerOverlay(
                     Slider(
                         state = timeline,
                         onValueChange = { preview = it }, enabled = state.seekable,
-                        modifier = Modifier.padding(horizontal = 8.dp).onFocusChanged { timelineFocused = it.isFocused }.onPreviewKeyEvent { event ->
+                        modifier = Modifier.padding(horizontal = 8.dp).navigationFocusTarget(enabled = state.seekable)
+                            .onFocusChanged { timelineFocused = it.isFocused }.onPreviewKeyEvent { event ->
                             if (!state.seekable) return@onPreviewKeyEvent false
                             val delta = when (event.key) {
                                 Key.DirectionLeft -> -item.seekMs
@@ -261,6 +290,7 @@ internal fun BoxScope.PlayerOverlay(
                 LaunchedEffect(bar.overflow) { if (!bar.overflow && more) showMore(false) }
                 val slot = Modifier.size(bar.slot)
                 val active = state.phase == VideoPhase.Playing || state.phase == VideoPhase.Buffering ||
+                    state.phase == VideoPhase.Suppressed ||
                     (engine == null && item.loading && item.playWhenReady)
                 Row(Modifier.align(Alignment.CenterStart).offset(x = bar.transportStart),
                     verticalAlignment = Alignment.CenterVertically) {
@@ -380,6 +410,15 @@ private fun SkipAction(text: String, modifier: Modifier, onClick: () -> Unit) {
     }
 }
 
+private fun resumeEpisode(item: PlayerItem, state: VideoSnapshot, controls: PlayerRemote) {
+    // A retained engine still belongs to the preceding video.
+    if (item.retained) return
+    when {
+        state.phase == VideoPhase.Ended -> controls.toggle()
+        !controls.intentPlaying -> controls.setPlaying(true)
+    }
+}
+
 @Composable
 internal fun PlaybackPicker(
     menu: PlaybackMenu, item: PlayerItem, state: VideoSnapshot, engine: VideoEngine?, choices: PlayerChoices,
@@ -412,26 +451,30 @@ internal fun PlaybackPicker(
             onDismiss = dismiss, dismissOnSelection = false,
         )
     }
+    fun chooseVideo(target: VideoVariant) {
+        dismiss()
+        when {
+            item.video != target -> select(target)
+            item.error != null || state.phase == VideoPhase.Failed -> events.retry()
+            menu == PlaybackMenu.Episodes -> resumeEpisode(item, state, controls)
+        }
+    }
     when (menu) {
         PlaybackMenu.Episodes -> {
             if (queue.episodes.size < 2) {
                 LaunchedEffect(menu) { dismiss() }
                 return
             }
-            PlaybackChoices(queue.episodes, queue.startIndex, { uiText(R.string.player_cast_episode_format, it.episode) }) {
-                dismiss()
-                if (item.video != it) select(it)
-            }
+            PlaybackChoices(queue.episodes, queue.startIndex, {
+                uiText(R.string.player_cast_episode_format, it.episode)
+            }, ::chooseVideo)
         }
         PlaybackMenu.Voices, PlaybackMenu.Sources -> {
             val voices = menu == PlaybackMenu.Voices
             val variants = if (voices) choices.voices else choices.sources
             var voiceSources by remember(menu, choices) { mutableStateOf<List<VideoVariant>>(emptyList()) }
             if (voiceSources.isNotEmpty()) {
-                PlaybackSourceChoiceDialog(voiceSources, onDismiss = { voiceSources = emptyList() }) { chosen ->
-                    dismiss()
-                    select(chosen)
-                }
+                PlaybackSourceChoiceDialog(voiceSources, onDismiss = { voiceSources = emptyList() }, onChoose = ::chooseVideo)
                 return
             }
             if (variants.size < 2) {
@@ -443,26 +486,34 @@ internal fun PlaybackPicker(
             }) { target ->
                 val options = if (voices) choices.sourceChoicesForVoice(target) else emptyList()
                 if (options.isNotEmpty()) voiceSources = options
-                else {
-                    dismiss()
-                    if (item.video != target) select(target)
-                }
+                else chooseVideo(target)
             }
         }
         PlaybackMenu.Quality -> {
-            val options = listOf(PlaybackQualityChoice(PreferredQuality.Auto, item.video)) + item.qualityChoices()
-            PlaybackChoices(options, options.indexOfFirst { it.quality == item.preferredQuality }, {
-                if (it.quality.height != null && it.video.isOfflineAvailable) {
-                    "${it.quality.title} • ${uiText(R.string.ui_downloaded)}"
-                } else it.quality.title
-            }) {
-                dismiss()
-                if (it.quality != item.preferredQuality || it.video != item.video) {
-                    val position = engine?.currentPositionMs() ?: state.positionMs
-                    val change = item.selection(it.video, position, controls.intentPlaying, it.quality)
-                    events.select(change.copy(kind = PlaybackChangeKind.Quality))
-                }
-            }
+            val quality = item.qualityMenu(state)
+            val current by rememberUpdatedState(quality)
+            SettingsPickerDialog(
+                title = menu.label(), options = quality.options.keys.toList(), selected = quality.selected.orEmpty(),
+                optionTitle = { key ->
+                    val choice = quality.options.getValue(key)
+                    if (choice.quality.height != null && choice.video.isOfflineAvailable) {
+                        "${choice.quality.title} • ${uiText(R.string.ui_downloaded)}"
+                    } else choice.quality.title
+                },
+                onSelected = { key ->
+                    val choice = quality.options.getValue(key)
+                    if (current.options[key] == choice) {
+                        dismiss()
+                        // The saved preference can differ from the mode the source actually opened.
+                        if (key != current.selected || choice.quality != item.preferredQuality || choice.video != item.video) {
+                            val position = engine?.currentPositionMs() ?: state.positionMs
+                            val change = item.selection(choice.video, position, controls.intentPlaying, choice.quality)
+                            events.select(change.copy(kind = PlaybackChangeKind.Quality))
+                        }
+                    }
+                },
+                onDismiss = dismiss, dismissOnSelection = false,
+            )
         }
         PlaybackMenu.Speed -> PlaybackChoices(PlayerSpeed.entries, PlayerSpeed.entries.indexOfFirst { it.value == state.speed }, { it.title }) {
             dismiss()
@@ -522,6 +573,7 @@ internal fun PlayerErrorPanel(
                         }
                         true
                     }
+                    .navigationFocusTarget(enabled = messageScrollable)
                     .focusable(enabled = messageScrollable)
                     .testTag(PLAYER_SHELL_ERROR_MESSAGE_TAG),
             ) {
@@ -543,7 +595,7 @@ internal fun PlayerErrorPanel(
                     Button(
                         onClick = onRetry,
                         modifier = Modifier.weight(1f, fill = false).heightIn(min = YummySizes.dialogButtonHeight)
-                            .focusRequester(retryFocusRequester).testTag(PLAYER_SHELL_ERROR_RETRY_TAG),
+                            .focusRequester(retryFocusRequester).navigationFocusTarget().testTag(PLAYER_SHELL_ERROR_RETRY_TAG),
                         contentPadding = PaddingValues(horizontal = 12.dp),
                     ) {
                         Icon(Icons.Default.Refresh, null)
@@ -553,7 +605,10 @@ internal fun PlayerErrorPanel(
                     if (onBrowser != null) {
                         val label = uiText(R.string.client_player_browser)
                         ActionHint(label, enabled = compact) {
-                            FilledTonalButton(onClick = onBrowser, contentPadding = PaddingValues(horizontal = 12.dp)) {
+                            FilledTonalButton(
+                                onClick = onBrowser, modifier = Modifier.navigationFocusTarget(),
+                                contentPadding = PaddingValues(horizontal = 12.dp),
+                            ) {
                                 if (compact) Icon(Icons.Default.OpenInBrowser, label) else Text(label, maxLines = 1)
                             }
                         }

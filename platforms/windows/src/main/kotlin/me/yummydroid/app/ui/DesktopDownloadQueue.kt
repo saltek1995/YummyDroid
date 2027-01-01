@@ -12,9 +12,11 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.attribute.BasicFileAttributes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -29,7 +31,9 @@ import me.yummydroid.app.DownloadAdmission
 import me.yummydroid.app.DownloadBatchStatus
 import me.yummydroid.app.DownloadPauseReason
 import me.yummydroid.app.DownloadPlanProgress
+import me.yummydroid.app.DownloadPlanMember
 import me.yummydroid.app.DownloadPlanResults
+import me.yummydroid.app.DownloadPlanSlot
 import me.yummydroid.app.DownloadQueueEntry
 import me.yummydroid.app.DownloadTaskRequest
 import me.yummydroid.app.DownloadTaskState
@@ -181,7 +185,7 @@ internal class DesktopDownloads(
         val limits = DownloadExecutionLimits()
         // Persist pending items even while the first transfer occupies its slot.
         // Changes to the same owner's tickets are ordered before a re-enqueue.
-        val updates = DesktopDownloadTickets.updatesFor(directory)
+        val updates = DesktopDownloadLocks.updatesFor(directory)
         val queue = mutableStateListOf<Task>()
         val touched = mutableSetOf<String>()
         val restoringPlans = mutableMapOf<Pair<Long, String>, DownloadPlanProgress>()
@@ -282,109 +286,73 @@ internal class DesktopDownloads(
         return progress.status
     }
 
-    private fun enqueue(task: Task, resolve: Boolean): Boolean {
-        if (!scope.isActive) return false
-        val owner = viewer
-        // A reused video ID does not authorize replacing another task's checkpoint.
-        if (owner.queue.any {
-                it.video.animeId == task.video.animeId && it.video.id == task.video.id &&
-                    (it.identity != task.identity || it.name != task.name)
-            }
-        ) return false
-        when (val admission = owner.queue.admitDownload(task.identity, resumeStopped = resolve || task.batch == null)) {
+    // A reused video ID does not authorize replacing another task's checkpoint.
+    private fun Task.conflictsWith(other: Task): Boolean =
+        video.animeId == other.video.animeId && video.id == other.video.id &&
+            (identity != other.identity || name != other.name)
+
+    private fun Viewer.admit(task: Task, resumeStopped: Boolean): Boolean {
+        if (queue.any { it.conflictsWith(task) }) return false
+        when (val admission = queue.admitDownload(task.identity, resumeStopped = resumeStopped)) {
             DownloadAdmission.New -> Unit
             is DownloadAdmission.Keep -> return false
             is DownloadAdmission.Resume -> {
                 if (admission.existing.identity != task.identity) return false
                 task.batch?.record(DownloadTaskState.Queued)
-                owner.queue.remove(admission.existing)
-                owner.queue.removeAll(admission.redundant)
+                queue.remove(admission.existing)
+                queue.removeAll(admission.redundant)
             }
         }
-        owner.queue.add(task)
-        if (!owner.restored) owner.touched.add(task.name)
+        queue.add(task)
+        if (!restored) touched.add(task.name)
+        return true
+    }
+
+    // Retire finished tasks even in hidden queues. Only the visible list needs a refresh.
+    private fun Viewer.retireTask(task: Task): Boolean = task.released && queue.remove(task) && this === viewer
+
+    private fun enqueue(task: Task, resolve: Boolean): Boolean {
+        if (!scope.isActive) return false
+        val owner = viewer
+        if (!owner.admit(task, resumeStopped = resolve || task.batch == null)) return false
         val ticket = task.ticket()
+        // A queued ticket must survive shutdown even if it is still waiting for a writer slot.
         val prepared = scope.async(start = CoroutineStart.UNDISPATCHED) {
-            owner.updates.withLock {
-                withContext(Dispatchers.IO) {
-                    try {
-                        val directory = Files.createDirectories(owner.directory.toPath())
-                        check(Files.isDirectory(directory, NOFOLLOW_LINKS))
-                        if (owner.directory.hasRecording(ticket)) {
-                            owner.directory.recordCompletion(ticket)
-                            true
-                        } else {
-                            check(!owner.directory.resolve(ticket.mediaName).isRecording())
-                            check(ticket.canResume && DesktopDownloadTickets.canUseCheckpoint(owner.directory, ticket))
-                            DesktopDownloadTickets.save(owner.directory, ticket)
-                            false
-                        }
-                    } catch (_: Exception) { null }
+            withContext(NonCancellable) {
+                owner.updates.withLock {
+                    withContext(Dispatchers.IO) { owner.directory.prepare(ticket) }
                 }
             }
         }
-        task.job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            var transferred: File? = null
-            try {
-                val sources = DownloadRetrySources(
-                    listOf(task.video), task.video, task.quality, DownloadSourcePolicy.Mp4ProviderResolver,
-                    refreshOnStart = resolve, requestedSourceKey = task.sourceKey,
-                ) {
-                    val fetch = resolveVideos ?: throw IOException("Не удалось обновить список серий")
-                    fetch(owner.id, task.video)
-                }
-                fun stopped() = owner !== viewer || !task.active
-                val outcome = owner.limits.execute(
-                    output = task.name,
-                    shouldStop = ::stopped,
-                    onStatus = { if (!stopped()) task.updateExecutionStatus(it) },
-                ) { attempt ->
-                    if (prepared.await() ?: throw IOException("Не удалось сохранить задание")) return@execute Result.success(Unit)
-                    val (candidate, choices) = sources.forAttempt(attempt, ::stopped)
-                        ?: throw IOException("Серия недоступна")
-                    // Legacy Auto tickets have no selected rendition. Only a fixed MP4 can be resumed safely.
-                    if (task.quality.height == null && candidate.hasTicketQualityChoice()) {
-                        throw IOException("Не удалось определить сохранённое качество.")
-                    }
-                    val playbacks = resolveDownloadPlaybacks(
-                        candidate, choices, task.quality, waitingFor = cooldowns::waitingFor,
-                        resolve = ::resolveCandidate,
-                    )
-                    val savedFile = transferDownloadPlaybacks(
-                        playbacks, isCancelled = { viewer !== owner || !task.active },
-                        waitingFor = { cooldowns.waitingFor(choices) },
-                    ) { playback ->
-                        ensureActive()
-                        if (viewer !== owner) throw CancellationException("Viewer changed")
-                        check(playback.video.matchesDownloadSource(task.video, task.sourceKey))
-                        if (task.quality.height == null && (playback.stream.isHlsStream() || playback.stream.isDashStream())) {
-                            throw IOException("Не удалось определить сохранённое качество.")
-                        }
-                        cooldowns.withDownloadSource(playback.video) {
-                            transfer(playback, owner.directory, task.quality, owner.limits.bandwidthLimiter) { bytes, total ->
-                                if (isActive) task.report(bytes, total)
-                            }
-                        }
-                    }
-                    ensureActive()
-                    owner.updates.withLock {
-                        withContext(Dispatchers.IO) {
-                            check(savedFile == owner.directory.resolve(task.name) && savedFile.isRecording()) {
-                                "Загрузка не создала файл выбранного качества."
-                            }
-                            // A label failure must not downgrade an already published recording.
-                            try { DesktopDownloadTickets.save(owner.directory, task.ticket().copy(complete = true, pendingState = null)) }
-                            catch (_: IOException) { }
-                            owner.directory.recordCompletion(task.ticket())
-                        }
-                    }
-                    transferred = savedFile
-                    Result.success(Unit)
-                }
-                if (outcome != null) {
-                    outcome.result.getOrThrow()
-                    if (task.active) task.stop(DownloadTaskState.Completed)
-                }
+        task.job = DownloadRun(owner, task).start(prepared, resolve)
+        return true
+    }
+
+    private enum class Preparation { Existing, Ready, Failed }
+
+    private fun File.canSavePending(ticket: DesktopDownloadTicket): Boolean =
+        !resolve(ticket.mediaName).isRecording() && ticket.canResume && DesktopDownloadTickets.canUseCheckpoint(this, ticket)
+
+    private fun File.prepare(ticket: DesktopDownloadTicket): Preparation = try {
+        check(Files.isDirectory(Files.createDirectories(toPath()), NOFOLLOW_LINKS))
+        if (hasRecording(ticket)) {
+            recordCompletion(ticket)
+            Preparation.Existing
+        } else {
+            check(canSavePending(ticket))
+            DesktopDownloadTickets.save(this, ticket)
+            Preparation.Ready
+        }
+    } catch (_: Exception) {
+        Preparation.Failed
+    }
+
+    private inner class DownloadRun(private val owner: Viewer, private val task: Task) {
+        private fun stopped() = owner !== viewer || !task.active
+
+        fun start(prepared: Deferred<Preparation>, resolve: Boolean): Job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val transferred = try {
+                execute(prepared, resolve)
             } catch (cancelled: CancellationException) {
                 if (task.active) task.stop(DownloadTaskState.Interrupted)
                 throw cancelled
@@ -393,18 +361,93 @@ internal class DesktopDownloads(
                 task.stop(DownloadTaskState.Failed, failure)
                 checkpointStop(owner, task)
                 updateSavedBytes(owner, task)
+                null
             } finally {
-                if (task.released && owner.queue.remove(task) && owner === viewer && scope.isActive) refresh()
+                if (owner.retireTask(task) && scope.isActive) refresh()
             }
             // Export never occupies a network slot or changes the outcome of a completed download.
-            val file = transferred ?: return@launch
-            val completed = onCompleted ?: return@launch
+            if (transferred != null) export(transferred)
+        }
+
+        private fun retrySources(resolve: Boolean) = DownloadRetrySources(
+            listOf(task.video), task.video, task.quality, DownloadSourcePolicy.Mp4ProviderResolver,
+            refreshOnStart = resolve, requestedSourceKey = task.sourceKey,
+        ) {
+            val fetch = resolveVideos ?: throw IOException("Не удалось обновить список серий")
+            fetch(owner.id, task.video)
+        }
+
+        private suspend fun CoroutineScope.execute(prepared: Deferred<Preparation>, resolve: Boolean): File? {
+            val sources = retrySources(resolve)
+            val outcome = owner.limits.execute(
+                output = task.name,
+                shouldStop = ::stopped,
+                onStatus = { if (!stopped()) task.updateExecutionStatus(it) },
+            ) { attempt ->
+                val file = when (prepared.await()) {
+                    Preparation.Existing -> null
+                    Preparation.Ready -> download(sources, attempt)
+                    Preparation.Failed -> throw IOException("Не удалось сохранить задание")
+                }
+                Result.success(file)
+            } ?: return null
+            val file = outcome.result.getOrThrow()
+            if (task.active) task.stop(DownloadTaskState.Completed)
+            return file
+        }
+
+        private suspend fun CoroutineScope.download(sources: DownloadRetrySources, attempt: Int): File {
+            val (candidate, choices) = sources.forAttempt(attempt, ::stopped) ?: throw IOException("Серия недоступна")
+            // Legacy Auto tickets have no selected rendition. Only a fixed MP4 can be resumed safely.
+            if (task.quality.height == null && candidate.hasTicketQualityChoice()) {
+                throw IOException("Не удалось определить сохранённое качество.")
+            }
+            val playbacks = resolveDownloadPlaybacks(
+                candidate, choices, task.quality, waitingFor = cooldowns::waitingFor, resolve = ::resolveCandidate,
+            )
+            val savedFile = transferDownloadPlaybacks(
+                playbacks, isCancelled = ::stopped, waitingFor = { cooldowns.waitingFor(choices) },
+            ) { playback -> transferPlayback(playback) }
+            ensureActive()
+            owner.updates.withLock {
+                withContext(Dispatchers.IO) { publish(savedFile) }
+            }
+            return savedFile
+        }
+
+        private suspend fun CoroutineScope.transferPlayback(playback: ResolvedPlayback): File {
+            ensureActive()
+            if (viewer !== owner) throw CancellationException("Viewer changed")
+            check(playback.video.matchesDownloadSource(task.video, task.sourceKey))
+            if (task.quality.height == null && (playback.stream.isHlsStream() || playback.stream.isDashStream())) {
+                throw IOException("Не удалось определить сохранённое качество.")
+            }
+            return cooldowns.withDownloadSource(playback.video) {
+                transfer(playback, owner.directory, task.quality, owner.limits.bandwidthLimiter) { bytes, total ->
+                    if (isActive) task.report(bytes, total)
+                }
+            }
+        }
+
+        private fun publish(file: File) {
+            check(file == owner.directory.resolve(task.name) && file.isRecording()) {
+                "Загрузка не создала файл выбранного качества."
+            }
+            try {
+                DesktopDownloadTickets.save(owner.directory, task.ticket().copy(complete = true, pendingState = null))
+            } catch (_: IOException) {
+                // A label failure must not downgrade an already published recording.
+            }
+            owner.directory.recordCompletion(task.ticket())
+        }
+
+        private suspend fun export(file: File) {
+            val completed = onCompleted ?: return
             val recording = withContext(Dispatchers.IO) {
                 Recording(file, file.length(), file.lastModified(), task.ticket().copy(complete = true, pendingState = null))
             }
             if (!task.switched && owner === viewer) completed(owner.id, recording)
         }
-        return true
     }
 
     fun pause(task: Task) {
@@ -416,18 +459,25 @@ internal class DesktopDownloads(
         task.stop(DownloadTaskState.Paused)
         task.job.cancel()
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            withContext(NonCancellable) { checkpointStop(owner, task) }
+            checkpointStop(owner, task)
             task.job.join()
             updateSavedBytes(owner, task)
         }
     }
 
     private suspend fun checkpointStop(owner: Viewer, task: Task) {
-        owner.updates.withLock {
-            if (task !in owner.queue || task.active) return
-            val stopped = task.ticket()
-            withContext(Dispatchers.IO) { saveStoppedTicket(owner.directory, stopped) }
+        // Join the directory waiters on the owner thread before cancellation can queue its cleanup.
+        if (task !in owner.queue || task.active) return
+        withContext(NonCancellable) {
+            owner.updates.withLock {
+                if (task in owner.queue && !task.active) persistStopped(owner, task)
+            }
         }
+    }
+
+    private suspend fun persistStopped(owner: Viewer, task: Task) {
+        val stopped = task.ticket()
+        withContext(Dispatchers.IO) { saveStoppedTicket(owner.directory, stopped) }
     }
 
     private fun pauseUnrestored(owner: Viewer) {
@@ -453,36 +503,49 @@ internal class DesktopDownloads(
 
     private fun saveStoppedTicket(directory: File, stopped: DesktopDownloadTicket) {
         try {
-            if (Files.isDirectory(directory.toPath(), NOFOLLOW_LINKS) &&
-                !directory.resolve(stopped.mediaName).isRecording() && stopped.canResume &&
-                DesktopDownloadTickets.canUseCheckpoint(directory, stopped)
-            ) DesktopDownloadTickets.save(directory, stopped)
-        } catch (_: IOException) {
-            // A read-only directory must not turn a failed transfer into success.
-        } catch (_: SecurityException) {
-        } catch (_: IllegalStateException) {
-            // Refuse to replace an unexpected directory or link.
-        } catch (_: IllegalArgumentException) {
-            // The original failure may have been invalid ticket metadata.
+            if (Files.isDirectory(directory.toPath(), NOFOLLOW_LINKS) && directory.canSavePending(stopped)) {
+                DesktopDownloadTickets.save(directory, stopped)
+            }
+        } catch (failure: IOException) {
+            reportCheckpointFailure(failure)
+        } catch (failure: SecurityException) {
+            reportCheckpointFailure(failure)
+        } catch (failure: IllegalStateException) {
+            reportCheckpointFailure(failure)
+        } catch (failure: IllegalArgumentException) {
+            reportCheckpointFailure(failure)
         }
+    }
+
+    private fun reportCheckpointFailure(failure: Exception) {
+        // Keep the transfer outcome and avoid exposing paths or ticket data in exception messages.
+        System.getLogger(DesktopDownloads::class.java.name).log(
+            System.Logger.Level.WARNING, "Could not save stopped download (${failure.javaClass.simpleName})",
+        )
     }
 
     private suspend fun updateSavedBytes(owner: Viewer, task: Task) {
         if (task !in owner.queue) return
         val (complete, saved) = owner.updates.withLock {
             if (task !in owner.queue) return
-            withContext(Dispatchers.IO) {
-                if (!Files.isDirectory(owner.directory.toPath(), NOFOLLOW_LINKS)) return@withContext false to null
-                val ticket = task.ticket()
-                val published = owner.directory.hasRecording(ticket)
-                if (published) owner.directory.recordCompletion(ticket)
-                published to desktopMp4PartialProgress(task.video, owner.directory, task.storageQuality)
-            }
+            withContext(Dispatchers.IO) { owner.directory.savedBytes(task) }
         }
         if (task !in owner.queue) return
         task.savedProgress(saved)
         if (complete) task.stop(DownloadTaskState.Completed)
-        if (task.released && owner.queue.remove(task) && owner === viewer) refresh()
+        if (owner.retireTask(task)) refresh()
+    }
+
+    private data class SavedBytes(val complete: Boolean, val partial: Pair<Long, Long>? = null)
+
+    private fun File.savedBytes(task: Task): SavedBytes {
+        if (!Files.isDirectory(toPath(), NOFOLLOW_LINKS)) return SavedBytes(complete = false)
+        val ticket = task.ticket()
+        if (hasRecording(ticket)) {
+            recordCompletion(ticket)
+            return SavedBytes(complete = true)
+        }
+        return SavedBytes(complete = false, partial = desktopMp4PartialProgress(task.video, this, task.storageQuality))
     }
 
     fun cancel(task: Task) {
@@ -491,37 +554,48 @@ internal class DesktopDownloads(
         task.stop(DownloadTaskState.Cancelled, commit = false)
         task.job.cancel()
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            owner.updates.withLock {
-                task.job.join()
-                try {
-                    val accepted = withContext(Dispatchers.IO) {
-                        if (Files.isDirectory(owner.directory.toPath(), NOFOLLOW_LINKS)) {
-                            val ticket = task.ticket()
-                            if (!DesktopDownloadTickets.canUseCheckpoint(owner.directory, ticket)) {
-                                return@withContext DownloadTaskState.Cancelled
-                            }
-                            discardDesktopMp4Partial(task.video, owner.directory, task.storageQuality)
-                            if (owner.directory.resolve(task.name).isRecording()) {
-                                owner.directory.recordCompletion(ticket)
-                                return@withContext DownloadTaskState.Completed
-                            }
-                            DesktopDownloadTickets.remove(owner.directory, task.video, task.storageQuality)
-                            DesktopDownloadTickets.record(owner.directory, ticket, DownloadTaskState.Cancelled)
-                        }
-                        DownloadTaskState.Cancelled
-                    }
-                    task.stop(accepted)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    if (owner.queue.none { it.name == task.name }) {
-                        task.stop(DownloadTaskState.Failed)
-                        owner.queue.add(task)
-                    }
-                }
+            // Reserve cleanup ahead of any replacement for the same file, even during shutdown.
+            withContext(NonCancellable) {
+                owner.updates.withLock { finishCancellation(owner, task) }
             }
-            if (owner === viewer) refresh()
+            if (owner === viewer && isActive) refresh()
         }
+    }
+
+    private suspend fun finishCancellation(owner: Viewer, task: Task) {
+        task.job.join()
+        try {
+            val accepted = withContext(Dispatchers.IO) { owner.directory.cancelCheckpoint(task) }
+            task.stop(accepted)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            if (owner.queue.any { it.name == task.name }) return
+            task.stop(DownloadTaskState.Failed)
+            owner.queue.add(task)
+            persistStopped(owner, task)
+        }
+    }
+
+    private fun File.cancelCheckpoint(task: Task): DownloadTaskState {
+        if (!Files.isDirectory(toPath(), NOFOLLOW_LINKS)) return DownloadTaskState.Cancelled
+        val ticket = task.ticket()
+        if (!DesktopDownloadTickets.canUseCheckpoint(this, ticket)) return DownloadTaskState.Cancelled
+        discardDesktopMp4Partial(task.video, this, task.storageQuality)
+        // The writer may have published the file before cancellation reached it.
+        if (resolve(task.name).isRecording()) {
+            recordCompletion(ticket)
+            return DownloadTaskState.Completed
+        }
+        DesktopDownloadTickets.record(this, ticket, DownloadTaskState.Cancelled)
+        try {
+            DesktopDownloadTickets.remove(this, task.video, task.storageQuality)
+        } catch (failure: IOException) {
+            if (ticket.member == null) throw failure
+            // The plan now owns the cancellation even if Windows still holds the label open.
+            reportCheckpointFailure(failure)
+        }
+        return DownloadTaskState.Cancelled
     }
 
     fun retry(task: Task) {
@@ -542,43 +616,57 @@ internal class DesktopDownloads(
         if (title !in savedTitles) return
         val owner = viewer
         val id = title.anime.id
-        val selected = recordings.orEmpty().filter { saved ->
-            val video = saved.ticket?.video
-            video?.animeId == id && (videoId == null || video.id == videoId) &&
-                (playbackUrl == null || saved.offlineVideo()?.localPlaybackUrl == playbackUrl)
-        }
-        if (selected.isEmpty() || videoId != null && selected.size != 1) return
-        owner.queue.filter { task ->
-            task.video.animeId == id && (videoId == null || task.name == selected.single().file.name)
-        }.forEach(::cancel)
+        val selected = selectedRecordings(id, videoId, playbackUrl)
+        if (selected.isEmpty()) return
+        val selectedName = if (videoId == null) null else selected.single().file.name
+        cancelMatchingTasks(owner, id, selectedName)
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val deleted = owner.updates.withLock {
                 if (owner !== viewer || title !in savedTitles) return@launch
-                withContext(Dispatchers.IO) {
-                    var ok = true
-                    for (saved in selected) {
-                        try {
-                            if (saved.file.parentFile != owner.directory || saved.checkedRecordingPath() == null) {
-                                ok = false
-                                continue
-                            }
-                            Files.delete(saved.file.toPath())
-                            val ticket = checkNotNull(saved.ticket)
-                            DesktopDownloadTickets.remove(owner.directory, ticket.video, ticket.storageQuality)
-                        } catch (_: IOException) {
-                            ok = false
-                        } catch (_: SecurityException) {
-                            ok = false
-                        }
-                    }
-                    ok
-                }
+                withContext(Dispatchers.IO) { owner.directory.deleteRecordings(selected) }
             }
             if (owner === viewer) {
                 if (!deleted) onFailure()
                 refresh()
             }
         }
+    }
+
+    private fun selectedRecordings(animeId: Long, videoId: Long?, playbackUrl: String?): List<Recording> {
+        val selected = recordings.orEmpty().filter { saved ->
+            val video = saved.ticket?.video
+            video?.animeId == animeId && (videoId == null || video.id == videoId) &&
+                (playbackUrl == null || saved.offlineVideo()?.localPlaybackUrl == playbackUrl)
+        }
+        // A single episode can have several qualities. Never guess which copy to delete.
+        if (videoId != null && selected.size != 1) return emptyList()
+        return selected
+    }
+
+    private fun cancelMatchingTasks(owner: Viewer, animeId: Long, name: String?) {
+        owner.queue.filter { task ->
+            task.video.animeId == animeId && (name == null || task.name == name)
+        }.forEach(::cancel)
+    }
+
+    private fun File.deleteRecordings(selected: List<Recording>): Boolean {
+        var ok = true
+        for (saved in selected) {
+            try {
+                if (saved.file.parentFile != this || saved.checkedRecordingPath() == null) {
+                    ok = false
+                    continue
+                }
+                Files.delete(saved.file.toPath())
+                val ticket = checkNotNull(saved.ticket)
+                DesktopDownloadTickets.remove(this, ticket.video, ticket.storageQuality)
+            } catch (_: IOException) {
+                ok = false
+            } catch (_: SecurityException) {
+                ok = false
+            }
+        }
+        return ok
     }
 
     private data class Pending(
@@ -594,11 +682,13 @@ internal class DesktopDownloads(
     fun refresh(onScanned: () -> Unit) {
         scan?.cancel()
         val owner = viewer
-        val restore = !owner.restored
+        // Only the owner thread reads touched. An incomplete scan may be retried
+        // while restored transfers are already writing new checkpoints.
+        val alreadyHandled = if (owner.restored) null else owner.touched.toSet()
         scan = scope.launch {
             val result = owner.updates.withLock {
                 withContext(Dispatchers.IO) {
-                    try { scanDirectory(owner.directory, restore) }
+                    try { scanDirectory(owner.directory, alreadyHandled) }
                     catch (_: IOException) { null }
                     catch (_: SecurityException) { null }
                 }
@@ -608,73 +698,140 @@ internal class DesktopDownloads(
             // the queue has finished committing its label and retiring the task.
             val transferring = owner.queue.filter { it.active }.mapTo(hashSetOf()) { it.name }
             recordings = result?.files?.filterNot { it.file.name in transferring }
-            if (restore && result != null) {
-                // Retry unreadable tickets on refresh without resurrecting cancelled tasks.
-                val restored = result.interrupted.mapNotNull { pending ->
-                    val ticket = pending.ticket
-                    if (!owner.touched.add(ticket.mediaName)) return@mapNotNull null
-                    val entry = ticket.member?.let { member ->
-                        val key = ticket.video.animeId to member.planId
-                        val progress = owner.restoringPlans.getOrPut(key) {
-                            DownloadPlanProgress.restore(member, pending.results)
-                        }
-                        progress.restoreEntry(member) ?: return@mapNotNull null
-                    }
-                    Task(
-                        ticket.video, ticket.title, ticket.createdAt, ticket.quality,
-                        batch = entry, legacyName = ticket.legacyName, sourceKey = ticket.sourceKey,
-                        fixedFile = ticket.fixedFile,
-                    ).apply {
-                        restore(if (ticket.canResume) ticket.pendingState else DownloadTaskState.Failed, pending.saved)
-                        job = Job().apply { complete() }
-                    }
-                }
-                owner.queue.addAll(restored)
-                if (result.complete) {
-                    owner.touched.clear()
-                    owner.restoringPlans.clear()
-                    owner.restored = true
-                }
-                // Tickets that were unreadable during a viewer change still need a manual resume.
-                if (owner.pauseOnRestore) {
-                    restored.forEach { pause(owner, it, DownloadPauseReason.ViewerChange) }
-                } else if (resolveVideos != null) {
-                    restored.filter { it.autoResume }.forEach(::retry)
-                }
-            }
+            if (alreadyHandled != null && result != null) restoreQueue(owner, result)
             onScanned()
         }
     }
 
-    private fun scanDirectory(directory: File, restore: Boolean): Scan? {
+    private fun restoreQueue(owner: Viewer, result: Scan) {
+        val restored = result.interrupted.mapNotNull { owner.restoreTask(it) }
+        owner.queue.addAll(restored)
+        if (result.complete) {
+            owner.touched.clear()
+            owner.restoringPlans.clear()
+            owner.restored = true
+        }
+        // Tickets that were unreadable during a viewer change still need a manual resume.
+        if (owner.pauseOnRestore) {
+            restored.forEach { pause(owner, it, DownloadPauseReason.ViewerChange) }
+        } else if (resolveVideos != null) {
+            restored.filter { it.autoResume }.forEach(::retry)
+        }
+    }
+
+    private fun Viewer.restoreTask(pending: Pending): Task? {
+        val ticket = pending.ticket
+        // Retry unreadable tickets on refresh without resurrecting cancelled tasks.
+        if (!touched.add(ticket.mediaName)) return null
+        val entry = ticket.member?.let { member ->
+            val key = ticket.video.animeId to member.planId
+            val progress = restoringPlans.getOrPut(key) {
+                DownloadPlanProgress.restore(member, pending.results)
+            }
+            progress.restoreEntry(member) ?: return null
+        }
+        return Task(
+            ticket.video, ticket.title, ticket.createdAt, ticket.quality,
+            batch = entry, legacyName = ticket.legacyName, sourceKey = ticket.sourceKey,
+            fixedFile = ticket.fixedFile,
+        ).apply {
+            restore(if (ticket.canResume) ticket.pendingState else DownloadTaskState.Failed, pending.saved)
+            job = Job().apply { complete() }
+        }
+    }
+
+    private fun CoroutineScope.scanDirectory(directory: File, alreadyHandled: Set<String>?): Scan? {
         val path = directory.toPath()
         if (Files.notExists(path, NOFOLLOW_LINKS)) return Scan(emptyList(), emptyList())
         if (!Files.isDirectory(path, NOFOLLOW_LINKS)) return null
         val entries = directory.listFiles() ?: return null
         var complete = true
-        val tickets = DesktopDownloadTickets.read(directory) { complete = false }.associateBy { it.mediaName }
-        val files = entries.filter { it.isRecording() }
-            .map { Recording(it, it.length(), it.lastModified(), tickets[it.name]) }
-            .sortedByDescending { it.modified }
-        val results = mutableMapOf<Pair<Long, String>, DownloadPlanResults>()
-        val interrupted = if (restore) tickets.values.filter { !it.complete && !directory.resolve(it.mediaName).isRecording() }
-            .map { ticket ->
-                val previous = ticket.member?.let { member ->
-                    val animeId = ticket.video.animeId
-                    results.getOrPut(animeId to member.planId) {
-                        // The file may have been published just before an interrupted metadata write.
-                        val saved = DesktopDownloadTickets.results(directory, animeId, member)
-                        val published = files.mapNotNullTo(mutableSetOf()) { file ->
-                            file.ticket?.takeIf { it.video.animeId == animeId && it.member?.planId == member.planId }
-                                ?.member?.slot?.takeUnless { it in saved }
-                        }
-                        val recovered = saved.copy(completed = saved.completed + published)
-                        recovered.takeIf { it.size <= member.total - member.unavailable } ?: saved
-                    }
-                } ?: DownloadPlanResults()
-                Pending(ticket, desktopMp4PartialProgress(ticket.video, directory, ticket.storageQuality), previous)
-            } else emptyList()
+        ensureActive()
+        val tickets = DesktopDownloadTickets.read(directory, entries, beforeRead = { ensureActive() }) {
+            complete = false
+        }.associateBy { it.mediaName }
+        ensureActive()
+        if (complete) DesktopDownloadTickets.pruneClosedPlans(directory, entries, tickets.values)
+        val files = entries.mapNotNull {
+            ensureActive()
+            it.recording(tickets[it.name])
+        }.sortedByDescending { it.modified }
+        val interrupted = if (alreadyHandled == null) emptyList() else {
+            interruptedTasks(directory, tickets.values, files, alreadyHandled, entries) { complete = false }
+        }
         return Scan(files, interrupted, complete)
+    }
+
+    private fun File.recording(ticket: DesktopDownloadTicket?): Recording? {
+        if (!desktopRecordingName.matches(name)) return null
+        // Take size, type and timestamp from the same directory entry, without following a replacement link.
+        val attributes = try {
+            Files.readAttributes(toPath(), BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+        } catch (_: IOException) {
+            return null
+        }
+        if (!attributes.isRegularFile || !isCompletedVideoSize(attributes.size())) return null
+        return Recording(this, attributes.size(), attributes.lastModifiedTime().toMillis(), ticket)
+    }
+
+    private fun publishedSlots(files: List<Recording>): Map<Pair<Long, String>, Set<DownloadPlanSlot>> {
+        // Publication can precede a metadata write. Index the published slots once per scan.
+        val published = mutableMapOf<Pair<Long, String>, MutableSet<DownloadPlanSlot>>()
+        for (file in files) {
+            val ticket = file.ticket ?: continue
+            val member = ticket.member ?: continue
+            published.getOrPut(ticket.video.animeId to member.planId) { mutableSetOf() }.add(member.slot)
+        }
+        return published
+    }
+
+    private fun CoroutineScope.interruptedTasks(
+        directory: File,
+        tickets: Collection<DesktopDownloadTicket>,
+        files: List<Recording>,
+        alreadyHandled: Set<String>,
+        entries: Array<File>,
+        onIncomplete: () -> Unit,
+    ): List<Pending> {
+        val interrupted = tickets.filter {
+            ensureActive()
+            // A transfer can publish its file after the initial directory listing.
+            !it.complete && it.mediaName !in alreadyHandled && !directory.resolve(it.mediaName).isRecording()
+        }
+        if (interrupted.isEmpty()) return emptyList()
+        val checkpoints = desktopCheckpointTargets(entries)
+        val published = publishedSlots(files)
+        // A failed read belongs to the whole plan. Retry it on refresh, but keep
+        // independent downloads available and never turn a cancellation into a retry.
+        val results = mutableMapOf<Pair<Long, String>, DownloadPlanResults?>()
+        return interrupted.mapNotNull { ticket ->
+            ensureActive()
+            val previous = ticket.member?.let { member ->
+                val key = ticket.video.animeId to member.planId
+                if (key !in results) {
+                    results[key] = try {
+                        directory.recoverPlan(key.first, member, published[key].orEmpty())
+                    } catch (_: IOException) {
+                        onIncomplete()
+                        null
+                    }
+                }
+                results[key] ?: return@mapNotNull null
+            } ?: DownloadPlanResults()
+            // Keep the ticket for restore bookkeeping, but a released slot cannot resume.
+            val released = ticket.member?.slot?.let { it in previous } == true
+            val partial = if (released || ticket.mediaName !in checkpoints) null
+                else desktopMp4PartialProgress(ticket.video, directory, ticket.storageQuality)
+            Pending(ticket, partial, previous)
+        }
+    }
+
+    private fun File.recoverPlan(animeId: Long, member: DownloadPlanMember, published: Set<DownloadPlanSlot>): DownloadPlanResults {
+        val saved = DesktopDownloadTickets.results(this, animeId, member)
+        if (published.isEmpty()) return saved
+        val added = published.filterNot { it in saved }
+        val recovered = saved.copy(completed = saved.completed + added)
+        return recovered.takeIf { it.size <= member.total - member.unavailable } ?: saved
     }
 
     private fun File.recordCompletion(ticket: DesktopDownloadTicket) {
@@ -701,6 +858,5 @@ internal class DesktopDownloads(
         return matches(ticket.mediaName) || ticket.storageQuality.height != null && matches(desktopMp4FileName(ticket.video))
     }
 
-    private fun File.isRecording(): Boolean = desktopRecordingName.matches(name) &&
-        Files.isRegularFile(toPath(), NOFOLLOW_LINKS) && isCompletedVideoSize(length())
+    private fun File.isRecording(): Boolean = recording(ticket = null) != null
 }

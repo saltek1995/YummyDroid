@@ -102,29 +102,36 @@ class ClientCardMarks(
             publish(key)
             return
         }
-        if (!cacheRestored) {
-            val cached = try {
-                readCachedMarks(profileId)
-            } catch (failure: Throwable) {
-                if (failure is CancellationException) throw failure
-                onLoadFailure(failure)
-                null
-            }
-            currentCoroutineContext().ensureActive()
-            if (!isCurrent(key) || revision != indexRevision) return
-            baseline = cached.orEmpty()
-            persistedMarks = cached
-            baselineComplete = cached != null
-            cacheRestored = true
-            snapshotReady = cached != null
-            publish(key)
-        }
+        if (!cacheRestored && !restoreCache(profileId, key, revision)) return
         if (viewer().offline) {
             snapshotReady = true
             publish(key)
             return
         }
         if ((loaded && !refresh) || viewer().loading) return
+        refreshIndex(profileId, key, revision, refresh)
+    }
+
+    private suspend fun restoreCache(profileId: Long, key: Pair<Long?, Long>, revision: Long): Boolean {
+        val cached = try {
+            readCachedMarks(profileId)
+        } catch (failure: Throwable) {
+            if (failure is CancellationException) throw failure
+            onLoadFailure(failure)
+            null
+        }
+        currentCoroutineContext().ensureActive()
+        if (!isCurrent(key) || revision != indexRevision) return false
+        baseline = cached.orEmpty()
+        persistedMarks = cached
+        baselineComplete = cached != null
+        cacheRestored = true
+        snapshotReady = cached != null
+        publish(key)
+        return true
+    }
+
+    private suspend fun refreshIndex(profileId: Long, key: Pair<Long?, Long>, revision: Long, refresh: Boolean) {
         // Initial load (including retries) fills unknown entries. Keep single-title responses
         // obtained while the account index was unavailable until a subsequent refresh.
         val applyIndex = indexReceiver(profileId, key.second, initial = !baselineComplete && !refresh)
@@ -155,16 +162,7 @@ class ClientCardMarks(
         return apply@{ marks ->
             if (!isCurrent(key) || started <= indexRevision) return@apply
             indexRevision = started
-            // A newer site snapshot may include changes from a different device. Keep only
-            // concurrent reads/edits and unconfirmed optimistic changes above that snapshot.
-            val changes = lastChange.iterator()
-            while (!initial && changes.hasNext()) {
-                val (id, changed) = changes.next()
-                if (changed > started || overrides[id] != confirmedOverrides[id]) continue
-                overrides.remove(id)
-                confirmedOverrides.remove(id)
-                changes.remove()
-            }
+            if (!initial) discardOlderOverrides(started)
             baseline = marks
             baselineComplete = true
             cacheRestored = true
@@ -172,6 +170,19 @@ class ClientCardMarks(
             snapshotReady = true
             publish(key, persist = true)
             if (!initial && isCurrent(key)) onIndexAccepted(profileId, marks, lastChange.keys.toSet())
+        }
+    }
+
+    // A newer site snapshot may include changes from a different device. Keep only
+    // concurrent reads/edits and unconfirmed optimistic changes above that snapshot.
+    private fun discardOlderOverrides(started: Long) {
+        val changes = lastChange.iterator()
+        while (changes.hasNext()) {
+            val (id, changed) = changes.next()
+            if (changed > started || overrides[id] != confirmedOverrides[id]) continue
+            overrides.remove(id)
+            confirmedOverrides.remove(id)
+            changes.remove()
         }
     }
 
@@ -212,7 +223,8 @@ class ClientCardMarks(
         if (!isCurrent(key)) return
         val marks = mergedMarks(overrides)
         onSnapshot(CardMarksSnapshot(marks, snapshotReady, baselineComplete))
-        if (saveCachedMarks == null || !persist || key.first == null || !cacheRestored || !baselineComplete) return
+        if (!persist || saveCachedMarks == null || key.first == null) return
+        if (!cacheRestored || !baselineComplete) return
         val confirmed = if (confirmedOverrides == overrides) marks else mergedMarks(confirmedOverrides)
         pendingWrites.trySend(Snapshot(key, confirmed))
     }
@@ -221,22 +233,31 @@ class ClientCardMarks(
     // so reverting a mark while its write is in flight still persists the reversal.
     suspend fun writeCachedMarks() {
         val save = saveCachedMarks ?: return
-        for ((key, marks) in pendingWrites) {
-            val profileId = key.first ?: continue
-            if (!isCurrent(key) || marks == persistedMarks) continue
-            try {
-                val saved = withContext(Dispatchers.IO) {
-                    if (viewer().account != key) return@withContext false
-                    save(profileId, marks)
-                    true
-                }
-                if (saved && isCurrent(key)) persistedMarks = marks
-            } catch (failure: Throwable) {
-                if (failure is CancellationException) throw failure
-                if (isCurrent(key)) {
-                    persistedMarks = null
-                    onLoadFailure(failure)
-                }
+        for (snapshot in pendingWrites) {
+            val profileId = snapshot.key.first ?: continue
+            if (!isCurrent(snapshot.key) || snapshot.marks == persistedMarks) continue
+            persistSnapshot(profileId, snapshot, save)
+        }
+    }
+
+    private suspend fun persistSnapshot(
+        profileId: Long,
+        snapshot: Snapshot,
+        save: (Long, Map<Long, UserAnimeMark>) -> Unit,
+    ) {
+        val (key, marks) = snapshot
+        try {
+            val saved = withContext(Dispatchers.IO) {
+                if (viewer().account != key) return@withContext false
+                save(profileId, marks)
+                true
+            }
+            if (saved && isCurrent(key)) persistedMarks = marks
+        } catch (failure: Throwable) {
+            if (failure is CancellationException) throw failure
+            if (isCurrent(key)) {
+                persistedMarks = null
+                onLoadFailure(failure)
             }
         }
     }

@@ -214,14 +214,14 @@ internal class DesktopAccountSessions(private val state: DesktopState, private v
         return withLogin(login.profile.loginWith(login.token))
     }
 
-    suspend fun login(user: UserProfile, token: String, remember: Boolean, revision: Long, rememberOutgoing: Boolean) =
+    suspend fun login(session: ClientAuthSession, remember: Boolean, revision: Long, rememberOutgoing: Boolean) =
         changes.withLock {
             checkRevision(revision)
             val plan = saved.policy().login(
-                ClientAuthSession(token, user), SavedAccountConsent.explicit(remember),
+                session, SavedAccountConsent.explicit(remember),
                 current(), SavedAccountConsent.explicit(rememberOutgoing),
             )
-            state.adopt(user, token) {
+            state.adopt(session.profile, session.token) {
                 persist { live ->
                     if (live.legacy != null) throw DesktopAccountProblem(text(R.string.session_legacy_notice))
                     live.applyActivation(plan)

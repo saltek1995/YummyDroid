@@ -42,6 +42,35 @@ import me.yummydroid.app.ui.theme.YummySpacing
 import me.yummydroid.app.ui.theme.YummySurfaceRole
 import me.yummydroid.app.ui.theme.yummySurfaceColor
 
+@Composable
+private fun ReviewScoreChoice(value: Int, chosen: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier = modifier
+            .heightIn(min = YummySizes.actionSize)
+            .semantics(mergeDescendants = true) {
+                role = Role.RadioButton
+                selected = chosen
+                if (!enabled) disabled()
+            }
+            .dpadClickable(YummyRadii.actionShape, enabled, onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier.defaultMinSize(36.dp, 36.dp)
+                .background(if (chosen) colors.primary else Color.Transparent, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                value.toString(),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (chosen) FontWeight.Bold else FontWeight.Medium,
+                color = if (chosen) colors.onPrimary else colors.onSurfaceVariant,
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ReviewScorePicker(label: String, score: Int?, enabled: Boolean, onScore: (Int) -> Unit) {
@@ -79,31 +108,7 @@ internal fun ReviewScorePicker(label: String, score: Int?, enabled: Boolean, onS
                 FlowRow(modifier = Modifier.fillMaxWidth().selectableGroup(), maxItemsInEachRow = columns) {
                     for (value in 0..10) {
                         val chosen = value == score
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = YummySizes.actionSize)
-                                .semantics(mergeDescendants = true) {
-                                    role = Role.RadioButton
-                                    selected = chosen
-                                    if (!enabled) disabled()
-                                }
-                                .dpadClickable(YummyRadii.actionShape, enabled) { onScore(value) },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(
-                                modifier = Modifier.defaultMinSize(36.dp, 36.dp)
-                                    .background(if (chosen) colors.primary else Color.Transparent, CircleShape),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    value.toString(),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = if (chosen) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (chosen) colors.onPrimary else colors.onSurfaceVariant,
-                                )
-                            }
-                        }
+                        ReviewScoreChoice(value, chosen, enabled, Modifier.weight(1f)) { onScore(value) }
                     }
                 }
             }

@@ -257,26 +257,37 @@ internal class SubtitleStructuredMetadataParser(
         return listOfNotNull(trackClassifier.potentialTrack(uri, inheritedLabel, inheritedLanguage))
     }
 
+    private data class SubtitleFields(val relevant: Boolean, val label: String, val language: String?)
+
+    private fun JsonObject.subtitleFields(
+        subtitleContext: Boolean,
+        inheritedLabel: String,
+        inheritedLanguage: String?,
+    ): SubtitleFields {
+        val objectContext = subtitleContext ||
+            keys.any(trackClassifier::isMetadataKey) ||
+            trackClassifier.isDescriptor(firstJsonString("kind", "type", "role").orEmpty())
+        val label = firstJsonString("label", "title", "name", "displayName") ?: inheritedLabel
+        val language = firstJsonString("language", "lang", "srclang") ?: inheritedLanguage
+        return SubtitleFields(objectContext, label, language)
+    }
+
     private fun JsonObject.collectObjectTracks(
         baseUrl: String,
         subtitleContext: Boolean,
         inheritedLabel: String,
         inheritedLanguage: String?,
     ): List<ResolvedSubtitleTrack> {
-        val objectContext = subtitleContext ||
-            keys.any(trackClassifier::isMetadataKey) ||
-            trackClassifier.isDescriptor(firstJsonString("kind", "type", "role").orEmpty())
-        val label = firstJsonString("label", "title", "name", "displayName") ?: inheritedLabel
-        val language = firstJsonString("language", "lang", "srclang") ?: inheritedLanguage
+        val fields = subtitleFields(subtitleContext, inheritedLabel, inheritedLanguage)
         val directTracks = entries.mapNotNull { (key, element) ->
-            directObjectTrack(key, element, objectContext, baseUrl, label, language)
+            directObjectTrack(key, element, baseUrl, fields)
         }
         val nestedTracks = entries.flatMap { (key, element) ->
             element.collectTracks(
                 baseUrl = baseUrl,
-                subtitleContext = objectContext || trackClassifier.isMetadataKey(key),
-                inheritedLabel = label,
-                inheritedLanguage = language,
+                subtitleContext = fields.relevant || trackClassifier.isMetadataKey(key),
+                inheritedLabel = fields.label,
+                inheritedLanguage = fields.language,
             )
         }
         return directTracks + nestedTracks
@@ -301,36 +312,28 @@ internal class SubtitleStructuredMetadataParser(
         inheritedLabel: String,
         inheritedLanguage: String?,
     ): List<ResolvedEmbeddedSubtitleTrack> {
-        val objectContext = subtitleContext ||
-            keys.any(trackClassifier::isMetadataKey) ||
-            trackClassifier.isDescriptor(firstJsonString("kind", "type", "role").orEmpty())
-        val label = firstJsonString("label", "title", "name", "displayName") ?: inheritedLabel
-        val language = firstJsonString("language", "lang", "srclang") ?: inheritedLanguage
-        val directTrack = embeddedObjectTrack(objectContext, label, language)
+        val fields = subtitleFields(subtitleContext, inheritedLabel, inheritedLanguage)
+        val directTrack = embeddedObjectTrack(fields)
         val nestedTracks = entries.flatMap { (key, element) ->
             element.collectEmbeddedTracks(
-                subtitleContext = objectContext || trackClassifier.isMetadataKey(key),
-                inheritedLabel = label,
-                inheritedLanguage = language,
+                subtitleContext = fields.relevant || trackClassifier.isMetadataKey(key),
+                inheritedLabel = fields.label,
+                inheritedLanguage = fields.language,
             )
         }
         return listOfNotNull(directTrack) + nestedTracks
     }
 
-    private fun JsonObject.embeddedObjectTrack(
-        objectContext: Boolean,
-        label: String,
-        language: String?,
-    ): ResolvedEmbeddedSubtitleTrack? {
+    private fun JsonObject.embeddedObjectTrack(fields: SubtitleFields): ResolvedEmbeddedSubtitleTrack? {
         val descriptor = firstJsonString("kind", "type", "role").orEmpty()
         if (descriptor.isNotBlank() && !trackClassifier.isDescriptor(descriptor)) return null
-        if (!objectContext) return null
+        if (!fields.relevant) return null
         if (hasResolvableSubtitleUrl()) return null
         val id = firstJsonString("id", "trackId", "track", "instreamId").orEmpty()
         return ResolvedEmbeddedSubtitleTrack(
             id = id,
-            label = label,
-            language = language,
+            label = fields.label,
+            language = fields.language,
         ).takeIf { track ->
             track.id.isNotBlank() || track.label.isNotBlank() || track.language.orEmpty().isNotBlank()
         }
@@ -348,18 +351,16 @@ internal class SubtitleStructuredMetadataParser(
     private fun directObjectTrack(
         key: String,
         element: JsonElement,
-        objectContext: Boolean,
         baseUrl: String,
-        label: String,
-        language: String?,
+        fields: SubtitleFields,
     ): ResolvedSubtitleTrack? {
         val value = (element as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
         if (value.isBlank()) return null
         val keySuggestsSubtitle = trackClassifier.isMetadataKey(key) || trackClassifier.isUrlKey(key)
-        if (!keySuggestsSubtitle && !objectContext && !trackClassifier.isPotentialRequestUrl(value)) return null
+        if (!keySuggestsSubtitle && !fields.relevant && !trackClassifier.isPotentialRequestUrl(value)) return null
         if (!trackClassifier.isResolvableCandidate(value)) return null
         val uri = trackClassifier.normalizeAgainst(value, baseUrl)
-        return trackClassifier.potentialTrack(uri, label, language)
+        return trackClassifier.potentialTrack(uri, fields.label, fields.language)
     }
 
     private fun JsonObject.firstJsonString(vararg names: String): String? {

@@ -1,33 +1,22 @@
 package me.yummydroid.app.ui
 
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
-import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import me.yummydroid.app.LoadState
-import me.yummydroid.app.data.ContentLanguage
 import me.yummydroid.app.siteNotification
-import me.yummydroid.app.ui.theme.YummyDroidTheme
-import org.junit.Rule
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = ComposeTestApplication::class, qualifiers = "w360dp-h800dp-mdpi")
-class NotificationSelectionUiTest {
-    @get:Rule val compose = createComposeRule()
-
+@Config(qualifiers = "w360dp-h800dp-mdpi")
+class NotificationSelectionUiTest : RobolectricComposeFixture() {
     @Test
     fun confirmOnlyShownRowsKeepFailuresSelectedAndResetOnAccountSwitch() {
         val profile = mutableStateOf(4801L)
@@ -45,21 +34,13 @@ class NotificationSelectionUiTest {
             notices.value = notices.value.filterNot { it.id == 1L }
             done(setOf(2L))
         }
-        compose.setContent {
-            CompositionLocalProvider(
-                LocalAppNavigationController provides remember { AppNavigationController() },
-                LocalUiLanguage provides ContentLanguage.English,
-                LocalDeleteProfileNotifications provides delete,
-            ) {
-                YummyDroidTheme {
-                    ProfileNotificationsDialog(
-                        notificationsState = LoadState.Ready(notices.value), profileId = profile.value,
-                        onOpenNotification = { error("Opened notification") }, onMarkRead = { error("Marked read") },
-                        onMarkAllRead = { error("Marked all read") }, onDelete = { error("Single delete") },
-                        onRefresh = {}, onDismiss = {},
-                    )
-                }
-            }
+        setEnglishContent(LocalDeleteProfileNotifications provides delete) {
+            ProfileNotificationsDialog(
+                notificationsState = LoadState.Ready(notices.value), profileId = profile.value,
+                onOpenNotification = { error("Opened notification") }, onMarkRead = { error("Marked read") },
+                onMarkAllRead = { error("Marked all read") }, onDelete = { error("Single delete") },
+                onRefresh = {}, onDismiss = {},
+            )
         }
         compose.onNodeWithContentDescription("Notification categories").performClick()
         compose.onNodeWithText("News and announcements").performClick()

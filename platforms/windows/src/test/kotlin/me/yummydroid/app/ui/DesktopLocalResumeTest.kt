@@ -36,6 +36,20 @@ class DesktopLocalResumeTest {
     }
 
     @Test
+    fun repeatedPositionAvoidsRewritingOnlyWhenAlreadyMostRecent() {
+        val other = desktopLocalKey(media, 100, 124)
+        shelf.localResume.save(0, key, first)
+        val file = saved(0).toPath()
+        val previous = java.nio.file.attribute.FileTime.fromMillis(1_600_000_000_000L)
+        Files.setLastModifiedTime(file, previous)
+        shelf.localResume.save(0, key, first)
+        assertEquals(previous, Files.getLastModifiedTime(file))
+        shelf.localResume.save(0, other, next)
+        shelf.localResume.save(0, key, first)
+        assertEquals(listOf(key, other), shelf.localResume.positions(0).keys.toList())
+    }
+
+    @Test
     fun updatesAndHistoryClearingStayWithTheViewerAcrossWindows() {
         val other = desktopLocalKey(media, 101, 124)
         shelf.localResume.save(0, key, first)
@@ -55,11 +69,15 @@ class DesktopLocalResumeTest {
     fun resetOrCompletionForgetsOnlyThatFile() {
         val other = desktopLocalKey(media, 101, 124)
         shelf.localResume.save(0, other, next)
-        for (position in listOf(-1L, 0L, 100L, 101L)) {
+        fun checkRemoval(position: Long) {
             shelf.localResume.save(0, key, first)
             shelf.localResume.save(0, key, first.copy(positionMs = position))
-            assertEquals(mapOf(other to next), shelf.localResume.positions(0))
+            assertEquals("Position $position", mapOf(other to next), shelf.localResume.positions(0))
         }
+        checkRemoval(-1)
+        checkRemoval(0)
+        checkRemoval(first.durationMs)
+        checkRemoval(first.durationMs + 1)
         shelf.localResume.save(0, other, DesktopLocalPosition(0, 0))
         assertTrue(shelf.localResume.positions(0).isEmpty())
     }

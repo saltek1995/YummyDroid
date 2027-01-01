@@ -17,6 +17,10 @@ class PlaybackProgressTest {
         )
 
         assertEquals("anime:42:episode:7:voice:anilibria", progress.progressSyncKey())
+        val dub = progress.copy(groupKey = "CVH|Озвучка AniLibria")
+        val subtitles = progress.copy(groupKey = "Yummy|Субтитры AniLibria")
+        assertEquals(progress.progressSyncKey(), dub.progressSyncKey())
+        assertEquals("anime:42:episode:7:voice:subtitles:anilibria", subtitles.progressSyncKey())
     }
 
     @Test

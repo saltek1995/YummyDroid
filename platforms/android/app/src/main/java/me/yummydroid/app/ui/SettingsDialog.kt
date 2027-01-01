@@ -42,7 +42,6 @@ import me.yummydroid.app.supportsTvHomePrograms
 import me.yummydroid.app.LoadState
 import me.yummydroid.app.R
 import me.yummydroid.app.UpdateCheck
-import me.yummydroid.app.UpdateDownloadService
 import me.yummydroid.app.data.AppSettings
 import me.yummydroid.app.data.OfflineAnimeEntry
 import me.yummydroid.app.data.SiteDomainResolver
@@ -126,14 +125,10 @@ internal fun androidSettingsMenu(
                 )
             },
             updates = SettingsMenu.Updates(onCheckForUpdates) { dismiss, retry ->
-                UpdateCheckDialog(
+                AndroidUpdateCheckDialog(
+                    context = context,
                     updateState = updateState,
                     onCloseManual = onCloseUpdateCheck,
-                    formatNotes = String::releaseNotesDisplayText,
-                    onInstallUpdate = { info ->
-                        dismiss()
-                        UpdateDownloadService.start(context, info)
-                    },
                     onRetry = retry,
                     onDismiss = dismiss,
                 )

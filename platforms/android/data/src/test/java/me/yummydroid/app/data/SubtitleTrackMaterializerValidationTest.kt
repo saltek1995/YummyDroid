@@ -18,6 +18,45 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 
 class SubtitleTrackMaterializerValidationTest {
     @Test
+    fun consecutiveTracksShareOneSweepAndManualClearInvalidatesPendingWrites() {
+        val directory = Files.createTempDirectory("subtitle-sweep").toFile()
+        val cache = directory.resolve("subtitle_streams").apply { mkdirs() }
+        var now = System.currentTimeMillis()
+        val materializer = SubtitleTrackMaterializer(
+            context = null, client = OkHttpClient(), cacheDir = directory, currentTimeMs = { now },
+            cacheFileUri = { it.toURI().toString() },
+        )
+        fun save(name: String, generation: Long = materializer.generation) = materializer.materializeCapturedBody(
+            "https://example.test/$name.vtt", "text/vtt", "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nCaption.\n", generation,
+        )
+        try {
+            val old = cache.resolve("subtitle_old.vtt")
+            fun expire() {
+                old.writeText("obsolete")
+                assertTrue(old.setLastModified(now - 7 * 60 * 60 * 1000L))
+            }
+            expire()
+            checkNotNull(save("first"))
+            assertTrue(!old.exists())
+            expire()
+            checkNotNull(save("second"))
+            assertTrue(old.exists())
+            now += 10 * 60 * 1000L
+            checkNotNull(save("third"))
+            assertTrue(!old.exists())
+
+            val generation = materializer.generation
+            clearSubtitleCache(directory)
+            assertNull(save("late", generation))
+            assertTrue(cache.listFiles()!!.isEmpty())
+            checkNotNull(save("fresh"))
+            assertEquals(1, cache.listFiles()!!.size)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun freshCapturedSubtitlesReplaceCachedTextAtTheSameUrl() {
         val directory = Files.createTempDirectory("subtitle-refresh").toFile()
         val materializer = SubtitleTrackMaterializer(

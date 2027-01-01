@@ -84,7 +84,7 @@ class ConfiguredCutoutTest {
         val spec = "M 243.047619,0 M 243.047619,6.857143 a 14.857143,14.857143 0 1,0 0,29.714286 " +
             "a 14.857143,14.857143 0 1,0 0,-29.714286 z @dp"
         fun check(rotation: Int, expected: Rect) {
-            val bounds = parseCutoutSpec(spec, 2448, 1848, rotation, 1f, 420f / 160f).single()
+            val bounds = parseCutoutSpec(spec, CutoutTransform(IntSize(2448, 1848), rotation, 1f, 420f / 160f)).single()
             // Path bounds round outwards, while the platform rounds the cutout to the nearest pixel.
             assertTrue(bounds.contains(expected), "Camera at $rotation: $bounds")
             assertTrue(bounds.width() <= expected.width() + 2 && bounds.height() <= expected.height() + 2)
@@ -98,7 +98,7 @@ class ConfiguredCutoutTest {
     @Test
     fun systemOutlineUsesNativePanelCoordinatesAndTracksRotation() {
         val spec = "M 180,6 h 32 v 32 h -32 Z"
-        fun bounds(rotation: Int) = parseCutoutSpec(spec, 840, 720, rotation, 1f, 2f)
+        fun bounds(rotation: Int) = parseCutoutSpec(spec, CutoutTransform(IntSize(840, 720), rotation, 1f, 2f))
         assertEquals(listOf(Rect(600, 6, 632, 38)), bounds(Surface.ROTATION_0))
         assertEquals(listOf(Rect(6, 208, 38, 240)), bounds(Surface.ROTATION_90))
         assertEquals(listOf(Rect(208, 682, 240, 714)), bounds(Surface.ROTATION_180))
@@ -107,7 +107,7 @@ class ConfiguredCutoutTest {
 
     @Test
     fun scaledAndEdgeAnchoredPathsAndInvalidOverlays() {
-        fun read(spec: String) = parseCutoutSpec(spec, 840, 720, 0, 0.5f, 2f)
+        fun read(spec: String) = parseCutoutSpec(spec, CutoutTransform(IntSize(840, 720), 0, 0.5f, 2f))
         assertEquals(listOf(Rect(16, 0, 48, 32)), read("M32,0h64v64h-64Z @left"))
         assertEquals(listOf(Rect(795, 0, 825, 30)), read("M-45,0h30v30h-30Z @right @dp"))
         assertTrue(read("not a path").isEmpty())
@@ -121,14 +121,14 @@ class ConfiguredCutoutTest {
             "@center_vertical @right M-18,-16h18v32h-18Z @bind_right_cutout"
         assertEquals(
             listOf(Rect(388, 0, 412, 30), Rect(376, 1180, 424, 1200), Rect(782, 584, 800, 616)),
-            parseCutoutSpec(path, 800, 1200, Surface.ROTATION_0, 1f, 1f),
+            parseCutoutSpec(path, CutoutTransform(IntSize(800, 1200), Surface.ROTATION_0, 1f, 1f)),
         )
     }
 
     @Test
     @Config(sdk = [27])
     fun oreoPanelOutlineRotatesAndIsClippedToTheWindowOnlyOnce() {
-        fun notch(rotation: Int) = parseCutoutSpec("M-162,0h324v80h-324Z", 1080, 2280, rotation, 1f, 1f)
+        fun notch(rotation: Int) = parseCutoutSpec("M-162,0h324v80h-324Z", CutoutTransform(IntSize(1080, 2280), rotation, 1f, 1f))
             .single().let { IntRect(it.left, it.top, it.right, it.bottom) }
         val portrait = notch(Surface.ROTATION_0)
         assertEquals(IntRect(378, 0, 702, 80), portrait)
@@ -186,7 +186,7 @@ class ConfiguredCutoutTest {
     fun ambiguousFirmwarePathsNeverSelectOrCacheTheCoverAsTheInnerCamera() {
         val main = "M-20,0h40v40h-40Z"
         val inner = "M190,0h40v40h-40Z"
-        fun parse(spec: String) = parseCutoutSpec(spec, 840, 720, Surface.ROTATION_0, 1f, 1f)
+        fun parse(spec: String) = parseCutoutSpec(spec, CutoutTransform(IntSize(840, 720), Surface.ROTATION_0, 1f, 1f))
         assertTrue(selectPanelOutline(listOf(main, inner), main, ::parse).isEmpty())
         assertTrue(selectPanelOutline(listOf("", inner), main, ::parse).isEmpty())
         assertEquals(parse(inner), selectPanelOutline(listOf(inner, inner), main, ::parse))

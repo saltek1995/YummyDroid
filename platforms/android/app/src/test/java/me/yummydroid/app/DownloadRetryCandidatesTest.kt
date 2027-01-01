@@ -8,11 +8,11 @@ import me.yummydroid.app.data.PreferredQuality
 class DownloadRetryCandidatesTest {
     @Test
     fun retryKeepsTheRequestedVideoEvenWhenAnotherSourceHasTheSameVoiceEpisodeAndQuality() {
-        val requested = downloadPlanTestVideo(id = 1, player = "CVH", dubbing = "Voice A", episode = "1", quality = 1080)
-        val alternate = downloadPlanTestVideo(id = 2, player = "Kodik", dubbing = "Voice A", episode = "1", quality = 1080)
-        val wrongQuality = downloadPlanTestVideo(id = 3, player = "Aksor", dubbing = "Voice A", episode = "1", quality = 720)
-        val otherVoice = downloadPlanTestVideo(id = 4, player = "Alloha", dubbing = "Voice B", episode = "1", quality = 1080)
-        val otherEpisode = downloadPlanTestVideo(id = 5, player = "Sibnet", dubbing = "Voice A", episode = "2", quality = 1080)
+        val requested = planEpisode(1, player = "CVH")
+        val alternate = planEpisode(2, player = "Kodik")
+        val wrongQuality = planEpisode(3, player = "Aksor", quality = 720)
+        val otherVoice = planEpisode(4, player = "Alloha", dubbing = "Voice B")
+        val otherEpisode = planEpisode(5, episode = "2", player = "Sibnet")
 
         val candidates = listOf(wrongQuality, otherVoice, alternate, otherEpisode, requested)
             .downloadRetryCandidatesFor(requested, PreferredQuality.P1080, DownloadSourcePolicy.ProviderResolver)
@@ -26,8 +26,8 @@ class DownloadRetryCandidatesTest {
 
     @Test
     fun onlyTheRequestedVideoMayDeferUnknownQualityToTheRuntimeCheck() {
-        val requested = downloadPlanTestVideo(id = 1, player = "CVH", dubbing = "Voice A", episode = "1", quality = 1080)
-        val unknownQuality = downloadPlanTestVideo(id = 2, player = "Kodik", dubbing = "Voice A", episode = "1", quality = 1080)
+        val requested = planEpisode(1, player = "CVH")
+        val unknownQuality = planEpisode(2, player = "Kodik")
             .copy(sourceQualities = emptyList())
 
         val refreshed = requested.copy(sourceQualities = emptyList())

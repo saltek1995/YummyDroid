@@ -20,8 +20,12 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.yummydroid.app.data.Anime
+import me.yummydroid.app.data.HistoryAnimeCacheStorage
 import me.yummydroid.app.data.PlaybackProgress
 import me.yummydroid.app.data.PlaybackProgressStorage
 import me.yummydroid.app.data.ScheduleAnime
@@ -74,6 +78,30 @@ class AppFunctionTest {
         assertEquals("Public synopsis", card.getPropertyString("description"))
         assertEquals("Anime 42", card.getPropertyString("title"))
         assertEquals(setOf("title", "animeId", "meta", "url", "description"), card.propertyNames)
+    }
+
+    @Test
+    fun detailsBoundReturnedTextAndRejectADifferentCatalogEntry() = runBlocking {
+        val request = params().setPropertyLong("animeId", 42).build()
+        val anime = watchHistoryAnime(42).copy(title = "  " + "A".repeat(300), description = "D".repeat(1501))
+        val functions = router(details = { anime })
+        val card = functions.execute(APP_FUNCTION_DETAILS, request).cards().single()
+        assertEquals("A".repeat(256), card.getPropertyString("title"))
+        assertEquals("D".repeat(1500), card.getPropertyString("description"))
+        val mismatch = router(details = { anime.copy(id = it + 1) })
+        assertFailsWith<IllegalStateException> { mismatch.execute(APP_FUNCTION_DETAILS, request) }
+        val blank = router(details = { anime.copy(description = "  ") })
+        assertFalse("description" in blank.execute(APP_FUNCTION_DETAILS, request).cards().single().propertyNames)
+    }
+
+    @Test
+    fun serviceErrorsHideProviderDetailsAndDistinguishTimeoutFromCancellation() = runBlocking {
+        val provider = IllegalStateException("private response body").asAppFunctionError()
+        assertEquals(AppFunctionException.ERROR_APP_UNKNOWN_ERROR, provider.errorCode)
+        assertEquals("Unavailable", provider.message)
+        val timeout = assertFailsWith<TimeoutCancellationException> { withTimeout(0L) { Unit } }
+        assertEquals("Timed out", timeout.asAppFunctionError().message)
+        assertEquals(AppFunctionException.ERROR_CANCELLED, CancellationException().asAppFunctionError().errorCode)
     }
 
     @Test
@@ -165,11 +193,48 @@ class AppFunctionTest {
     }
 
     @Test
+    fun serviceReturnsTheConsentingGuestsUnfinishedEpisode() {
+        val keyguard = shadowOf(assertNotNull(app.getSystemService(KeyguardManager::class.java)))
+        keyguard.setIsDeviceLocked(false)
+        keyguard.setKeyguardLocked(false)
+        assertTrue(AppFunctionHistory(app).setEnabled(0L, true))
+        val progress = watchHistoryProgress(7, 2, "3", updatedAtMs = 20).copy(animeTitle = "")
+        val storage = PlaybackProgressStorage(app)
+        storage.save(progress)
+        HistoryAnimeCacheStorage(app).save(hostAnime(7).copy(title = "Cached title"))
+        val request = ExecuteAppFunctionRequest.Builder(app.packageName, APP_FUNCTION_CONTINUE).build()
+        val response = CompletableFuture<ExecuteAppFunctionResponse>()
+        val controller = Robolectric.buildService(AppFunctionService::class.java).create()
+        try {
+            controller.get().onExecuteFunction(
+                request, "", SigningInfo(), CancellationSignal(),
+                object : OutcomeReceiver<ExecuteAppFunctionResponse, AppFunctionException> {
+                    override fun onResult(result: ExecuteAppFunctionResponse) {
+                        response.complete(result)
+                    }
+
+                    override fun onError(error: AppFunctionException) {
+                        response.completeExceptionally(error)
+                    }
+                },
+            )
+            val card = response.get(5, TimeUnit.SECONDS).cards().single()
+            assertEquals(7L, card.getPropertyLong("animeId"))
+            assertEquals("Cached title", card.getPropertyString("title"))
+            assertEquals(progress, storage.read(7))
+            assertEquals("3", card.getPropertyString("episode"))
+            assertEquals(setOf("title", "animeId", "episode", "url"), card.propertyNames)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
     fun serviceHonorsCancellationAndDeniesPersonalRequestsBeforeConsent() {
         val controller = Robolectric.buildService(AppFunctionService::class.java).create()
         try {
-            val request = ExecuteAppFunctionRequest.Builder(app.packageName, APP_FUNCTION_CONTINUE).build()
-            fun execute(signal: CancellationSignal): Int {
+            fun execute(signal: CancellationSignal, function: String = APP_FUNCTION_CONTINUE): Int {
+                val request = ExecuteAppFunctionRequest.Builder(app.packageName, function).build()
                 val code = CompletableFuture<Int>()
                 controller.get().onExecuteFunction(
                     request, "", SigningInfo(), signal,
@@ -187,6 +252,8 @@ class AppFunctionTest {
             }
             assertEquals(AppFunctionException.ERROR_CANCELLED, execute(CancellationSignal().apply { cancel() }))
             assertEquals(AppFunctionException.ERROR_DISABLED, execute(CancellationSignal()))
+            assertEquals(AppFunctionException.ERROR_INVALID_ARGUMENT, execute(CancellationSignal(), APP_FUNCTION_DETAILS))
+            assertEquals(AppFunctionException.ERROR_FUNCTION_NOT_FOUND, execute(CancellationSignal(), "unknown"))
         } finally {
             controller.destroy()
         }

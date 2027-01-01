@@ -64,6 +64,30 @@ class ClientProgressDeliveryTest {
         assertEquals(listOf(102L, 101L, 103L), sent)
     }
 
+    @Test fun aWaitingSlotKeepsItsTurnWhenReplacedDuringAnUpload() = runBlocking {
+        val delivery = ClientProgressDelivery()
+        val second = first.copy(videoId = 101, episode = "2")
+        val third = first.copy(videoId = 102, episode = "3")
+        val started = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        val sent = mutableListOf<String>()
+        delivery.record(first, this) {
+            started.complete(Unit)
+            finish.await()
+            sent += "first"
+        }
+        delivery.record(second, this) { error("Superseded sample was sent") }
+        withTimeout(5_000) { started.await() }
+
+        delivery.retry(first, this) { sent += "retry" }
+        delivery.record(third, this) { sent += "third" }
+        delivery.record(second.copy(positionMs = 5_000), this) { sent += "replacement" }
+        delivery.retry(second, this) { error("Retry replaced a waiting sample") }
+        finish.complete(Unit)
+        withTimeout(5_000) { delivery.awaitRecorded() }
+        assertEquals(listOf("first", "replacement", "retry", "third"), sent)
+    }
+
     @Test fun slowWriteCompletesBeforeLatestReplacementAndRefresh() = runBlocking {
         val delivery = ClientProgressDelivery()
         val started = CompletableDeferred<Unit>()

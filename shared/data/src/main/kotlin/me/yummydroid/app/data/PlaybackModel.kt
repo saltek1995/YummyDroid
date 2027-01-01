@@ -224,10 +224,12 @@ private class SourceLabels(player: String, dubbing: String) {
     val group = "$player|$dubbing"
     val title = listOf(player.cleanVideoLabel("Player"), dubbing.cleanVideoLabel("Voice"))
         .filter { it.isNotBlank() }.joinToString(" \u2022 ")
-    val voice = dubbing.cleanVideoSourceLabel().takeUnless { it.isKnownPlayerLabel() }.orEmpty()
-    val key = voice.normalizedVoiceKey()
     val subscriptionVoice = dubbing.subscriptionVoiceKey()
     val subscriptionTitle = dubbing.subscriptionVoiceTitle()
+    // A studio can supply both a dub and subtitles for the same player and episode.
+    private val subtitles = dubbing.isSubtitleLabel()
+    val voice = if (subtitles) subscriptionTitle else dubbing.cleanVideoSourceLabel().takeUnless { it.isKnownPlayerLabel() }.orEmpty()
+    val key = if (subtitles) subscriptionVoice else voice.normalizedVoiceKey()
     val rank = sourceProviderRank(player)
     val youtube = player.cleanVideoSourceLabel().equals("YouTube", ignoreCase = true)
     val rutube = player.cleanVideoSourceLabel().lowercase(Locale.ROOT) in setOf("rutube", "рутуб")
@@ -407,7 +409,16 @@ private fun String.normalizedEpisodeKey(): String? {
         .filter { it.isNotBlank() }
         .distinct()
         .toList()
-    if (numericTokens.size == 1) return numericTokens.single()
+    if (numericTokens.size == 1) {
+        val number = numericTokens.single()
+        return when (explicitEpisodeMetadata(raw)?.kind) {
+            EpisodeKind.Special -> "special:$number"
+            EpisodeKind.Ova -> "ova:$number"
+            EpisodeKind.Oad -> "oad:$number"
+            EpisodeKind.Ona -> "ona:$number"
+            EpisodeKind.Filler, EpisodeKind.Recap, null -> number
+        }
+    }
     return raw
         .lowercase(Locale.ROOT)
         .replace('\u0451', '\u0435')

@@ -50,15 +50,21 @@ internal class AnimeContentDiskBudget(
         }
         entries[entry.file] = entry
         bytes += entry.bytes
+        trimToBudget(nowMs)
+    }
+
+    private fun trimToBudget(nowMs: Long) {
         val iterator = entries.values.iterator()
         while (iterator.hasNext()) {
             val oldest = iterator.next()
-            if (entries.size <= maxEntries && bytes <= maxBytes && nowMs - oldest.timeMs <= maxAgeMs) break
+            if (withinBudget() && nowMs - oldest.timeMs <= maxAgeMs) break
             iterator.remove()
             bytes -= oldest.bytes
             evict(oldest)
         }
     }
+
+    private fun withinBudget() = entries.size <= maxEntries && bytes <= maxBytes
 
     private fun evict(entry: Entry) {
         if (!entry.restored || !isPersistent(entry.file)) entry.file.delete()

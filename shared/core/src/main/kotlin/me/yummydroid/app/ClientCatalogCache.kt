@@ -92,16 +92,16 @@ fun NavigationEntry.restoreBrowse(
     preserveSection: Boolean = false,
 ): HomeRouteRestorePlan {
     val section = restoredSection(context, preserveSection)
-    val catalog = section == BrowseSection.Catalog
+    val catalog = if (section == BrowseSection.Catalog) catalogCriteria else null
     val hasQuery = searchQuery.isNotBlank()
-    val snapshot = cached?.takeIf { catalog && it.context == context }
+    val snapshot = cached?.takeIf { catalog != null && it.context == context }
     return HomeRouteRestorePlan(
         restoredHomeSection = section,
-        criteria = if (catalog) catalogCriteria else active,
+        criteria = catalog ?: active,
         preserveSection = preserveSection,
         cachedCatalog = snapshot.takeUnless { hasQuery },
         cachedSearch = snapshot.takeIf { hasQuery },
-        canReuseCatalog = catalog && !hasQuery && active.filters == filters && catalogReady,
-        canReuseSearch = catalog && hasQuery && active == catalogCriteria && searchReady,
+        canReuseCatalog = !hasQuery && active.filters == catalog?.filters && catalogReady,
+        canReuseSearch = hasQuery && active == catalog && searchReady,
     )
 }

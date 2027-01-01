@@ -43,24 +43,7 @@ internal fun MessageComposer(chat: ChatConversation, compact: Boolean, narrow: B
     }
     val scope = rememberCoroutineScope()
     val replyId = chat.editor.replyId
-    if (replyId != null) {
-        val reply = chat.reply
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
-            MessageQuote(
-                text = when {
-                    reply == null -> uiText(R.string.messages_reply_unavailable)
-                    reply.deleted -> uiText(R.string.messages_deleted)
-                    else -> reply.text
-                },
-                modifier = Modifier.weight(1f),
-                maxLines = if (compact) 1 else 2,
-            )
-            DialogActionIconButton(
-                Icons.Default.Close, uiText(R.string.messages_cancel_reply),
-                { chat.reply = null }, enabled = chat.editor.ready && !chat.writing,
-            )
-        }
-    }
+    if (replyId != null) ComposerReply(chat, compact)
     val send: () -> Unit = { scope.launch { chat.send() } }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
         OutlinedTextField(
@@ -89,6 +72,25 @@ internal fun MessageComposer(chat: ChatConversation, compact: Boolean, narrow: B
 }
 
 @Composable
+private fun ComposerReply(chat: ChatConversation, compact: Boolean) {
+    val reply = chat.reply
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
+        MessageQuote(
+            text = reply?.displayText() ?: uiText(R.string.messages_reply_unavailable),
+            modifier = Modifier.weight(1f),
+            maxLines = if (compact) 1 else 2,
+        )
+        DialogActionIconButton(
+            Icons.Default.Close, uiText(R.string.messages_cancel_reply),
+            { chat.reply = null }, enabled = chat.editor.ready && !chat.writing,
+        )
+    }
+}
+
+@Composable
+private fun PrivateMessage.displayText() = if (deleted) uiText(R.string.messages_deleted) else text
+
+@Composable
 internal fun MessageBubble(
     chat: ChatConversation,
     message: PrivateMessage,
@@ -96,36 +98,54 @@ internal fun MessageBubble(
     modifier: Modifier,
     stackActions: Boolean,
 ) {
-    val colors = MaterialTheme.colorScheme
-    Box(Modifier.fillMaxWidth(), contentAlignment = if (message.outgoing) Alignment.CenterEnd else Alignment.CenterStart) {
-        Surface(
-            modifier = modifier.fillMaxWidth(0.9f).focusRing(YummyRadii.mediumShape).focusable(),
-            shape = YummyRadii.mediumShape,
-            color = if (message.outgoing) colors.primaryContainer else colors.surface,
-            contentColor = if (message.outgoing) colors.onPrimaryContainer else colors.onSurface,
-        ) {
-            Column(Modifier.padding(horizontal = YummySpacing.md, vertical = YummySpacing.sm)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(YummySpacing.xs)) {
-                        MessageHeading(if (message.outgoing) uiText(R.string.messages_you) else name, message.date)
-                        val replyId = message.replyToId
-                        if (!message.deleted && replyId != null) {
-                            MessageQuote(chat.byId[replyId]?.text ?: message.replyText)
-                        }
-                        SelectionContainer {
-                            Text(if (message.deleted) uiText(R.string.messages_deleted) else message.text)
-                        }
-                        if (message.id in chat.reported) {
-                            Text(uiText(R.string.messages_reported), style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                    if (!stackActions) MessageActions(chat, message)
+    MessageSurface(message.outgoing, modifier) {
+        Column(Modifier.padding(horizontal = YummySpacing.md, vertical = YummySpacing.sm)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(YummySpacing.xs)) {
+                    MessageBody(chat, message, name)
                 }
-                if (stackActions) MessageActions(chat, message, Modifier.align(Alignment.End))
+                if (!stackActions) MessageActions(chat, message)
             }
+            if (stackActions) MessageActions(chat, message, Modifier.align(Alignment.End))
         }
     }
 }
+
+@Composable
+private fun MessageSurface(outgoing: Boolean, modifier: Modifier, content: @Composable () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Box(Modifier.fillMaxWidth(), contentAlignment = if (outgoing) Alignment.CenterEnd else Alignment.CenterStart) {
+        Surface(
+            modifier = modifier.fillMaxWidth(0.9f).focusRing(YummyRadii.mediumShape).focusable(),
+            shape = YummyRadii.mediumShape,
+            color = if (outgoing) colors.primaryContainer else colors.surface,
+            contentColor = if (outgoing) colors.onPrimaryContainer else colors.onSurface,
+            content = content,
+        )
+    }
+}
+
+@Composable
+private fun MessageBody(chat: ChatConversation, message: PrivateMessage, name: String) {
+    MessageHeading(if (message.outgoing) uiText(R.string.messages_you) else name, message.date)
+    if (!message.deleted) message.replyToId?.let { replyId ->
+        MessageQuote(chat.byId[replyId]?.text ?: message.replyText)
+    }
+    SelectionContainer {
+        Text(message.displayText())
+    }
+    if (message.id in chat.reported) {
+        Text(uiText(R.string.messages_reported), style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+private fun ChatConversation.canReply(message: PrivateMessage) =
+    editor.ready && !message.deleted && peer.blocked != true
+
+private val PrivateMessage.canEditOrDelete get() = outgoing && !deleted
+
+private fun ChatConversation.canReport(message: PrivateMessage) =
+    message.senderId == peer.userId && !message.outgoing && !message.deleted && message.id !in reported
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -137,13 +157,13 @@ private fun MessageActions(
     val enabled = !chat.busy
     val target = Modifier.size(YummySizes.actionSize)
     FlowRow(modifier, horizontalArrangement = Arrangement.End) {
-        if (chat.editor.ready && !message.deleted && chat.peer.blocked != true) {
+        if (chat.canReply(message)) {
             DialogHeaderAction(
                 Icons.AutoMirrored.Filled.Reply, uiText(R.string.social_reply), { chat.reply = message }, target, enabled,
             )
         }
         when {
-            message.outgoing && !message.deleted -> {
+            message.canEditOrDelete -> {
                 DialogHeaderAction(Icons.Default.Edit, uiText(R.string.messages_edit), {
                     chat.prompt(MessageAction.Edit(message))
                 }, target, enabled)
@@ -155,7 +175,7 @@ private fun MessageActions(
                 Icons.Default.Restore, uiText(R.string.messages_restore),
                 { chat.prompt(MessageAction.Restore(message)) }, target, enabled,
             )
-            message.senderId == chat.peer.userId && !message.outgoing && !message.deleted && message.id !in chat.reported ->
+            chat.canReport(message) ->
                 DialogHeaderAction(Icons.Default.Flag, uiText(R.string.messages_report), {
                     chat.prompt(MessageAction.Report(message))
                 }, target, enabled)
@@ -179,60 +199,67 @@ private fun MessageQuote(text: String, modifier: Modifier = Modifier, maxLines: 
 }
 
 @Composable
+private fun messageActionLabels(action: MessageAction, name: String): Pair<String, String> = when (action) {
+    is MessageAction.Edit -> uiText(R.string.messages_edit) to uiText(R.string.social_save)
+    is MessageAction.Delete -> uiText(R.string.messages_confirm_delete) to uiText(R.string.ui_delete)
+    is MessageAction.Restore -> uiText(R.string.messages_confirm_restore) to uiText(R.string.messages_restore_action)
+    is MessageAction.Report -> uiText(R.string.messages_report_title) to uiText(R.string.messages_report_send)
+    is MessageAction.Block -> if (action.blocked) {
+        uiText(R.string.messages_block_title, name) to uiText(R.string.messages_block)
+    } else {
+        uiText(R.string.messages_unblock_title, name) to uiText(R.string.messages_unblock)
+    }
+}
+
+@Composable
+private fun MessageActionContent(chat: ChatConversation, action: MessageAction, title: String, name: String) {
+    when (action) {
+        is MessageAction.Edit -> OutlinedTextField(
+            shape = YummyRadii.actionShape,
+            value = chat.editText,
+            colors = shelfFieldColors(),
+            onValueChange = { chat.editText = it },
+            label = { Text(uiText(R.string.messages_input)) },
+            enabled = !chat.writing,
+            minLines = 2,
+            maxLines = 6,
+            modifier = Modifier.fillMaxWidth().navigationEntryFocus(true).navigationFocusTarget(textInput = true),
+        )
+        is MessageAction.Delete -> Text("$title\n${action.message.text.take(160)}")
+        is MessageAction.Report -> Text("$title\n${action.message.text.take(160)}")
+        is MessageAction.Restore -> Text(uiText(R.string.messages_restore_hint, name))
+        is MessageAction.Block -> {
+            val hint = uiText(if (action.blocked) R.string.messages_block_hint else R.string.messages_unblock_hint)
+            Text("$title\n$hint")
+        }
+    }
+}
+
+@Composable
+private fun MessageConfirmationBody(chat: ChatConversation, action: MessageAction, title: String, name: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
+        MessageActionContent(chat, action, title, name)
+        if (chat.changeFailed) {
+            val error = if (action is MessageAction.Edit) R.string.messages_change_failed else R.string.messages_safety_failed
+            ChatError(uiText(error))
+        }
+    }
+}
+
+@Composable
 internal fun MessageConfirmation(chat: ChatConversation, action: MessageAction, name: String) {
     val scope = rememberCoroutineScope()
     val cancel = { chat.prompt(null) }
     val cancelFocus = remember { FocusRequester() }
     val edit = action is MessageAction.Edit
-    val title = when (action) {
-        is MessageAction.Edit -> uiText(R.string.messages_edit)
-        is MessageAction.Delete -> uiText(R.string.messages_confirm_delete)
-        is MessageAction.Restore -> uiText(R.string.messages_confirm_restore)
-        is MessageAction.Report -> uiText(R.string.messages_report_title)
-        is MessageAction.Block -> uiText(
-            if (action.blocked) R.string.messages_block_title else R.string.messages_unblock_title, name,
-        )
-    }
-    val button = when (action) {
-        is MessageAction.Edit -> uiText(R.string.social_save)
-        is MessageAction.Delete -> uiText(R.string.ui_delete)
-        is MessageAction.Restore -> uiText(R.string.messages_restore_action)
-        is MessageAction.Report -> uiText(R.string.messages_report_send)
-        is MessageAction.Block -> uiText(if (action.blocked) R.string.messages_block else R.string.messages_unblock)
-    }
+    val (title, button) = messageActionLabels(action, name)
     ShelfDialog(
         maxPanelWidth = if (edit) 540.dp else 460.dp,
         scrollBody = true,
         messageReturnFocus = cancelFocus.takeUnless { edit },
         onDismissRequest = cancel,
         paneTitle = title,
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
-                when (action) {
-                    is MessageAction.Edit -> OutlinedTextField(
-                        shape = YummyRadii.actionShape,
-                        value = chat.editText,
-                        colors = shelfFieldColors(),
-                        onValueChange = { chat.editText = it },
-                        label = { Text(uiText(R.string.messages_input)) },
-                        enabled = !chat.writing,
-                        minLines = 2,
-                        maxLines = 6,
-                        modifier = Modifier.fillMaxWidth().navigationEntryFocus(true).navigationFocusTarget(textInput = true),
-                    )
-                    is MessageAction.Delete -> Text("$title\n${action.message.text.take(160)}")
-                    is MessageAction.Report -> Text("$title\n${action.message.text.take(160)}")
-                    is MessageAction.Restore -> Text(uiText(R.string.messages_restore_hint, name))
-                    is MessageAction.Block -> {
-                        val hint = uiText(if (action.blocked) R.string.messages_block_hint else R.string.messages_unblock_hint)
-                        Text("$title\n$hint")
-                    }
-                }
-                if (chat.changeFailed) {
-                    ChatError(uiText(if (edit) R.string.messages_change_failed else R.string.messages_safety_failed))
-                }
-            }
-        },
+        text = { MessageConfirmationBody(chat, action, title, name) },
         dismissButton = {
             DialogActionButton(
                 uiText(R.string.ui_cancel), cancel, Modifier.focusRequester(cancelFocus).navigationEntryFocus(!edit && !chat.writing),

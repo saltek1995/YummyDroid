@@ -55,13 +55,10 @@ internal class DownloadCenterController(
     @Synchronized
     override fun addTask(request: DownloadTaskRequest): Long {
         if (retired) throw CancellationException("Download account changed")
-        request.existingTaskId?.let(::task)?.let { existing ->
-            val sameSummary = existing.isBatchSummary && request.isBatchSummary &&
-                existing.animeId == request.animeId && existing.planId == request.planId
-            if (sameSummary || request.identity.matches(existing.identity)) {
-                updateTask(existing.id, request.metadataUpdate())
-                return existing.id
-            }
+        val existing = request.existingTaskId?.let(::task)
+        if (existing != null && request.matchesExisting(existing)) {
+            updateTask(existing.id, request.metadataUpdate())
+            return existing.id
         }
         val admission = state.value.tasks.admitDownload(request.identity, resumeStopped = request.episodeKey.isNotBlank())
         when (admission) {
@@ -78,6 +75,12 @@ internal class DownloadCenterController(
             snapshot.copy(tasks = listOf(task) + snapshot.tasks)
         }
         return task.id
+    }
+
+    private fun DownloadTaskRequest.matchesExisting(existing: DownloadTaskUi): Boolean {
+        val sameSummary = existing.isBatchSummary && isBatchSummary &&
+            existing.animeId == animeId && existing.planId == planId
+        return sameSummary || identity.matches(existing.identity)
     }
 
     private fun reusePlanEpisode(admission: DownloadAdmission.Resume<DownloadTaskUi>, request: DownloadTaskRequest) {

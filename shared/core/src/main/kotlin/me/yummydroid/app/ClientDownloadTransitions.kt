@@ -4,25 +4,45 @@ import me.yummydroid.app.data.PreferredQuality
 
 private const val DOWNLOAD_TASK_HISTORY_LIMIT = 120
 
+// Both a new request and a partial update supply task metadata. A missing
+// field in an update leaves the value from the saved queue intact.
+private interface DownloadTaskMetadata {
+    val videoId: Long?
+    val playerId: Long?
+    val sourceKey: String?
+    val episodeKey: String?
+    val voiceKey: String?
+    val title: String?
+    val episodeTitle: String?
+    val qualityTitle: String?
+    val groupKey: String?
+    val preferredQualityName: String?
+    val planId: String?
+    val batchKey: String?
+    val batchTotal: Int?
+    val batchCompleted: Int?
+    val isBatchSummary: Boolean?
+}
+
 data class DownloadTaskRequest(
     val animeId: Long,
-    val videoId: Long?,
-    val title: String,
-    val episodeTitle: String,
-    val qualityTitle: String = PreferredQuality.Auto.title,
-    val groupKey: String = "",
-    val preferredQualityName: String = PreferredQuality.Auto.name,
-    val planId: String = "",
-    val batchKey: String = "",
-    val batchTotal: Int = 0,
-    val batchCompleted: Int = 0,
-    val isBatchSummary: Boolean = false,
+    override val videoId: Long?,
+    override val title: String,
+    override val episodeTitle: String,
+    override val qualityTitle: String = PreferredQuality.Auto.title,
+    override val groupKey: String = "",
+    override val preferredQualityName: String = PreferredQuality.Auto.name,
+    override val planId: String = "",
+    override val batchKey: String = "",
+    override val batchTotal: Int = 0,
+    override val batchCompleted: Int = 0,
+    override val isBatchSummary: Boolean = false,
     val existingTaskId: Long? = null,
-    val episodeKey: String = "",
-    val voiceKey: String = "",
-    val playerId: Long? = null,
-    val sourceKey: String = "",
-) {
+    override val episodeKey: String = "",
+    override val voiceKey: String = "",
+    override val playerId: Long? = null,
+    override val sourceKey: String = "",
+) : DownloadTaskMetadata {
     val identity: DownloadTaskIdentity
         get() = DownloadTaskIdentity(
             animeId = animeId,
@@ -37,25 +57,8 @@ data class DownloadTaskRequest(
         )
 
     fun createTask(id: Long): DownloadTaskUi {
-        return DownloadTaskUi(
-            id = id,
-            animeId = animeId,
-            videoId = videoId,
-            playerId = playerId,
-            sourceKey = sourceKey,
-            title = title,
-            episodeTitle = episodeTitle,
-            qualityTitle = qualityTitle,
-            groupKey = groupKey,
-            preferredQualityName = preferredQualityName,
-            planId = planId,
-            batchKey = batchKey,
-            batchTotal = batchTotal,
-            batchCompleted = batchCompleted,
-            isBatchSummary = isBatchSummary,
-            episodeKey = episodeKey,
-            voiceKey = voiceKey,
-        )
+        val task = DownloadTaskUi(id, animeId, videoId, title, episodeTitle)
+        return task.withChanges(this, task.updatedAtMs)
     }
 
     fun metadataUpdate(): DownloadTaskUpdate {
@@ -80,18 +83,18 @@ data class DownloadTaskRequest(
 }
 
 data class DownloadTaskUpdate(
-    val videoId: Long? = null,
-    val episodeKey: String? = null,
-    val title: String? = null,
-    val episodeTitle: String? = null,
-    val qualityTitle: String? = null,
-    val groupKey: String? = null,
-    val preferredQualityName: String? = null,
-    val planId: String? = null,
-    val batchKey: String? = null,
-    val batchTotal: Int? = null,
-    val batchCompleted: Int? = null,
-    val isBatchSummary: Boolean? = null,
+    override val videoId: Long? = null,
+    override val episodeKey: String? = null,
+    override val title: String? = null,
+    override val episodeTitle: String? = null,
+    override val qualityTitle: String? = null,
+    override val groupKey: String? = null,
+    override val preferredQualityName: String? = null,
+    override val planId: String? = null,
+    override val batchKey: String? = null,
+    override val batchTotal: Int? = null,
+    override val batchCompleted: Int? = null,
+    override val isBatchSummary: Boolean? = null,
     val progress: Float? = null,
     val downloadedBytes: Long? = null,
     val totalBytes: Long? = null,
@@ -100,39 +103,45 @@ data class DownloadTaskUpdate(
     val message: String? = null,
     val waitingForUnmetered: Boolean? = null,
     val attemptCount: Int? = null,
-    val voiceKey: String? = null,
-    val playerId: Long? = null,
-    val sourceKey: String? = null,
-)
+    override val voiceKey: String? = null,
+    override val playerId: Long? = null,
+    override val sourceKey: String? = null,
+) : DownloadTaskMetadata
 
 fun DownloadTaskUi.applyUpdate(
     update: DownloadTaskUpdate,
     updatedAtMs: Long = System.currentTimeMillis(),
+): DownloadTaskUi = withChanges(update, updatedAtMs)
+
+private fun DownloadTaskUi.withChanges(
+    metadata: DownloadTaskMetadata,
+    updatedAtMs: Long,
 ): DownloadTaskUi {
+    val transfer = metadata as? DownloadTaskUpdate
     return copy(
-        videoId = update.videoId ?: videoId,
-        playerId = update.playerId ?: playerId,
-        sourceKey = update.sourceKey ?: sourceKey,
-        episodeKey = update.episodeKey ?: episodeKey,
-        voiceKey = update.voiceKey ?: voiceKey,
-        title = update.title ?: title,
-        episodeTitle = update.episodeTitle ?: episodeTitle,
-        qualityTitle = update.qualityTitle ?: qualityTitle,
-        groupKey = update.groupKey ?: groupKey,
-        preferredQualityName = update.preferredQualityName ?: preferredQualityName,
-        planId = update.planId ?: planId,
-        batchKey = update.batchKey ?: batchKey,
-        batchTotal = update.batchTotal ?: batchTotal,
-        batchCompleted = update.batchCompleted ?: batchCompleted,
-        isBatchSummary = update.isBatchSummary ?: isBatchSummary,
-        progress = update.progress?.coerceIn(0f, 1f) ?: progress,
-        downloadedBytes = update.downloadedBytes ?: downloadedBytes,
-        totalBytes = update.totalBytes ?: totalBytes,
-        bytesPerSecond = update.bytesPerSecond ?: bytesPerSecond,
-        state = update.state ?: state,
-        message = update.message ?: message,
-        waitingForUnmetered = update.waitingForUnmetered ?: waitingForUnmetered,
-        attemptCount = update.attemptCount ?: attemptCount,
+        videoId = metadata.videoId ?: videoId,
+        playerId = metadata.playerId ?: playerId,
+        sourceKey = metadata.sourceKey ?: sourceKey,
+        episodeKey = metadata.episodeKey ?: episodeKey,
+        voiceKey = metadata.voiceKey ?: voiceKey,
+        title = metadata.title ?: title,
+        episodeTitle = metadata.episodeTitle ?: episodeTitle,
+        qualityTitle = metadata.qualityTitle ?: qualityTitle,
+        groupKey = metadata.groupKey ?: groupKey,
+        preferredQualityName = metadata.preferredQualityName ?: preferredQualityName,
+        planId = metadata.planId ?: planId,
+        batchKey = metadata.batchKey ?: batchKey,
+        batchTotal = metadata.batchTotal ?: batchTotal,
+        batchCompleted = metadata.batchCompleted ?: batchCompleted,
+        isBatchSummary = metadata.isBatchSummary ?: isBatchSummary,
+        progress = transfer?.progress?.coerceIn(0f, 1f) ?: progress,
+        downloadedBytes = transfer?.downloadedBytes ?: downloadedBytes,
+        totalBytes = transfer?.totalBytes ?: totalBytes,
+        bytesPerSecond = transfer?.bytesPerSecond ?: bytesPerSecond,
+        state = transfer?.state ?: state,
+        message = transfer?.message ?: message,
+        waitingForUnmetered = transfer?.waitingForUnmetered ?: waitingForUnmetered,
+        attemptCount = transfer?.attemptCount ?: attemptCount,
         updatedAtMs = updatedAtMs,
     )
 }

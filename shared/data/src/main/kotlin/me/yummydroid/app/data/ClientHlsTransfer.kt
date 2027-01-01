@@ -108,6 +108,21 @@ class ClientHlsTransfer private constructor(
         return saved.bytes in minimum..maximum
     }
 
+    private fun restoreUnchanged(saved: HlsCheckpoint?, actualSize: Long, renewal: HlsRenewal?): Boolean {
+        val knownIdentity = saved?.continuity?.identity
+        if (knownIdentity != null && renewal != null && knownIdentity != renewal.identity) return false
+        if (restore(saved, actualSize)) return true
+        // A temporary loss of provider metadata does not prove that the file changed.
+        // Leave the durable checkpoint intact until a fresh session can verify it.
+        if (renewal == null && saved?.hasVerifiablePrefix(actualSize) == true) {
+            throw IOException("Cannot verify the renewed HLS playlist")
+        }
+        return false
+    }
+
+    private fun HlsCheckpoint.hasVerifiablePrefix(actualSize: Long): Boolean =
+        continuity != null && version == 1 && completed >= 2 && bytes in 1L..actualSize && continuity.validFor(this)
+
     /** Storage must not truncate or replace the old prefix until verification returns. */
     suspend fun restoreForDownload(
         saved: HlsCheckpoint?,
@@ -118,25 +133,17 @@ class ClientHlsTransfer private constructor(
         limiter: DownloadBandwidthLimiter,
         openPartial: () -> FileChannel,
     ): Boolean {
-        val knownIdentity = saved?.continuity?.identity
-        val changedIdentity = knownIdentity != null && renewal != null && knownIdentity != renewal.identity
-        if (!changedIdentity && restore(saved, actualSize)) return true
-        // A temporary loss of provider metadata does not prove that the file changed.
-        // Leave the durable checkpoint intact until a fresh session can verify it.
-        if (renewal == null && saved?.continuity != null && saved.version == 1 &&
-            saved.completed >= 2 && saved.bytes in 1L..actualSize && saved.continuity.validFor(saved)
-        ) throw IOException("Cannot verify the renewed HLS playlist")
-        if (renewal != null && saved != null && knownIdentity == renewal.identity &&
-            hasInit && renewal.parts.size == parts && validPrefix(saved, actualSize)
+        if (restoreUnchanged(saved, actualSize, renewal)) return true
+        val compatible = renewal?.takeIf { hasInit && it.parts.size == parts }
+        if (compatible != null && saved != null && saved.continuity?.identity == compatible.identity &&
+            validPrefix(saved, actualSize)
         ) {
-            val matches = renewal.matchesPrefix(saved, client, stream, limiter, openPartial)
+            val matches = compatible.matchesPrefix(saved, client, stream, limiter, openPartial)
             currentCoroutineContext().ensureActive()
             if (matches) return restore(saved.copy(signature = signature), actualSize)
         }
         restore(null, 0)
-        if (hasInit && renewal != null && renewal.parts.size == parts) {
-            continuity = HlsContinuity(renewal.identity, 0, 0, 0)
-        }
+        continuity = compatible?.let { HlsContinuity(it.identity, 0, 0, 0) }
         return false
     }
 
@@ -150,9 +157,11 @@ class ClientHlsTransfer private constructor(
             currentCoroutineContext().ensureActive()
             val size = append(completed, committed)
             val expected = length(completed)
-            if (size <= committed || size > fileLimit || size - committed > partLimit ||
-                (expected != null && size - committed != expected)
-            ) throw IOException("Incomplete media part")
+            if (size <= committed || size > fileLimit) throw IOException("Incomplete media part")
+            val partSize = size - committed
+            if (partSize > partLimit || (expected != null && partSize != expected)) {
+                throw IOException("Incomplete media part")
+            }
             val checkpoint = HlsCheckpoint(1, signature, completed + 1, size, total, continuity?.after(completed, committed, size))
             persist(checkpoint)
             continuity = checkpoint.continuity

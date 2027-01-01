@@ -47,7 +47,7 @@ import me.yummydroid.app.ui.theme.YummyRadii
 import me.yummydroid.app.ui.theme.YummySpacing
 
 // DetailsHeroFacts
-internal enum class DetailsFactLabel { Year, Studio, Studios, Director, Directors, Type, AgeRating, Status, EpisodeCount, Duration }
+internal enum class DetailsFactLabel { Year, Studio, Studios, Director, Directors, Type, AgeRating, Status, Duration }
 
 internal fun titleCatalogFilters(
     focusModifier: ((Int) -> Modifier)? = null,
@@ -348,9 +348,10 @@ internal fun DetailsRatingBadge(
     val ratingColor = ratingColorForSiteScale(rating, isLightAppearance())
     val ratingText = remember(rating) { formatRating(rating) }
     val textStyle = MaterialTheme.typography.titleLarge.withoutFontPadding()
+    val description = ratingAccessibilityDescription(ratingText, userRating)
     Surface(
         modifier = modifier
-            .semantics { contentDescription = ratingAccessibilityDescription(ratingText, userRating) }
+            .semantics { contentDescription = description }
             .then(if (enabled) Modifier.dpadClickable(shape, onClick) else Modifier),
         shape = shape,
         color = Color.Transparent,

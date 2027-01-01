@@ -10,6 +10,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import me.yummydroid.app.data.Anime
@@ -48,11 +49,20 @@ internal class GridFocusRequesters {
     fun requestFocus(index: Int): Boolean = cells[index]?.requestFocusSafely() ?: false
 }
 
-private class ShelfMove {
-    var job: Job? = null
+private class ShelfMove(private val grid: LazyGridState, private val scope: CoroutineScope) {
+    val cells = GridFocusRequesters()
+    private var job: Job? = null
     fun cancel() {
         job?.cancel()
         job = null
+    }
+
+    fun request(index: Int, count: Int, leading: Int) {
+        cancel()
+        if (index !in 0 until count || cells.requestFocus(index)) return
+        val target = index + leading
+        if (grid.layoutInfo.visibleItemsInfo.none { it.index == target }) grid.requestScrollToItem(target)
+        job = scope.launch { restoreBrowseFocusAfterLayout(attempts = 8) { cells.requestFocus(index) } }
     }
 }
 
@@ -76,32 +86,19 @@ internal fun <T> rememberClientGridFocus(
     id: (T) -> Long,
 ): ShelfGridFocus {
     val scope = rememberCoroutineScope()
-    val move = remember(grid) { ShelfMove() }
-    val cells = remember(grid) { GridFocusRequesters() }
+    val move = remember(grid) { ShelfMove(grid, scope) }
+    val cells = move.cells
     val exitDown = LocalCatalogExitDown.current
     val active = LocalUiControlEffectsEnabled.current && LocalClientInput.current.windowOwnsInput()
     val count = items.size + if (footer) 1 else 0
     DisposableEffect(move, active, tab) { onDispose(move::cancel) }
 
-    fun request(index: Int) {
-        move.cancel()
-        if (index !in 0 until count || cells.requestFocus(index)) return
-        val target = index + leading
-        if (grid.layoutInfo.visibleItemsInfo.none { it.index == target }) grid.requestScrollToItem(target)
-        move.job = scope.launch { restoreBrowseFocusAfterLayout(attempts = 8) { cells.requestFocus(index) } }
-    }
+    fun request(index: Int) = move.request(index, count, leading)
 
     // Consume a tab handoff only once. Clearing it must not revive the previous selection.
     val ordinaryEntry = remember(grid, returnId, tab) { tab?.entry == null }
-    val target = remember(items, returnId) { if (returnId == null) -1 else items.indexOfFirst { id(it) == returnId } }
-    val canRestore = active && ordinaryEntry && focusOnEntry && items.isNotEmpty() &&
-        (fallbackToVisible || target >= 0) && (LocalClientInput.current.mouse || showsKeyboardFocus())
-    if (canRestore) LaunchedEffect(grid, returnId, target >= 0) {
-        grid.restoreBrowseCard(target, -1, leading, items.size) {
-            request(it)
-            true
-        }
-    }
+    RestoreShelfSelection(grid, returnId, items, leading, fallbackToVisible,
+        enabled = active && ordinaryEntry && focusOnEntry, id = id, request = ::request)
     val focus = ShelfGridFocus(
         requester = { cells.rememberRequester(it) },
         move = ::request,
@@ -114,4 +111,21 @@ internal fun <T> rememberClientGridFocus(
         tab.focus.Restore(tab.index, grid, items.size, leading, cells::requestFocus)
     }
     return focus
+}
+
+@Composable
+private fun <T> RestoreShelfSelection(
+    grid: LazyGridState, returnId: Long?, items: List<T>, leading: Int,
+    fallbackToVisible: Boolean, enabled: Boolean, id: (T) -> Long, request: (Int) -> Unit,
+) {
+    val target = remember(items, returnId) { if (returnId == null) -1 else items.indexOfFirst { id(it) == returnId } }
+    if (!enabled) return
+    if (items.isEmpty() || (!fallbackToVisible && target < 0)) return
+    if (!LocalClientInput.current.mouse && !showsKeyboardFocus()) return
+    LaunchedEffect(grid, returnId, target >= 0) {
+        grid.restoreBrowseCard(target, leading, items.indices) {
+            request(it)
+            true
+        }
+    }
 }

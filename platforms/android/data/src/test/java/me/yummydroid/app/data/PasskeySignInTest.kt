@@ -159,8 +159,17 @@ class PasskeySignInTest {
 
     @Test
     fun anIncompatibleRpOrInvalidChallengeNeverOpensThePrompt() = runBlocking {
-        options = options.replaceFirst("{", """{"rpId":"other.example",""")
-        assertFailsWith<PasskeyUnavailableException> { credentials.signIn(repository, {}) { error("No prompt") } }
+        val original = options
+        for (invalid in listOf(
+            """"rpId":"other.example"""",
+            """"rpId":"api.yani.tv","rp":{"id":"other.example"}""",
+            """"rpId":null,"rp":{"id":"api.yani.tv"}""",
+            """"rp":{}""",
+            """"rp":null""",
+        )) {
+            options = original.replaceFirst("{", "{$invalid,")
+            assertFailsWith<PasskeyUnavailableException> { credentials.signIn(repository, {}) { error("No prompt") } }
+        }
         options = """{"id":0,"challenge":"${Base64.encode(challenge)}"}"""
         assertFailsWith<IllegalArgumentException> { credentials.signIn(repository, {}) { error("No prompt") } }
         options = """{"id":2,"challenge":"short"}"""

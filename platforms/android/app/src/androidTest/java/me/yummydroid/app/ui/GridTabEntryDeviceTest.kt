@@ -47,7 +47,7 @@ class GridTabEntryDeviceTest {
                     val cards = if (page == 1 && !loaded) emptyList() else (1L..9L).toList()
                     val focus = rememberClientGridFocus(grid, cards, null, tab, leading = 1) { it }
                     step = { index, delta ->
-                        tabs.step(tab.index, delta, grid, index + 1) { page += it; true }
+                        tab.step(grid, index + 1, delta) { page += it; true }
                     }
                     LazyVerticalGrid(GridCells.Fixed(3), Modifier.size(240.dp, 210.dp), state = grid) {
                         item(span = { GridItemSpan(maxLineSpan) }) { Box(Modifier.height(32.dp)) }

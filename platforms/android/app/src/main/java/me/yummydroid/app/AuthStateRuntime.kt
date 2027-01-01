@@ -129,21 +129,28 @@ internal class AuthStateRuntime(
                     publishSession(profile, ViewerActivation.Interactive, refreshSaved = false)
                 }
                 .onFailure { throwable ->
-                    if (throwable is CancellationException) throw throwable
-                    if (!lease.isCurrent || pendingLogin !== attempt) return@onFailure
-                    val retrying = retryAfterCaptcha != null && throwable.loginVerification(
-                        request = { failure, resume -> verification.request(failure, attempt, resume) },
-                        isCurrent = { pendingLogin === attempt },
-                        repeatLogin = retryAfterCaptcha,
-                    ) == LoginVerification.AwaitingAnswer
-                    if (!retrying) {
-                        val message = if (throwable is SignInOfflineException) offlineLoginMessage() else errorMessage(throwable)
-                        updateState {
-                            it.copy(auth = it.auth.copy(loading = false, error = message))
-                        }
-                    }
+                    handleLoginFailure(lease, attempt, throwable, retryAfterCaptcha, errorMessage)
                 }
         }
+    }
+
+    private fun handleLoginFailure(
+        lease: StateOperationLease,
+        attempt: LoginAttempt,
+        throwable: Throwable,
+        retryAfterCaptcha: (() -> Unit)?,
+        errorMessage: (Throwable) -> String?,
+    ) {
+        if (throwable is CancellationException) throw throwable
+        if (!lease.isCurrent || pendingLogin !== attempt) return
+        val retrying = retryAfterCaptcha != null && throwable.loginVerification(
+            request = { failure, resume -> verification.request(failure, attempt, resume) },
+            isCurrent = { pendingLogin === attempt },
+            repeatLogin = retryAfterCaptcha,
+        ) == LoginVerification.AwaitingAnswer
+        if (retrying) return
+        val message = if (throwable is SignInOfflineException) offlineLoginMessage() else errorMessage(throwable)
+        updateState { it.copy(auth = it.auth.copy(loading = false, error = message)) }
     }
 
     fun cancelLogin() {
@@ -157,9 +164,13 @@ internal class AuthStateRuntime(
     // Both TV approval and the saved-account chooser have already validated and stored the session.
     fun activateSession(profile: UserProfile) {
         if (exit.defer { activateSession(profile) }) return
-        authOperations.launchLatest(scope) { lease ->
-            val stored = withContext(Dispatchers.IO) { repository.cachedProfile() }
-            if (lease.isCurrent && stored?.id == profile.id) publishSession(stored, ViewerActivation.Interactive)
+        // An old chooser or TV callback must not cancel an in-flight sign-in or startup restore.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val previous = authOperations.awaitCurrentOperation()
+            if (!previous.isCurrent) return@launch
+            val stored = readCachedProfile()
+            if (!previous.isCurrent || stored?.id != profile.id) return@launch
+            authOperations.launchLatest(scope) { publishSession(stored, ViewerActivation.Interactive) }
         }
     }
 
@@ -288,13 +299,7 @@ internal class AuthStateRuntime(
     fun restoreProfile() {
         updateState { it.copy(auth = it.auth.copy(loading = true)) }
         authOperations.launchLatest(scope) { lease ->
-            val cachedProfile = try {
-                withContext(Dispatchers.IO) { repository.cachedProfile() }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                null // A damaged local profile must not prevent the initial section from loading.
-            }
+            val cachedProfile = readCachedProfile()
             if (!lease.isCurrent) return@launchLatest
             val previousContext = currentState().contentContext()
             switchViewer(cachedProfile, ViewerActivation.Cached)
@@ -314,31 +319,37 @@ internal class AuthStateRuntime(
                     if (!lease.isCurrent) return@onSuccess
                     applyRestoredProfile(profile, cachedProfile)
                 }
-                .onFailure { throwable ->
-                    if (throwable is CancellationException) throw throwable
-                    if (!lease.isCurrent) return@onFailure
-                    if (throwable.isSessionRejected()) {
-                        if (lease.isCurrent) {
-                            endProfileSession()
-                            reloadGuestContent()
-                        }
-                    } else {
-                        updateState {
-                            it.copy(auth = AuthUiState(profile = cachedProfile, error = throwable.userMessage()))
-                        }
-                    }
-                }
+                .onFailure { throwable -> handleRestoreFailure(lease, cachedProfile, throwable) }
+        }
+    }
+
+    private suspend fun readCachedProfile(): UserProfile? = try {
+        withContext(Dispatchers.IO) { repository.cachedProfile() }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null // A damaged local profile cannot be activated and must not block startup.
+    }
+
+    private fun handleRestoreFailure(lease: StateOperationLease, cachedProfile: UserProfile?, throwable: Throwable) {
+        if (throwable is CancellationException) throw throwable
+        if (!lease.isCurrent) return
+        if (throwable.isSessionRejected()) {
+            if (!lease.isCurrent) return
+            endProfileSession()
+            reloadGuestContent()
+        } else {
+            updateState { it.copy(auth = AuthUiState(profile = cachedProfile, error = throwable.userMessage())) }
         }
     }
 
     private suspend fun applyRestoredProfile(profile: UserProfile?, cachedProfile: UserProfile?) {
-        if (profile == null && cachedProfile != null) {
-            endProfileSession()
-            reloadGuestContent()
-            return
-        }
-        if (profile != null && profile.id != cachedProfile?.id) {
-            publishSession(profile, ViewerActivation.Restored)
+        if (profile?.id != cachedProfile?.id) {
+            if (profile != null) publishSession(profile, ViewerActivation.Restored)
+            else {
+                endProfileSession()
+                reloadGuestContent()
+            }
             return
         }
         if (profile != null) refreshRememberedAccount()
@@ -351,16 +362,15 @@ internal class AuthStateRuntime(
             )
         }
         ensureRestoredVisibleContent(previousContext)
-        if (profile?.id != cachedProfile?.id) animeRatingCoordinator.restore(profile?.id)
         if (profile == null) {
             videoSubscriptionStateCoordinator.synchronize()
             playbackHistoryStateRuntime.clearProfileState()
             return
         }
-        if (cachedProfile?.id != profile.id || !playbackHistoryOperations.isActive) {
+        if (!playbackHistoryOperations.isActive) {
             playbackHistoryStateRuntime.syncPlaybackHistoryFromSite()
         }
-        if (cachedProfile?.id != profile.id || currentState().globalSubscriptions.error != null) {
+        if (currentState().globalSubscriptions.error != null) {
             videoSubscriptionStateCoordinator.synchronize()
         }
     }

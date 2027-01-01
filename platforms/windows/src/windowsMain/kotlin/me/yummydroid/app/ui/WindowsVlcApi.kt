@@ -61,6 +61,7 @@ internal interface WindowsVlcApi : Library {
     fun libvlc_media_player_set_rate(player: Pointer, rate: Float): Int
     fun libvlc_audio_get_volume(player: Pointer): Int
     fun libvlc_audio_set_volume(player: Pointer, volume: Int): Int
+    fun libvlc_video_get_size(player: Pointer, index: Int, width: IntArray, height: IntArray): Int
     fun libvlc_video_get_spu_description(player: Pointer): Pointer?
     fun libvlc_track_description_list_release(tracks: Pointer)
     fun libvlc_video_get_spu(player: Pointer): Int

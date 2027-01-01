@@ -13,6 +13,8 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.MutableStateFlow
+import me.yummydroid.app.InputAction
+import me.yummydroid.app.InputActionEvent
 import me.yummydroid.app.data.*
 import me.yummydroid.app.player.*
 import me.yummydroid.app.ui.theme.YummyDroidTheme
@@ -39,6 +41,8 @@ abstract class ClientPlayerFixture {
     val voice = current.copy(id = 5, dubbing = "Dub")
     val local = current.copy(localPlaybackUrl = "file:///download.mp4")
     val videos = mutableStateOf(listOf(first, current, next, mirror, voice))
+    var activeVideo by mutableStateOf(current)
+    var activeHeight by mutableStateOf<Int?>(null)
     val dimensions = mutableStateOf(360 to 640)
     val stepSeconds = mutableIntStateOf(DEFAULT_SEEK_SECONDS)
     val pip = mutableStateOf(false)
@@ -68,8 +72,10 @@ abstract class ClientPlayerFixture {
     fun show(
         selected: VideoVariant = current, offlineOnly: Boolean = false,
         qualities: List<SourceQuality> = emptyList(), fontScale: Float = 1f, keyboard: Boolean = false,
+        preferred: PreferredQuality = PreferredQuality.Auto, resolvedHeight: Int? = null,
     ) {
-        val input = VideoInput("video:2", startMs = 32_000L)
+        activeVideo = selected
+        activeHeight = resolvedHeight
         val events = PlayerEvents(
             back = { back++ }, retry = {}, select = { change ->
                 selections += change.video to change.positionMs
@@ -93,9 +99,13 @@ abstract class ClientPlayerFixture {
                 YummyDroidTheme {
                     val (width, height) = dimensions.value
                     Box(Modifier.size(width.dp, height.dp)) {
+                        val input = remember(activeVideo.animeId, activeVideo.id) {
+                            VideoInput("video:${activeVideo.id}", startMs = snapshot.value.positionMs)
+                        }
                         ClientVideoPlayer(
                             PlayerItem(
-                                "An exceptionally long title ".repeat(10), selected, videos.value, input,
+                                "An exceptionally long title ".repeat(10), activeVideo, videos.value, input,
+                                preferredQuality = preferred, resolvedHeight = activeHeight,
                                 seekSeconds = stepSeconds.intValue, qualities = qualities, showControls = !pip.value, playWhenReady = false, offlineOnly = offlineOnly,
                             ),
                             events, create = { engineCount++; engine }, surface = { _, modifier -> Box(modifier) },
@@ -119,6 +129,19 @@ abstract class ClientPlayerFixture {
 }
 
 class PlayerControlsLayoutTest : ClientPlayerFixture() {
+    @Test fun dedicatedRemotePlayReplaysTheSameEpisodeAtTheSelectedQuality() {
+        show(keyboard = true, preferred = PreferredQuality.P720)
+        val input = androidPlayerInput({ boundControls }, pip = false, failed = false) { error("Unexpected retry") }
+        compose.runOnIdle { assertTrue(input.handleInput(InputActionEvent(InputAction.Play))) }
+        compose.waitForIdle()
+        assertTrue(selections.isEmpty())
+        snapshot.value = snapshot.value.copy(phase = VideoPhase.Ended, positionMs = 120_000L)
+        compose.runOnIdle { assertTrue(input.handleInput(InputActionEvent(InputAction.Play))) }
+        compose.waitForIdle()
+        assertEquals(listOf(current to 0L), selections)
+        assertEquals(listOf(PreferredQuality.P720), requestedQualities)
+    }
+
     @Test fun focusedSpaceReplaysTheEndedEpisode() {
         dimensions.value = 860 to 540
         show(keyboard = true)

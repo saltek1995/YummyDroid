@@ -28,16 +28,18 @@ class TitleSectionsTest {
         for (screenshots in listOf(false, true)) {
             for (related in listOf(false, true)) {
                 for (online in listOf(false, true)) {
-                    val expected = buildList {
-                        if (online) add(Comments)
-                        if (related) add(RelatedAnime)
-                        if (online) add(Recommendations)
-                        if (screenshots) add(Screenshots)
-                    }
-                    assertEquals(expected, visibleTitleSections(order, screenshots, related, online, combinedFailure = false))
+                    val availability = TitleSectionAvailability(screenshots, related, online, combinedFailure = false)
+                    assertEquals(expectedSections(screenshots, related, online), availability.visibleIn(order))
                 }
             }
         }
+    }
+
+    private fun expectedSections(screenshots: Boolean, related: Boolean, online: Boolean) = buildList {
+        if (online) add(Comments)
+        if (related) add(RelatedAnime)
+        if (online) add(Recommendations)
+        if (screenshots) add(Screenshots)
     }
 
     @Test
@@ -45,13 +47,16 @@ class TitleSectionsTest {
         for (first in listOf(Comments, Recommendations)) {
             val last = if (first == Comments) Recommendations else Comments
             val order = listOf(Screenshots, first, RelatedAnime, last)
+            val failed = TitleSectionAvailability(
+                hasScreenshots = true, hasRelated = true, showOnline = true, combinedFailure = true,
+            )
             assertEquals(
                 listOf(Screenshots, first, RelatedAnime),
-                visibleTitleSections(order, hasScreenshots = true, hasRelated = true, showOnline = true, combinedFailure = true),
+                failed.visibleIn(order),
             )
             assertEquals(
                 listOf(Screenshots, RelatedAnime),
-                visibleTitleSections(order, hasScreenshots = true, hasRelated = true, showOnline = false, combinedFailure = true),
+                failed.copy(showOnline = false).visibleIn(order),
             )
         }
     }

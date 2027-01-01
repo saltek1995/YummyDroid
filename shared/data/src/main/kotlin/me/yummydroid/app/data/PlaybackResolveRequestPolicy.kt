@@ -30,12 +30,16 @@ class PlaybackResolveRequestPolicy(
         val now = clockMs()
         val retryAt = httpRetryAfterEpochMs(headers, now)
         val hasFutureDeadline = retryAt != null && retryAt > now
-        if ((statusCode == 403 && (stopOnForbidden || hasFutureDeadline)) || statusCode == 429 ||
-            (statusCode == 503 && hasFutureDeadline)) {
-            val failure = SourceHttpRestricted(statusCode, retryAt)
-            restriction = failure
-            throw failure
+        val restricted = when (statusCode) {
+            403 -> stopOnForbidden || hasFutureDeadline
+            429 -> true
+            503 -> hasFutureDeadline
+            else -> false
         }
+        if (!restricted) return
+        val failure = SourceHttpRestricted(statusCode, retryAt)
+        restriction = failure
+        throw failure
     }
 }
 

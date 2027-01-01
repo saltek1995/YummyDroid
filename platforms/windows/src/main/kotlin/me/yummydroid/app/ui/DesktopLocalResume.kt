@@ -5,7 +5,6 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
-import java.nio.file.StandardOpenOption.WRITE
 import java.security.MessageDigest
 import java.util.HexFormat
 import kotlinx.serialization.Serializable
@@ -26,7 +25,12 @@ internal class DesktopLocalResume(private val shelf: DesktopShelf, root: File) {
     private val directory = root.toPath()
 
     @Serializable
-    private data class Entry(val key: String, val position: DesktopLocalPosition)
+    private data class Entry(val key: String, val position: DesktopLocalPosition) {
+        fun validate() {
+            require(key.matches(KEY) && position.durationMs >= 0)
+            require(!position.unfinished || position.positionMs <= MAX_RESUME_MS)
+        }
+    }
 
     @Serializable
     private data class Saved(val viewer: Long, val recent: List<Entry>)
@@ -41,14 +45,18 @@ internal class DesktopLocalResume(private val shelf: DesktopShelf, root: File) {
         shelf.update { saveLocked(viewer, key, position) }
 
     internal fun saveLocked(viewer: Long, key: String, position: DesktopLocalPosition): Map<String, DesktopLocalPosition> {
-        require(viewer >= 0 && key.matches(KEY) && position.durationMs >= 0)
-        require(!position.unfinished || position.positionMs <= MAX_RESUME_MS)
+        require(viewer >= 0)
+        val entry = Entry(key, position)
+        entry.validate()
         val target = file(viewer)
         val recent = read(target, viewer).toMutableList()
-        if (!recent.removeAll { it.key == key } && !position.unfinished) {
+        // An older entry still needs to move to the front to preserve eviction order.
+        val index = recent.indexOfFirst { it.key == key }
+        if (recent.firstOrNull() == entry || (index == -1 && !position.unfinished)) {
             return recent.associate { it.key to it.position }
         }
-        if (position.unfinished) recent.add(0, Entry(key, position))
+        if (index >= 0) recent.removeAt(index)
+        if (position.unfinished) recent.add(0, entry)
         return write(target, viewer, recent)
     }
 
@@ -65,42 +73,41 @@ internal class DesktopLocalResume(private val shelf: DesktopShelf, root: File) {
             return emptyMap()
         }
         val bounded = recent.take(MAX_ENTRIES)
-        val temporary = Files.createTempFile(directory, ".local-resume-", ".tmp")
-        try {
-            val data = Json.encodeToString(Saved(viewer, bounded))
-            Files.writeString(temporary, data, WRITE, NOFOLLOW_LINKS)
-            replaceDesktopFile(temporary, target)
-        } finally {
-            Files.deleteIfExists(temporary)
-        }
+        target.writeDesktopMetadata(Json.encodeToString(Saved(viewer, bounded)), MAX_BYTES, ".local-resume-")
         return bounded.associate { it.key to it.position }
     }
 
     // Called by DesktopShelf.clearHistory under the same writer lock as online history.
     internal fun clearLocked(viewer: Long) {
-        Files.deleteIfExists(file(viewer))
+        val target = file(viewer)
+        if (hasResumeFile(target)) Files.deleteIfExists(target)
     }
 
     private fun file(viewer: Long): Path {
-        val target = directory.resolve("local-resume-$viewer.json")
-        if (viewer < 0 || !Files.isDirectory(directory, NOFOLLOW_LINKS) ||
-            (!Files.notExists(target, NOFOLLOW_LINKS) && !Files.isRegularFile(target, NOFOLLOW_LINKS))
-        ) throw IOException("Недоступен файл позиций просмотра.")
-        return target
+        if (viewer < 0 || !Files.isDirectory(directory, NOFOLLOW_LINKS)) {
+            throw IOException("Недоступен файл позиций просмотра.")
+        }
+        return directory.resolve("local-resume-$viewer.json")
+    }
+
+    // The usual case needs one metadata lookup. An inaccessible file or a link is not an empty history.
+    private fun hasResumeFile(target: Path): Boolean {
+        if (Files.isRegularFile(target, NOFOLLOW_LINKS)) return true
+        if (Files.notExists(target, NOFOLLOW_LINKS)) return false
+        throw IOException("Недоступен файл позиций просмотра.")
     }
 
     // A failed read can be ignored for playback, but must never become an empty save.
     private fun read(target: Path, viewer: Long): List<Entry> {
-        if (Files.notExists(target, NOFOLLOW_LINKS)) return emptyList()
-        val bytes = Files.newInputStream(target, NOFOLLOW_LINKS).use { it.readNBytes(MAX_BYTES + 1) }
+        if (!hasResumeFile(target)) return emptyList()
         try {
-            require(bytes.size <= MAX_BYTES)
+            val bytes = requireNotNull(target.readDesktopMetadata(MAX_BYTES))
             val saved = Json.decodeFromString<Saved>(bytes.decodeToString(throwOnInvalidSequence = true))
             require(saved.viewer == viewer && saved.recent.size <= MAX_ENTRIES)
             val keys = mutableSetOf<String>()
-            for ((key, position) in saved.recent) {
-                require(key.matches(KEY) && keys.add(key))
-                require(position.durationMs >= 0L && position.unfinished && position.positionMs <= MAX_RESUME_MS)
+            for (entry in saved.recent) {
+                entry.validate()
+                require(keys.add(entry.key) && entry.position.unfinished)
             }
             return saved.recent
         } catch (failure: IllegalArgumentException) {

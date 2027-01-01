@@ -14,6 +14,7 @@ internal interface DesktopPlatform {
     fun initializeProcess()
     fun isNetworkAvailable(): Boolean
     fun enableWindowSnap(window: Window): DesktopWindowSnap?
+    fun clearTopmost(window: Window)
     fun createPlayer(options: () -> DesktopPlayerOptions): DesktopVideoPlayer
 }
 

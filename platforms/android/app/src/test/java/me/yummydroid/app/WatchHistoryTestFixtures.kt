@@ -44,22 +44,7 @@ internal fun watchHistoryCoordinator(
     )
 }
 
-internal fun watchHistoryAnime(id: Long): Anime {
-    return Anime(
-        id = id,
-        title = "Anime $id",
-        description = "",
-        posterUrl = "",
-        animeUrl = "",
-        year = 2026,
-        rating = null,
-        views = 0,
-        status = "",
-        type = "",
-        genres = emptyList(),
-        blockedIn = emptyList(),
-    )
-}
+internal fun watchHistoryAnime(id: Long): Anime = hostAnime(id)
 
 internal fun watchHistoryProgress(
     animeId: Long,

@@ -117,6 +117,7 @@ class YummyDroidAppActions(
     val onPlayVideo: (VideoVariant) -> Unit,
     val onPlayVideoAt: (VideoVariant, Long) -> Unit,
     val onSelection: (PlayerSelection) -> Unit,
+    val onFrameSelection: (PlayerSelection, Long) -> Boolean = { _, _ -> false },
     val onChoosePlayerResumePosition: (Long) -> Unit,
     val onRetryVideo: () -> Unit,
     val onRetryMetadata: () -> Unit = {},

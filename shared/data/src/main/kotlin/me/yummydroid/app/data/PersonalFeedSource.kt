@@ -16,7 +16,7 @@ class PersonalFeedSource(
         return api.getPersonalFeedPicks(credential).also { check(token() == credential) }
     }
 
-    suspend fun collections(limit: Int) = api.getCollections(limit = limit)
+    suspend fun collections(limit: Int) = api.getCollections(limit = limit).filter { it.isPublic != false }
 
     suspend fun titles(filters: BrowseFilters, limit: Int): List<Anime> {
         val owner = if (filters.userMarks.isEmpty()) null else checkNotNull(viewer)

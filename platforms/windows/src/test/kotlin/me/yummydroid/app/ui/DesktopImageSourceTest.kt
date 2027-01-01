@@ -215,13 +215,16 @@ class DesktopImageSourceTest {
                 server.enqueue(MockResponse().setResponseCode(301).setHeader("Location", "/photo?sig=secret"))
                 server.enqueue(image())
                 assertNotNull(first.fetch("$root/redirect", null))
+                assertEquals(0L, first.diskBytes(), "redirect must not enter the disk cache")
                 server.enqueue(image("private, max-age=3600"))
                 assertNotNull(first.fetch("$root/private", null))
+                assertEquals(0L, first.diskBytes(), "private must not enter the disk cache")
                 server.enqueue(image("no-store"))
                 assertNotNull(first.fetch("$root/no-store", null))
+                assertEquals(0L, first.diskBytes(), "no-store must not enter the disk cache")
                 server.enqueue(image().setHeader("Set-Cookie", "session=secret"))
                 assertNotNull(first.fetch("$root/cookie", null))
-                assertEquals(0L, first.diskBytes())
+                assertEquals(0L, first.diskBytes(), "cookie must not enter the disk cache")
                 server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/public"))
                 server.enqueue(image().setHeader("X-Session-Token", "secret"))
                 assertNotNull(first.fetch("$root/redirect-public", null))
@@ -238,6 +241,9 @@ class DesktopImageSourceTest {
             val requests = server.requestCount
             server.enqueue(MockResponse().setResponseCode(404))
             source().use { reopened ->
+                for (path in listOf("redirect", "photo?sig=secret", "private", "no-store", "cookie")) {
+                    assertNull(reopened.fetch("$root/$path", null, allowNetwork = false), path)
+                }
                 val cached = assertNotNull(reopened.fetch("$root/public", 8))
                 assertEquals(8 to 12, cached.width to cached.height)
                 assertNotNull(reopened.fetch("$root/stale", null, allowNetwork = false))

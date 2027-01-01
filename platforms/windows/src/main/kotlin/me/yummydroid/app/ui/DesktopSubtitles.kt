@@ -4,8 +4,6 @@ import androidx.compose.runtime.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.flow.first
-import me.yummydroid.app.player.VideoPhase
 import me.yummydroid.app.R
 import me.yummydroid.app.data.*
 import me.yummydroid.app.player.VideoInput
@@ -50,10 +48,7 @@ internal fun rememberDesktopSubtitleTools(
     val snapshot = key(engine) { engine.state.collectAsState() }
     val tracks by remember(engine) { derivedStateOf { snapshot.value.subtitleTracks } }
     val active by remember(engine) { derivedStateOf { snapshot.value.subtitleId } }
-    val attached = remember(session, engine) { mutableStateMapOf<SubtitleDocument, Int>() }
-    suspend fun attach(file: SubtitleDocument) {
-        attached[file] = engine.attachSubtitle(file.bytes, file.extension)
-    }
+    val attachments = remember(session, engine) { DesktopSubtitleAttachments(engine, sources) }
     val choice = session.choice
     val restore = when {
         choice == SubtitleChoice.File -> session.file?.subtitle
@@ -62,30 +57,64 @@ internal fun rememberDesktopSubtitleTools(
     }
     LaunchedEffect(session, engine, session.delayMs) { engine.setSubtitleDelay(session.delayMs) }
     LaunchedEffect(session, engine, restore, session.busy) {
-        if (restore != null && !session.busy && restore !in attached) {
-            try {
-                val ready = engine.state.first { it.phase != VideoPhase.Opening && it.phase != VideoPhase.Buffering }
-                if (ready.phase == VideoPhase.Playing || ready.phase == VideoPhase.Paused) attach(restore)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                if (session.choice == choice && !session.busy) {
-                    session.choice = SubtitleChoice.Off
-                    session.error = if (choice == SubtitleChoice.File) SubtitleFailure.File else SubtitleFailure.Track
-                }
-            }
-        }
+        if (restore != null) attachments.restore(session, choice, restore)
     }
-    val embedded = tracks.filterNot { it.id in attached.values }
-    val desired = desktopSubtitleId(choice, embedded, restore?.let { attached[it] })
+    val embedded = tracks.filterNot { it.id in attachments.ids.values }
+    val desired = desktopSubtitleId(choice, embedded, restore?.let { attachments.ids[it] })
     LaunchedEffect(session, engine, desired, active, session.busy) {
         if (!session.busy && desired != null && active != desired) engine.setSubtitle(desired)
     }
     val subtitles = uiText(R.string.player_subtitles)
     val pickFile = uiText(R.string.subtitle_open_file)
     val rows = remember(session, engine, embedded, active, desired, captions, subtitles, choice) {
+        attachments.rows(embedded, captions, active, desired, subtitles, choice)
+    }
+    return key(engine) {
+        rememberPlayerSubtitles(
+            session, video, title, settings.contentLanguage, offline, rows,
+            popup = popup,
+            off = active < 0, disable = { engine.setSubtitle(-1) },
+            search = ::desktopOpenSubtitles,
+            decode = { bytes, name -> decodeSubtitleDocument(bytes, name) },
+            pick = { controls.pickSubtitleFile(pickFile) },
+            applyFile = attachments::attach,
+        )
+    }
+}
+
+private class DesktopSubtitleAttachments(
+    private val engine: WindowsVlcEngine,
+    private val sources: MutableMap<String, SubtitleDocument>,
+) {
+    val ids = mutableStateMapOf<SubtitleDocument, Int>()
+
+    suspend fun attach(file: SubtitleDocument) {
+        ids[file] = engine.attachSubtitle(file.bytes, file.extension)
+    }
+
+    suspend fun restore(session: SubtitleToolsSession<SubtitleDocument>, choice: SubtitleChoice?, file: SubtitleDocument) {
+        if (session.busy || file in ids) return
+        try {
+            if (engine.awaitSubtitleReady()) attach(file)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            session.reportRestoreFailure(choice)
+        }
+    }
+
+    private fun SubtitleToolsSession<SubtitleDocument>.reportRestoreFailure(failed: SubtitleChoice?) {
+        if (choice != failed || busy) return
+        choice = SubtitleChoice.Off
+        error = if (failed == SubtitleChoice.File) SubtitleFailure.File else SubtitleFailure.Track
+    }
+
+    fun rows(
+        embedded: List<VideoTrack>, captions: List<ResolvedSubtitleTrack>, active: Int, desired: Int?,
+        subtitles: String, choice: SubtitleChoice?,
+    ): List<SubtitleRow> {
         val source = resolveSubtitleTrack(choice, captions) { it.identity() }
-        buildList {
+        return buildList {
             embedded.forEach { track ->
                 add(SubtitleRow(track.label, null, track.id == active, identity = track.identity()) {
                     engine.setSubtitle(track.id)
@@ -101,29 +130,22 @@ internal fun rememberDesktopSubtitleTools(
             }
         }
     }
-    return key(engine) {
-        rememberPlayerSubtitles(
-            session, video, title, settings.contentLanguage, offline, rows,
-            popup = popup,
-            off = active < 0, disable = { engine.setSubtitle(-1) },
-            search = ::desktopOpenSubtitles,
-            decode = { bytes, name -> decodeSubtitleDocument(bytes, name) },
-            pick = {
-                val playing = controls.intentPlaying
-                if (playing) controls.setPlaying(false)
-                val file = try {
-                    chooseDesktopFile(pickFile, "*.srt;*.vtt;*.ass;*.ssa")
-                } finally {
-                    if (playing) controls.setPlaying(true)
-                }
-                file?.let {
-                    withContext(Dispatchers.IO) {
-                        require(it.isFile && it.length() in 1L..MAX_LOCAL_SUBTITLE_BYTES.toLong())
-                        SubtitleFile(it.name, decodeSubtitleDocument(it.inputStream().use { stream -> stream.readSubtitleBytes() }, it.name))
-                    }
-                }
-            },
-            applyFile = { attach(it) },
-        )
+}
+
+internal suspend fun PlayerRemote.pickSubtitleFile(
+    title: String,
+    choose: DesktopFileChooser = ::chooseDesktopFile,
+): SubtitleFile<SubtitleDocument>? {
+    val playing = intentPlaying
+    if (playing) setPlaying(false)
+    val file = try {
+        choose(title, "*.srt;*.vtt;*.ass;*.ssa", java.awt.FileDialog.LOAD)
+    } finally {
+        if (playing) setPlaying(true)
+    } ?: return null
+    return withContext(Dispatchers.IO) {
+        require(file.isFile && file.length() in 1L..MAX_LOCAL_SUBTITLE_BYTES.toLong())
+        val bytes = file.inputStream().use { it.readSubtitleBytes() }
+        SubtitleFile(file.name, decodeSubtitleDocument(bytes, file.name))
     }
 }

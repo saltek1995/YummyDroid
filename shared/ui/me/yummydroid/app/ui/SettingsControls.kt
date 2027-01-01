@@ -27,6 +27,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
@@ -34,8 +37,10 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import me.yummydroid.app.ui.components.dpadClickable
 import me.yummydroid.app.ui.components.focusRing
@@ -100,20 +105,27 @@ private fun SettingsRowText(title: String, value: String, isPicker: Boolean, mod
             }
         },
     ) { children, constraints ->
-        val width = constraints.maxWidth
-        val available = Constraints(maxWidth = width)
-        val label = children.first().measure(available)
-        val detail = children.getOrNull(1)?.measure(available)
-        val inline = isPicker && detail != null && label.width + YummySpacing.lg.roundToPx() + detail.width <= width
-        val secondLine = if (inline || detail == null) 0 else YummySpacing.xxs.roundToPx() + detail.height
-        val height = maxOf(label.height + secondLine, detail?.height ?: 0)
-        layout(width, height) {
-            label.placeRelative(0, if (inline) (height - label.height) / 2 else 0)
-            if (detail != null) {
-                if (inline) detail.placeRelative(width - detail.width, (height - detail.height) / 2)
-                else detail.placeRelative(0, height - detail.height)
-            }
+        measureSettingsText(children, constraints.maxWidth, isPicker)
+    }
+}
+
+private fun MeasureScope.measureSettingsText(children: List<Measurable>, width: Int, isPicker: Boolean): MeasureResult {
+    val available = Constraints(maxWidth = width)
+    val label = children.first().measure(available)
+    val detail = children.getOrNull(1)?.measure(available)
+        ?: return layout(width, label.height) { label.placeRelative(0, 0) }
+    val inline = isPicker && label.width + YummySpacing.lg.roundToPx() + detail.width <= width
+    if (inline) {
+        val height = maxOf(label.height, detail.height)
+        return layout(width, height) {
+            label.placeRelative(0, (height - label.height) / 2)
+            detail.placeRelative(width - detail.width, (height - detail.height) / 2)
         }
+    }
+    val offset = label.height + YummySpacing.xxs.roundToPx()
+    return layout(width, offset + detail.height) {
+        label.placeRelative(0, 0)
+        detail.placeRelative(0, offset)
     }
 }
 
@@ -194,14 +206,11 @@ internal fun <T> SettingsPickerDialog(
     val selectedIndex = options.indexOf(selected).coerceAtLeast(0)
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = selectedIndex)
     val style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge
-    // The compact status icon and the appearance swatch both have a trailing selection mark.
-    val controls = if (optionIcon == null) 24.dp + YummySpacing.sm
-        else (if (compact) 20.dp else 44.dp) + 18.dp + YummySpacing.sm * 2
     val layout = pickerLayout(
         maximum = if (compact) 288.dp else 400.dp,
         count = options.size,
         scroll = listState,
-        rowInsetsAndIcons = YummySpacing.xs * 2 + controls,
+        rowInsetsAndIcons = settingsPickerRowInsets(compact, hasIcon = optionIcon != null),
         labelStyle = style,
         selectedIndex = selectedIndex,
     ) { PickerText(optionTitle(options[it])) }
@@ -223,44 +232,17 @@ internal fun <T> SettingsPickerDialog(
                     spacing = if (compact) 2.dp else YummySpacing.xs,
                 ) {
                     itemsIndexed(options, key = { _, option -> option.toString() }) { index, option ->
-                        val shape = YummyRadii.actionShape
-                        val enabled = optionEnabled(option)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = rowHeight)
-                                .semantics {
-                                    role = Role.RadioButton
-                                    this.selected = option == selected
-                                    if (!enabled) disabled()
-                                }
-                                .navigationEntryFocus(enabled && option == selected, option)
-                                .then(
-                                    if (option == selected) Modifier.background(
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.12f), shape,
-                                    ) else Modifier,
-                                )
-                                .dpadClickable(shape, enabled) {
-                                    if (dismissOnSelection) selectSettingsPickerOption(option, onSelected, onDismiss)
-                                    else onSelected(option)
-                                }
-                                .padding(horizontal = YummySpacing.xs),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm),
+                        SettingsPickerOption(
+                            option = option,
+                            isSelected = option == selected,
+                            enabled = optionEnabled(option),
+                            rowHeight = rowHeight,
+                            style = style,
+                            icon = optionIcon,
+                            label = { layout.measured[index]?.label ?: optionTitle(option) },
                         ) {
-                            if (optionIcon == null) {
-                                RadioButton(selected = option == selected, onClick = null)
-                            } else {
-                                optionIcon(option)
-                            }
-                            Text(
-                                text = layout.measured[index]?.label ?: optionTitle(option),
-                                style = style,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (optionIcon != null && option == selected) {
-                                Icon(Icons.Default.Check, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                            }
+                            if (dismissOnSelection) selectSettingsPickerOption(option, onSelected, onDismiss)
+                            else onSelected(option)
                         }
                     }
                 }
@@ -268,4 +250,60 @@ internal fun <T> SettingsPickerDialog(
         },
         confirmButton = null,
     )
+}
+
+private fun settingsPickerRowInsets(compact: Boolean, hasIcon: Boolean): Dp {
+    val padding = YummySpacing.xs * 2
+    if (!hasIcon) return padding + 24.dp + YummySpacing.sm
+    // The compact status icon and the appearance swatch both have a trailing selection mark.
+    val icon = if (compact) 20.dp else 44.dp
+    return padding + icon + 18.dp + YummySpacing.sm * 2
+}
+
+@Composable
+private fun <T> SettingsPickerOption(
+    option: T,
+    isSelected: Boolean,
+    enabled: Boolean,
+    rowHeight: Dp,
+    style: TextStyle,
+    icon: (@Composable (T) -> Unit)?,
+    label: @Composable () -> String,
+    onClick: () -> Unit,
+) {
+    val shape = YummyRadii.actionShape
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = rowHeight)
+            .semantics {
+                role = Role.RadioButton
+                this.selected = isSelected
+                if (!enabled) disabled()
+            }
+            .navigationEntryFocus(enabled && isSelected, option)
+            .then(
+                if (isSelected) Modifier.background(
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.12f), shape,
+                ) else Modifier,
+            )
+            .dpadClickable(shape, enabled, onClick = onClick)
+            .padding(horizontal = YummySpacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm),
+    ) {
+        if (icon == null) {
+            RadioButton(selected = isSelected, onClick = null)
+        } else {
+            icon(option)
+        }
+        Text(
+            text = label(),
+            style = style,
+            modifier = Modifier.weight(1f),
+        )
+        if (icon != null && isSelected) {
+            Icon(Icons.Default.Check, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+        }
+    }
 }

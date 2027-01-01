@@ -43,20 +43,7 @@ class InlineCommentPagingTest {
                 assertEquals(root.id, form.rootId)
                 assertEquals(row.id, form.target.id)
                 assertTrue(discussion.back())
-                discussion.openActions(row.id)
-                for (action in CommentMenuAction.entries) {
-                    when (action) {
-                        CommentMenuAction.Voters -> discussion.openVoters()
-                        CommentMenuAction.History -> discussion.openHistory()
-                        CommentMenuAction.Report -> discussion.requestReport()
-                    }
-                    assertTrue(discussion.back())
-                    val menu = assertIs<CommentPanel.Menu>(discussion.panel)
-                    assertEquals(action, menu.preferred)
-                    assertEquals(row, menu.comment)
-                }
-                assertTrue(discussion.back())
-                assertNull(discussion.panel)
+                assertMenuRestored(discussion, row)
                 assertSame(source, discussion.thread ?: discussion.feed)
                 assertEquals("Unsent", discussion.draft)
             }
@@ -65,6 +52,23 @@ class InlineCommentPagingTest {
             assertSame(feed, discussion.feed)
             assertFalse(discussion.back())
         }
+    }
+
+    private fun assertMenuRestored(discussion: AnimeDiscussionState, row: AnimeComment) {
+        discussion.openActions(row.id)
+        for (action in CommentMenuAction.entries) {
+            when (action) {
+                CommentMenuAction.Voters -> discussion.openVoters()
+                CommentMenuAction.History -> discussion.openHistory()
+                CommentMenuAction.Report -> discussion.requestReport()
+            }
+            assertTrue(discussion.back())
+            val menu = assertIs<CommentPanel.Menu>(discussion.panel)
+            assertEquals(action, menu.preferred)
+            assertEquals(row, menu.comment)
+        }
+        assertTrue(discussion.back())
+        assertNull(discussion.panel)
     }
 
     @Test

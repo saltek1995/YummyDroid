@@ -11,26 +11,42 @@ import kotlinx.coroutines.runBlocking
 
 class AnimeContentDiskBudgetTest {
     @Test
+    fun aFailedWriteDoesNotBlockLaterCacheMaintenance() = runBlocking {
+        val writer = CacheDiskWriter.Default
+        val order = mutableListOf<Int>()
+        writer.enqueue {
+            order += 1
+            throw java.io.IOException("Storage unavailable")
+        }
+        writer.enqueue { order += 2 }
+        writer.awaitIdle()
+        assertEquals(listOf(1, 2), order)
+    }
+
+    @Test
     fun independentSearchPagesEvictOldestAndKeepRecentGuestResultsAcrossRestart() = runBlocking {
         val directory = Files.createTempDirectory("search-pages").toFile()
         val restoredDirectory = Files.createTempDirectory("restored-search-pages").toFile()
         val cache = AnimeContentCacheStorage(directory)
         val other = AnimeContentCacheStorage(File(directory, "."))
         val language = ContentLanguage.Russian
-        val filters = BrowseFilters()
+        val page = CatalogPageRequest("q0", BrowseFilters(), 0, 36)
         try {
             repeat(270) { index ->
                 val store = if (index % 2 == 0) cache else other
-                store.saveSearch(language, null, "q$index", filters, 0, 36, emptyList())
+                store.saveSearch(language, null, page.copy(query = "q$index"), emptyList())
             }
             cache.awaitPersistence()
 
             assertEquals(256, directory.listFiles().orEmpty().size)
             directory.copyRecursively(restoredDirectory, overwrite = true)
             val restored = AnimeContentCacheStorage(restoredDirectory)
-            assertNull(restored.readSearch(language, null, "q0", filters, 0, 36))
-            assertEquals(emptyList(), restored.readSearch(language, null, "q269", filters, 0, 36))
-            assertNull(restored.readSearch(language, 1L, "q269", filters, 0, 36))
+            val latest = page.copy(query = "q269")
+            assertNull(restored.readSearch(language, null, page))
+            assertEquals(emptyList(), restored.readSearch(language, null, latest))
+            assertNull(restored.readSearch(language, 1L, latest))
+            assertNull(restored.readSearch(language, null, latest.copy(offset = 36)))
+            assertNull(restored.readSearch(language, null, latest.copy(includedIds = setOf(42L))))
         } finally {
             cache.awaitPersistence()
             directory.deleteRecursively()

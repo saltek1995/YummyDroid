@@ -39,6 +39,19 @@ private fun HistoryBrowseRequest.sameCriteria(other: HistoryBrowseRequest): Bool
 private val HistoryBrowseRequest.needsMetadata: Boolean
     get() = query.isNotBlank() || filters != BrowseFilters()
 
+private val HistoryBrowseRequest.hasAccountTitles: Boolean
+    get() = !context.offline && context.profileId != null && anime.readyListOrEmpty().isNotEmpty()
+
+private suspend fun HistorySelection.resolveTitles(
+    previous: HistoryBrowseResult?,
+    request: HistoryBrowseRequest,
+    filter: suspend (Set<Long>, String, BrowseFilters) -> List<Anime>,
+): List<Anime> {
+    if (!needsLookup || ids.isEmpty()) return titles(null)
+    if (previous?.request?.sameCriteria(request) != true) delay(250)
+    return titles(filter(ids, term, fields))
+}
+
 private suspend fun HistoryBrowseRequest.resolveHistory(
     previous: HistoryBrowseResult?,
     filter: suspend (Set<Long>, String, BrowseFilters) -> List<Anime>,
@@ -47,11 +60,7 @@ private suspend fun HistoryBrowseRequest.resolveHistory(
     if (previous?.request == this && previous.content is LoadState.Ready) return previous
     val content = try {
         val selection = HistorySelection(anime.data, query, filters)
-        val matches = if (selection.needsLookup && selection.ids.isNotEmpty()) {
-            if (previous?.request?.sameCriteria(this) != true) delay(250)
-            filter(selection.ids, selection.term, selection.fields)
-        } else null
-        LoadState.Ready(selection.titles(matches))
+        LoadState.Ready(selection.resolveTitles(previous, this, filter))
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
@@ -140,16 +149,7 @@ class ClientHistoryBrowse(
                     result = it
                     onResult(it)
                 }
-                if (ticket == generation && unfinished && !input.context.offline &&
-                    input.context.profileId != null && input.anime.readyListOrEmpty().isNotEmpty() &&
-                    input.filterError(result) == null && marks != null && !marksComplete()
-                ) {
-                    marks.synchronize()
-                    ensureActive()
-                    if (ticket == generation && unfinished && !marksComplete()) {
-                        notice("Списки сайта недоступны. Учтён только прогресс просмотра.")
-                    }
-                }
+                synchronizeMarks(input, ticket)
             } finally {
                 if (ticket == generation) {
                     active = null
@@ -163,4 +163,16 @@ class ClientHistoryBrowse(
             onLoading(true)
         }
     }
+
+    private suspend fun synchronizeMarks(input: HistoryBrowseRequest, ticket: Long) {
+        if (!stillFilteringUnfinished(ticket) || !input.hasAccountTitles) return
+        if (input.filterError(result) != null || marks == null || marksComplete()) return
+        marks.synchronize()
+        currentCoroutineContext().ensureActive()
+        if (stillFilteringUnfinished(ticket) && !marksComplete()) {
+            notice("Списки сайта недоступны. Учтён только прогресс просмотра.")
+        }
+    }
+
+    private fun stillFilteringUnfinished(ticket: Long) = ticket == generation && unfinished
 }

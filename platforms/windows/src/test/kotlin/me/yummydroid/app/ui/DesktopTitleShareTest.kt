@@ -4,10 +4,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEvent
-import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
@@ -17,7 +14,6 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.swing.Swing
-import kotlinx.coroutines.yield
 import me.yummydroid.app.ui.theme.YummyDroidTheme
 
 @OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
@@ -35,20 +31,8 @@ class DesktopTitleShareTest {
             }
         }
         try {
-            var time = 0L
-            suspend fun settle() {
-                repeat(12) {
-                    yield()
-                    time += 50_000_000L
-                    scene.render(time).close()
-                }
-            }
-            suspend fun press(key: Key) {
-                scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyDown))
-                scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyUp))
-                settle()
-            }
-            fun nodes() = scene.semanticsOwners.flatMap { it.rootSemanticsNode.descendants() }
+            val dialog = DesktopDialogFrames(scene, frames = 12, intervalNanos = 50_000_000L)
+            fun nodes() = scene.testNodes()
             fun text(label: String) = nodes().first { node ->
                 node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label }
             }
@@ -57,7 +41,7 @@ class DesktopTitleShareTest {
                 "QR-код со ссылкой на аниме" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
             }.boundsInWindow
 
-            settle()
+            dialog.settle()
             val qr = code()
             assertTrue(qr.width > 0f)
             assertEquals(qr.width, qr.height, 1f)
@@ -65,24 +49,22 @@ class DesktopTitleShareTest {
             val scroll = nodes().single { SemanticsProperties.VerticalScrollAxisRange in it.config }
                 .config[SemanticsProperties.VerticalScrollAxisRange]
             assertTrue(scroll.maxValue() > 0f)
-            press(Key.DirectionUp)
-            repeat(12) { if (scroll.value() < scroll.maxValue()) press(Key.PageDown) }
+            dialog.press(Key.DirectionUp)
+            repeat(12) { if (scroll.value() < scroll.maxValue()) dialog.press(Key.PageDown) }
             assertEquals(scroll.maxValue(), scroll.value(), 1f)
             assertTrue(!text(url).boundsInWindow.isEmpty)
             assertEquals(qr, code())
-            press(Key.DirectionDown)
+            dialog.press(Key.DirectionDown)
             assertEquals(true, copy().config.getOrNull(SemanticsProperties.Focused))
             assertTrue(copy().config[SemanticsActions.OnClick].action!!.invoke())
-            settle()
+            dialog.settle()
             assertTrue(!text("Буфер обмена недоступен. Попробуйте ещё раз.").boundsInWindow.isEmpty)
             assertTrue(copy().config[SemanticsActions.OnClick].action!!.invoke())
-            settle()
+            dialog.settle()
             assertTrue(!text("Ссылка скопирована").boundsInWindow.isEmpty)
             assertEquals(listOf(url, url), attempts)
         } finally {
             scene.close()
         }
     }
-
-    private fun SemanticsNode.descendants(): List<SemanticsNode> = listOf(this) + children.flatMap { it.descendants() }
 }

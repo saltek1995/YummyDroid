@@ -178,12 +178,16 @@ internal abstract class PairingReceiver(
                 if (active === attempt && !closed) page = PairingReceiverPage.Complete
             } catch (problem: Exception) {
                 ensureActive()
-                if (problem is CancellationException && problem !is TimeoutCancellationException) throw problem
-                if (active !== attempt || closed || attempt.committed) return@launch
-                page = attempt.failure ?: PairingReceiverPage.Failure(failureReason(problem))
+                handleFailure(attempt, problem)
             }
         }
         attempt.job.start()
+    }
+
+    private fun handleFailure(attempt: Attempt, problem: Exception) {
+        if (problem is CancellationException && problem !is TimeoutCancellationException) throw problem
+        if (active !== attempt || closed || attempt.committed) return
+        page = attempt.failure ?: PairingReceiverPage.Failure(failureReason(problem))
     }
 
     private fun expiryError() = if (canRemember) PairingReceiverError.NewCodeRequired else PairingReceiverError.Expired

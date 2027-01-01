@@ -35,6 +35,18 @@ class WindowsWindowSnapTest {
     }
 
     @Test
+    fun keepsWindowBoundsUntilTheVideoAndDisplayHaveUsableDimensions() {
+        val current = Rectangle(100, 40, 1280, 800)
+        val work = Rectangle(0, 0, 1920, 1080)
+        val min = Dimension(540, 390)
+        for (aspect in listOf(Double.NaN, Double.POSITIVE_INFINITY, 0.0, -1.0)) {
+            assertEquals(current, fitVideoBounds(current, work, min, aspect))
+        }
+        assertEquals(current, fitVideoBounds(current, Rectangle(), min, 1.0))
+        assertEquals(Rectangle(), fitVideoBounds(Rectangle(), work, min, 1.0))
+    }
+
+    @Test
     fun minimumTracksTheJavaDisplayScale() {
         val initial = Dimension(976, 672)
         fun minimumAt(scale: Double) = windowsTrackingMinimum(minimumWindowSize(initial), AffineTransform.getScaleInstance(scale, scale))
@@ -89,6 +101,13 @@ class WindowsWindowSnapTest {
                     assertEquals(monitor.rcMonitor.toRectangle(), bounds())
                     restore()
                     assertEquals(original, bounds())
+                    val minimum = windowsTrackingMinimum(window.minimumSize, window.graphicsConfiguration.defaultTransform)
+                    val fitted = fitVideoBounds(original, work, minimum, 4.0 / 3)
+                    it.fitVideo(4.0 / 3)
+                    assertEquals(fitted, bounds())
+                    it.fitVideo(4.0 / 3)
+                    assertEquals(fitted, bounds())
+                    assertFalse(api.IsWindowVisible(handle))
                     Memory(40).use { info ->
                         info.clear()
                         api.SendMessage(handle, 0x0024, WPARAM(0), LPARAM(Pointer.nativeValue(info))) // WM_GETMINMAXINFO

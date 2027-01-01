@@ -53,7 +53,8 @@ fun parseTvPairingTarget(input: String): TvPairingTarget {
 }
 
 fun onPairingSubnet(local: Inet4Address, prefix: Int, peer: InetAddress): Boolean {
-    if (prefix !in 8..30 || peer !is Inet4Address || !local.isSiteLocalAddress || !peer.isSiteLocalAddress) return false
+    if (prefix !in 8..30 || peer !is Inet4Address) return false
+    if (!local.isSiteLocalAddress || !peer.isSiteLocalAddress) return false
     fun Inet4Address.bits() = address.fold(0) { bits, byte -> (bits shl 8) or (byte.toInt() and 255) }
     val mask = -1 shl (32 - prefix)
     val remote = peer.bits()

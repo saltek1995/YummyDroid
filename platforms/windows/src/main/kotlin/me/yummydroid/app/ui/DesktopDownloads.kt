@@ -47,25 +47,9 @@ internal fun DesktopDownloadList(
     val folderError = if (files == null) uiText(R.string.client_downloads_folder_error) else null
     var storage by remember(navigation) { mutableStateOf(false) }
     val titles = downloads.savedTitles
-    if (storage) ClientDownloadStorage(
-        entriesState = if (folderError != null) LoadState.Error(folderError) else LoadState.Ready(titles),
-        onRetry = downloads::refresh,
-        onDismiss = { storage = false },
-        onDelete = { title, row ->
-            downloads.deleteSaved(title, row?.variant?.id, row?.file?.playbackUrl, onDeleteFailure)
-        },
-    )
+    if (storage) DesktopDownloadStorage(downloads, titles, folderError, onDeleteFailure) { storage = false }
     if (tasks.isEmpty() && files.isNullOrEmpty()) {
-        ClientDownloadsEmpty(
-            modifier = Modifier.fillMaxSize(),
-            action = refresh,
-            failure = folderError,
-            hint = when {
-                folderError != null -> null
-                guest -> uiText(R.string.client_downloads_guest_hint)
-                else -> uiText(R.string.client_downloads_account_hint)
-            },
-        )
+        DesktopDownloadsEmpty(guest, refresh, folderError)
         return
     }
     // The last card can span several cells. Resolve its actual column only when an arrow is pressed.
@@ -75,6 +59,7 @@ internal fun DesktopDownloadList(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val gutter = shelfHorizontalPadding(maxWidth)
         ShelfScrollViewport(Modifier.fillMaxSize()) { insets ->
+            val legacy = files.orEmpty().filter { it.ticket == null }
             ClientDownloads(
                 grid = grid,
                 contentPadding = PaddingValues(
@@ -100,7 +85,7 @@ internal fun DesktopDownloadList(
                     val modifier = firstAction(savedTitleKey(id))
                     if (navigation.returningDownload == id) modifier.focusRequester(navigation.savedDownload) else modifier
                 },
-                legacy = files.orEmpty().filter { it.ticket == null }.map { saved ->
+                legacy = legacy.map { saved ->
                     LegacyDownload(
                         key = saved.file.name,
                         title = saved.displayTitle,
@@ -110,11 +95,43 @@ internal fun DesktopDownloadList(
                         modifier = firstAction(saved.file.name),
                     )
                 },
-                showLegacyNotice = guest && files.orEmpty().any { it.ticket == null },
+                showLegacyNotice = guest && legacy.isNotEmpty(),
                 error = folderError,
             )
         }
     }
+}
+
+@Composable
+private fun DesktopDownloadStorage(
+    downloads: DesktopDownloads,
+    titles: List<OfflineTitle>,
+    folderError: String?,
+    onDeleteFailure: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ClientDownloadStorage(
+        entriesState = if (folderError != null) LoadState.Error(folderError) else LoadState.Ready(titles),
+        onRetry = downloads::refresh,
+        onDismiss = onDismiss,
+        onDelete = { title, row ->
+            downloads.deleteSaved(title, row?.variant?.id, row?.file?.playbackUrl, onDeleteFailure)
+        },
+    )
+}
+
+@Composable
+private fun DesktopDownloadsEmpty(guest: Boolean, refresh: ClientDownloadAction, folderError: String?) {
+    ClientDownloadsEmpty(
+        modifier = Modifier.fillMaxSize(),
+        action = refresh,
+        failure = folderError,
+        hint = when {
+            folderError != null -> null
+            guest -> uiText(R.string.client_downloads_guest_hint)
+            else -> uiText(R.string.client_downloads_account_hint)
+        },
+    )
 }
 
 // An updated provider URL can change the filename of the same episode while it has focus.
@@ -122,6 +139,20 @@ internal val DesktopDownloads.Task.rowKey: Any get() = batch?.member ?: "task-$n
 
 internal fun DesktopDownloads.Task.executionMessage(language: ContentLanguage): String? =
     executionStatus?.executionMessage { id, args -> desktopText(language, id, *args) }
+
+private fun DesktopDownloads.Task.statusLabel(state: DownloadQueueState): Int {
+    if (!state.isActive) return when {
+        unsupportedMedia -> R.string.client_downloads_unsupported
+        failed -> R.string.client_downloads_failed
+        switched -> R.string.client_downloads_switched
+        else -> R.string.client_downloads_paused
+    }
+    return when {
+        state == DownloadQueueState.Queued -> R.string.ui_queued
+        preparing -> R.string.client_downloads_preparing
+        else -> R.string.ui_loading
+    }
+}
 
 @Composable
 private fun DesktopDownloads.Task.clientTask(
@@ -133,15 +164,7 @@ private fun DesktopDownloads.Task.clientTask(
     val total = current?.second ?: -1L
     // A stopped transfer may retain fewer bytes than its last progress callback reported.
     val bytes = if (state.isActive) current?.first else savedBytes
-    val status = uiText(when {
-        !state.isActive && unsupportedMedia -> R.string.client_downloads_unsupported
-        !state.isActive && failed -> R.string.client_downloads_failed
-        !state.isActive && switched -> R.string.client_downloads_switched
-        !state.isActive -> R.string.client_downloads_paused
-        state == DownloadQueueState.Queued -> R.string.ui_queued
-        preparing -> R.string.client_downloads_preparing
-        else -> R.string.ui_loading
-    }) + httpStatus?.let { " (HTTP $it)" }.orEmpty()
+    val status = uiText(statusLabel(state)) + httpStatus?.let { " (HTTP $it)" }.orEmpty()
     val plan = batch?.status?.collectAsState()?.value
     val summary = when {
         plan == null || plan.total < 2 -> null

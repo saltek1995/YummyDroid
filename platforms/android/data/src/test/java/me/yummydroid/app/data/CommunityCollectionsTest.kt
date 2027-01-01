@@ -238,16 +238,16 @@ class CommunityCollectionsTest {
     fun privateCollectionsRequireAnAuthenticatedOwnerEvenWhenTheServerReturnsThem() = runBlocking {
         val privateDetail = detail.replace("\"public\":true", "\"public\":false")
         val api = repository { if (it.url.encodedPath == "/collection") "[$privateDetail]" else privateDetail }.api
-        val foreign = api.ownerCollections(42, 17, "other", 0, 1)
+        val foreign = api.ownerCollections(42, 17, "other", PageWindow(0, 1))
         assertTrue(foreign.value.isEmpty())
         assertEquals(AnimePageCursor(1, true), foreign.page)
         assertFailsWith<IllegalStateException> { api.readCollection(7, null, "other") }
         assertTrue(requests.all { it.header("Authorization") == null })
         assertFailsWith<IllegalStateException> { api.readCollection(7, 17, "other") }
         assertFailsWith<IllegalArgumentException> { api.readCollection(7, 42, " ") }
-        assertFailsWith<IllegalArgumentException> { api.ownerCollections(42, 42, null, 0, 1) }
+        assertFailsWith<IllegalArgumentException> { api.ownerCollections(42, 42, null, PageWindow(0, 1)) }
         assertTrue(api.readCollection(7, 42, "owner").canEdit(42))
-        assertEquals(7L, api.ownerCollections(42, 42, "owner", 0, 1).value.single().id)
+        assertEquals(7L, api.ownerCollections(42, 42, "owner", PageWindow(0, 1)).value.single().id)
         assertTrue(requests.takeLast(2).all { it.header("Authorization") == "Bearer owner" })
     }
 

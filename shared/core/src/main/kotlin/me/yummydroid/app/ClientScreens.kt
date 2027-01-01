@@ -63,6 +63,8 @@ data class NavigationEntry(
     // Occurrence within this title's current branch. Keep it on the visit so
     // trimming the oldest parents never renumbers the remaining viewports.
     val titleVisit: Int = 0,
+    // A cached episode can also play during an online visit. Only an explicit local visit stays local.
+    val savedTitleId: Long? = null,
 )
 
 val AppRoute.screenKey: AppScreenKey
@@ -112,16 +114,19 @@ class ClientScreenPath(val current: NavigationEntry, parents: List<NavigationEnt
         // An unresolved link is a placeholder, never a destination for Back.
         val next = push(remember && route != AppRoute.Details(0L))
         val visit = next.nextTitleVisit(id)
-        return ClientScreenPath(current.copy(route = target, selectedVideoGroup = null, titleVisit = visit), next)
+        return ClientScreenPath(current.copy(route = target, selectedVideoGroup = null, titleVisit = visit, savedTitleId = null), next)
     }
 
     fun play(route: AppRoute.Player): ClientScreenPath =
-        ClientScreenPath(current.copy(route = route, titleVisit = 0), push(current.route !is AppRoute.Player))
+        ClientScreenPath(
+            current.copy(route = route, titleVisit = 0, savedTitleId = current.savedTitleId?.takeIf(route::showsTitle)),
+            push(current.route !is AppRoute.Player),
+        )
 
     fun select(section: BrowseSection, reset: Boolean): ClientScreenPath {
         val atHome = current.route == AppRoute.Home
         val next = if (reset && atHome) emptyList() else push(!atHome)
-        return ClientScreenPath(current.copy(route = AppRoute.Home, homeSection = section, titleVisit = 0), next)
+        return ClientScreenPath(current.copy(route = AppRoute.Home, homeSection = section, titleVisit = 0, savedTitleId = null), next)
     }
 
     fun enterCatalog(transition: TitleCatalogTransition): ClientScreenPath =

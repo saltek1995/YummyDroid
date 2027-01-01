@@ -25,11 +25,56 @@ jobs:
           if [[ ! -f "$ANDROID_HOME/platforms/android-37.2/android.jar" ]]; then
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-37.2"
           fi
+      - name: Check Cast receiver controls
+        run: node --test platforms/android/app/src/test/js/cast-receiver.test.cjs
       - name: Run offline client tests
         run: >-
           bash ./gradlew --no-daemon -PrunRealtimePlaybackTests=false
           :verifyClientBoundaries :client-check:test :client-data:test :client-player:test :client-core:test
           :data:testDebugUnitTest :app:testDebugUnitTest
+
+  playback:
+    name: Android playback (${{ matrix.device }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - device: pixel_6
+            image: google_apis
+          - device: tv_1080p
+            image: android-tv
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Prepare isolated Android 36 emulator
+        run: |
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image="system-images;android-36;${{ matrix.image }};x86_64"
+          "$tools/sdkmanager" --install "platforms;android-37.2" "emulator" "$image"
+          echo no | "$tools/avdmanager" create avd -n playback -k "$image" -d "${{ matrix.device }}"
+          sudo setfacl -m "u:$USER:rw" /dev/kvm
+      - name: Assemble player and local fixtures
+        run: bash ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Exercise playback with local media and remote keys
+        env:
+          ANDROID_SERIAL: emulator-5554
+        run: |
+          "$ANDROID_HOME/emulator/emulator" -avd playback -port 5554 -no-window -no-snapshot \
+            -no-audio -no-boot-anim -no-metrics -gpu swiftshader > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          timeout 180 adb wait-for-device
+          timeout 180 bash -c 'until [[ $(adb shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 2; done'
+          adb shell wm dismiss-keyguard
+          adb install -t platforms/android/app/build/outputs/apk/debug/YummyDroid-*-debug.apk
+          adb install -t platforms/android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          bash tools/test-android-playback.sh
 
   windows:
     name: Windows desktop fixtures
@@ -43,5 +88,19 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - name: Run desktop Compose and API fixtures
-        run: .\gradlew.bat --no-daemon -PdesktopOnly :desktop:test
+      - name: Prepare the VLC runtime and FFmpeg
+        shell: powershell
+        run: |
+          if (!(Test-Path -LiteralPath "$env:ProgramFiles\VideoLAN\VLC\libvlc.dll")) {
+            choco install vlc --yes --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          if (!(Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --yes --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Run desktop Compose, native playback and API fixtures
+        shell: powershell
+        run: |
+          .\tools\windows-playback-fixtures.ps1
+          .\gradlew.bat --no-daemon -PdesktopOnly :desktop:test

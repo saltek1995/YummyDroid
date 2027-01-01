@@ -73,15 +73,19 @@ class OfflineAnimeEntryTest {
         try {
             val storage = OfflineAnimeStorage(directory)
             val registry = OfflineDownloadRegistry(directory)
-            val episodes = (1..3).map { number ->
-                val item = video(number.toLong(), number.toString(), "CVH", emptyList())
+            fun episode(number: Long): VideoVariant {
+                val item = video(number, number.toString(), "CVH", emptyList())
                 val payload = storage.targetFile(item).apply { writeBytes(ByteArray(64)) }
                 val file = offlineFile(payload.toURI().toString(), payload.length())
-                if (number != 3) registry.upsert(item, file)
-                item.copy(localFiles = listOf(file))
+                return item.copy(localFiles = listOf(file))
             }
-            storage.saveAnime(animeDetails(), episodes)
-            storage.saveAnime(animeDetails(), listOf(episodes[1]))
+            val first = episode(1)
+            val retried = episode(2)
+            val unregistered = episode(3)
+            registry.upsert(first, first.localFiles.single())
+            registry.upsert(retried, retried.localFiles.single())
+            storage.saveAnime(animeDetails(), listOf(first, retried, unregistered))
+            storage.saveAnime(animeDetails(), listOf(retried))
             val saved = OfflineAnimeStorage(directory).read(1L)!!
             assertEquals(listOf(1L, 2L), saved.downloadedVideos.map { it.id })
             assertEquals(setOf(1L, 2L), saved.videos.map { it.id }.toSet())
@@ -213,19 +217,19 @@ class OfflineAnimeEntryTest {
             subscriptionState = subscriptions, isNetworkAvailable = { false })
         subscriptions.rememberVideos(42, listOf(local))
         try {
-            assertEquals(null, offline.read(1)!!.details.userRating)
-            assertEquals(false, offline.read(1)!!.videos.single().subscribed)
-            for (userId in listOf(42L, 84L, null, 42L)) {
-                if (userId == null) auth.clear() else auth.saveSession("token-$userId", UserProfile(userId, "user", ""))
-                val expected = userId == 42L
-                val direct = repository.getOfflineAnimeWithVideos(1).value
-                assertEquals(null, direct.first.userRating)
-                assertEquals(expected, direct.second.single().subscribed)
-                assertEquals(expected, repository.getAnimeWithVideos(1).value.second.single().subscribed)
-                assertEquals(expected, repository.getVideos(1).single().subscribed)
-                assertEquals(expected, repository.offlineAnime().single().videos.single().subscribed)
-                assertEquals(false, repository.offlineInventory().single().videos.single().subscribed)
-            }
+            val neutral = offline.read(1)!!
+            assertEquals(null, neutral.details.userRating)
+            assertEquals(false, neutral.videos.single().subscribed)
+
+            auth.saveSession("token-42", UserProfile(42, "user", ""))
+            assertOfflineSubscription(repository, expected = true)
+            auth.saveSession("token-84", UserProfile(84, "user", ""))
+            assertOfflineSubscription(repository, expected = false)
+            auth.clear()
+            assertOfflineSubscription(repository, expected = false)
+            auth.saveSession("token-42", UserProfile(42, "user", ""))
+            assertOfflineSubscription(repository, expected = true)
+
             offline.saveAnime(entry.details, entry.videos)
             val saved = java.io.File(directory, OFFLINE_ANIME_INDEX_FILE_NAME).readJsonOrNull<Map<Long, OfflineAnimeEntry>>()!!.getValue(1L)
             assertEquals(null, saved.details.userRating)
@@ -235,6 +239,16 @@ class OfflineAnimeEntryTest {
             assertEquals(listOf(1L), browse.value.map { it.id })
             assertEquals(setOf(OfflineFilterField.UserMarks, OfflineFilterField.Sort), browse.unsupportedOfflineFilters)
         } finally { directory.deleteRecursively(); client.connectionPool.evictAll(); client.dispatcher.executorService.shutdown() }
+    }
+
+    private suspend fun assertOfflineSubscription(repository: YummyAnimeRepository, expected: Boolean) {
+        val direct = repository.getOfflineAnimeWithVideos(1).value
+        assertEquals(null, direct.first.userRating)
+        assertEquals(expected, direct.second.single().subscribed)
+        assertEquals(expected, repository.getAnimeWithVideos(1).value.second.single().subscribed)
+        assertEquals(expected, repository.getVideos(1).single().subscribed)
+        assertEquals(expected, repository.offlineAnime().single().videos.single().subscribed)
+        assertEquals(false, repository.offlineInventory().single().videos.single().subscribed)
     }
 
     @Test
@@ -358,56 +372,9 @@ class OfflineAnimeEntryTest {
         )
     }
 
-    private fun animeSummary(): Anime {
-        return Anime(
-            id = 1,
-            title = "Test",
-            description = "",
-            posterUrl = "",
-            animeUrl = "",
-            year = null,
-            rating = null,
-            views = 0,
-            status = "",
-            type = "",
-            genres = emptyList(),
-            blockedIn = emptyList(),
-        )
-    }
+    private fun animeSummary() = cacheAnimeSummary(id = 1L)
 
-    private fun animeDetails(): AnimeDetails {
-        return AnimeDetails(
-            id = 1,
-            title = "Test",
-            otherTitles = emptyList(),
-            description = "",
-            posterUrl = "",
-            backdropUrl = null,
-            year = null,
-            rating = null,
-            views = 0,
-            status = "",
-            type = "",
-            minAge = "",
-            genreTags = emptyList(),
-            genres = emptyList(),
-            episodeSummary = "",
-            episodeAired = 0,
-            episodeCount = 0,
-            nextEpisodeText = "",
-            durationSeconds = 0,
-            ratingDetails = RatingDetails(),
-            studios = emptyList(),
-            creators = emptyList(),
-            original = "",
-            commentsCount = 0,
-            listsCount = 0,
-            translations = emptyList(),
-            relatedAnime = emptyList(),
-            screenshots = emptyList(),
-            blockedIn = emptyList(),
-        )
-    }
+    private fun animeDetails() = animeSummary().offlineDetails()
 
     private fun video(
         id: Long,

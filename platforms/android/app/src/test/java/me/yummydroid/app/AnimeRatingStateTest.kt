@@ -9,9 +9,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
-import me.yummydroid.app.data.AnimeDetails
 import me.yummydroid.app.data.AnimeRatingSummary
-import me.yummydroid.app.data.RatingDetails
 import me.yummydroid.app.data.TitleRatingActions
 import me.yummydroid.app.data.UserProfile
 
@@ -167,38 +165,6 @@ class AnimeRatingStateTest {
         )
     }
 
-    private fun animeDetails(id: Long, userRating: Int?): AnimeDetails {
-        return AnimeDetails(
-            id = id,
-            title = "Anime $id",
-            otherTitles = emptyList(),
-            description = "",
-            posterUrl = "",
-            backdropUrl = null,
-            year = 2026,
-            rating = null,
-            views = 0,
-            status = "ongoing",
-            type = "Series",
-            minAge = "",
-            genreTags = emptyList(),
-            genres = emptyList(),
-            episodeSummary = "",
-            episodeAired = 0,
-            episodeCount = 0,
-            nextEpisodeText = "",
-            durationSeconds = 0,
-            ratingDetails = RatingDetails(),
-            studios = emptyList(),
-            creators = emptyList(),
-            original = "",
-            commentsCount = 0,
-            listsCount = 0,
-            translations = emptyList(),
-            relatedAnime = emptyList(),
-            screenshots = emptyList(),
-            blockedIn = emptyList(),
-            userRating = userRating,
-        )
-    }
+    private fun animeDetails(id: Long, userRating: Int?) =
+        hostAnimeDetails(id).copy(status = "ongoing", type = "Series", userRating = userRating)
 }

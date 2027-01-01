@@ -3,16 +3,14 @@ package me.yummydroid.app.data
 import java.nio.ByteBuffer
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
+import okhttp3.Response
 
 /** A player page may supply a single progressive file with no quality label at all. */
 suspend fun ResolvedVideoStream.withDownloadFileHeight(
     video: VideoVariant,
     client: OkHttpClient,
 ): ResolvedVideoStream {
-    if (video.directDownloadUrl() != null || sessionDescriptor != null || selectedVideoHeight != null ||
-        url.detectDownloadQualityHeight() != null || isHlsStream() || isDashStream() ||
-        (mimeType.playbackMimeType() ?: url.mimeTypeFromUrl()) != "video/mp4"
-    ) return this
+    if (video.directDownloadUrl() != null || !needsMp4HeightProbe()) return this
     if (publicWebUri(url) == null || PlaybackUrlPolicy.isAdvertising(url, declaredMedia = true)) {
         throw InvalidDirectTransfer()
     }
@@ -23,6 +21,10 @@ suspend fun ResolvedVideoStream.withDownloadFileHeight(
         availableQualities = listOf(SourceQuality(height)),
     )
 }
+
+private fun ResolvedVideoStream.needsMp4HeightProbe(): Boolean =
+    sessionDescriptor == null && selectedVideoHeight == null && url.detectDownloadQualityHeight() == null &&
+        !isHlsStream() && !isDashStream() && (mimeType.playbackMimeType() ?: url.mimeTypeFromUrl()) == "video/mp4"
 
 private const val WINDOW_BYTES = 32 * 1024
 
@@ -105,32 +107,41 @@ private class Mp4DownloadMetadata(
         // Never join disjoint ranges of unverified or different versions of a resource.
         checkMedia(windows.size < 4 && (windows.isEmpty() || etag != null))
         val last = if (length == 0L) WINDOW_BYTES - 1L else offset + minOf(WINDOW_BYTES.toLong(), length - offset) - 1
-        val request = stream.downloadRequest(stream.url, offset..last).newBuilder()
+        val requested = offset..last
+        val request = stream.downloadRequest(stream.url, requested).newBuilder()
             .apply { etag?.let { header("If-Range", it) } }.build()
         return client.withCancellableResponse(request) { response ->
-            if (response.code != 206 && response.code != 200) throw downloadHttpFailure(response.code)
-            response.validateDirectMediaType("mp4")
-            checkMedia(response.header("Content-Encoding", "identity").equals("identity", true))
-            val tag = response.headers("ETag").singleOrNull().resumableEtag()
-            if (windows.isEmpty()) {
-                etag = tag
-                resource = response.request.url
-            } else checkMedia(resource == response.request.url && etag == tag)
-            val bytes = if (response.code == 206) {
-                val rangeHeader = response.headers("Content-Range").singleOrNull() ?: invalid()
-                val range = parseDownloadContentRange(rangeHeader)
-                val total = rangeHeader.substringAfterLast('/').toLongOrNull() ?: invalid()
-                checkMedia(range.first == offset && range.last <= last && (length == 0L || length == total))
-                length = total
-                response.body.source().readByteArray(range.last - offset + 1)
-            } else {
-                checkMedia(length == 0L && offset == 0L && response.header("Content-Range") == null)
-                response.peekBody(WINDOW_BYTES.toLong()).bytes().also { prefix ->
-                    length = response.body.contentLength().takeIf { it >= 0L } ?: prefix.size.toLong()
-                }
-            }
+            validateResource(response)
+            val bytes = if (response.code == 206) readRange(response, requested) else readPrefix(response, offset)
             Window(offset, bytes).also { windows += it }
         }
+    }
+
+    private fun validateResource(response: Response) {
+        if (response.code != 206 && response.code != 200) throw downloadHttpFailure(response.code)
+        response.validateDirectMediaType("mp4")
+        checkMedia(response.header("Content-Encoding", "identity").equals("identity", true))
+        val tag = response.headers("ETag").singleOrNull().resumableEtag()
+        if (windows.isEmpty()) {
+            etag = tag
+            resource = response.request.url
+        } else checkMedia(resource == response.request.url && etag == tag)
+    }
+
+    private fun readRange(response: Response, requested: LongRange): ByteArray {
+        val rangeHeader = response.headers("Content-Range").singleOrNull() ?: invalid()
+        val range = parseDownloadContentRange(rangeHeader)
+        val total = rangeHeader.substringAfterLast('/').toLongOrNull() ?: invalid()
+        checkMedia(range.first == requested.first && range.last <= requested.last && (length == 0L || length == total))
+        length = total
+        return response.body.source().readByteArray(range.last - requested.first + 1)
+    }
+
+    private fun readPrefix(response: Response, offset: Long): ByteArray {
+        checkMedia(length == 0L && offset == 0L && response.header("Content-Range") == null)
+        val prefix = response.peekBody(WINDOW_BYTES.toLong()).bytes()
+        length = response.body.contentLength().takeIf { it >= 0L } ?: prefix.size.toLong()
+        return prefix
     }
 
     private fun checkMedia(condition: Boolean) {

@@ -24,6 +24,7 @@ class ClientConnectionMonitorTest {
         assertEquals(SiteRecovery(title, true), title.siteRecovery(BrowseSection.History, 8))
         assertEquals(SiteRecovery(AppRoute.Home, false), AppRoute.Home.siteRecovery(BrowseSection.History, null))
         assertEquals(SiteRecovery(AppRoute.Home, true), AppRoute.Home.siteRecovery(BrowseSection.Downloads, null))
+        assertEquals(SiteRecovery(AppRoute.Home, true), AppRoute.Home.siteRecovery(BrowseSection.Downloads, 7))
         val video = me.yummydroid.app.data.VideoVariant(
             id = 1, animeId = 7, player = "Player", dubbing = "AniLibria", episode = "1",
             url = "", index = 0, durationSeconds = 1200, views = 0,

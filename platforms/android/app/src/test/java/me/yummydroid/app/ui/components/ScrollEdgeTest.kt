@@ -11,12 +11,14 @@ class ScrollEdgeTest {
         val visibility = resolveHorizontalScrollEdgeVisibility(
             canScrollBackward = true,
             canScrollForward = true,
-            totalItemsCount = 3,
-            firstVisibleIndex = 0,
-            firstVisibleOffset = -120,
-            lastVisibleIndex = 2,
-            lastVisibleEndOffset = 900,
-            viewportEndOffset = 1000,
+            viewport = HorizontalScrollViewport(
+                totalItemsCount = 3,
+                firstVisibleIndex = 0,
+                firstVisibleOffset = -120,
+                lastVisibleIndex = 2,
+                lastVisibleEndOffset = 900,
+                viewportEndOffset = 1000,
+            ),
             edgeWidthPx = 72f,
         )
 
@@ -28,12 +30,14 @@ class ScrollEdgeTest {
         val visibility = resolveHorizontalScrollEdgeVisibility(
             canScrollBackward = true,
             canScrollForward = true,
-            totalItemsCount = 5,
-            firstVisibleIndex = 1,
-            firstVisibleOffset = -40,
-            lastVisibleIndex = 4,
-            lastVisibleEndOffset = 1040,
-            viewportEndOffset = 1000,
+            viewport = HorizontalScrollViewport(
+                totalItemsCount = 5,
+                firstVisibleIndex = 1,
+                firstVisibleOffset = -40,
+                lastVisibleIndex = 4,
+                lastVisibleEndOffset = 1040,
+                viewportEndOffset = 1000,
+            ),
             edgeWidthPx = 72f,
         )
 
@@ -45,12 +49,14 @@ class ScrollEdgeTest {
         val visibility = resolveHorizontalScrollEdgeVisibility(
             canScrollBackward = true,
             canScrollForward = true,
-            totalItemsCount = 3,
-            firstVisibleIndex = 0,
-            firstVisibleOffset = 80,
-            lastVisibleIndex = 2,
-            lastVisibleEndOffset = 920,
-            viewportEndOffset = 1000,
+            viewport = HorizontalScrollViewport(
+                totalItemsCount = 3,
+                firstVisibleIndex = 0,
+                firstVisibleOffset = 80,
+                lastVisibleIndex = 2,
+                lastVisibleEndOffset = 920,
+                viewportEndOffset = 1000,
+            ),
             edgeWidthPx = 72f,
         )
 
@@ -62,12 +68,14 @@ class ScrollEdgeTest {
         val visibility = resolveHorizontalScrollEdgeVisibility(
             canScrollBackward = true,
             canScrollForward = true,
-            totalItemsCount = 5,
-            firstVisibleIndex = 1,
-            firstVisibleOffset = 24,
-            lastVisibleIndex = 3,
-            lastVisibleEndOffset = 976,
-            viewportEndOffset = 1000,
+            viewport = HorizontalScrollViewport(
+                totalItemsCount = 5,
+                firstVisibleIndex = 1,
+                firstVisibleOffset = 24,
+                lastVisibleIndex = 3,
+                lastVisibleEndOffset = 976,
+                viewportEndOffset = 1000,
+            ),
             edgeWidthPx = 72f,
         )
 
@@ -82,12 +90,14 @@ class ScrollEdgeTest {
         val visibility = resolveHorizontalScrollEdgeVisibility(
             canScrollBackward = true,
             canScrollForward = false,
-            totalItemsCount = 5,
-            firstVisibleIndex = 1,
-            firstVisibleOffset = 104,
-            lastVisibleIndex = 3,
-            lastVisibleEndOffset = 500,
-            viewportEndOffset = 1000,
+            viewport = HorizontalScrollViewport(
+                totalItemsCount = 5,
+                firstVisibleIndex = 1,
+                firstVisibleOffset = 104,
+                lastVisibleIndex = 3,
+                lastVisibleEndOffset = 500,
+                viewportEndOffset = 1000,
+            ),
             edgeWidthPx = 128f,
             backwardEdgeInsetPx = 104f,
         )
@@ -102,12 +112,14 @@ class ScrollEdgeTest {
         val visibility = resolveHorizontalScrollEdgeVisibility(
             canScrollBackward = true,
             canScrollForward = true,
-            totalItemsCount = 5,
-            firstVisibleIndex = 1,
-            firstVisibleOffset = 168,
-            lastVisibleIndex = 3,
-            lastVisibleEndOffset = 936,
-            viewportEndOffset = 1000,
+            viewport = HorizontalScrollViewport(
+                totalItemsCount = 5,
+                firstVisibleIndex = 1,
+                firstVisibleOffset = 168,
+                lastVisibleIndex = 3,
+                lastVisibleEndOffset = 936,
+                viewportEndOffset = 1000,
+            ),
             edgeWidthPx = 128f,
             backwardEdgeInsetPx = 104f,
         )
@@ -123,12 +135,14 @@ class ScrollEdgeTest {
         val visibility = resolveHorizontalScrollEdgeVisibility(
             canScrollBackward = true,
             canScrollForward = true,
-            totalItemsCount = 5,
-            firstVisibleIndex = 1,
-            firstVisibleOffset = 0,
-            lastVisibleIndex = 3,
-            lastVisibleEndOffset = 1000,
-            viewportEndOffset = 1000,
+            viewport = HorizontalScrollViewport(
+                totalItemsCount = 5,
+                firstVisibleIndex = 1,
+                firstVisibleOffset = 0,
+                lastVisibleIndex = 3,
+                lastVisibleEndOffset = 1000,
+                viewportEndOffset = 1000,
+            ),
             edgeWidthPx = 72f,
         )
 

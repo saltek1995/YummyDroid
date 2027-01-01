@@ -14,21 +14,29 @@ class AndroidPlayerRouteTest {
         fun input(pip: Boolean = false, failed: Boolean = false) =
             androidPlayerInput({ remote }, pip, failed) { retries++ }
         val controller = input()
-        assertTrue(controller.handleInput(InputActionEvent(InputAction.Confirm)))
-        assertTrue(controller.hasVisibleControls())
-        assertFalse(controller.handleInput(InputActionEvent(InputAction.Right)))
-        assertTrue(controller.hideVisibleControls())
-        assertFalse(controller.hideVisibleControls())
-        assertTrue(controller.handleInput(InputActionEvent(InputAction.Play)))
-        assertTrue(remote.requestedPlayback)
-        assertTrue(controller.handleInput(InputActionEvent(InputAction.Pause)))
-        assertFalse(remote.requestedPlayback)
+        checkControlVisibility(controller)
+        checkPlaybackKeys(controller, remote)
         assertFalse(input(pip = true).handleInput(InputActionEvent(InputAction.Play)))
         assertFalse(remote.requestedPlayback)
         assertTrue(input(failed = true).handleInput(InputActionEvent(InputAction.PlayPause)))
         assertEquals(1, retries)
         assertFalse(remote.requestedPlayback)
         assertFalse(controller.handleInput(InputActionEvent(InputAction.NextEpisode)))
+    }
+
+    private fun checkControlVisibility(controller: PlayerInputController) {
+        assertTrue(controller.handleInput(InputActionEvent(InputAction.Confirm)))
+        assertTrue(controller.hasVisibleControls())
+        assertFalse(controller.handleInput(InputActionEvent(InputAction.Right)))
+        assertTrue(controller.hideVisibleControls())
+        assertFalse(controller.hideVisibleControls())
+    }
+
+    private fun checkPlaybackKeys(controller: PlayerInputController, remote: RecordingRemote) {
+        assertTrue(controller.handleInput(InputActionEvent(InputAction.Play)))
+        assertTrue(remote.requestedPlayback)
+        assertTrue(controller.handleInput(InputActionEvent(InputAction.Pause)))
+        assertFalse(remote.requestedPlayback)
     }
 
     private class RecordingRemote : PlayerRemote {

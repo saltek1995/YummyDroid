@@ -3,15 +3,16 @@ package me.yummydroid.app.ui
 import androidx.compose.runtime.*
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.platform.LocalContext
-import androidx.media3.common.Player
 import me.yummydroid.app.InputAction
 import me.yummydroid.app.LoadState
-import me.yummydroid.app.R
 import me.yummydroid.app.data.SourceQuality
 import me.yummydroid.app.data.bestSourceQualityPerHeight
+import me.yummydroid.app.data.matchesPlaybackMetadataSource
 import me.yummydroid.app.hasActiveVoiceSubscription
-import me.yummydroid.app.player.VideoInput
 import me.yummydroid.app.player.PlaybackChangeKind
+import me.yummydroid.app.player.PlayerSelection
+import me.yummydroid.app.player.VideoInput
+import me.yummydroid.app.player.yummyVoiceSwitch
 
 /** Resolving and failed requests share the same controls as the Media3 session. */
 @Composable
@@ -22,17 +23,13 @@ internal fun AndroidClientPlayer(
     session: NativeVideoPlayerRuntimeSession? = null,
     controller: PlayerControllerBinding? = null,
 ) {
-    val context = LocalContext.current
     val video = presentation.playbackVideo
-    val selected = presentation.selectedVideo
-    val remoteCast = controller?.isRemotePlayback == true
     val player = session?.playbackPlayer
-    val offeredVideos = remember(presentation.videos, remoteCast) {
-        if (remoteCast) presentation.videos.castVariants() else presentation.videos
-    }
     // Keep credentials, subtitles and provider leases in the Media3 runtime. A position
     // checkpoint, speed change or metadata refresh must not replace the input or its controls.
-    val input = remember(video.animeId, video.id, presentation.playbackStream?.playbackLoadIdentity(), player) {
+    // The browser and its controls stay mounted across an in-frame audio change.
+    val nativeInput = if (player is YummyPlayer) null else video.id to presentation.playbackStream?.playbackLoadIdentity()
+    val input = remember(video.animeId, nativeInput, player) {
         if (player == null) null else VideoInput(
             location = "video:${video.id}",
             startMs = presentation.playbackStartPositionMs.coerceAtLeast(0L),
@@ -42,96 +39,26 @@ internal fun AndroidClientPlayer(
     }
     var remote by remember(input) { mutableStateOf<PlayerRemote?>(null) }
     val error = (state.streamState as? LoadState.Error)?.message
-    val siteError = uiText(UiStringKey.CouldNotOpenTheSite)
     val failed = error != null
     val currentPresentation by rememberUpdatedState(presentation)
     val currentActions by rememberUpdatedState(actions)
-    val qualities = remember(controller?.qualityOptions, state.forcedOfflineMode, presentation.useRetainedPlayback) {
-        if (state.forcedOfflineMode || presentation.useRetainedPlayback) emptyList()
-        else controller?.qualityOptions?.filterNot { it.key.startsWith("local:") }
-            ?.map { SourceQuality(it.height, it.bitrate) }?.bestSourceQualityPerHeight().orEmpty()
-    }
 
     var previousPip by remember { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(state.isInPictureInPicture) {
         if (shouldRestoreControllerAfterPictureInPicture(previousPip, state.isInPictureInPicture)) remote?.show()
         previousPip = state.isInPictureInPicture
     }
-    RegisterPlayerInputAdapter(input, state.isInPictureInPicture, failed) {
-        androidPlayerInput({ remote }, state.isInPictureInPicture, failed) {
+    val navigation = LocalClientInput.current
+    RegisterPlayerInputAdapter(input, state.isInPictureInPicture, failed, navigation) {
+        androidPlayerInput({ remote }, state.isInPictureInPicture, failed, navigation::navigationKeyUsed) {
             currentActions.onPlayerControlIntentChanged(currentPresentation.selectedVideo, true)
             currentActions.onRetry()
         }
     }
 
     ClientVideoPlayer(
-        item = PlayerItem(
-            title = state.animeTitle,
-            video = if (presentation.useRetainedPlayback) selected else controller?.currentVideo ?: selected,
-            videos = offeredVideos,
-            input = input,
-            resumeMs = state.startPositionMs.coerceAtLeast(0L),
-            retained = presentation.useRetainedPlayback,
-            loading = shouldShowNativePlayerLoading(
-                resolving = state.streamState == LoadState.Loading || state.resumeChoicePositionMs != null,
-                selectionPending = session?.selectionLoading?.value == true,
-                castConnectionPending = session?.castSession?.connectionPending?.value == true,
-            ) || session?.displayModePlayer?.preparingDisplay == true,
-            preferredQuality = state.preferredQuality,
-            qualities = qualities,
-            seekSeconds = state.settings.seekSeconds,
-            offlineOnly = state.forcedOfflineMode,
-            showControls = state.interactive && !state.isInPictureInPicture,
-            playWhenReady = state.playWhenReady && state.episodeResumeChoice == null,
-            autoSkip = state.settings.skipOpeningsAndEndings && !remoteCast,
-            skipCountdownSeconds = state.settings.skipCountdownSeconds,
-            showSkipTimelineMarkers = state.settings.showSkipTimelineMarkers,
-            error = error,
-        ),
-        events = PlayerEvents(
-            hiddenCursor = remember(context) {
-                PointerIcon(android.view.PointerIcon.getSystemIcon(context, android.view.PointerIcon.TYPE_NULL))
-            },
-            back = actions.onBack,
-            touchGestures = true,
-            cutouts = windowCutouts(),
-            bindControls = { remote = it },
-            retry = actions.onRetry,
-            select = { change ->
-                if (change.kind == PlaybackChangeKind.Quality && !change.video.isOfflineAvailable && session?.player is YummyPlayer &&
-                    !presentation.useRetainedPlayback && session.playbackPlayer.playbackState != Player.STATE_ENDED
-                ) {
-                    session.player.selectQuality(change.quality)
-                } else {
-                    session?.playbackActions?.pauseForSelection()
-                    actions.onSelection(change)
-                }
-            },
-            // Media3 owns lifecycle and end events even in Cast/PiP. Read its active item at each shared tick.
-            checkpoint = { _, _ -> if (session?.playbackPlayer?.isPlaying == true) session.reportProgress() },
-            progress = { _, _ -> },
-            ended = {},
-            seek = { actions.onPlayerControlSeek(selected, it) },
-            intent = { actions.onPlayerControlIntentChanged(selected, it) },
-            speed = { actions.onSettingsChange(state.settings.copy(playerSpeed = it)) },
-            subtitles = if (session != null && controller != null) {
-                rememberSubtitleTools(controller, session.playerView.value, state.forcedOfflineMode)
-            } else null,
-            pictureInPicture = actions.onEnterPictureInPicture.takeIf {
-                input != null && state.canUsePictureInPicture && !remoteCast
-            },
-            openBrowser = { target ->
-                if (openExternalUrl(context, target.url, siteError, excludeApp = target.isTitle)) {
-                    controller?.onExternalOpened?.invoke()
-                }
-            },
-            platformActions = {
-                androidPlayerActions(
-                    state, video.hasActiveVoiceSubscription(presentation.videos),
-                    { actions.onToggleVideoSubscription(video) }, controller,
-                )
-            },
-        ),
+        item = androidPlayerItem(state, presentation, session, controller, input, error),
+        events = androidPlayerEvents(state, presentation, actions, session, controller, input) { remote = it },
         create = { AndroidMedia3Engine(checkNotNull(player)) },
         surface = { engine, modifier ->
             if (session != null && controller != null) {
@@ -141,15 +68,165 @@ internal fun AndroidClientPlayer(
     )
 }
 
+@Composable
+private fun androidPlayerItem(
+    state: PlayerScreenState,
+    presentation: PlayerScreenPresentation,
+    session: NativeVideoPlayerRuntimeSession?,
+    controller: PlayerControllerBinding?,
+    input: VideoInput?,
+    error: String?,
+): PlayerItem {
+    val selected = presentation.selectedVideo
+    val remoteCast = controller?.isRemotePlayback == true
+    val frame = (session?.playbackPlayer as? YummyPlayer)?.takeUnless { presentation.useRetainedPlayback }
+    val offeredVideos = remember(presentation.videos, remoteCast) {
+        if (remoteCast) presentation.videos.castVariants() else presentation.videos
+    }
+    val qualities = remember(controller?.qualityOptions, state.forcedOfflineMode, presentation.useRetainedPlayback) {
+        if (state.forcedOfflineMode || presentation.useRetainedPlayback) emptyList()
+        else controller?.qualityOptions?.filterNot { it.key.startsWith("local:") }
+            ?.map { SourceQuality(it.height, it.bitrate) }?.bestSourceQualityPerHeight().orEmpty()
+    }
+    return PlayerItem(
+        title = state.animeTitle,
+        video = if (presentation.useRetainedPlayback) selected else controller?.currentVideo ?: selected,
+        videos = offeredVideos,
+        input = input,
+        resumeMs = state.startPositionMs.coerceAtLeast(0L),
+        retained = presentation.useRetainedPlayback,
+        loading = state.isLoadingVideo(session),
+        preferredQuality = frame?.preferredQuality ?: state.preferredQuality,
+        resolvedHeight = presentation.resolvedPlaybackHeight(frame, controller),
+        qualities = qualities,
+        seekSeconds = state.settings.seekSeconds,
+        offlineOnly = state.forcedOfflineMode,
+        showControls = state.interactive && !state.isInPictureInPicture,
+        playWhenReady = state.playWhenReady && state.episodeResumeChoice == null,
+        autoSkip = state.settings.skipOpeningsAndEndings && !remoteCast,
+        skipCountdownSeconds = state.settings.skipCountdownSeconds,
+        showSkipTimelineMarkers = state.settings.showSkipTimelineMarkers,
+        error = error,
+    )
+}
+
+private fun PlayerScreenPresentation.resolvedPlaybackHeight(
+    frame: YummyPlayer?,
+    controller: PlayerControllerBinding?,
+): Int? {
+    if (useRetainedPlayback) return null
+    val resolved = playbackStream?.selectedVideoHeight
+    return if (frame != null) frame.currentHeight.takeIf { it > 0 } ?: resolved
+    else resolved ?: controller?.selectedTrackHeight()
+}
+
+private fun PlayerControllerBinding.selectedTrackHeight(): Int? {
+    if (selectionPending || !currentVideo.matchesPlaybackMetadataSource(selectedVideo)) return null
+    // A native master may omit its resolved height. A catalog label alone does not confirm a track.
+    return qualityOptions.firstOrNull { option ->
+        option.height > 0 && !option.key.startsWith("local:") && option.matchesSelectedQualityKey(selectedQualityKey) &&
+            (option.group != null || isRemotePlayback || playbackPlayer.videoSize.height == option.height)
+    }?.height
+}
+
+private fun PlayerScreenState.isLoadingVideo(session: NativeVideoPlayerRuntimeSession?) =
+    shouldShowNativePlayerLoading(
+        resolving = streamState == LoadState.Loading || resumeChoicePositionMs != null,
+        selectionPending = session?.selectionLoading?.value == true,
+        castConnectionPending = session?.castSession?.connectionPending?.value == true,
+    ) || session?.displayModePlayer?.preparingDisplay == true
+
+@Composable
+private fun androidPlayerEvents(
+    state: PlayerScreenState,
+    presentation: PlayerScreenPresentation,
+    actions: PlayerScreenActions,
+    session: NativeVideoPlayerRuntimeSession?,
+    controller: PlayerControllerBinding?,
+    input: VideoInput?,
+    bindControls: (PlayerRemote?) -> Unit,
+): PlayerEvents {
+    val context = LocalContext.current
+    val siteError = uiText(UiStringKey.CouldNotOpenTheSite)
+    val video = presentation.playbackVideo
+    val selected = presentation.selectedVideo
+    return PlayerEvents(
+        hiddenCursor = remember(context) {
+            PointerIcon(android.view.PointerIcon.getSystemIcon(context, android.view.PointerIcon.TYPE_NULL))
+        },
+        back = actions.onBack,
+        touchGestures = true,
+        cutouts = windowCutouts(),
+        bindControls = bindControls,
+        retry = actions.onRetry,
+        select = { change -> actions.selectVideo(change, session, presentation) },
+        // Media3 owns lifecycle and end events even in Cast/PiP. Read its active item at each shared tick.
+        checkpoint = { _, _ -> if (session?.playbackPlayer?.isPlaying == true) session.reportProgress() },
+        progress = { _, _ -> },
+        ended = {},
+        seek = { actions.onPlayerControlSeek(selected, it) },
+        intent = { actions.onPlayerControlIntentChanged(selected, it) },
+        speed = { actions.onSettingsChange(state.settings.copy(playerSpeed = it)) },
+        subtitles = if (session != null && controller != null) {
+            rememberSubtitleTools(controller, session.playerView.value, state.forcedOfflineMode)
+        } else null,
+        pictureInPicture = actions.onEnterPictureInPicture.takeIf {
+            input != null && state.canUsePictureInPicture && controller?.isRemotePlayback != true
+        },
+        openBrowser = { target ->
+            if (openExternalUrl(context, target.url, siteError, excludeApp = target.isTitle)) {
+                controller?.onExternalOpened?.invoke()
+            }
+        },
+        platformActions = {
+            androidPlayerActions(
+                state, video.hasActiveVoiceSubscription(presentation.videos),
+                { actions.onToggleVideoSubscription(video) }, controller,
+            )
+        },
+    )
+}
+
+private fun PlayerScreenActions.selectVideo(
+    change: PlayerSelection,
+    session: NativeVideoPlayerRuntimeSession?,
+    presentation: PlayerScreenPresentation,
+) {
+    val frame = session?.player as? YummyPlayer
+    val stream = presentation.playbackStream
+    if (frame != null && stream != null && !change.video.isOfflineAvailable &&
+        !presentation.useRetainedPlayback && !frame.hasEnded
+    ) {
+        if (change.kind == PlaybackChangeKind.Quality) {
+            if (onFrameSelection(change, stream.playbackGeneration)) frame.selectQuality(change.quality)
+            return
+        }
+        val studio = yummyVoiceSwitch(presentation.playbackVideo, stream.url, change)
+        if (studio != null && stream.playbackGeneration > 0 && frame.canSelectAudio) {
+            if (onFrameSelection(change, stream.playbackGeneration)) frame.selectAudio(change.video, studio)
+            return
+        }
+    }
+    session?.playbackActions?.pauseForSelection()
+    onSelection(change)
+}
+
+private val promptActions = setOf(InputAction.Left, InputAction.Right, InputAction.Confirm)
+
+// Ended and error actions stay on screen even after the transport has auto-hidden.
+private val PlayerRemote.controlsPinned get() = engine?.state?.value?.phase?.pinsPlayerControls == true
+private val PlayerRemote.canDismissControls get() = visible && !controlsPinned
+
 internal fun androidPlayerInput(
     remote: () -> PlayerRemote?,
     pip: Boolean,
     failed: Boolean,
+    onNavigation: () -> Unit = {},
     retry: () -> Unit,
 ) = PlayerInputController(
-    controlsVisible = { !pip && !failed && remote()?.visible == true },
+    controlsVisible = { !pip && !failed && remote()?.canDismissControls == true },
     hideControls = {
-        val active = remote()?.takeIf { !pip && !failed && it.visible }
+        val active = remote()?.takeIf { !pip && !failed && it.canDismissControls }
         active?.hide()
         active != null
     },
@@ -160,8 +237,10 @@ internal fun androidPlayerInput(
             InputAction.Pause -> active.setPlaying(false)
             InputAction.PlayPause -> if (failed) retry() else active.toggle()
             InputAction.Left, InputAction.Right, InputAction.Up, InputAction.Down, InputAction.Confirm -> {
-                // Once visible, Compose handles focus traversal and activation on the actual child.
-                if (active.visible) return@handle false
+                // A focused skip/watch prompt can outlive the transport bar.
+                if (failed || active.controlsPinned || active.visible) return@handle false
+                if (active.promptFocused && event.action in promptActions) return@handle false
+                onNavigation()
                 active.show()
             }
             else -> return@handle false

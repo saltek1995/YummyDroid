@@ -110,27 +110,7 @@ internal fun ProfileDialog(
         }
     }
     val inboxOpen = ClientAccountPage.Alerts in navigation.pages
-    val register = callbacks.onRegisterModalInputActionHandler
-    val back by rememberUpdatedState { action: InputAction ->
-        when {
-            action != InputAction.Back || navigation.current !== top -> false
-            top === ClientAccountPage.Alerts -> {
-                closeNotice()
-                true
-            }
-            top != null && (top is ClientAccountPage.Subscriptions || inboxOpen) -> {
-                navigation.dismiss(top)
-                true
-            }
-            else -> false
-        }
-    }
-    DisposableEffect(top, inboxOpen, register) {
-        if (inboxOpen || top is ClientAccountPage.Subscriptions) {
-            register { back(it) }
-        } else register(null)
-        onDispose { register(null) }
-    }
+    ProfileBackHandler(navigation, top, inboxOpen, callbacks.onRegisterModalInputActionHandler, ::closeNotice)
     if (top == null || inboxOpen) ProfileRootDialog(
         auth = state.auth,
         scroll = scroll,
@@ -138,17 +118,62 @@ internal fun ProfileDialog(
         onOpenPage = ::open,
         onOpenSite = {
             profile?.let { currentProfile ->
-                openExternalUrl(
-                    context = context,
-                    url = currentProfile.siteProfileUrl(state.siteBaseUrl),
-                    errorMessage = openSiteError,
-                    excludeApp = true,
-                )
+                openExternalUrl(context, currentProfile.siteProfileUrl(state.siteBaseUrl), openSiteError, excludeApp = true)
             }
         },
         onLogout = callbacks.onLogout,
         onDismiss = callbacks.onDismiss,
     )
+    ProfilePageDialogs(
+        state, callbacks, navigation, notice, ::closeNotice, { noticeId = it },
+        openSite = { url, excludeApp -> openExternalUrl(context, url, openSiteError, excludeApp) },
+        content = content,
+    )
+}
+
+@Composable
+private fun ProfileBackHandler(
+    navigation: ClientAccountNavigation,
+    top: ClientAccountPage?,
+    inboxOpen: Boolean,
+    register: (((InputAction) -> Boolean)?) -> Unit,
+    closeNotice: () -> Unit,
+) {
+    val handlesBack = inboxOpen || top is ClientAccountPage.Subscriptions
+    val back by rememberUpdatedState { action: InputAction ->
+        when {
+            action != InputAction.Back || navigation.current !== top -> false
+            top === ClientAccountPage.Alerts -> {
+                closeNotice()
+                true
+            }
+            top != null && handlesBack -> {
+                navigation.dismiss(top)
+                true
+            }
+            else -> false
+        }
+    }
+    DisposableEffect(top, inboxOpen, register) {
+        if (handlesBack) {
+            register { back(it) }
+        } else register(null)
+        onDispose { register(null) }
+    }
+}
+
+@Composable
+private fun ProfilePageDialogs(
+    state: ProfileDialogState,
+    callbacks: ProfileDialogCallbacks,
+    navigation: ClientAccountNavigation,
+    notice: SiteNotification?,
+    closeNotice: () -> Unit,
+    openNotice: (Long) -> Unit,
+    openSite: (String, Boolean) -> Boolean,
+    content: @Composable (ClientAccountNavigation, ClientAccountPage, Boolean, () -> Unit) -> Unit,
+) {
+    val profile = state.auth.profile
     ClientAccountDialogs(navigation, includeCatalogPages = true) { page, visible, dismiss ->
         when (page) {
             is ClientAccountPage.Subscriptions -> if (profile != null) ProfileSubscriptionsDialog(
@@ -178,8 +203,8 @@ internal fun ProfileDialog(
                             openCollection = pages?.let { catalog ->
                                 { id -> catalog.open(ClientCatalogRoute.collection(id), CatalogOrigin.Profile) }
                             },
-                            openSite = { url, excludeApp -> openExternalUrl(context, url, openSiteError, excludeApp) },
-                            openDialog = { noticeId = it },
+                            openSite = openSite,
+                            openDialog = openNotice,
                             navigation = navigation.takeIf { community != null },
                         )
                     },
@@ -187,10 +212,10 @@ internal fun ProfileDialog(
                     onMarkAllRead = callbacks.onMarkAllProfileNotificationsRead,
                     onDelete = callbacks.onDeleteProfileNotification,
                     onRefresh = callbacks.onRefreshProfileNotifications,
-                    onDismiss = ::closeNotice,
+                    onDismiss = closeNotice,
                 )
                 if (notice != null) NotificationDetail(
-                    notice, scrollKey = LocalAppNavigationController.current::scrollFocusedRegion, onDismiss = ::closeNotice,
+                    notice, scrollKey = LocalAppNavigationController.current::scrollFocusedRegion, onDismiss = closeNotice,
                 )
             }
             else -> content(navigation, page, visible, dismiss)
@@ -240,16 +265,17 @@ internal fun OfflineProfileDialog(state: YummyDroidUiState, runtime: YummyDroidA
     val scroll = rememberScrollState()
     var returnSection by rememberSaveable(viewer?.id) { mutableStateOf<ProfileMenuEntry?>(null) }
     val back = { section = null }
-    when {
-        state.auth.loading -> Unit
-        section == ProfileMenuEntry.Library && viewer != null -> {
+    val signedIn = !state.auth.loading && viewer != null
+    if (signedIn) when (section) {
+        ProfileMenuEntry.Library -> {
             LibraryDialog(state = state, onOpenAnime = runtime.onOpenSubscribedAnime, onDismiss = back)
             return
         }
-        section == ProfileMenuEntry.Notifications && viewer != null -> {
+        ProfileMenuEntry.Notifications -> {
             OfflineProfileNotificationsDialog(viewer.id, back)
             return
         }
+        else -> Unit
     }
 
     ShelfDialog(
@@ -277,7 +303,7 @@ internal fun OfflineProfileDialog(state: YummyDroidUiState, runtime: YummyDroidA
         },
         confirmButton = null,
     )
-    if (section == ProfileMenuEntry.SignOut && viewer != null && !state.auth.loading) {
+    if (section == ProfileMenuEntry.SignOut && signedIn) {
         ConfirmSignOut(back) {
             runtime.onProfileDialogOpenChange(false)
             runtime.actions.onLogout()

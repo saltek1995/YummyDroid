@@ -72,19 +72,7 @@ internal fun AndroidTitleActions(
         },
         onReset = onReset,
         target = { index, _ -> with(focus) { Modifier.actionModifier(index) } },
-        modalInput = { dismiss ->
-            val currentDismiss by rememberUpdatedState(dismiss)
-            val register = actions.onRegisterModalInputActionHandler
-            DisposableEffect(dismiss != null, register) {
-                if (dismiss != null) {
-                    register { action ->
-                        if (action == InputAction.Back) currentDismiss?.invoke()
-                        action == InputAction.Back
-                    }
-                } else register(null)
-                onDispose { register(null) }
-            }
-        },
+        modalInput = { dismiss -> TitleModalInput(dismiss, actions.onRegisterModalInputActionHandler) },
     ) {
         if (model.showMarkPanel && model.animeMark is LoadState.Error) {
             InlineErrorMessage(message = model.animeMark.message)
@@ -93,5 +81,19 @@ internal fun AndroidTitleActions(
                 modifier = with(focus) { Modifier.actionModifier(TitleToolId.Favorite.focus + 1) },
             )
         }
+    }
+}
+
+@Composable
+private fun TitleModalInput(dismiss: (() -> Unit)?, register: (((InputAction) -> Boolean)?) -> Unit) {
+    val currentDismiss by rememberUpdatedState(dismiss)
+    DisposableEffect(dismiss != null, register) {
+        if (dismiss != null) {
+            register { action ->
+                if (action == InputAction.Back) currentDismiss?.invoke()
+                action == InputAction.Back
+            }
+        } else register(null)
+        onDispose { register(null) }
     }
 }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -34,6 +35,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
@@ -125,6 +127,45 @@ internal fun ShelfDialog(
     messageReturnFocus: FocusRequester? = null,
     modeless: Boolean = false,
 ) {
+    ShelfDialogHost(modeless, onDismissRequest) { anchored ->
+        val layout = dialogPanelLayout(maxPanelWidth, preferredPanelHeight, anchored)
+        ShelfDialogSurface(layout, paneTitle, onDismissRequest, modeless, edgeToEdge) {
+            if (edgeToEdge) {
+                Box(Modifier.fillMaxWidth()) { text() }
+                return@ShelfDialogSurface
+            }
+            if (actions != null) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = layout.gap),
+                    horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(YummySpacing.sm),
+                ) { actions() }
+            }
+            Box(
+                Modifier.weight(1f, fill = layout.fixedHeight != null).fillMaxWidth()
+                    .then(if (scrollBody) Modifier.dialogBodyScroll(messageReturnFocus) else Modifier),
+            ) {
+                ProvideTextStyle(MaterialTheme.typography.bodyMedium, text)
+            }
+            if (confirmButton == null && dismissButton == null) return@ShelfDialogSurface
+            DialogActionGroup(
+                modifier = Modifier.fillMaxWidth().heightIn(max = layout.footerLimit)
+                    .dialogVerticalScroll(rememberScrollState())
+                    .padding(top = layout.gap),
+            ) {
+                dismissButton?.invoke()
+                confirmButton?.invoke()
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShelfDialogHost(
+    modeless: Boolean,
+    onDismissRequest: () -> Unit,
+    content: @Composable BoxWithConstraintsScope.(anchored: Boolean) -> Unit,
+) {
     // Each modal has its own window. Carry the mode used to open it across that boundary once.
     val owner = LocalInputModeManager.current
     val openedWithKeys = remember { owner.inputMode == InputMode.Keyboard }
@@ -139,80 +180,7 @@ internal fun ShelfDialog(
         val container = if (modeless) Modifier.fillMaxSize() else Modifier.observeNavigationInput()
         BoxWithConstraints(container, contentAlignment = Alignment.Center) {
             if (!modeless && anchor == null) DialogBackdrop(onDismissRequest)
-            val short = maxHeight < 400.dp
-            val margin = when {
-                short || maxWidth < 320.dp -> 8.dp
-                maxWidth < 600.dp -> 14.dp
-                else -> 24.dp
-            }
-            val width = minOf(maxPanelWidth, (maxWidth - margin * 2).coerceAtLeast(1.dp))
-            val verticalMargin = if (maxHeight < 500.dp) minOf(margin, 16.dp) else margin
-            val height = if (anchor != null) maxHeight else (maxHeight - verticalMargin * 2).coerceAtLeast(1.dp)
-            // Async panels keep the same bounds through loading, errors and short/long results.
-            val panelHeight = preferredPanelHeight?.coerceIn(1.dp, height)
-            val inset = when {
-                short || width < 280.dp -> YummySpacing.sm
-                width < 400.dp -> YummySpacing.md
-                else -> YummySpacing.lg
-            }
-            val gap = if (short) YummySpacing.sm else YummySpacing.md
-            val colors = MaterialTheme.colorScheme
-            CompositionLocalProvider(
-                LocalShelfOverlayInsets provides PaddingValues(0.dp),
-                LocalDialogPanel provides !edgeToEdge,
-            ) {
-                Surface(
-                    modifier = Modifier.width(width).heightIn(min = panelHeight ?: 0.dp, max = panelHeight ?: height)
-                        .semantics {
-                            this.paneTitle = paneTitle
-                            dismiss {
-                                onDismissRequest()
-                                true
-                            }
-                        }
-                        .then(
-                            if (modeless) Modifier.observeNavigationInput().bindDialogInput(onDismissRequest)
-                                .focusGroup().yummyAppearMotion(scaleFrom = 1f)
-                            else Modifier.dialogNavigation(onDismissRequest).yummyDialogMotion(),
-                        ),
-                    shape = ShelfPanelShape,
-                    shadowElevation = if (modeless) 16.dp else 0.dp,
-                    border = ShelfPanelBorder,
-                    color = ShelfPanelColor,
-                    contentColor = colors.onSurface,
-                ) {
-                    Column(Modifier.padding(if (edgeToEdge) YummySpacing.xs else inset)) {
-                        if (edgeToEdge) {
-                            Box(Modifier.fillMaxWidth()) { text() }
-                            return@Column
-                        }
-                        if (actions != null) {
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth().padding(bottom = gap),
-                                horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm, Alignment.End),
-                                verticalArrangement = Arrangement.spacedBy(YummySpacing.sm),
-                            ) { actions() }
-                        }
-                        Box(
-                            Modifier.weight(1f, fill = panelHeight != null).fillMaxWidth()
-                                .then(if (scrollBody) Modifier.dialogBodyScroll(messageReturnFocus) else Modifier),
-                        ) {
-                            ProvideTextStyle(MaterialTheme.typography.bodyMedium, text)
-                        }
-                        if (confirmButton == null && dismissButton == null) return@Column
-                        val twoRows = YummySizes.actionSize * 2 + YummySpacing.sm + gap
-                        val footerLimit = maxOf(height * .45f, minOf(twoRows, height * .60f))
-                        DialogActionGroup(
-                            modifier = Modifier.fillMaxWidth().heightIn(max = footerLimit)
-                                .dialogVerticalScroll(rememberScrollState())
-                                .padding(top = gap),
-                        ) {
-                            dismissButton?.invoke()
-                            confirmButton?.invoke()
-                        }
-                    }
-                }
-            }
+            content(anchor != null)
         }
     }
     if (modeless) {
@@ -228,6 +196,87 @@ internal fun ShelfDialog(
     }
 }
 
+private class DialogPanelLayout(val width: Dp, val height: Dp, val fixedHeight: Dp?, short: Boolean) {
+    val inset = when {
+        short || width < 280.dp -> YummySpacing.sm
+        width < 400.dp -> YummySpacing.md
+        else -> YummySpacing.lg
+    }
+    val gap = if (short) YummySpacing.sm else YummySpacing.md
+    val footerLimit: Dp
+        get() {
+            val twoRows = YummySizes.actionSize * 2 + YummySpacing.sm + gap
+            return maxOf(height * .45f, minOf(twoRows, height * .60f))
+        }
+}
+
+private fun BoxWithConstraintsScope.dialogPanelLayout(
+    maxPanelWidth: Dp,
+    preferredPanelHeight: Dp?,
+    anchored: Boolean,
+): DialogPanelLayout {
+    val short = maxHeight < 400.dp
+    val margin = when {
+        short || maxWidth < 320.dp -> 8.dp
+        maxWidth < 600.dp -> 14.dp
+        else -> 24.dp
+    }
+    val width = minOf(maxPanelWidth, (maxWidth - margin * 2).coerceAtLeast(1.dp))
+    val verticalMargin = if (maxHeight < 500.dp) minOf(margin, 16.dp) else margin
+    val height = if (anchored) maxHeight else (maxHeight - verticalMargin * 2).coerceAtLeast(1.dp)
+    // Async panels keep the same bounds through loading, errors and short/long results.
+    return DialogPanelLayout(width, height, preferredPanelHeight?.coerceIn(1.dp, height), short)
+}
+
+@Composable
+private fun ShelfDialogSurface(
+    layout: DialogPanelLayout,
+    paneTitle: String,
+    onDismissRequest: () -> Unit,
+    modeless: Boolean,
+    edgeToEdge: Boolean,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    CompositionLocalProvider(
+        LocalShelfOverlayInsets provides PaddingValues(0.dp),
+        LocalDialogPanel provides !edgeToEdge,
+    ) {
+        Surface(
+            modifier = Modifier.width(layout.width)
+                .heightIn(min = layout.fixedHeight ?: 0.dp, max = layout.fixedHeight ?: layout.height)
+                .semantics {
+                    this.paneTitle = paneTitle
+                    dismiss {
+                        onDismissRequest()
+                        true
+                    }
+                }
+                .then(
+                    if (modeless) Modifier.observeNavigationInput().bindDialogInput(onDismissRequest)
+                        .focusGroup().yummyAppearMotion(scaleFrom = 1f)
+                    else Modifier.dialogNavigation(onDismissRequest).yummyDialogMotion(),
+                ),
+            shape = ShelfPanelShape,
+            shadowElevation = if (modeless) 16.dp else 0.dp,
+            border = ShelfPanelBorder,
+            color = ShelfPanelColor,
+            contentColor = colors.onSurface,
+        ) {
+            Column(Modifier.padding(if (edgeToEdge) YummySpacing.xs else layout.inset), content = content)
+        }
+    }
+}
+
+private fun KeyEvent.dialogScrollDistance(viewport: Int): Float? {
+    if (!unmodified()) return null
+    return when (key) {
+        Key.DirectionDown -> viewport * .6f
+        Key.DirectionUp -> -viewport * .6f
+        else -> pageScrollDistance(key, viewport)
+    }
+}
+
 @Composable
 internal fun Modifier.dialogBodyScroll(returnFocus: FocusRequester?): Modifier {
     val scroll = rememberScrollState()
@@ -236,12 +285,7 @@ internal fun Modifier.dialogBodyScroll(returnFocus: FocusRequester?): Modifier {
     val scope = rememberCoroutineScope()
     return focusRing(YummyRadii.mediumShape)
         .navigationKeyPolicy { event ->
-            if (!event.unmodified()) return@navigationKeyPolicy false
-            val distance = when (event.key) {
-                Key.DirectionDown -> scroll.viewportSize * .6f
-                Key.DirectionUp -> -scroll.viewportSize * .6f
-                else -> pageScrollDistance(event.key, scroll.viewportSize) ?: return@navigationKeyPolicy false
-            }
+            val distance = event.dialogScrollDistance(scroll.viewportSize) ?: return@navigationKeyPolicy false
             if (event.type == KeyEventType.KeyDown) {
                 if (event.key == Key.DirectionDown && !scroll.canScrollForward) returnFocus.requestFocusSafely()
                 else scope.launch { scroll.scrollBy(distance) }

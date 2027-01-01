@@ -7,7 +7,6 @@
     <string name="saved_threads_read_only">Только чтение</string>
     <string name="saved_threads_clear">Очистить обсуждения</string>
     <string name="saved_threads_cleared">Копии удалены</string>
-    <string name="saved_threads_error">Не удалось прочитать или сохранить обсуждения на устройстве.</string>
     <string name="saved_threads_time">Копия от %1$s · Только чтение</string>
     <string name="saved_threads_truncated">Сохранена только часть длинного обсуждения.</string>
     <string name="saved_threads_anime">Аниме №%1$d</string>

@@ -13,15 +13,17 @@ import android.os.IBinder
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.core.app.NotificationCompat
-import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import java.io.EOFException
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -41,10 +43,12 @@ import me.yummydroid.app.data.updateAssetName
 import me.yummydroid.app.data.withCancellableResponse
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.ResponseBody
 
 // UpdateDownloadRuntime
 internal class UpdateDownloadRuntime(
     private val service: UpdateDownloadService,
+    private val client: OkHttpClient? = null,
 ) {
     fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -64,7 +68,7 @@ internal class UpdateDownloadRuntime(
     }
 
     suspend fun downloadAndInstall(request: UpdateApk) {
-        val pending = service.prepareUpdateApk(request, updateApkClient) { downloaded, total ->
+        val pending = service.prepareUpdateApk(request, client ?: updateApkClient) { downloaded, total ->
             notifyProgress(updateDownloadProgress(downloaded, total), downloaded, total)
         }
         withContext(Dispatchers.Main.immediate) {
@@ -78,8 +82,11 @@ internal class UpdateDownloadRuntime(
     }
 
     fun notifyFailure(throwable: Throwable) {
-        val message = if (throwable is UpdateVerificationException) service.getString(R.string.update_verification_failed)
-            else throwable.message.orEmpty()
+        val message = when (throwable) {
+            is UpdateVerificationException -> service.getString(R.string.update_verification_failed)
+            is EOFException -> service.getString(R.string.ui_update_incomplete)
+            else -> throwable.message.orEmpty()
+        }
         notifyDone(service.getString(R.string.ui_update_download_failed), message)
     }
 
@@ -121,22 +128,23 @@ internal class UpdateDownloadRuntime(
     private fun updateByteSize(bytes: Long): String {
         return formatByteSize(
             bytes = bytes,
-            byteUnit = service.getString(R.string.ui_unit_byte),
-            kilobyteUnit = service.getString(R.string.ui_unit_kilobyte),
-            megabyteUnit = service.getString(R.string.ui_unit_megabyte),
-            gigabyteUnit = service.getString(R.string.ui_unit_gigabyte),
+            units = ByteSizeUnits(
+                byteUnit = service.getString(R.string.ui_unit_byte),
+                kilobyteUnit = service.getString(R.string.ui_unit_kilobyte),
+                megabyteUnit = service.getString(R.string.ui_unit_megabyte),
+                gigabyteUnit = service.getString(R.string.ui_unit_gigabyte),
+            ),
         )
     }
 
     private fun notifyDone(title: String, text: String) {
-        notificationManager().notify(NOTIFICATION_ID, notification(title, 100, text, done = true))
+        notificationManager().notify(NOTIFICATION_ID, notification(title, null, text))
     }
 
     private fun notification(
         title: String,
-        progress: Int,
+        progress: Int?,
         text: String?,
-        done: Boolean = false,
     ): Notification {
         val pendingIntent = PendingIntent.getActivity(
             service,
@@ -145,13 +153,13 @@ internal class UpdateDownloadRuntime(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         return NotificationCompat.Builder(service, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setSmallIcon(if (progress == null) android.R.drawable.stat_sys_download_done else android.R.drawable.stat_sys_download)
             .setContentTitle(title)
             .setContentText(text.orEmpty())
             .setContentIntent(pendingIntent)
-            .setOngoing(!done)
+            .setOngoing(progress != null)
             .setOnlyAlertOnce(true)
-            .setProgress(100, progress.coerceIn(0, 100), progress <= 0 && !done)
+            .apply { if (progress != null) setProgress(100, progress.coerceIn(0, 100), progress <= 0) }
             .build()
     }
 
@@ -206,19 +214,23 @@ internal object UpdateInstallLauncher {
         context.lifecycleScope.launch {
             val apkFile = context.updateApkFile(pending.version)
             val valid = withContext(Dispatchers.IO) {
-                try {
-                    if (apkFile.absolutePath != pending.apkPath || !pending.isAllowed()) return@withContext false
-                    verifyUpdatePayload(apkFile, null, pending.sha256)
-                    context.verifiedUpdateVersionCode(apkFile, pending.version) == pending.versionCode
-                } catch (_: IOException) {
-                    false
-                }
+                pending.matchesArchive(context, apkFile)
             }
             if (!context.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
                 PendingUpdateInstallStore.read(context) != pending
             ) return@launch
             PendingUpdateInstallStore.clear(context)
             if (valid && pending.isAllowed()) context.startActivity(updateInstallIntent(context, apkFile))
+        }
+    }
+
+    private suspend fun PendingUpdateInstall.matchesArchive(context: Context, apkFile: File): Boolean {
+        return try {
+            if (apkFile.absolutePath != apkPath || !isAllowed()) return false
+            verifyUpdatePayload(apkFile, null, sha256)
+            context.verifiedUpdateVersionCode(apkFile, version) == versionCode
+        } catch (_: IOException) {
+            false
         }
     }
 
@@ -314,33 +326,7 @@ internal suspend fun downloadUpdateApk(
         operation.ensureActive()
         client.withCancellableResponse(request) { response ->
             if (response.code != 200) throw IOException("HTTP ${response.code}")
-            val body = response.body
-            val total = body.contentLength()
-            if (expectedSize != null && total >= 0L && total != expectedSize) throw UpdateVerificationException()
-            var downloaded = 0L
-            var lastNotifyAt = 0L
-            FileOutputStream(partial).use { output ->
-                body.byteStream().use { input ->
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                    while (true) {
-                        operation.ensureActive()
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        if (expectedSize != null && downloaded + read > expectedSize) throw UpdateVerificationException()
-                        output.write(buffer, 0, read)
-                        downloaded += read
-                        val now = System.currentTimeMillis()
-                        if (now - lastNotifyAt >= PROGRESS_UPDATE_INTERVAL_MS) {
-                            lastNotifyAt = now
-                            onProgress(downloaded, total)
-                        }
-                    }
-                }
-            }
-            operation.ensureActive()
-            if (downloaded == 0L || (total >= 0L && downloaded != total)) {
-                throw IOException("Incomplete update response")
-            }
+            response.body.writeUpdateArchive(partial, expectedSize, operation, onProgress)
         }
         operation.ensureActive()
         val versionCode = validateArchive(partial)
@@ -349,6 +335,49 @@ internal suspend fun downloadUpdateApk(
         return versionCode
     } finally {
         partial.delete()
+    }
+}
+
+private fun ResponseBody.writeUpdateArchive(
+    partial: File,
+    expectedSize: Long?,
+    operation: CoroutineContext,
+    onProgress: (Long, Long) -> Unit,
+) {
+    val total = contentLength()
+    if (expectedSize != null && total >= 0L && total != expectedSize) throw UpdateVerificationException()
+    val downloaded = FileOutputStream(partial).use { output ->
+        byteStream().use { input ->
+            input.copyUpdateBytes(output, expectedSize, operation) { onProgress(it, total) }
+        }
+    }
+    operation.ensureActive()
+    if (downloaded == 0L || (total >= 0L && downloaded != total)) {
+        throw EOFException("Incomplete update response")
+    }
+}
+
+private fun InputStream.copyUpdateBytes(
+    output: FileOutputStream,
+    expectedSize: Long?,
+    operation: CoroutineContext,
+    onProgress: (Long) -> Unit,
+): Long {
+    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+    var downloaded = 0L
+    var lastNotifyAt = 0L
+    while (true) {
+        operation.ensureActive()
+        val read = read(buffer)
+        if (read < 0) return downloaded
+        if (expectedSize != null && downloaded + read > expectedSize) throw UpdateVerificationException()
+        output.write(buffer, 0, read)
+        downloaded += read
+        val now = System.currentTimeMillis()
+        if (now - lastNotifyAt >= PROGRESS_UPDATE_INTERVAL_MS) {
+            lastNotifyAt = now
+            onProgress(downloaded)
+        }
     }
 }
 
@@ -457,6 +486,7 @@ class UpdateDownloadService : Service() {
         }
 
         fun start(context: Context, info: AppUpdateInfo) {
+            if (info.apkUrl.isBlank()) return
             val intent = Intent(context, UpdateDownloadService::class.java)
                 .putExtra(EXTRA_URL, info.apkUrl)
                 .putExtra(EXTRA_VERSION, info.version)
@@ -465,7 +495,7 @@ class UpdateDownloadService : Service() {
                 .putExtra(EXTRA_SHA256, info.apkSha256)
             val commandId = synchronized(commands) { commands.reserve(0L, null, replacePending = true) }
             try {
-                ContextCompat.startForegroundService(context, intent.putExtra(DOWNLOAD_EXTRA_COMMAND_ID, commandId))
+                context.startTransferService(intent.putExtra(DOWNLOAD_EXTRA_COMMAND_ID, commandId))
             } catch (failure: Throwable) {
                 commands.discard(commandId)
                 throw failure

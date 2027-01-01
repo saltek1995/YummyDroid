@@ -37,24 +37,28 @@ class PlayerActionGeometryTest {
 
     @Test
     fun actionsNeverOverlapAndUseAllAvailableSlotsAcrossWindowSizes() {
-        for (width in 180..1800) for (count in 0..12) {
-            val layout = playerBarLayout(width.dp, count)
-            val group = if (layout.stepIcons) 5 else 3
-            val right = layout.inline + if (layout.overflow) 1 else 0
-            val end = layout.transportStart + layout.slot * group
-            val available = width.dp - layout.slot * right
-            val center = (width.dp - layout.slot * group) / 2
-            assertTrue(layout.transportStart >= 0.dp && layout.transportStart <= center)
-            assertTrue(end <= available, "$width $count $layout")
-            assertEquals(layout.inline < count, layout.overflow)
-            if (count == 0 || center + layout.slot * group + 8.dp <= available) {
-                assertEquals(center, layout.transportStart)
-            } else {
-                assertEquals((available - 8.dp).value, end.value, 0.001f, "width=$width")
-            }
-            if (layout.overflow) {
-                assertTrue(layout.slot * (group + right + 1) + 8.dp > width.dp)
-            }
+        for (width in 180..1800) {
+            for (count in 0..12) assertActionLayout(width, count)
+        }
+    }
+
+    private fun assertActionLayout(width: Int, count: Int) {
+        val layout = playerBarLayout(width.dp, count)
+        val group = if (layout.stepIcons) 5 else 3
+        val right = layout.inline + if (layout.overflow) 1 else 0
+        val end = layout.transportStart + layout.slot * group
+        val available = width.dp - layout.slot * right
+        val center = (width.dp - layout.slot * group) / 2
+        assertTrue(layout.transportStart >= 0.dp && layout.transportStart <= center)
+        assertTrue(end <= available, "$width $count $layout")
+        assertEquals(layout.inline < count, layout.overflow)
+        if (count == 0 || center + layout.slot * group + 8.dp <= available) {
+            assertEquals(center, layout.transportStart)
+        } else {
+            assertEquals((available - 8.dp).value, end.value, 0.001f, "width=$width")
+        }
+        if (layout.overflow) {
+            assertTrue(layout.slot * (group + right + 1) + 8.dp > width.dp)
         }
     }
 }

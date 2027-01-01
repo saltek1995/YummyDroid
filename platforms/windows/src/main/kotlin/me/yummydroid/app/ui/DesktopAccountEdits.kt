@@ -52,13 +52,14 @@ internal class DesktopAccountEdits(
     val pending get() = state.pending
     var editor: DesktopTitleMarks? = null
 
+    private val storage = ClientOfflineAccountActions(directory, { login.takeIf { active() } }, api, connected = ::canSend)
     private val runtime: ClientAccountEditRuntime = ClientAccountEditRuntime(
         scope = scope,
         sessions = sessions,
         currentSession = ::currentSession,
         edits = { state },
         update = { if (active()) state = it(state) },
-        storage = ClientOfflineAccountActions(directory, { login.takeIf { active() } }, api, connected = ::canSend),
+        storage = storage,
         connected = connected,
         applied = { _, action, confirmed -> applied(action, confirmed) },
         awaitDirectEdits = { awaitDirectEdits() },
@@ -102,6 +103,11 @@ internal class DesktopAccountEdits(
         runtime.deferFailure(owner, action, error)
 
     suspend fun awaitWrites() = runtime.awaitWrites()
+
+    suspend fun hasPendingEdits(profileId: Long): Boolean {
+        awaitWrites()
+        return profileId != owner || !active() || storage.pending(owner).isNotEmpty()
+    }
 
     private fun publish(update: ClientTitleMarkUpdate<Unit>) {
         editor?.takeIf { it.animeId == update.animeId }?.applyMark(update)

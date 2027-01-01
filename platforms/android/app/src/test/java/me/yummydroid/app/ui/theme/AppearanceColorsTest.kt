@@ -1,5 +1,6 @@
 package me.yummydroid.app.ui.theme
 
+import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
@@ -48,39 +49,41 @@ class AppearanceColorsTest {
             check(colors.onPrimary, colors.primary)
             check(colors.onSecondaryContainer, colors.secondaryContainer)
             check(colors.onSurfaceVariant, colors.secondaryContainer)
-            if (light) {
-                for (surface in listOf(colors.background, colors.surface, colors.secondaryContainer)) {
-                    check(colors.onSurface.copy(alpha = 0.70f).compositeOver(surface), surface)
-                    check(colors.onSurfaceVariant.copy(alpha = YummyAlpha.disabledLightContent).compositeOver(surface), surface)
-                }
-                val row = colors.surfaceVariant.copy(alpha = YummyAlpha.rowSurface).compositeOver(colors.surface)
-                fun saving(ink: Color) = ink.copy(alpha = YummyAlpha.disabledLightContent).compositeOver(row)
-                check(saving(colors.onSurface), row)
-                check(saving(colors.onSurfaceVariant), row)
-                check(saving(colors.onPrimary), saving(colors.primary))
-                for (score in 0..10) check(saving(ratingColorForSiteScale(score.toDouble(), true)), row)
-                for (opacity in listOf(0.11f, 0.15f)) {
-                    val selected = colors.primary.copy(alpha = opacity).compositeOver(colors.background)
-                    check(colors.primary, selected)
-                    check(colors.onSurfaceVariant, selected)
-                }
-                check(colors.onPrimary, lerp(colors.primary, colors.onPrimary, 0.14f))
-                check(colors.onPrimaryContainer, colors.primaryContainer)
-                check(colors.onError, colors.error)
-                check(colors.onErrorContainer, colors.errorContainer)
-                check(colors.onTertiaryContainer, colors.tertiaryContainer)
-                check(colors.inverseOnSurface, colors.inverseSurface)
-                check(colors.inversePrimary, colors.inverseSurface)
-                for (foreground in listOf(colors.primary, colors.onSurface, colors.onSurfaceVariant, colors.error)) {
-                    check(foreground, colors.surfaceDim)
-                }
-            }
+            if (light) assertLightPaletteContrast(colors, ::check)
             for (background in listOf(colors.background, colors.surface)) {
                 check(colors.primary, background)
                 check(colors.onSurface, background)
                 check(colors.onSurfaceVariant, background)
                 for (score in listOf(4.0, 6.0, 8.0)) check(ratingColorForSiteScale(score, light), background)
             }
+        }
+    }
+
+    private fun assertLightPaletteContrast(colors: ColorScheme, check: (Color, Color) -> Unit) {
+        for (surface in listOf(colors.background, colors.surface, colors.secondaryContainer)) {
+            check(colors.onSurface.copy(alpha = 0.70f).compositeOver(surface), surface)
+            check(colors.onSurfaceVariant.copy(alpha = YummyAlpha.disabledLightContent).compositeOver(surface), surface)
+        }
+        val row = colors.surfaceVariant.copy(alpha = YummyAlpha.rowSurface).compositeOver(colors.surface)
+        fun saving(ink: Color) = ink.copy(alpha = YummyAlpha.disabledLightContent).compositeOver(row)
+        check(saving(colors.onSurface), row)
+        check(saving(colors.onSurfaceVariant), row)
+        check(saving(colors.onPrimary), saving(colors.primary))
+        for (score in 0..10) check(saving(ratingColorForSiteScale(score.toDouble(), true)), row)
+        for (opacity in listOf(0.11f, 0.15f)) {
+            val selected = colors.primary.copy(alpha = opacity).compositeOver(colors.background)
+            check(colors.primary, selected)
+            check(colors.onSurfaceVariant, selected)
+        }
+        check(colors.onPrimary, lerp(colors.primary, colors.onPrimary, 0.14f))
+        check(colors.onPrimaryContainer, colors.primaryContainer)
+        check(colors.onError, colors.error)
+        check(colors.onErrorContainer, colors.errorContainer)
+        check(colors.onTertiaryContainer, colors.tertiaryContainer)
+        check(colors.inverseOnSurface, colors.inverseSurface)
+        check(colors.inversePrimary, colors.inverseSurface)
+        for (foreground in listOf(colors.primary, colors.onSurface, colors.onSurfaceVariant, colors.error)) {
+            check(foreground, colors.surfaceDim)
         }
     }
 }

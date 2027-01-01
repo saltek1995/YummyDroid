@@ -10,6 +10,22 @@ import kotlin.test.assertNotNull
 
 class HlsPlaylistTest {
     @Test
+    fun aHighBitrateAudioOnlyRenditionIsNotAnAlternateVideo() {
+        val master = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=640000,CODECS="mp4a.40.2"
+            audio.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=500000,CODECS="avc1.42001e,mp4a.40.2"
+            movie.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=200000
+            unknown.m3u8
+        """.trimIndent()
+        val base = "https://example.test/"
+        assertEquals(base + "movie.m3u8", master.selectBestHlsVariant(base, PreferredQuality.Auto)?.url)
+        assertEquals(listOf("movie.m3u8", "unknown.m3u8"), master.hlsVariants(base).map { it.url.removePrefix(base) })
+    }
+
+    @Test
     fun invalidOrAmbiguousRangesCannotBecomeWholeFileDownloads() {
         for (invalid in listOf("0@0", "2@-1", "2@9223372036854775807", "2@", "2", "abc")) {
             assertFailsWith<IOException>(invalid) {

@@ -1,13 +1,14 @@
 package me.yummydroid.app.data
 
 import kotlin.test.Test
+import kotlinx.coroutines.runBlocking
 import kotlin.test.assertEquals
 import java.nio.file.Files
 import kotlinx.serialization.json.jsonObject
 
 class SourceQualityNormalizationTest {
     @Test
-    fun sourceChangesCannotReuseQualityCacheForTheSameVideoId() {
+    fun sourceChangesCannotReuseQualityCacheForTheSameVideoId() = runBlocking {
         val directory = Files.createTempDirectory("source-quality-identity").toFile()
         val storage = SourceQualityCacheStorage(directory.resolve("qualities.json"))
         val video = VideoVariant(
@@ -24,13 +25,13 @@ class SourceQualityNormalizationTest {
                 video.copy(player = "Other"), video.copy(dubbing = "Other"), video.copy(episode = "2"),
             ).forEach { changed -> assertEquals(emptyList(), storage.applyTo(listOf(changed)).single().sourceQualities) }
         } finally {
-            storage.clear()
-            directory.deleteRecursively()
+            storage.clearAsync().await()
+            check(directory.delete())
         }
     }
 
     @Test
-    fun savingPrunesExpiredQualitiesButKeepsTheInclusiveTtlBoundary() = kotlinx.coroutines.runBlocking {
+    fun savingPrunesExpiredQualitiesButKeepsTheInclusiveTtlBoundary() = runBlocking {
         val directory = Files.createTempDirectory("source-quality-expiration").toFile()
         val file = directory.resolve("qualities.json")
         var now = 1_000_000L
@@ -62,13 +63,13 @@ class SourceQualityNormalizationTest {
             storage.awaitPersistence()
             assertEquals(setOf("3"), AppJson.parseToJsonElement(file.readText()).jsonObject.keys)
         } finally {
-            storage.clear()
-            directory.deleteRecursively()
+            storage.clearAsync().await()
+            check(directory.delete())
         }
     }
 
     @Test
-    fun clearingSourceQualitiesInvalidatesEveryStorageInstanceAndCannotResurrectOldEntries() {
+    fun clearingSourceQualitiesInvalidatesEveryStorageInstanceAndCannotResurrectOldEntries() = runBlocking {
         val directory = Files.createTempDirectory("source-quality-cache").toFile()
         val first = SourceQualityCacheStorage(directory.resolve("qualities.json"))
         val second = SourceQualityCacheStorage(directory.resolve("qualities.json"))
@@ -89,8 +90,8 @@ class SourceQualityNormalizationTest {
             assertEquals(emptyList(), restored[0].sourceQualities)
             assertEquals(listOf(SourceQuality(720)), restored[1].sourceQualities)
         } finally {
-            first.clear()
-            directory.deleteRecursively()
+            first.clearAsync().await()
+            check(directory.delete())
         }
     }
 

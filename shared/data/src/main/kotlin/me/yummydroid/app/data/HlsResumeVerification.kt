@@ -2,12 +2,14 @@ package me.yummydroid.app.data
 
 import java.io.EOFException
 import java.io.IOException
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.Serializable
 import okhttp3.OkHttpClient
+import okhttp3.Response
 
 /** Durable offsets in the same commit as the media cursor. No URLs or session credentials. */
 @Serializable
@@ -95,38 +97,54 @@ internal suspend fun HlsRenewal.matchesPrefix(
             if (size !in 1L..64L * 1024 * 1024 || part.range?.let { it.last - it.first + 1 != size } == true) return false
             currentCoroutineContext().ensureActive()
             return client.withCancellableResponse(stream.downloadRequest(part.url, part.range)) { response ->
-                if (!response.isSuccessful) throw downloadHttpFailure(response.code)
-                val type = response.body.contentType()
-                val ranges = response.headers("Content-Range")
-                val validRange = if (part.range == null) response.code == 200 && ranges.isEmpty()
-                    else response.code == 206 && parseDownloadContentRange(ranges.singleOrNull()) == part.range
-                if (!validRange || type?.type == "text" || type?.subtype in listOf("json", "xml", "vnd.apple.mpegurl", "x-mpegurl") ||
-                    response.headers("Content-Encoding").any { !it.equals("identity", true) }
-                ) throw IOException("Invalid HLS verification response")
-                val length = response.body.contentLength()
-                if (length != -1L && length != size) throw IOException("Unexpected HLS verification length")
-                val input = response.body.byteStream()
-                val remote = ByteArray(32 * 1024)
-                val local = ByteBuffer.allocate(remote.size)
-                file.position(start)
-                var remaining = size
-                var equal = true
-                while (remaining > 0) {
-                    currentCoroutineContext().ensureActive()
-                    val count = input.read(remote, 0, minOf(remaining, remote.size.toLong()).toInt())
-                    if (count <= 0) throw EOFException("Incomplete HLS verification response")
-                    limiter.throttle(count.toLong())
-                    local.clear()
-                    local.limit(count)
-                    while (local.hasRemaining()) if (file.read(local) <= 0) throw EOFException("Incomplete local fragment")
-                    for (i in 0 until count) if (remote[i] != local.array()[i]) equal = false
-                    remaining -= count
-                }
-                if (input.read() != -1) throw IOException("Oversized HLS verification response")
-                equal
+                response.validateVerification(part, size)
+                file.matchesFragment(start, size, response.body.byteStream(), limiter)
             }
         }
         matches(0, 0, offsets.initEnd) && matches(1, offsets.initEnd, offsets.firstEnd) &&
             (saved.completed == 2 || matches(saved.completed - 1, offsets.lastStart, saved.bytes))
     }
+}
+
+private fun Response.hasExpectedRange(range: LongRange?): Boolean {
+    val ranges = headers("Content-Range")
+    return if (range == null) code == 200 && ranges.isEmpty()
+    else code == 206 && parseDownloadContentRange(ranges.singleOrNull()) == range
+}
+
+private fun Response.validateVerification(part: OfflineHlsPart, size: Long) {
+    if (!isSuccessful) throw downloadHttpFailure(code)
+    val type = body.contentType()
+    val unsupportedType = type?.type == "text" || type?.subtype in listOf("json", "xml", "vnd.apple.mpegurl", "x-mpegurl")
+    if (!hasExpectedRange(part.range) || unsupportedType || headers("Content-Encoding").any { !it.equals("identity", true) }) {
+        throw IOException("Invalid HLS verification response")
+    }
+    val length = body.contentLength()
+    if (length != -1L && length != size) throw IOException("Unexpected HLS verification length")
+}
+
+private suspend fun FileChannel.matchesFragment(
+    start: Long,
+    size: Long,
+    input: InputStream,
+    limiter: DownloadBandwidthLimiter,
+): Boolean {
+    val remote = ByteArray(32 * 1024)
+    val local = ByteBuffer.allocate(remote.size)
+    position(start)
+    var remaining = size
+    var equal = true
+    while (remaining > 0) {
+        currentCoroutineContext().ensureActive()
+        val count = input.read(remote, 0, minOf(remaining, remote.size.toLong()).toInt())
+        if (count <= 0) throw EOFException("Incomplete HLS verification response")
+        limiter.throttle(count.toLong())
+        local.clear()
+        local.limit(count)
+        while (local.hasRemaining()) if (read(local) <= 0) throw EOFException("Incomplete local fragment")
+        for (i in 0 until count) if (remote[i] != local.array()[i]) equal = false
+        remaining -= count
+    }
+    if (input.read() != -1) throw IOException("Oversized HLS verification response")
+    return equal
 }

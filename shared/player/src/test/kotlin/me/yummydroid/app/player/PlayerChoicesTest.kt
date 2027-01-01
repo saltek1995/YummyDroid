@@ -1,6 +1,7 @@
 package me.yummydroid.app.player
 
 import me.yummydroid.app.data.PreferredQuality
+import me.yummydroid.app.data.matchingVoiceTitle
 import kotlin.test.*
 import me.yummydroid.app.data.VideoVariant
 
@@ -14,6 +15,18 @@ class PlayerChoicesTest {
     private val sameProvider = current.copy(id = 4, dubbing = "Voice B")
     private val next = current.copy(id = 5, episode = "7", index = 7)
     private val otherTitle = current.copy(id = 6, animeId = 55, player = "Other")
+
+    @Test fun changingSourceDoesNotReplaceTheDubWithEarlierSubtitlesFromTheSameStudio() {
+        val dub = current.copy(player = "CVH", dubbing = "Озвучка AniLibria")
+        val audio = dub.copy(id = 1503729, player = "Yummy", url = "https://yummyplayer.me/player/27/6?default_audio=84")
+        val subs = audio.copy(id = 1503725, dubbing = "Субтитры AniLibria", url = audio.url + "&default_subs=1")
+        val available = listOf(subs, audio, dub)
+        val choices = PlayerChoices(dub, available)
+        assertEquals(listOf(dub, audio), choices.sources)
+        assertEquals(listOf("AniLibria", "Субтитры AniLibria"), choices.voices.map { it.matchingVoiceTitle })
+        assertEquals(listOf(subs), PlayerChoices(subs, available).sources)
+        assertEquals(PlaybackChangeKind.Voice, audio.playerSelection(subs, 123, PreferredQuality.Auto, false).kind)
+    }
 
     @Test fun changingVoicePrefersCurrentProviderAndSourcesStayInCurrentEpisode() {
         val choices = PlayerChoices(current, listOf(

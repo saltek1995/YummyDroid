@@ -4,11 +4,6 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEvent
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.pointer.PointerButton
-import androidx.compose.ui.input.pointer.PointerButtons
-import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -59,7 +54,7 @@ class DesktopProfileEditorDialogTest {
                 var match: SemanticsNode?
                 do {
                     render()
-                    match = scene.semanticsOwners.flatMap { it.rootSemanticsNode.descendants() }.find { node ->
+                    match = scene.testNodes().find { node ->
                         SemanticsActions.OnClick in node.config && !node.boundsInRoot.isEmpty &&
                             node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label }
                     }
@@ -67,21 +62,18 @@ class DesktopProfileEditorDialogTest {
                 } while (match == null)
                 match
             } ?: error("Missing action '$label', dismissed=$dismissed, visible=" +
-                scene.semanticsOwners.flatMap { it.rootSemanticsNode.descendants() }
+                scene.testNodes()
                     .filterNot { it.boundsInRoot.isEmpty }
                     .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() })
             val friends = action("Только друзья")
             assertTrue(friends.config[SemanticsActions.OnClick].action!!.invoke())
             repeat(5) { render() }
             val point = action("Отмена").boundsInWindow.center
-            scene.sendPointerEvent(PointerEventType.Press, point, buttons = PointerButtons(isSecondaryPressed = true),
-                button = PointerButton.Secondary)
-            scene.sendPointerEvent(PointerEventType.Release, point, buttons = PointerButtons(), button = PointerButton.Secondary)
+            scene.rightClickAt(point)
             action("Продолжить")
             repeat(5) { render() }
             assertFalse(dismissed)
-            scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyDown))
-            scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyUp))
+            scene.sendTestKey(Key.Escape)
             assertEquals(true, action("Только друзья").config.getOrNull(SemanticsProperties.Selected))
             assertFalse(dismissed)
             assertTrue(action("Отмена").config[SemanticsActions.OnClick].action!!.invoke())
@@ -91,10 +83,5 @@ class DesktopProfileEditorDialogTest {
         } finally {
             scene.close()
         }
-    }
-
-    private fun SemanticsNode.descendants(): Sequence<SemanticsNode> = sequence {
-        yield(this@descendants)
-        for (child in children) yieldAll(child.descendants())
     }
 }

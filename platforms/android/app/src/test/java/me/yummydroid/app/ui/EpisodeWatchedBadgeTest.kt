@@ -4,22 +4,13 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.data.WatchedPolicy
 import me.yummydroid.app.watchHistoryProgress
-import org.junit.Rule
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = ComposeTestApplication::class)
-class EpisodeWatchedBadgeTest {
-    @get:Rule val compose = createComposeRule()
-
+class EpisodeWatchedBadgeTest : RobolectricComposeFixture() {
     @Test
     fun offlineCardReevaluatesTheSameProgressWhenTheThresholdChanges() {
         val video = VideoVariant(

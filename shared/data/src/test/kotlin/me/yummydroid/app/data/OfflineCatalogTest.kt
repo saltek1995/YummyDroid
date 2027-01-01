@@ -152,7 +152,8 @@ class OfflineCatalogTest {
         }.build())
         for (explicit in listOf(true, false)) {
             val rows = api.filterViewerHistory(
-                setOf(3L, 7L), "", BrowseFilters(offlineOnly = explicit), null, null, connected = explicit,
+                ViewerHistoryFilter(setOf(3L, 7L), "", BrowseFilters(offlineOnly = explicit), connected = explicit),
+                null, null,
             ) { listOf(entry(3), entry(5)) }
             assertEquals(listOf(3L), rows.map { it.id })
         }

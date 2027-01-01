@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** Inert discovery state. No socket survives the discovery WebView and no resource is cached. */
@@ -37,8 +38,9 @@ internal class AllohaSessionCapture(private val providerPageUrl: String? = null,
     fun observeProviderRequest(url: String, headers: Map<String, String>) {
         val page = providerPageUrl?.toHttpUrlOrNull() ?: return
         val request = url.toHttpUrlOrNull() ?: return
-        if (request.scheme == page.scheme && request.host == page.host && request.port == page.port &&
-            request.encodedPath in setOf("/events", "/stat")) providerHeaders[request.encodedPath] = headers.toMap()
+        if (request.sameMediaOrigin(page) && request.encodedPath in telemetryPaths) {
+            providerHeaders[request.encodedPath] = headers.toMap()
+        }
     }
 
     @Synchronized
@@ -48,11 +50,8 @@ internal class AllohaSessionCapture(private val providerPageUrl: String? = null,
         fun text(key: String) = (state[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
         val envelope = state["envelope"] as? JsonObject ?: return null
         val info = state["statInfo"] as? JsonObject ?: return null
-        if ((envelope["token"] as? JsonPrimitive)?.contentOrNull != text("token") ||
-            (envelope["domain"] as? JsonPrimitive)?.contentOrNull != text("domain")) return null
-        if ((envelope["clientSessionId"] as? JsonPrimitive)?.contentOrNull.isNullOrBlank() ||
-            (envelope["clientRequestId"] as? JsonPrimitive)?.contentOrNull.isNullOrBlank()) return null
-        val endpointHeaders = listOf("/events", "/stat").associateWith { path ->
+        if (!envelope.matchesSession(text("token"), text("domain"))) return null
+        val endpointHeaders = telemetryPaths.associateWith { path ->
             headers(page.toHttpUrlOrNull()!!.newBuilder().encodedPath(path).query(null).fragment(null).build().toString(),
                 providerHeaders[path].orEmpty())
         }
@@ -63,15 +62,20 @@ internal class AllohaSessionCapture(private val providerPageUrl: String? = null,
             environment = envelope["env"] as? JsonObject ?: return null, statInfo = info,
             isTrailer = (envelope["isTrailer"] as? JsonPrimitive)?.contentOrNull == "true",
             initialEnvelope = envelope,
-            adBlock = (state["statAb"] as? JsonPrimitive)?.contentOrNull?.let {
-                when (it) { "true" -> true; "false" -> false; else -> null }
-            },
+            adBlock = text("statAb")?.toBooleanStrictOrNull(),
             observedEvents = (state["events"] as? JsonArray)?.filterIsInstance<JsonObject>().orEmpty(),
             observedStatPercents = (state["percents"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.toIntOrNull() }?.toSet().orEmpty(),
             initialStatSent = (state["initialStatSent"] as? JsonPrimitive)?.contentOrNull == "true",
             pageEpochMs = (state["pageEpochMs"] as? JsonPrimitive)?.longOrNull ?: return null,
         )
     }
+
+    private fun JsonObject.matchesSession(token: String?, domain: String?): Boolean {
+        fun field(name: String) = (this[name] as? JsonPrimitive)?.contentOrNull
+        if (field("token") != token || field("domain") != domain) return false
+        return !field("clientSessionId").isNullOrBlank() && !field("clientRequestId").isNullOrBlank()
+    }
+
     private var socketUrl: String? = null
     private var startTemplate: String? = null
     private var token: String? = null
@@ -126,46 +130,24 @@ internal class AllohaSessionCapture(private val providerPageUrl: String? = null,
         }
     }
 
+    private fun parseReport(raw: String): JsonObject? {
+        if (raw.length > 262_144) return null
+        val value = runCatching { VIDEO_RESOLVER_JSON.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return null
+        captureNonce?.let { if ((value["captureNonce"] as? JsonPrimitive)?.contentOrNull != it) return null }
+        providerPageUrl?.let { if ((value["pageUrl"] as? JsonPrimitive)?.contentOrNull != it) return null }
+        return value
+    }
+
     @Synchronized
     fun record(raw: String): Boolean {
-        if (raw.length > 262_144) return false
-        val value = runCatching { VIDEO_RESOLVER_JSON.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return false
-        if (captureNonce != null && (value["captureNonce"] as? JsonPrimitive)?.contentOrNull != captureNonce) return false
-        if (providerPageUrl != null) {
-            val reportedPage = (value["pageUrl"] as? JsonPrimitive)?.contentOrNull
-            if (reportedPage != providerPageUrl) return false
-        }
-        val previousReadiness = providerReadiness
+        val value = parseReport(raw) ?: return false
+        val previousState = capturedState()
         (value["providerReadiness"] as? JsonObject)?.let { providerReadiness = it }
-        val previousTelemetry = telemetry
         (value["telemetry"] as? JsonObject)?.let { telemetry = it }
-        val previousState = listOf(socketUrl, startTemplate, token, query, guard, expiresAt, advertisedPnr, advertisedPnk, acceptedHosts.toSet(), startupEvents.toSet(), browserLanguages)
         fun text(name: String) = (value[name] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
         (value["languages"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
             ?.takeIf { it.isNotEmpty() }?.let { browserLanguages = it.take(20) }
-        text("socketUrl")?.let { observed ->
-            val parsed = observed.replaceFirst(Regex("^ws"), "http").toHttpUrlOrNull()
-            if ((observed.startsWith("wss://") || observed.startsWith("ws://")) &&
-                !parsed?.queryParameter("sid").isNullOrBlank() && parsed.queryParameter("v") == "2.1"
-            ) {
-                if (socketUrl != observed) {
-                    // Never combine an old socket's credentials/template with a new SID.
-                    val previous = socketUrl?.replaceFirst(Regex("^ws"), "http")?.toHttpUrlOrNull()
-                    if (previous != null && (previous.host != parsed.host ||
-                            previous.queryParameter("sid") != parsed.queryParameter("sid"))) {
-                        telemetry = null
-                        startTemplate = null
-                        token = null
-                        query = null
-                        guard = null
-                        acceptedHosts.clear()
-                        pendingRequests.clear()
-                        startupEvents.clear()
-                    }
-                    socketUrl = observed
-                }
-            }
-        }
+        text("socketUrl")?.let(::recordSocket)
         text("startTemplate")?.let { template ->
             val message = runCatching { VIDEO_RESOLVER_JSON.parseToJsonElement(template) as? JsonObject }.getOrNull()
             if ((message?.get("type") as? JsonPrimitive)?.contentOrNull == "playback_start") startTemplate = template
@@ -179,8 +161,40 @@ internal class AllohaSessionCapture(private val providerPageUrl: String? = null,
         text("pnk")?.let { advertisedPnk = it }
         (value["expiresAt"] as? JsonPrimitive)?.longOrNull?.takeIf { it > 0 }?.let { expiresAt = it }
         validatePendingRequests()
-        return previousReadiness != providerReadiness || previousTelemetry != telemetry || previousState != listOf(socketUrl, startTemplate, token, query, guard, expiresAt, advertisedPnr, advertisedPnk, acceptedHosts.toSet(), startupEvents.toSet(), browserLanguages)
+        return previousState != capturedState()
     }
+
+    private fun capturedState() = listOf(
+        providerReadiness, telemetry, socketUrl, startTemplate, token, query, guard, expiresAt,
+        advertisedPnr, advertisedPnk, acceptedHosts.toSet(), startupEvents.toSet(), browserLanguages,
+    )
+
+    private fun String.sessionSocket(): HttpUrl? {
+        if (!startsWith("wss://") && !startsWith("ws://")) return null
+        val parsed = replaceFirst(Regex("^ws"), "http").toHttpUrlOrNull() ?: return null
+        return parsed.takeIf { !it.queryParameter("sid").isNullOrBlank() && it.queryParameter("v") == "2.1" }
+    }
+
+    private fun recordSocket(observed: String) {
+        if (socketUrl == observed) return
+        val parsed = observed.sessionSocket() ?: return
+        val previous = socketUrl?.replaceFirst(Regex("^ws"), "http")?.toHttpUrlOrNull()
+        if (previous != null && !previous.sameSessionAs(parsed)) {
+            // Never combine an old socket's credentials/template with a new SID.
+            telemetry = null
+            startTemplate = null
+            token = null
+            query = null
+            guard = null
+            acceptedHosts.clear()
+            pendingRequests.clear()
+            startupEvents.clear()
+        }
+        socketUrl = observed
+    }
+
+    private fun HttpUrl.sameSessionAs(other: HttpUrl): Boolean =
+        host == other.host && queryParameter("sid") == other.queryParameter("sid")
 
     @Synchronized
     fun descriptor(
@@ -204,6 +218,8 @@ internal class AllohaSessionCapture(private val providerPageUrl: String? = null,
         )
     }
 }
+
+private val telemetryPaths = listOf("/events", "/stat")
 
 // Inject before page scripts capture the browser's WebSocket constructor.
 internal val ALLOHA_SESSION_CAPTURE_SCRIPT = """

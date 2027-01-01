@@ -34,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -43,6 +44,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.collapse
 import androidx.compose.ui.semantics.expand
@@ -114,6 +116,7 @@ private fun BoxScope.AccordionHeaderText(
     active: Boolean,
     sectionHeader: Boolean,
 ) {
+    val alignment = if (sectionHeader) TextAlign.Center else TextAlign.Start
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -123,7 +126,7 @@ private fun BoxScope.AccordionHeaderText(
     ) {
         Text(
             text = title,
-            textAlign = if (sectionHeader) TextAlign.Center else TextAlign.Start,
+            textAlign = alignment,
             style = if (sectionHeader) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
             color = if (sectionHeader) MaterialTheme.colorScheme.onSurface else yummyActionContentColor(selected = active),
@@ -132,7 +135,7 @@ private fun BoxScope.AccordionHeaderText(
         if (summary.isNotBlank()) {
             Text(
                 text = summary,
-                textAlign = if (sectionHeader) TextAlign.Center else TextAlign.Start,
+                textAlign = alignment,
                 style = MaterialTheme.typography.bodySmall,
                 color = accordionSummaryColor(active),
                 maxLines = if (active && usePhoneLayout()) 3 else 1,
@@ -210,20 +213,11 @@ internal fun FilterAccordionSection(
 ) {
     if (options.isEmpty() && onRequestCatalog == null) return
 
-    val locale = LocalUiLanguage.current.locale
-    val sorted = remember(id, options, locale) {
-        if (id == "sort") options else options.sortedByTitle(locale)
-    }
-    val sortedOptions = if (id in localizedFilterGroups) sorted.map { option ->
-        option.catalogOptionLabel(id)?.let { option.copy(title = uiText(it)) } ?: option
-    } else sorted
+    val sortedOptions = sortedFilterOptions(id, options)
     val expanded = expandedSection == id
-    val summary = if (selected.isEmpty()) uiText(R.string.ui_all) else {
-        selectedOptionSummary(sortedOptions, selected).ifBlank { "${selected.size} ${uiText(R.string.ui_selected)}" }
-    }
     AccordionHeader(
         title = title,
-        summary = summary,
+        summary = filterSelectionLabel(sortedOptions, selected),
         expanded = expanded,
         active = active,
         onClick = {
@@ -232,6 +226,31 @@ internal fun FilterAccordionSection(
         },
     )
     if (!expanded) return
+    FilterOptionsStatus(deferred, options.isEmpty(), errorMessage, onRequestCatalog)
+    FilterOptions(id, sortedOptions, selected, searchable, onToggle, onSideExit)
+}
+
+@Composable
+private fun filterSelectionLabel(options: List<FilterOption>, selected: Set<String>): String {
+    if (selected.isEmpty()) return uiText(R.string.ui_all)
+    return selectedOptionSummary(options, selected).ifBlank { "${selected.size} ${uiText(R.string.ui_selected)}" }
+}
+
+@Composable
+private fun sortedFilterOptions(id: String, options: List<FilterOption>): List<FilterOption> {
+    val locale = LocalUiLanguage.current.locale
+    val sorted = remember(id, options, locale) {
+        if (id == "sort") options else options.sortedByTitle(locale)
+    }
+    return if (id in localizedFilterGroups) sorted.map { option ->
+        option.catalogOptionLabel(id)?.let { option.copy(title = uiText(it)) } ?: option
+    } else sorted
+}
+
+@Composable
+private fun FilterOptionsStatus(
+    deferred: Boolean, empty: Boolean, errorMessage: String?, onRequestCatalog: (() -> Unit)?,
+) {
     if (deferred) {
         DialogMenuRow(
             icon = Icons.Default.Refresh,
@@ -240,12 +259,17 @@ internal fun FilterAccordionSection(
             loading = errorMessage == null,
             onClick = { onRequestCatalog?.invoke() },
         )
-        if (options.isEmpty()) return
-    } else if (options.isEmpty()) {
+    } else if (empty) {
         Text(uiText(R.string.ui_nothing_found), modifier = Modifier.padding(YummySpacing.sm))
-        return
     }
+}
 
+@Composable
+private fun FilterOptions(
+    id: String, sortedOptions: List<FilterOption>, selected: Set<String>, searchable: Boolean,
+    onToggle: (FilterOption) -> Unit, onSideExit: () -> Boolean,
+) {
+    if (sortedOptions.isEmpty()) return
     val layout = currentWindowLayout()
     var query by remember(id) { mutableStateOf("") }
     val visibleOptions = remember(sortedOptions, query, searchable) {
@@ -253,23 +277,7 @@ internal fun FilterAccordionSection(
     }
     FilterOptionsColumn {
         if (searchable) {
-            val television = layout.television
-            var editing by remember(television) { mutableStateOf(!television) }
-            val field = remember { FocusRequester() }
-            if (editing) {
-                FilterSearchField(query, { query = it }, onSideExit, field)
-                LaunchedEffect(television) { if (television) field.requestFocusSafely() }
-                if (visibleOptions.isEmpty() && !television) {
-                    Text(uiText(R.string.ui_nothing_found), modifier = Modifier.padding(YummySpacing.sm))
-                } else if (visibleOptions.isEmpty()) {
-                    DialogActionButton(uiText(R.string.ui_clear), onClick = {
-                        query = ""
-                        field.requestFocusSafely()
-                    })
-                }
-            } else {
-                DialogActionButton(uiText(R.string.ux_find_genre), onClick = { editing = true }, compact = true)
-            }
+            FilterSearch(query, { query = it }, visibleOptions.isEmpty(), layout.television, onSideExit)
         }
         val row: @Composable (FilterOption) -> Unit = { option ->
             SelectableFilterRow(
@@ -280,13 +288,37 @@ internal fun FilterAccordionSection(
                 onSideExit = onSideExit,
             )
         }
-        if (searchable && layout.hardwareKeyboard && !layout.phone && !layout.television && visibleOptions.size > 6) {
+        val desktop = layout.hardwareKeyboard && !layout.phone && !layout.television
+        if (searchable && desktop && visibleOptions.size > 6) {
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 260.dp)) {
                 items(visibleOptions, key = { it.value }) { row(it) }
             }
         } else {
             visibleOptions.forEach { row(it) }
         }
+    }
+}
+
+@Composable
+private fun FilterSearch(
+    query: String, onChange: (String) -> Unit, empty: Boolean, television: Boolean, onSideExit: () -> Boolean,
+) {
+    var editing by remember(television) { mutableStateOf(!television) }
+    val field = remember { FocusRequester() }
+    if (!editing) {
+        DialogActionButton(uiText(R.string.ux_find_genre), onClick = { editing = true }, compact = true)
+        return
+    }
+    FilterSearchField(query, onChange, onSideExit, field)
+    LaunchedEffect(television) { if (television) field.requestFocusSafely() }
+    if (!empty) return
+    if (!television) {
+        Text(uiText(R.string.ui_nothing_found), modifier = Modifier.padding(YummySpacing.sm))
+    } else {
+        DialogActionButton(uiText(R.string.ui_clear), onClick = {
+            onChange("")
+            field.requestFocusSafely()
+        })
     }
 }
 
@@ -310,6 +342,8 @@ private fun FilterSearchField(
     requester: FocusRequester,
 ) {
     val phone = usePhoneLayout()
+    val television = currentWindowLayout().television
+    val focus = LocalFocusManager.current
     OutlinedTextField(
         colors = shelfFieldColors(),
         shape = YummyRadii.actionShape,
@@ -327,6 +361,10 @@ private fun FilterSearchField(
             }
         } else null,
         modifier = Modifier.focusRequester(requester).navigationFocusTarget(textInput = true, onHorizontalExit = onSideExit)
+            .navigationKeyPolicy { event ->
+                television && event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown &&
+                    focus.moveFocus(FocusDirection.Down)
+            }
             .fillMaxWidth()
             .padding(horizontal = 4.dp, vertical = 2.dp),
     )

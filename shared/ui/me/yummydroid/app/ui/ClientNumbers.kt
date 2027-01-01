@@ -3,6 +3,7 @@ package me.yummydroid.app.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import me.yummydroid.app.ByteSizeUnits
 import me.yummydroid.app.R
 import me.yummydroid.app.data.ContentLanguage
 import me.yummydroid.app.formatByteSize
@@ -51,7 +52,8 @@ internal fun rememberByteSizeFormatter(): (Long) -> String {
     val mb = uiText(R.string.ui_unit_megabyte)
     val gb = uiText(R.string.ui_unit_gigabyte)
     return remember(unit, kb, mb, gb) {
-        { bytes -> formatByteSize(bytes, unit, kb, mb, gb) }
+        val units = ByteSizeUnits(unit, kb, mb, gb)
+        return@remember { bytes -> formatByteSize(bytes, units) }
     }
 }
 

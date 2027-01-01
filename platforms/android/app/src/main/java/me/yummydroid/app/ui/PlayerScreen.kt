@@ -288,6 +288,7 @@ internal data class PlayerScreenState(
 internal data class PlayerScreenActions(
     val onSelectGroup: (String) -> Unit,
     val onSelection: (PlayerSelection) -> Unit,
+    val onFrameSelection: (PlayerSelection, Long) -> Boolean = { _, _ -> false },
     val onChooseResumePosition: (Long) -> Unit,
     val onToggleVideoSubscription: (VideoVariant) -> Unit,
     val onRetry: () -> Unit,

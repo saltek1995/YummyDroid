@@ -4,7 +4,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
+import androidx.compose.material.icons.filled.Deselect
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -28,6 +37,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import me.yummydroid.app.R
 import me.yummydroid.app.data.PreferredQuality
+import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.ui.theme.YummyRadii
 import me.yummydroid.app.ui.theme.YummySpacing
 
@@ -66,14 +76,23 @@ private fun DownloadSelectionHeader(state: DownloadPlanDialogUiState, actions: D
         checked.isEmpty() -> uiText(R.string.client_download_missing)
         else -> null
     }
+    DownloadSelectionSource(state, actions)
+    if (source.episodes.size > 1) {
+        DownloadSelectionTools(
+            numbers, actions.onRangeChange, error, focusNumbers = state.voices.size == 1 && state.providers.size <= 1,
+            canSelect = source.available.isNotEmpty(), canClear = checked.isNotEmpty() || numbers.isNotEmpty(),
+            selectAll = { actions.onEpisodesSelected(source.available) }, clear = { actions.onEpisodesSelected(emptySet()) },
+        )
+    }
+}
+
+@Composable
+private fun DownloadSelectionSource(state: DownloadPlanDialogUiState, actions: DownloadPlanDialogUiActions) {
+    val source = state.grid.source
     val voice = source.label.ifBlank { uiText(R.string.client_unnamed_voice) }
     val provider = source.sourceTitle(state.providers)
-    val chooseSource = state.providers.size > 1
-    val quality = when {
-        state.selectedQuality.height != null -> state.selectedQuality.title
-        state.qualityOptions.singleOrNull() == PreferredQuality.Auto -> state.selectedQuality.downloadLabel()
-        else -> uiText(R.string.client_download_quality)
-    }
+    val fixedSource = state.providers.size <= 1 && state.qualityOptions.size == 1 && !state.qualityUnavailable
+    val quality = state.qualityLabel()
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val wide = maxWidth >= 500.dp * episodeTextScale()
         val voiceRow: @Composable (Modifier) -> Unit = { modifier ->
@@ -87,9 +106,7 @@ private fun DownloadSelectionHeader(state: DownloadPlanDialogUiState, actions: D
                 Text(voice, modifier, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
-        if (!wide && !chooseSource && state.qualityOptions.size == 1 && !state.qualityUnavailable &&
-            compactSourceFits(maxWidth, voice, provider, quality)
-        ) {
+        if (!wide && fixedSource && compactSourceFits(maxWidth, voice, provider, quality)) {
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -106,41 +123,53 @@ private fun DownloadSelectionHeader(state: DownloadPlanDialogUiState, actions: D
             }
             return@BoxWithConstraints
         }
-        Column(verticalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
-            if (!wide) voiceRow(Modifier.fillMaxWidth())
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
-                if (wide) voiceRow(Modifier.weight(1.35f))
-                if (chooseSource) {
-                    DialogContentRow(Modifier.weight(1.2f).navigationEntryFocus(state.voices.size == 1),
-                        { actions.onStepChange(DownloadPlanStep.Source) }) {
-                        Text(provider, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Icon(Icons.Default.ExpandMore, uiText(R.string.ui_source))
-                    }
-                } else {
-                    Row(Modifier.weight(1.2f), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
-                        Icon(Icons.Default.Dns, uiText(R.string.ui_source), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(provider, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
+        DownloadSourceOptions(state, actions, wide, provider, quality, voiceRow)
+    }
+}
+
+@Composable
+private fun DownloadPlanDialogUiState.qualityLabel() = when {
+    selectedQuality.height != null -> selectedQuality.title
+    qualityOptions.singleOrNull() == PreferredQuality.Auto -> selectedQuality.downloadLabel()
+    else -> uiText(R.string.client_download_quality)
+}
+
+@Composable
+private fun DownloadSourceOptions(
+    state: DownloadPlanDialogUiState,
+    actions: DownloadPlanDialogUiActions,
+    wide: Boolean,
+    provider: String,
+    quality: String,
+    voiceRow: @Composable (Modifier) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
+        if (!wide) voiceRow(Modifier.fillMaxWidth())
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
+            if (wide) voiceRow(Modifier.weight(1.35f))
+            if (state.providers.size > 1) {
+                DialogContentRow(Modifier.weight(1.2f).navigationEntryFocus(state.voices.size == 1),
+                    { actions.onStepChange(DownloadPlanStep.Source) }) {
+                    Text(provider, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Icon(Icons.Default.ExpandMore, uiText(R.string.ui_source))
                 }
-                if (state.qualityOptions.size > 1 || state.qualityUnavailable) {
-                    DialogContentRow(Modifier.weight(1f), { actions.onStepChange(DownloadPlanStep.Quality) }) {
-                        Text(quality, Modifier.weight(1f))
-                        Icon(Icons.Default.ExpandMore, uiText(R.string.client_download_quality))
-                    }
-                } else {
-                    Text(quality, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                Row(Modifier.weight(1.2f), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
+                    Icon(Icons.Default.Dns, uiText(R.string.ui_source), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(provider, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
+            if (state.qualityOptions.size > 1 || state.qualityUnavailable) {
+                DialogContentRow(Modifier.weight(1f), { actions.onStepChange(DownloadPlanStep.Quality) }) {
+                    Text(quality, Modifier.weight(1f))
+                    Icon(Icons.Default.ExpandMore, uiText(R.string.client_download_quality))
+                }
+            } else {
+                Text(quality, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
-    }
-    if (source.episodes.size > 1) {
-        DownloadSelectionTools(
-            numbers, actions.onRangeChange, error, focusNumbers = state.voices.size == 1 && !chooseSource,
-            canSelect = source.available.isNotEmpty(), canClear = checked.isNotEmpty() || numbers.isNotEmpty(),
-            selectAll = { actions.onEpisodesSelected(source.available) }, clear = { actions.onEpisodesSelected(emptySet()) },
-        )
     }
 }
 
@@ -158,6 +187,20 @@ private fun compactSourceFits(width: Dp, voice: String, provider: String, qualit
     }
 }
 
+// Count the optional rows once so page sizing and jump targets match the list.
+private class DownloadPageHeader(state: DownloadPlanDialogUiState, val scrollHeader: Boolean) {
+    val hasLocalFiles = state.grid.source.hasLocalFiles
+    val qualityStatus = state.qualityError != null || state.qualityUnavailable ||
+        (state.planResult != null && state.planResult.scheduledCount < state.grid.checked.size)
+    val rows = (if (hasLocalFiles) 1 else 0) + (if (qualityStatus) 1 else 0)
+
+    fun scrollTarget(row: Int) = when {
+        scrollHeader -> 1 + rows + row
+        row == 0 -> 0
+        else -> rows + row
+    }
+}
+
 @Composable
 private fun ColumnScope.DownloadSelectionPages(
     state: DownloadPlanDialogUiState,
@@ -172,61 +215,62 @@ private fun ColumnScope.DownloadSelectionPages(
     BoxWithConstraints(Modifier.weight(1f, fill = false).fillMaxWidth()) {
         val videos = source.episodes
         val layout = downloadEpisodeLayout(maxWidth, videos.size, anchor, episodeTextScale())
-        val qualityStatus = state.qualityError != null || state.qualityUnavailable ||
-            (state.planResult != null && state.planResult.scheduledCount < state.grid.checked.size)
-        val headerRows = (if (source.hasLocalFiles) 1 else 0) + (if (qualityStatus) 1 else 0)
+        val header = DownloadPageHeader(state, scrollHeader)
         val paged = layout.pageCount > 1
-        val fullPageHeight = layout.heightFor(if (paged) layout.pageSize else videos.size) + 64.dp * headerRows
+        val fullPageHeight = layout.heightFor(if (paged) layout.pageSize else videos.size) + 64.dp * header.rows
         val listHeight = if (paged) {
             // Reserve the same space on the final, partially filled page.
             Modifier.height(fullPageHeight)
         } else Modifier.heightIn(max = 560.dp)
         // A header above four rows can push the last row behind the footer in a short window.
-        val spacing = if (headerRows > 0 && maxHeight < fullPageHeight) YummySpacing.xs else YummySpacing.sm
+        val spacing = if (header.rows > 0 && maxHeight < fullPageHeight) YummySpacing.xs else YummySpacing.sm
         Column(verticalArrangement = Arrangement.spacedBy(if (maxHeight < 180.dp) YummySpacing.xs else YummySpacing.sm)) {
-            DownloadEpisodeRows(state, actions, scroll, submit, layout, qualityStatus, spacing, scrollHeader,
+            DownloadEpisodeRows(state, actions, scroll, submit, layout, header, spacing,
                 Modifier.weight(1f, fill = false).then(listHeight))
             if (paged) {
-                val focus = remember { List(3) { FocusRequester() } }
-                var jumpOpen by remember { mutableStateOf(false) }
-                var pendingFocus by remember { mutableStateOf<Int?>(null) }
-                val keepFocus = LocalClientInput.current.mouse || showsKeyboardFocus()
-                fun show(index: Int, slot: Int?) {
-                    onAnchorChange(index)
-                    val row = index % layout.pageSize / layout.columns
-                    val target = when {
-                        scrollHeader -> 1 + headerRows + row
-                        row == 0 -> 0
-                        else -> headerRows + row
-                    }
-                    scroll.requestScrollToItem(target)
-                    if (keepFocus) pendingFocus = slot
-                }
-                EpisodePagerControls(
-                    layout = layout,
-                    videos = videos,
-                    onJump = { jumpOpen = true },
-                    focusModifier = { Modifier.focusRequester(focus[it - EpisodePreviousPageFocusSlot]) },
-                    onPageSelected = { page, slot -> show(page * layout.pageSize, slot) },
-                )
-                if (jumpOpen) EpisodeJumpDialog(
-                    videos = videos,
-                    layout = layout,
-                    onSelect = { index ->
-                        jumpOpen = false
-                        show(index, EpisodeJumpFocusSlot)
-                    },
-                    onClose = {
-                        jumpOpen = false
-                        if (keepFocus) pendingFocus = EpisodeJumpFocusSlot
-                    },
-                )
-                EpisodeControlEffect(pendingFocus, layout.normalizedPage, enabled = pendingFocus != null) {
-                    pendingFocus?.let { focus[it - EpisodePreviousPageFocusSlot].requestFocusSafely() }
-                    pendingFocus = null
-                }
+                DownloadEpisodePager(videos, layout, scroll, header, onAnchorChange)
             }
         }
+    }
+}
+
+@Composable
+private fun ColumnScope.DownloadEpisodePager(
+    videos: List<VideoVariant>, layout: EpisodeGridLayout, scroll: LazyListState,
+    header: DownloadPageHeader, onAnchorChange: (Int) -> Unit,
+) {
+    val focus = remember { List(3) { FocusRequester() } }
+    var jumpOpen by remember { mutableStateOf(false) }
+    var pendingFocus by remember { mutableStateOf<Int?>(null) }
+    val keepFocus = LocalClientInput.current.mouse || showsKeyboardFocus()
+    fun show(index: Int, slot: Int?) {
+        onAnchorChange(index)
+        val row = index % layout.pageSize / layout.columns
+        scroll.requestScrollToItem(header.scrollTarget(row))
+        if (keepFocus) pendingFocus = slot
+    }
+    EpisodePagerControls(
+        layout = layout,
+        videos = videos,
+        onJump = { jumpOpen = true },
+        focusModifier = { Modifier.focusRequester(focus[it - EpisodePreviousPageFocusSlot]) },
+        onPageSelected = { page, slot -> show(page * layout.pageSize, slot) },
+    )
+    if (jumpOpen) EpisodeJumpDialog(
+        videos = videos,
+        layout = layout,
+        onSelect = { index ->
+            jumpOpen = false
+            show(index, EpisodeJumpFocusSlot)
+        },
+        onClose = {
+            jumpOpen = false
+            if (keepFocus) pendingFocus = EpisodeJumpFocusSlot
+        },
+    )
+    EpisodeControlEffect(pendingFocus, layout.normalizedPage, enabled = pendingFocus != null) {
+        pendingFocus?.let { focus[it - EpisodePreviousPageFocusSlot].requestFocusSafely() }
+        pendingFocus = null
     }
 }
 
@@ -242,30 +286,28 @@ private fun DownloadEpisodeRows(
     scroll: LazyListState,
     submit: FocusRequester,
     layout: EpisodeGridLayout,
-    qualityStatus: Boolean,
+    header: DownloadPageHeader,
     spacing: Dp,
-    scrollHeader: Boolean,
     modifier: Modifier,
 ) {
     val source = state.grid.source
-    val checked = state.grid.checked
     val page = source.episodes.subList(layout.pageStart, layout.pageEnd)
     val columns = layout.columns
     val colors = MaterialTheme.colorScheme
     ClientList(scroll, modifier, indicateOverflow = true, spacing = spacing) {
-        if (scrollHeader) {
+        if (header.scrollHeader) {
             item("selection-tools") {
                 Column(verticalArrangement = Arrangement.spacedBy(YummySpacing.xs)) {
                     DownloadSelectionHeader(state, actions)
                 }
             }
         }
-        if (source.hasLocalFiles) {
+        if (header.hasLocalFiles) {
             item("only-missing") {
                 DownloadMissingOnlyRow(selected = state.onlyMissing, onClick = actions.onOnlyMissingToggle)
             }
         }
-        if (qualityStatus) {
+        if (header.qualityStatus) {
             item("quality-status") { DownloadPlanQualityStatus(state, actions) }
         }
         items((page.size + columns - 1) / columns) { row ->
@@ -276,41 +318,57 @@ private fun DownloadEpisodeRows(
                         Spacer(Modifier.weight(1f))
                         return@repeat
                     }
-                    val saved = video.id in source.downloaded
-                    val enabled = video.id in source.available
-                    val active = video.id in checked
-                    val icon = when {
-                        saved && !enabled -> Icons.Default.DownloadDone
-                        !enabled -> Icons.Default.Schedule
-                        active -> Icons.Default.CheckBox
-                        else -> Icons.Default.CheckBoxOutlineBlank
-                    }
-                    val tint = when {
-                        active -> colors.primary.copy(alpha = 0.13f)
-                        enabled -> colors.onSurface.copy(alpha = 0.05f)
-                        else -> colors.onSurface.copy(alpha = 0.025f)
-                    }
-                    DialogMenuRow(
-                        icon, if (video.episode.isBlank() && video.index <= 0) uiText(R.string.client_download_video, video.id)
-                            else uiText(R.string.client_download_episode, video.shortEpisodeNumberLabel()),
-                        subtitle = when {
-                            saved -> uiText(R.string.ui_downloaded)
-                            !enabled -> uiText(R.string.client_download_queued)
-                            else -> null
-                        },
-                        enabled = enabled,
-                        modifier = Modifier.weight(1f).background(tint, YummyRadii.actionShape)
-                            .semantics { selected = active }
-                            // Tab reaches the footer directly, arrow keys move between episodes.
-                            .focusProperties { if (state.canSubmit) next = submit },
-                    ) {
-                        actions.onEpisodesSelected(if (active) checked - video.id else checked + video.id)
-                    }
+                    DownloadEpisodeChoice(video, state, actions, submit, colors)
                 }
             }
         }
     }
 }
+
+@Composable
+private fun RowScope.DownloadEpisodeChoice(
+    video: VideoVariant, state: DownloadPlanDialogUiState, actions: DownloadPlanDialogUiActions,
+    submit: FocusRequester, colors: ColorScheme,
+) {
+    val source = state.grid.source
+    val checked = state.grid.checked
+    val saved = video.id in source.downloaded
+    val enabled = video.id in source.available
+    val active = video.id in checked
+    val icon = downloadEpisodeIcon(saved, enabled, active)
+    val tint = when {
+        active -> colors.primary.copy(alpha = 0.13f)
+        enabled -> colors.onSurface.copy(alpha = 0.05f)
+        else -> colors.onSurface.copy(alpha = 0.025f)
+    }
+    DialogMenuRow(
+        icon, video.downloadEpisodeLabel(),
+        subtitle = when {
+            saved -> uiText(R.string.ui_downloaded)
+            !enabled -> uiText(R.string.client_download_queued)
+            else -> null
+        },
+        enabled = enabled,
+        modifier = Modifier.weight(1f).background(tint, YummyRadii.actionShape)
+            .semantics { selected = active }
+            // Tab reaches the footer directly, arrow keys move between episodes.
+            .focusProperties { if (state.canSubmit) next = submit },
+    ) {
+        actions.onEpisodesSelected(if (active) checked - video.id else checked + video.id)
+    }
+}
+
+private fun downloadEpisodeIcon(saved: Boolean, enabled: Boolean, active: Boolean) = when {
+    saved && !enabled -> Icons.Default.DownloadDone
+    !enabled -> Icons.Default.Schedule
+    active -> Icons.Default.CheckBox
+    else -> Icons.Default.CheckBoxOutlineBlank
+}
+
+@Composable
+private fun VideoVariant.downloadEpisodeLabel() =
+    if (episode.isBlank() && index <= 0) uiText(R.string.client_download_video, id)
+    else uiText(R.string.client_download_episode, shortEpisodeNumberLabel())
 
 @Composable
 private fun DownloadSelectionTools(

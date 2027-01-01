@@ -75,7 +75,7 @@ class HistoryCardTest {
             val duration = textBounds("24:00")
             val voice = textBounds("Луна")
             val track = badgeBounds("Просмотрено 50%")
-            val rating = badgeBounds(ratingAccessibilityDescription("8.3", 9))
+            val rating = badgeBounds("Общая оценка: 8.3. Ваша оценка: 9")
             val favorite = badgeBounds(favorites)
             assertTrue(maxOf(rating.bottom, favorite.bottom) <= title.top)
             assertTrue(title.bottom <= episode.top && episode.top <= time.top)

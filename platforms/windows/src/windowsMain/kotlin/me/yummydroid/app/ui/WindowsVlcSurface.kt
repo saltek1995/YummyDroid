@@ -29,13 +29,21 @@ internal fun WindowsVlcSurface(engine: VideoEngine, modifier: Modifier) {
 
 /** Each negotiated output owns one aligned RV32 plane. Only a completed Skia snapshot reaches Compose. */
 internal class WindowsVlcFrames : AutoCloseable {
+    data class Output(val id: Long = 0, val pictureId: Long? = null) {
+        val displayed get() = pictureId == id
+        val hasPicture get() = pictureId != null
+    }
+
     val videoAspect = kotlinx.coroutines.CompletableDeferred<Double>()
     private val outputs = mutableMapOf<Long, WindowsVlcPlane>()
     private val revision = mutableLongStateOf(0L)
     private var frame: Image? = null
     @Volatile var failed = false
         private set
-    @Volatile var displayed = false
+    @Volatile var output = Output()
+        private set
+    val displayed get() = output.displayed
+    @Volatile var presentedFrames = 0L
         private set
 
     val format = WindowsVlcApi.Format { opaque, chroma, width, height, pitches, lines ->
@@ -50,9 +58,13 @@ internal class WindowsVlcFrames : AutoCloseable {
             height.setInt(0, plane.height)
             pitches.setInt(0, plane.pitch)
             lines.setInt(0, plane.lines)
-            // VLC may renegotiate during a stream. The opaque address pairs each lock with its own cleanup.
-            synchronized(outputs) { outputs[Pointer.nativeValue(plane.pixels)] = plane }
-            opaque.setPointer(0, plane.pixels)
+            // A freed plane's address can be reused. Give each negotiation its own opaque token.
+            synchronized(outputs) {
+                val id = output.id + 1
+                opaque.setPointer(0, Pointer.createConstant(id))
+                outputs[id] = plane
+                output = output.copy(id = id)
+            }
             1
         }.getOrElse {
             failed = true
@@ -61,19 +73,25 @@ internal class WindowsVlcFrames : AutoCloseable {
     }
 
     val lock = WindowsVlcApi.Lock { opaque, planes ->
-        planes.setPointer(0, opaque)
+        synchronized(outputs) { planes.setPointer(0, outputs[Pointer.nativeValue(opaque)]?.pixels) }
         opaque
     }
 
     val display = WindowsVlcApi.Display { opaque, _ ->
         runCatching {
-            val next = synchronized(outputs) { outputs[Pointer.nativeValue(opaque)]?.snapshot() }
-            if (next != null) synchronized(this) {
-                frame?.close()
-                frame = next
+            // Keep selection and publication atomic with format and cleanup. Only the swap blocks draw.
+            synchronized(outputs) {
+                val id = Pointer.nativeValue(opaque)
+                if (id != output.id) return@synchronized
+                val next = outputs[id]?.snapshot() ?: return@synchronized
+                synchronized(this) {
+                    frame?.close()
+                    frame = next
+                    if (!output.displayed) output = output.copy(pictureId = id)
+                    presentedFrames++
+                    revision.longValue++
+                }
                 if (!videoAspect.isCompleted) videoAspect.complete(next.width.toDouble() / next.height)
-                displayed = true
-                revision.longValue++
             }
         }.onFailure { failed = true }
     }
@@ -100,11 +118,11 @@ internal class WindowsVlcFrames : AutoCloseable {
         synchronized(outputs) {
             outputs.values.forEach { it.close() }
             outputs.clear()
+            output = Output(id = output.id)
         }
         synchronized(this) {
             frame?.close()
             frame = null
-            displayed = false
             failed = false
             revision.longValue++
         }

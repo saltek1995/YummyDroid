@@ -113,6 +113,35 @@ class TenraiEpisodeSourceTest {
     }
 
     @Test
+    fun unavailableRecapPageKeepsFillersAndPausesOnlyUncachedTitlesUntilTheDefaultDeadline() = runBlocking {
+        val source = source { request ->
+            if (requests.size == 2) request.response("{}", 503).newBuilder().header("Retry-After", "bad").build()
+            else request.response("""{"data":[{"mal_id":8,"filler":true}]}""")
+        }
+        val partial = EpisodeLabels(setOf(8))
+        assertEquals(partial, source.labels(6))
+        now += 59_999L
+        assertEquals(partial, source.labels(6))
+        assertEquals(EpisodeLabels(), source.labels(7))
+        assertEquals(2, requests.size)
+        now++
+        assertEquals(partial, source.labels(7))
+        assertEquals(4, requests.size)
+    }
+
+    @Test
+    fun oversizedButValidSecondPageIsRejectedBeforeAddingItsRows() = runBlocking {
+        val source = source { request ->
+            request.response(
+                if (requests.size == 1) """{"pagination":{"has_next_page":true},"data":[{"mal_id":2,"filler":true}]}"""
+                else """{"data":[{"mal_id":3,"filler":true}]}""".padEnd(1_048_577),
+            )
+        }
+        assertEquals(EpisodeLabels(setOf(2)), source.labels(6))
+        assertEquals(2, requests.size)
+    }
+
+    @Test
     fun cancellationPropagatesAndDoesNotPopulateTheCache() = runBlocking {
         val source = source { request ->
             if (requests.size == 1) throw CancellationException("Left the episode grid")

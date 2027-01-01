@@ -71,15 +71,6 @@ internal fun ClientProfileEditor(
         }
     }
 
-    val title = uiText(R.string.edit_my_profile)
-    val partial = stage == ProfileEditorStage.Partial
-    val error = when (stage) {
-        ProfileEditorStage.LoadFailed -> uiText(R.string.profile_edit_load_error)
-        ProfileEditorStage.RefreshFailed -> uiText(R.string.profile_edit_refresh_error)
-        ProfileEditorStage.Partial -> uiText(R.string.profile_edit_partial_error)
-        else -> null
-    }
-    val retryFocus = remember { FocusRequester() }
     val showFields = stage == ProfileEditorStage.Editing || stage == ProfileEditorStage.Saving
     val picker = if (showFields) rememberProfileImagePicker(state) else null
 
@@ -89,10 +80,47 @@ internal fun ClientProfileEditor(
         if (state.images.isEmpty()) state.save() else prompt = EditorPrompt.Review
     }
 
+    val title = uiText(R.string.edit_my_profile)
+    ProfileEditorDialog(title, state, picker, textInput, ::dismiss, ::save)
+    when (prompt) {
+        null -> Unit
+        EditorPrompt.Discard -> {
+            val partial = stage == ProfileEditorStage.Partial
+            DiscardProfileChanges(title, partial, ::dismiss) {
+                prompt = null
+                if (partial) state.discardPartial() else close()
+            }
+        }
+        EditorPrompt.Review -> ProfileImageReview(
+            state = state,
+            onDismiss = ::dismiss,
+            onConfirm = { prompt = null; state.save() },
+        )
+    }
+}
+
+@Composable
+private fun ProfileEditorDialog(
+    title: String,
+    state: ProfileEditorState,
+    picker: ProfileImagePicker?,
+    textInput: (enabled: Boolean) -> Modifier,
+    dismiss: () -> Unit,
+    save: () -> Unit,
+) {
+    val stage = state.stage
+    val error = when (stage) {
+        ProfileEditorStage.LoadFailed -> uiText(R.string.profile_edit_load_error)
+        ProfileEditorStage.RefreshFailed -> uiText(R.string.profile_edit_refresh_error)
+        ProfileEditorStage.Partial -> uiText(R.string.profile_edit_partial_error)
+        else -> null
+    }
+    val retryFocus = remember { FocusRequester() }
+
     // Keep the form, selection and picker mounted while the confirmation owns input.
     ShelfDialog(
         maxPanelWidth = DefaultShelfDialogWidth,
-        onDismissRequest = ::dismiss,
+        onDismissRequest = dismiss,
         paneTitle = title,
         scrollBody = true,
         messageReturnFocus = if (error != null) retryFocus else null,
@@ -118,76 +146,77 @@ internal fun ClientProfileEditor(
             }
         },
         confirmButton = {
-            val keyboard = LocalSoftwareKeyboardController.current
-            ProfileEditorActions { compact ->
-                Column(verticalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
-                    if (stage == ProfileEditorStage.Saving) {
-                        Text(uiText(R.string.profile_edit_saving))
-                    } else if (state.saveFailed && stage == ProfileEditorStage.Editing) {
-                        ProfileEditorError(uiText(R.string.profile_edit_save_error))
-                    }
-                    DialogActionGroup {
-                        if (error != null) {
-                            DialogActionButton(
-                                uiText(R.string.ui_retry), state::retry,
-                                Modifier.focusRequester(retryFocus).navigationEntryFocus(true),
-                                primary = true, compact = compact,
-                            )
-                        } else {
-                            DialogActionButton(
-                                uiText(R.string.ui_cancel), { keyboard?.hide(); dismiss() },
-                                enabled = !state.writing, compact = compact,
-                            )
-                            if (picker != null) {
-                                DialogActionButton(
-                                    uiText(R.string.profile_edit_save), { keyboard?.hide(); save() },
-                                    enabled = state.canSave && !picker.busy, loading = state.writing,
-                                    primary = true, compact = compact,
-                                )
-                            }
-                        }
+            ProfileEditorButtons(state, stage, picker, retryFocus.takeIf { error != null }, dismiss, save)
+        },
+    )
+}
+
+@Composable
+private fun ProfileEditorButtons(
+    state: ProfileEditorState,
+    stage: ProfileEditorStage,
+    picker: ProfileImagePicker?,
+    retryFocus: FocusRequester?,
+    dismiss: () -> Unit,
+    save: () -> Unit,
+) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    ProfileEditorActions { compact ->
+        Column(verticalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
+            if (stage == ProfileEditorStage.Saving) {
+                Text(uiText(R.string.profile_edit_saving))
+            } else if (state.saveFailed && stage == ProfileEditorStage.Editing) {
+                ProfileEditorError(uiText(R.string.profile_edit_save_error))
+            }
+            DialogActionGroup {
+                if (retryFocus != null) {
+                    DialogActionButton(
+                        uiText(R.string.ui_retry), state::retry,
+                        Modifier.focusRequester(retryFocus).navigationEntryFocus(true),
+                        primary = true, compact = compact,
+                    )
+                } else {
+                    DialogActionButton(
+                        uiText(R.string.ui_cancel), { keyboard?.hide(); dismiss() },
+                        enabled = !state.writing, compact = compact,
+                    )
+                    if (picker != null) {
+                        DialogActionButton(
+                            uiText(R.string.profile_edit_save), { keyboard?.hide(); save() },
+                            enabled = state.canSave && !picker.busy, loading = state.writing,
+                            primary = true, compact = compact,
+                        )
                     }
                 }
             }
-        },
-    )
-
-    when (prompt) {
-        null -> Unit
-        EditorPrompt.Discard -> {
-            val discard: () -> Unit = {
-                prompt = null
-                if (partial) state.discardPartial() else close()
-            }
-            val question = uiText(R.string.reading_discard_prompt)
-            val continueFocus = remember { FocusRequester() }
-            ShelfDialog(
-                maxPanelWidth = 460.dp,
-                paneTitle = title,
-                onDismissRequest = ::dismiss,
-                scrollBody = true,
-                messageReturnFocus = continueFocus,
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
-                        Text(question, style = MaterialTheme.typography.titleSmall)
-                        Text(uiText(if (partial) R.string.profile_edit_partial_discard else R.string.reading_discard_warning))
-                    }
-                },
-                dismissButton = {
-                    DialogActionButton(
-                        uiText(R.string.ui_continue), ::dismiss,
-                        Modifier.focusRequester(continueFocus).navigationEntryFocus(true), primary = true,
-                    )
-                },
-                confirmButton = { DialogActionButton(uiText(R.string.reading_discard), discard) },
-            )
         }
-        EditorPrompt.Review -> ProfileImageReview(
-            state = state,
-            onDismiss = ::dismiss,
-            onConfirm = { prompt = null; state.save() },
-        )
     }
+}
+
+@Composable
+private fun DiscardProfileChanges(title: String, partial: Boolean, dismiss: () -> Unit, discard: () -> Unit) {
+    val question = uiText(R.string.reading_discard_prompt)
+    val continueFocus = remember { FocusRequester() }
+    ShelfDialog(
+        maxPanelWidth = 460.dp,
+        paneTitle = title,
+        onDismissRequest = dismiss,
+        scrollBody = true,
+        messageReturnFocus = continueFocus,
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
+                Text(question, style = MaterialTheme.typography.titleSmall)
+                Text(uiText(if (partial) R.string.profile_edit_partial_discard else R.string.reading_discard_warning))
+            }
+        },
+        dismissButton = {
+            DialogActionButton(
+                uiText(R.string.ui_continue), dismiss,
+                Modifier.focusRequester(continueFocus).navigationEntryFocus(true), primary = true,
+            )
+        },
+        confirmButton = { DialogActionButton(uiText(R.string.reading_discard), discard) },
+    )
 }
 
 @Composable

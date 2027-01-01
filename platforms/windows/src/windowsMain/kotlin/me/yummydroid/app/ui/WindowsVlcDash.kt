@@ -41,6 +41,29 @@ internal class VlcDashRoutes(
         val document = root.ownerDocument
         var expandedElements = 0
 
+        fun rewriteRepresentation(group: Element, base: HttpUrl, segments: Element?) {
+            if (base != origin) {
+                val local = document.createElementNS(group.namespaceURI, "BaseURL")
+                local.textContent = register(base)
+                group.insertBefore(local, group.firstChild)
+            }
+            if (segments == null) return
+            // A single inherited timeline can otherwise be copied into thousands of renditions.
+            expandedElements += 1 + segments.getElementsByTagName("*").length
+            require(expandedElements <= 50_000)
+            val definition = segments.cloneNode(true) as Element
+            group.appendChild(definition)
+            for (node in definition.children() + definition) {
+                for (name in urlAttributes) {
+                    if (!node.hasAttribute(name)) continue
+                    val link = node.getAttribute(name)
+                        .replace("\$RepresentationID\$", group.getAttribute("id"))
+                        .replace("\$Bandwidth\$", group.getAttribute("bandwidth"))
+                    node.setAttribute(name, route(requireNotNull(base.resolve(link))))
+                }
+            }
+        }
+
         // A template can be inherited from the adaptation set but resolve against a different
         // BaseURL for every representation. Resolve it at the leaf so the upstream URL stays private.
         fun rewrite(group: Element, parent: HttpUrl, inherited: Element?, depth: Int) {
@@ -65,26 +88,7 @@ internal class VlcDashRoutes(
                 }
                 return
             }
-            if (base != origin) {
-                val local = document.createElementNS(group.namespaceURI, "BaseURL")
-                local.textContent = register(base)
-                group.insertBefore(local, group.firstChild)
-            }
-            if (segments == null) return
-            // A single inherited timeline can otherwise be copied into thousands of renditions.
-            expandedElements += 1 + segments.getElementsByTagName("*").length
-            require(expandedElements <= 50_000)
-            val definition = segments.cloneNode(true) as Element
-            group.appendChild(definition)
-            for (node in definition.children() + definition) {
-                for (name in urlAttributes) {
-                    if (!node.hasAttribute(name)) continue
-                    val link = node.getAttribute(name)
-                        .replace("\$RepresentationID\$", group.getAttribute("id"))
-                        .replace("\$Bandwidth\$", group.getAttribute("bandwidth"))
-                    node.setAttribute(name, route(requireNotNull(base.resolve(link))))
-                }
-            }
+            rewriteRepresentation(group, base, segments)
         }
         rewrite(root, origin, null, 0)
         return ByteArrayOutputStream().use { out ->

@@ -55,11 +55,13 @@ val verifyClientBoundaries = tasks.register("verifyClientBoundaries") {
         fun errorAt(file: File, reason: String) {
             errors.add(file.relativeTo(root).invariantSeparatorsPath + " — " + reason)
         }
-        for (file in common) {
-            val text = file.readText()
-            if (hostApi.containsMatchIn(text) || osApi.containsMatchIn(text)) {
-                errorAt(file, "Move platform dependencies to a host binding")
+        fun checkImports(files: FileCollection, reason: String, forbidden: (String) -> Boolean) {
+            for (file in files) {
+                if (forbidden(file.readText())) errorAt(file, reason)
             }
+        }
+        checkImports(common, "Move platform dependencies to a host binding") {
+            hostApi.containsMatchIn(it) || osApi.containsMatchIn(it)
         }
         // The bytecode audit identifies sources by package and the JVM SourceFile attribute.
         val packages = Regex("""(?m)^\s*package\s+([\w.]+)""")
@@ -68,26 +70,23 @@ val verifyClientBoundaries = tasks.register("verifyClientBoundaries") {
             val shared = uiRoot.resolve(name.replace('.', '/')).resolve(file.name)
             if (shared.isFile) errorAt(file, "Ambiguous shared UI filename: " + shared.relativeTo(uiRoot))
         }
-        for (file in desktopTests) {
-            if (Regex("""(?m)^\s*import\s+com\.sun\.jna\.""").containsMatchIn(file.readText())) {
-                errorAt(file, "Move native tests to the OS-specific test source set")
-            }
-        }
-        for (file in desktop) {
-            if (osApi.containsMatchIn(file.readText())) {
-                errorAt(file, "OS-specific dependency in the portable desktop host")
-            }
-        }
+        val nativeImports = Regex("""(?m)^\s*import\s+com\.sun\.jna\.""")
+        checkImports(desktopTests, "Move native tests to the OS-specific test source set", nativeImports::containsMatchIn)
+        checkImports(desktop, "OS-specific dependency in the portable desktop host", osApi::containsMatchIn)
         check(errors.isEmpty()) { errors.joinToString("\n") }
     }
 }
 
 tasks.register("checkClient") {
     group = "verification"
-    description = "Verifies client boundaries and runs Android, data and desktop unit tests."
+    description = "Verifies client boundaries, runs unit tests and compiles Android device tests."
     dependsOn(verifyClientBoundaries, ":client-data:test", ":client-player:test", ":client-core:test", ":desktop:test")
     val app = findProject(":app") ?: return@register
     dependsOn(":app:testDebugUnitTest", ":data:testDebugUnitTest", ":client-check:test")
+    // Keep device tests compatible with the shared API even on hosts without an emulator.
+    for (module in listOf(":app", ":data")) {
+        dependsOn("$module:compileDebugAndroidTestKotlin", "$module:compileDebugAndroidTestJavaWithJavac")
+    }
 
     // Both hosts compile shared/test. Check what actually ran, including filtered or ignored tests.
     val sharedTests = file("shared/test")

@@ -219,7 +219,8 @@ internal object SubscriptionNotificationBadge {
         val store = SubscriptionNotificationStore(appContext, profileId)
         val (count, visible) = notificationShadeSnapshot(unreadCount, shadeItems, store.disabledCategories())
         val settings = AppSettingsStorage(appContext).read()
-        if (count == 0 || profileId <= 0L || !appContext.canPostNotifications() || !settings.notificationsEnabled) {
+        val hasUnreadForProfile = count > 0 && profileId > 0L
+        if (!hasUnreadForProfile || !appContext.canPostNotifications() || !settings.notificationsEnabled) {
             manager.cancel(BADGE_NOTIFICATION_ID)
             return
         }

@@ -17,40 +17,56 @@ private typealias DeliverPosition = suspend (StateOperationLease) -> Unit
 class ClientProgressDelivery {
     private val deliveries = mutableSetOf<Job>()
     private val coordinators = mutableMapOf<Long, LatestStateOperationCoordinator>()
-    private val queues = mutableMapOf<Long, LinkedHashMap<String, DeliverPosition>>()
+    private val queues = mutableMapOf<Long, PositionQueue>()
+
+    private class PositionQueue(val key: Long) {
+        val pending = linkedMapOf<String, DeliverPosition>()
+        var remaining = 0
+    }
+
+    private sealed interface Dispatch {
+        object Wait : Dispatch
+        class Send(val deliver: DeliverPosition) : Dispatch
+    }
 
     @Synchronized
     fun record(progress: PlaybackProgress, scope: CoroutineScope, deliver: DeliverPosition) {
         val key = progress.animeId
         val slot = progress.progressSyncKey()
-        val pending = queues[key]
-        if (pending != null) {
-            pending[slot] = deliver
+        val existing = queues[key]
+        if (existing != null) {
+            existing.pending[slot] = deliver
             return
         }
-        val queue = linkedMapOf(slot to deliver)
+        val queue = PositionQueue(key)
+        queue.pending[slot] = deliver
         queues[key] = queue
         launch(key, scope, queue) { lease ->
+            var next: Dispatch = Dispatch.Wait
             while (lease.isCurrent) {
-                delay(250)
-                val slots = synchronized(this) { queue.keys.toList() }
-                for (slot in slots) {
-                    val send = synchronized(this) {
-                        if (queues[key] !== queue) return@launch
-                        queue.remove(slot)
-                    }
-                    if (!lease.isCurrent) return@launch
-                    send?.invoke(lease)
+                when (val step = next) {
+                    Dispatch.Wait -> delay(250)
+                    is Dispatch.Send -> step.deliver(lease)
                 }
-                synchronized(this) {
-                    if (queues[key] !== queue) return@launch
-                    if (queue.isEmpty()) {
-                        queues.remove(key)
-                        return@launch
-                    }
-                }
+                next = claimNext(queue, startBatch = next === Dispatch.Wait) ?: return@launch
             }
         }
+    }
+
+    // Only the sender removes slots. Replacements retain their order, so the batch size
+    // fixes its boundary without copying keys or freezing a sample before its turn.
+    @Synchronized
+    private fun claimNext(queue: PositionQueue, startBatch: Boolean): Dispatch? {
+        if (queues[queue.key] !== queue) return null
+        val pending = queue.pending
+        if (pending.isEmpty()) {
+            queues.remove(queue.key)
+            return null
+        }
+        if (startBatch) queue.remaining = pending.size
+        if (queue.remaining == 0) return Dispatch.Wait
+        queue.remaining--
+        return Dispatch.Send(checkNotNull(pending.remove(pending.keys.first())))
     }
 
     // A delayed CAPTCHA answer can join an existing queue, but must never
@@ -59,7 +75,7 @@ class ClientProgressDelivery {
     fun retry(progress: PlaybackProgress, scope: CoroutineScope, deliver: DeliverPosition) {
         val queue = queues[progress.animeId]
         if (queue == null && coordinators[progress.animeId]?.isActive == true) return
-        if (queue?.containsKey(progress.progressSyncKey()) == true) return
+        if (queue?.pending?.containsKey(progress.progressSyncKey()) == true) return
         record(progress, scope, deliver)
     }
 
@@ -75,7 +91,7 @@ class ClientProgressDelivery {
     }
 
     private fun launch(
-        key: Long, scope: CoroutineScope, queue: LinkedHashMap<String, DeliverPosition>?, block: DeliverPosition,
+        key: Long, scope: CoroutineScope, queue: PositionQueue?, block: DeliverPosition,
     ) {
         val coordinator = coordinators.getOrPut(key) { LatestStateOperationCoordinator() }
         val job = coordinator.launchLatest(scope, block)

@@ -63,8 +63,7 @@ class LibrarySectionCache(private val directory: File) {
         marks: Map<Long, UserAnimeMark>,
     ) {
         val owner = context.profileId?.takeIf { it > 0 } ?: return
-        if (context.offline || page.offlineFallback || page.paging.error != null) return
-        if (filters.userMarks != section.filters?.userMarks || filters.offlineOnly) return
+        if (context.offline || !page.canCache(section, filters)) return
         val rows = page.items.readyDataOrNull() ?: return
         // Revisiting page one should not discard later pages already seen by this user.
         // A terminal response, including an empty one, always replaces the previous copy.
@@ -87,6 +86,9 @@ class LibrarySectionCache(private val directory: File) {
             // A full cache must not turn a successful online page into an error.
         }
     }
+
+    private fun LibraryPage.canCache(section: LibrarySection, filters: BrowseFilters): Boolean =
+        !offlineFallback && paging.error == null && filters.userMarks == section.filters?.userMarks && !filters.offlineOnly
 
     private companion object {
         const val MAX_CARDS = 1_000
@@ -119,45 +121,14 @@ fun recoverOfflineLibrary(
         it.profileId == context.profileId && it.language == context.language && it.section == section.name
     }
     val edited = pending.filterNot { it is OfflineAccountAction.Rating }.mapTo(hashSetOf()) { it.animeId }
-    val marks = pending.overlayMarks(if (viewerMarks.complete) viewerMarks.marks else buildMap<Long, UserAnimeMark> {
-        for (card in cached?.cards.orEmpty()) {
-            val known = cached?.marks?.get(card.id) ?: UserAnimeMark()
-            put(card.id, known.copy(
-                list = section.mark ?: known.list,
-                isFavorite = section == LibrarySection.Favorites || known.isFavorite,
-            ))
-        }
-        for ((id, mark) in viewerMarks.marks) {
-            // The UI's pending overlay may know only one dimension of a cached mark.
-            val old = get(id)
-            put(id, if (old != null && id in edited) {
-                UserAnimeMark(mark.list ?: old.list, mark.isFavorite || old.isFavorite)
-            } else mark)
-        }
-    })
+    val marks = pending.overlayMarks(viewerMarks.libraryMarks(section, cached, edited))
     val recent = progress.latestHistoryByAnime().associateBy(PlaybackProgress::animeId)
     val ids = if (filters == null) {
         recent.keys + history.map(Anime::id)
     } else {
-        val visited = cached?.cards.orEmpty().mapTo(linkedSetOf(), Anime::id)
-        (visited + marks.keys).filterTo(linkedSetOf()) { id ->
-            section.includes(marks[id]) ||
-                (section == LibrarySection.All && !viewerMarks.complete &&
-                    id in visited && id !in edited && id !in viewerMarks.marks)
-        }
+        section.memberIds(cached, viewerMarks, edited, marks)
     }
-    val cards = buildMap<Long, Anime> {
-        fun add(card: Anime) {
-            if (card.id in ids) putIfAbsent(card.id, card.copy(userRating = null))
-        }
-        cached?.cards?.forEach(::add)
-        history.forEach(::add)
-        // Downloads and other local cards are metadata, never evidence of membership.
-        metadata.forEach(::add)
-        val missing = ids - keys
-        if (missing.isNotEmpty()) readSummaries(missing).values.forEach(::add)
-        recent.values.forEach { add(it.toAnimeSummary()) }
-    }
+    val cards = resolveLibraryCards(ids, cached, history, metadata, readSummaries, recent.values)
     val ordered = ids.mapNotNull { cards[it] }
     if (filters == null) {
         return OfflineLibraryPage(ordered, marks, recent)
@@ -166,6 +137,64 @@ fun recoverOfflineLibrary(
         ordered.libraryOrder(filters, cached), marks,
         partial = cards.size < ids.size || cached?.complete != true,
     )
+}
+
+private fun CardMarksSnapshot.libraryMarks(
+    section: LibrarySection,
+    cached: LibrarySnapshot?,
+    edited: Set<Long>,
+): Map<Long, UserAnimeMark> {
+    if (complete) return marks
+    return buildMap {
+        for (card in cached?.cards.orEmpty()) {
+            val known = cached?.marks?.get(card.id) ?: UserAnimeMark()
+            put(card.id, known.copy(
+                list = section.mark ?: known.list,
+                isFavorite = section == LibrarySection.Favorites || known.isFavorite,
+            ))
+        }
+        for ((id, mark) in marks) {
+            // The UI's pending overlay may know only one dimension of a cached mark.
+            val old = get(id)
+            put(id, if (old != null && id in edited) {
+                UserAnimeMark(mark.list ?: old.list, mark.isFavorite || old.isFavorite)
+            } else mark)
+        }
+    }
+}
+
+private fun LibrarySection.memberIds(
+    cached: LibrarySnapshot?,
+    viewerMarks: CardMarksSnapshot,
+    edited: Set<Long>,
+    marks: Map<Long, UserAnimeMark>,
+): Set<Long> {
+    val visited = cached?.cards.orEmpty().mapTo(linkedSetOf(), Anime::id)
+    return (visited + marks.keys).filterTo(linkedSetOf()) { id ->
+        includes(marks[id]) ||
+            (this == LibrarySection.All && !viewerMarks.complete &&
+                id in visited && id !in edited && id !in viewerMarks.marks)
+    }
+}
+
+private fun resolveLibraryCards(
+    ids: Set<Long>,
+    cached: LibrarySnapshot?,
+    history: List<Anime>,
+    metadata: Sequence<Anime>,
+    readSummaries: (Set<Long>) -> Map<Long, Anime>,
+    recent: Collection<PlaybackProgress>,
+): Map<Long, Anime> = buildMap {
+    fun add(card: Anime) {
+        if (card.id in ids) putIfAbsent(card.id, card.copy(userRating = null))
+    }
+    cached?.cards?.forEach(::add)
+    history.forEach(::add)
+    // Downloads and other local cards are metadata, never evidence of membership.
+    metadata.forEach(::add)
+    val missing = ids - keys
+    if (missing.isNotEmpty()) readSummaries(missing).values.forEach(::add)
+    recent.forEach { add(it.toAnimeSummary()) }
 }
 
 private fun List<Anime>.libraryOrder(filters: BrowseFilters, cached: LibrarySnapshot?): List<Anime> {

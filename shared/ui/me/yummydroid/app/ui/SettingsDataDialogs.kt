@@ -151,20 +151,7 @@ internal fun ImageCacheSettings(title: String, cache: SettingsMenu.ImageCache, o
         scrollBody = true,
         messageReturnFocus = close,
         text = {
-            if (cleared) {
-                Text(uiText(R.string.settings_cache_cleared))
-            } else Column(verticalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
-                val current = size
-                Text(
-                    when {
-                        current == null -> uiText(R.string.settings_cache_computing)
-                        current.isFailure -> uiText(R.string.settings_cache_size_failed)
-                        else -> uiText(R.string.settings_cache_size, current.getOrThrow())
-                    },
-                )
-                SettingsHint(uiText(R.string.settings_cache_clear_hint))
-                if (failed) ProfileError(uiText(R.string.settings_cache_clear_failed))
-            }
+            ImageCacheStatus(size, cleared, failed)
         },
         confirmButton = {
             DialogActionButton(
@@ -177,4 +164,21 @@ internal fun ImageCacheSettings(title: String, cache: SettingsMenu.ImageCache, o
             )
         },
     )
+}
+
+@Composable
+private fun ImageCacheStatus(size: Result<String>?, cleared: Boolean, failed: Boolean) {
+    if (cleared) {
+        Text(uiText(R.string.settings_cache_cleared))
+    } else Column(verticalArrangement = Arrangement.spacedBy(YummySpacing.sm)) {
+        Text(
+            when {
+                size == null -> uiText(R.string.settings_cache_computing)
+                size.isFailure -> uiText(R.string.settings_cache_size_failed)
+                else -> uiText(R.string.settings_cache_size, size.getOrThrow())
+            },
+        )
+        SettingsHint(uiText(R.string.settings_cache_clear_hint))
+        if (failed) ProfileError(uiText(R.string.settings_cache_clear_failed))
+    }
 }

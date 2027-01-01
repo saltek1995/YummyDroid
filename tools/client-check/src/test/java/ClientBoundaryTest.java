@@ -14,6 +14,8 @@ import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 import static org.junit.Assert.*;
 
@@ -88,21 +90,38 @@ public class ClientBoundaryTest {
         }
         assertFalse("No shared UI sources", sources.isEmpty());
         for (String module : List.of("client-core", "client-data", "client-player")) {
-            for (Path file : classes(module)) {
-                modules.add(new ClassReader(Files.readAllBytes(file)).getClassName());
-            }
+            visitClasses(module, (archive, entry) -> {
+                String name = entry.getName();
+                modules.add(name.substring(0, name.length() - ".class".length()));
+            });
         }
         android = scan("app", "data");
         desktop = scan("desktop");
     }
 
-    private static List<Path> classes(String module) throws IOException {
-        Path dir = Path.of(System.getProperty(module), APP);
-        try (var files = Files.walk(dir)) {
-            var result = files.filter(path -> path.toString().endsWith(".class")).toList();
-            assertFalse("No production classes in " + dir, result.isEmpty());
-            return result;
+    @FunctionalInterface
+    private interface ClassFileVisitor {
+        void visit(ZipFile archive, ZipEntry entry) throws IOException;
+    }
+
+    private static void visitClasses(String module, ClassFileVisitor visitor) throws IOException {
+        try (ZipFile archive = new ZipFile(System.getProperty(module))) {
+            var entries = archive.entries();
+            int found = 0;
+            while (entries.hasMoreElements()) {
+                var entry = entries.nextElement();
+                String name = entry.getName();
+                if (name.startsWith(APP) && name.endsWith(".class")) {
+                    visitor.visit(archive, entry);
+                    found++;
+                }
+            }
+            assertTrue("No production classes in " + module, found > 0);
         }
+    }
+
+    private static String withoutDefaultSuffix(String name) {
+        return name.endsWith("$default") ? name.substring(0, name.length() - "$default".length()) : name;
     }
 
     private static Snapshot scan(String... hosts) throws IOException {
@@ -110,8 +129,11 @@ public class ClientBoundaryTest {
         Set<String> hostClasses = new HashSet<>();
         var uiTargets = new HashMap<String, Set<String>>();
         for (String host : hosts) {
-            for (Path file : classes(host)) {
-                ClassReader reader = new ClassReader(Files.readAllBytes(file));
+            visitClasses(host, (archive, entry) -> {
+                ClassReader reader;
+                try (var input = archive.getInputStream(entry)) {
+                    reader = new ClassReader(input);
+                }
                 String caller = reader.getClassName();
                 assertFalse("Host shadows a shared class: " + caller, modules.contains(caller));
                 reader.accept(new ClassVisitor(Opcodes.ASM9) {
@@ -125,28 +147,36 @@ public class ClientBoundaryTest {
 
                     @Override public MethodVisitor visitMethod(int flags, String name, String desc,
                                                               String signature, String[] exceptions) {
-                        if (source == null) return null;
-                        boolean ui = sources.contains(source);
+                        boolean ui = source != null && sources.contains(source);
                         return new MethodVisitor(Opcodes.ASM9) {
                             @Override public void visitMethodInsn(int opcode, String owner, String method,
                                                                   String descriptor, boolean isInterface) {
                                 if (!owner.startsWith(APP)) return;
+                                // Generated continuations and resource classes can lack a SourceFile.
+                                // They cannot prove an explicit host binding or silently call shared code.
+                                if (source == null) {
+                                    assertFalse("Unattributed shared call: " + caller + " -> " + owner + "." + method,
+                                        modules.contains(owner));
+                                    return;
+                                }
                                 String target = owner.substring(APP.length()) + "." + method;
                                 if (ui && modules.contains(owner)) {
                                     result.calls.add(source + " -> " + target + descriptor);
                                 } else if (ui) {
                                     // Kotlin mangles value-class arguments differently across Compose ABIs.
-                                    String entry = method.replaceFirst("[$]default$", "").split("-", 2)[0];
-                                    uiTargets.computeIfAbsent(owner, key -> new TreeSet<>()).add(entry);
+                                    String adapter = withoutDefaultSuffix(method);
+                                    int dash = adapter.indexOf('-');
+                                    uiTargets.computeIfAbsent(owner, key -> new TreeSet<>())
+                                        .add(dash < 0 ? adapter : adapter.substring(0, dash));
                                 } else {
-                                    String binding = target.replaceFirst("[$]default$", "");
+                                    String binding = withoutDefaultSuffix(target);
                                     if (REQUIRED.contains(binding)) result.bindings.add(binding);
                                 }
                             }
                         };
                     }
                 }, ClassReader.SKIP_FRAMES);
-            }
+            });
         }
         var adapters = new TreeSet<String>();
         uiTargets.forEach((owner, entries) -> {

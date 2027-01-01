@@ -80,17 +80,20 @@ internal class TvChannelArtwork(private val app: Context) {
         if (url.isBlank()) return null
         return runCatching {
             Coil.imageLoader(app).diskCache?.openSnapshot(url)?.use { snapshot ->
-                val file = snapshot.data.toFile().path
+                val file = snapshot.data.toFile()
+                fun decode(options: BitmapFactory.Options) = file.inputStream().use {
+                    BitmapFactory.decodeStream(it, null, options)
+                }
                 val options = BitmapFactory.Options().apply {
                     inJustDecodeBounds = true
                     inSampleSize = 1
                 }
-                BitmapFactory.decodeFile(file, options)
+                decode(options)
                 options.inJustDecodeBounds = false
                 while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > 768) {
                     options.inSampleSize *= 2
                 }
-                BitmapFactory.decodeFile(file, options)
+                decode(options)
             }
         }.getOrNull()
     }

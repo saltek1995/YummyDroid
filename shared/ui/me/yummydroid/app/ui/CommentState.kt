@@ -75,7 +75,7 @@ private class DiscussionThread(
         val active = generation ?: return
         val rows = feed.rows
         withStorage {
-            it.save(active, animeId, title, rows.first(), rows.subList(1, rows.size))
+            it.save(active, CommentThreadSnapshot(animeId, title, rows.first(), rows.subList(1, rows.size)))
         }
     }
 
@@ -172,18 +172,23 @@ internal class AnimeDiscussionState(
         refreshJob = request
         refreshFailed = false
         try {
-            // Preserve the loaded extent on a return from the separate discussion. Do not
-            // replace the visible rows with a partial refresh if a later page fails.
-            val depth = feed.nextOffset ?: feed.rows.size
-            val fresh = comments(order)
-            do {
-                fresh.load()
-                if (!request.isActive || refreshJob !== request) return
-            } while (!fresh.failed && (fresh.nextOffset ?: Int.MAX_VALUE) < depth)
+            val fresh = refreshPages(request) ?: return
             if (fresh.failed) refreshFailed = true else feed = fresh
         } finally {
             if (refreshJob === request) refreshJob = null
         }
+    }
+
+    private suspend fun refreshPages(request: Job): CommunityFeed<AnimeComment>? {
+        // Preserve the loaded extent on a return from the separate discussion. Do not
+        // replace the visible rows with a partial refresh if a later page fails.
+        val depth = feed.nextOffset ?: feed.rows.size
+        val fresh = comments(order)
+        do {
+            fresh.load()
+            if (!request.isActive || refreshJob !== request) return null
+        } while (!fresh.failed && (fresh.nextOffset ?: Int.MAX_VALUE) < depth)
+        return fresh
     }
 
     fun openThread(id: Long) {
@@ -205,19 +210,23 @@ internal class AnimeDiscussionState(
         opened?.takeIf { it.feed === current }?.save(objectId, title)
     }
 
-    fun begin(action: DiscussionAction, id: Long) {
+    private fun actionableComment(id: Long): AnimeComment? {
         val current = thread ?: feed
-        if (viewer == null || sending || current.loading || editor != null || panel != null) return
-        val target = current.rows.firstOrNull { it.id == id && !it.deleted } ?: return
+        if (sending || current.loading || editor != null || panel != null) return null
+        return current.rows.firstOrNull { it.id == id && !it.deleted }
+    }
+
+    fun begin(action: DiscussionAction, id: Long) {
+        if (viewer == null) return
+        val target = actionableComment(id) ?: return
         if (action != DiscussionAction.Reply && target.userId != viewer) return
         error = null
         editor = DiscussionEditor(action, target, thread?.rows?.first()?.id ?: target.id)
     }
 
     fun openActions(id: Long) {
-        val current = thread ?: feed
-        if (sending || current.loading || editor != null || panel != null || id <= 0) return
-        val comment = current.rows.firstOrNull { it.id == id && !it.deleted } ?: return
+        if (id <= 0) return
+        val comment = actionableComment(id) ?: return
         error = null
         panel = CommentPanel.Menu(comment)
     }
@@ -275,10 +284,12 @@ internal class AnimeDiscussionState(
         return true
     }
 
+    private fun canSubmitPost(text: String) = canPost && !sending && text.isNotBlank()
+
     // A host may own a write across navigation or a CAPTCHA challenge. Its acknowledgement
     // must not clear a new draft or replay an earlier success after the screen is restored.
     fun requestPost(text: String, submit: (String) -> Unit) {
-        if (!canPost || sending || text.isBlank() || thread != null) return
+        if (!canSubmitPost(text) || thread != null) return
         writeRevision++
         val body = text.commentText(spoiler)
         draft = text
@@ -303,8 +314,10 @@ internal class AnimeDiscussionState(
         if (created != null) onAdded(created)
     }
 
+    private val showingFeed get() = thread == null && editor == null && panel == null
+
     suspend fun send(text: String = draft, submitted: (String) -> Unit = {}) {
-        if (!canPost || sending || thread != null || text.isBlank() || editor != null || panel != null) return
+        if (!canSubmitPost(text) || !showingFeed) return
         draft = text
         val hidden = spoiler
         val body = text.commentText(hidden)
@@ -312,7 +325,7 @@ internal class AnimeDiscussionState(
         write(
             CommentFailure.Send,
             retryIf = {
-                feed === page && thread == null && editor == null && panel == null && draft == text && spoiler == hidden
+                feed === page && showingFeed && draft == text && spoiler == hidden
             },
             request = { backend.post(target, objectId, body) },
         ) { created ->
@@ -326,39 +339,43 @@ internal class AnimeDiscussionState(
         val current = thread
         val form = editor ?: return
         if (form.action != DiscussionAction.Delete && form.draft.isBlank()) return
-        val comment = form.target
-        val root = current?.rows?.first() ?: comment
+        val root = current?.rows?.first() ?: form.target
         val input = form.draft
         val hidden = form.spoiler
         val text = input.commentText(hidden)
         write(
             CommentFailure.Change,
             retryIf = { editor === form && form.draft == input && form.spoiler == hidden },
-            request = {
-                when (form.action) {
-                    DiscussionAction.Reply -> checkNotNull(backend.post(target, objectId, text, form.rootId, comment.id))
-                    DiscussionAction.Edit -> backend.edit(comment, text)
-                    DiscussionAction.Delete -> {
-                        backend.delete(comment)
-                        comment.copy(text = "", rawText = "", deleted = true, spoiler = false)
-                    }
-                }
-            },
+            request = { applyEdit(form, text) },
         ) { result ->
-            when {
-                form.action != DiscussionAction.Reply -> replace(result)
-                current == null -> replace(root.copy(childrenCount = root.childrenCount + 1))
-                else -> {
-                    if (current.rows.none { it.id == result.id }) {
-                        current.upsert(result)
-                        replace(root.copy(childrenCount = maxOf(root.childrenCount + 1, current.rows.size - 1)))
-                    }
-                    current.scroll.requestScrollToItem(current.rows.indexOfFirst { it.id == result.id })
-                }
-            }
+            if (form.action == DiscussionAction.Reply) addReply(current, root, result) else replace(result)
             editor = null
             submitted()
         }
+    }
+
+    private suspend fun applyEdit(form: DiscussionEditor, text: String): AnimeComment {
+        val comment = form.target
+        return when (form.action) {
+            DiscussionAction.Reply -> checkNotNull(backend.post(target, objectId, text, form.rootId, comment.id))
+            DiscussionAction.Edit -> backend.edit(comment, text)
+            DiscussionAction.Delete -> {
+                backend.delete(comment)
+                comment.copy(text = "", rawText = "", deleted = true, spoiler = false)
+            }
+        }
+    }
+
+    private fun addReply(current: CommunityFeed<AnimeComment>?, root: AnimeComment, result: AnimeComment) {
+        if (current == null) {
+            replace(root.copy(childrenCount = root.childrenCount + 1))
+            return
+        }
+        if (current.rows.none { it.id == result.id }) {
+            current.upsert(result)
+            replace(root.copy(childrenCount = maxOf(root.childrenCount + 1, current.rows.size - 1)))
+        }
+        current.scroll.requestScrollToItem(current.rows.indexOfFirst { it.id == result.id })
     }
 
     fun canVote(comment: AnimeComment) =
@@ -367,19 +384,21 @@ internal class AnimeDiscussionState(
 
     suspend fun vote(id: Long, direction: Int, selection: Int? = null) {
         val current = thread ?: feed
-        if (current.loading || editor != null || panel != null || (direction != 1 && direction != -1)) return
+        if (direction != 1 && direction != -1) return
+        if (current.loading || editor != null || panel != null) return
         val comment = current.rows.firstOrNull { it.id == id && canVote(it) } ?: return
         val selected = selection ?: backend.selection(comment)
         val value = if (selected == direction) 0 else direction
         write(
             CommentFailure.Vote,
-            retryIf = {
-                editor == null && panel == null && (thread ?: feed) === current &&
-                    current.rows.any { it === comment } && canVote(comment) && backend.selection(comment) == selected
-            },
+            retryIf = { canRetryVote(current, comment, selected) },
             request = { backend.vote(comment, value) },
         ) { it?.let(::replace) }
     }
+
+    private fun canRetryVote(current: CommunityFeed<AnimeComment>, comment: AnimeComment, selected: Int) =
+        editor == null && panel == null && (thread ?: feed) === current &&
+            current.rows.any { it === comment } && canVote(comment) && backend.selection(comment) == selected
 
     fun confirmVote(id: Long, result: ReadingVotes) {
         val comment = (thread ?: feed).rows.firstOrNull { it.id == id && canVote(it) } ?: return
@@ -395,6 +414,32 @@ internal class AnimeDiscussionState(
         }
     }
 
+    private fun offerCaptchaRetry(
+        challenge: CaptchaRequiredException, revision: Long, retryIf: (() -> Boolean)?, retry: suspend () -> Unit,
+    ) {
+        if (revision != writeRevision) return
+        val accepted = retryIf != null && retryIf() && captchaRetry?.invoke(challenge) {
+            if (revision == writeRevision) {
+                writeRevision++
+                if (retryIf()) retry()
+            }
+        } == true
+        if (!accepted) {
+            writeRevision++
+            error = CommentFailure.Captcha
+        }
+    }
+
+    private fun <T> confirmWrite(result: T, confirmed: (T) -> Unit) {
+        try {
+            confirmed(result)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // The server already committed this write. A failed follow-up cannot trigger a retry.
+        }
+    }
+
     private suspend fun <T> write(
         failure: CommentFailure, retryIf: (() -> Boolean)?, request: suspend () -> T, confirmed: (T) -> Unit,
     ) {
@@ -402,28 +447,15 @@ internal class AnimeDiscussionState(
         val revision = ++writeRevision
         sending = true
         error = null
-        var committed = false
         try {
             val result = request()
-            committed = true
-            if (revision == writeRevision) confirmed(result)
+            if (revision == writeRevision) confirmWrite(result, confirmed)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (challenge: CaptchaRequiredException) {
-            // Only a rejected request may be repeated. A confirmation can trigger a separate refresh.
-            if (committed || revision != writeRevision) return
-            val accepted = retryIf != null && retryIf() && captchaRetry?.invoke(challenge) {
-                if (revision == writeRevision) {
-                    writeRevision++
-                    if (retryIf()) write(failure, null, request, confirmed)
-                }
-            } == true
-            if (!accepted) {
-                writeRevision++
-                error = CommentFailure.Captcha
-            }
+            offerCaptchaRetry(challenge, revision, retryIf) { write(failure, null, request, confirmed) }
         } catch (_: Exception) {
-            if (!committed && revision == writeRevision) error = failure
+            if (revision == writeRevision) error = failure
         } finally {
             sending = false
         }

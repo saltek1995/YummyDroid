@@ -142,13 +142,12 @@ internal class DisplayModePlayer(
     private suspend fun awaitFirstVideoFrame() = suspendCancellableCoroutine { continuation ->
         lateinit var listener: Player.Listener
         fun check() {
-            val terminal = localPlayer.playbackState == STATE_IDLE || localPlayer.playbackState == STATE_ENDED ||
-                localPlayer.playerError != null
-            val videoSelected = localPlayer.currentTracks.groups.any { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }
-            if (terminal || (localPlayer.playbackState == STATE_READY && (!videoSelected || hasVideoFrame))) {
-                localPlayer.removeListener(listener)
-                if (continuation.isActive) continuation.resume(Unit)
+            if (!localPlayer.isPlaybackTerminal()) {
+                if (localPlayer.playbackState != STATE_READY) return
+                if (localPlayer.hasSelectedVideo() && !hasVideoFrame) return
             }
+            localPlayer.removeListener(listener)
+            if (continuation.isActive) continuation.resume(Unit)
         }
         listener = object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) = check()
@@ -189,7 +188,7 @@ internal class DisplayModePlayer(
         hasVideoFrame = false
         heldFirstFrame = false
         if (localPlayer.playbackState == STATE_IDLE || localPlayer.playbackState == STATE_ENDED ||
-            localPlayer.currentTracks.groups.none { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }) return
+            !localPlayer.hasSelectedVideo()) return
         // A mode switch can recreate the video surface. Keep that same sequential preparation running;
         // cancelling it here would skip its display confirmation/settling on the next attempt.
         if (holdingPlayback && presentationToken == null && handoff?.isActive == true) return
@@ -241,6 +240,15 @@ internal class DisplayModePlayer(
     }
 }
 
+private fun Player.isPlaybackTerminal() =
+    playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED || playerError != null
+
+private fun Player.hasSelectedVideo() =
+    currentTracks.groups.any { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }
+
+private fun VideoDisplayInfo.isUsableForMatching() =
+    hasValidDimensions() && frameRate.isFinite() && frameRate > 0f
+
 @androidx.annotation.OptIn(UnstableApi::class)
 internal suspend fun Player.awaitVideoDisplayInfo(): VideoDisplayInfo? {
     // A reused ExoPlayer can still expose the previous episode's format while buffering.
@@ -250,10 +258,9 @@ internal suspend fun Player.awaitVideoDisplayInfo(): VideoDisplayInfo? {
         suspendCancellableCoroutine { continuation ->
             lateinit var listener: Player.Listener
             fun check() {
-                val terminal = playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED || playerError != null
+                val terminal = isPlaybackTerminal()
                 val info = currentVideoDisplayInfo()?.takeIf {
-                    playbackState == Player.STATE_READY && !terminal && it.hasValidDimensions() &&
-                        it.frameRate.isFinite() && it.frameRate > 0f
+                    playbackState == Player.STATE_READY && !terminal && it.isUsableForMatching()
                 }
                 if (info != null || terminal) {
                     removeListener(listener)

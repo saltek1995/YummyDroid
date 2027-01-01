@@ -2,6 +2,7 @@ package me.yummydroid.app
 
 import me.yummydroid.app.data.OfflineTitle
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -15,7 +16,6 @@ import kotlin.test.assertTrue
 import me.yummydroid.app.data.AnimeDetails
 import me.yummydroid.app.data.BrowseFilters
 import me.yummydroid.app.data.PlaybackProgress
-import me.yummydroid.app.data.RatingDetails
 import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.data.OfflineAnimeEntry
 import me.yummydroid.app.data.toAnimeSummary
@@ -114,29 +114,38 @@ class AnimeDetailsLoadStateTest {
 
     @Test
     fun sameProfileVerificationKeepsPendingDetailsRequestAndNavigationAwayStaysAway() = runBlocking {
-        for (navigateAway in listOf(false, true)) {
-            val profile = me.yummydroid.app.data.UserProfile(176, "cached", "")
-            var state = YummyDroidUiState(route = AppRoute.Details(10), auth = AuthUiState(profile = profile))
-            val operations = LatestStateOperationCoordinator()
-            val response = CompletableDeferred<Unit>()
-            val context = state.contentContext()
-            val pending = operations.launchLatest(this) { lease ->
-                response.await()
-                if (lease.isCurrent && state.contentContext() == context) state = state.withLoadedAnimeDetails(10, result())
-            }
-            yield()
-            if (navigateAway) state = state.copy(route = AppRoute.Home)
-            val previous = state
-            state = state.copy(auth = AuthUiState(profile = profile.copy(id = if (navigateAway) 211 else 176, nickname = "verified")))
-                .withContentContextTransition(previous)
-            var browseCalls = 0
-            state.ensureRestoredVisibleContent(previous.contentContext(), { browseCalls++ }, { error("Must not start Details") })
-            response.complete(Unit)
-            pending.join()
-            assertEquals(if (navigateAway) AppRoute.Home else AppRoute.Details(10), state.route)
-            assertEquals(if (navigateAway) 1 else 0, browseCalls)
-            if (!navigateAway) assertIs<LoadState.Ready<*>>(state.details)
+        val verified = verifyPendingDetails(AppRoute.Details(10), verifiedId = 176, expectedBrowseCalls = 0)
+        assertIs<LoadState.Ready<*>>(verified.details)
+        verifyPendingDetails(AppRoute.Home, verifiedId = 211, expectedBrowseCalls = 1)
+        Unit
+    }
+
+    private suspend fun CoroutineScope.verifyPendingDetails(
+        route: AppRoute,
+        verifiedId: Long,
+        expectedBrowseCalls: Int,
+    ): YummyDroidUiState {
+        val profile = me.yummydroid.app.data.UserProfile(176, "cached", "")
+        var state = YummyDroidUiState(route = AppRoute.Details(10), auth = AuthUiState(profile = profile))
+        val operations = LatestStateOperationCoordinator()
+        val response = CompletableDeferred<Unit>()
+        val context = state.contentContext()
+        val pending = operations.launchLatest(this) { lease ->
+            response.await()
+            if (lease.isCurrent && state.contentContext() == context) state = state.withLoadedAnimeDetails(10, result())
         }
+        yield()
+        if (state.route != route) state = state.copy(route = route)
+        val previous = state
+        state = state.copy(auth = AuthUiState(profile = profile.copy(id = verifiedId, nickname = "verified")))
+            .withContentContextTransition(previous)
+        var browseCalls = 0
+        state.ensureRestoredVisibleContent(previous.contentContext(), { browseCalls++ }, { error("Must not start Details") })
+        response.complete(Unit)
+        pending.join()
+        assertEquals(route, state.route)
+        assertEquals(expectedBrowseCalls, browseCalls)
+        return state
     }
 
     @Test
@@ -199,7 +208,7 @@ class AnimeDetailsLoadStateTest {
     @Test
     fun localFallbackFollowsAliasAndPlayerButDoesNotReplaceTheOnlineCatalogOrHistory() {
         val local = video().copy(localPlaybackUrl = "file:///episode.mp4", localBytes = 500_000)
-        val info = details().copy(posterUrl = "https://example.test/a.jpg", screenshots = listOf("file:///still.jpg"))
+        val info = hostAnimeDetails().copy(posterUrl = "https://example.test/a.jpg", screenshots = listOf("file:///still.jpg"))
         val fallback = result(offlineMode = true).copy(
             details = info, videos = listOf(local, video().copy(id = 2), local.copy(animeId = 20)),
         )
@@ -239,7 +248,7 @@ class AnimeDetailsLoadStateTest {
     @Test
     fun savedTitleOnlyUsesCommittedVariantsAndBackLeavesCatalogOnline() {
         val home = YummyDroidUiState(homeSection = BrowseSection.Downloads)
-        val info = details().copy(posterUrl = "https://example.test/a.jpg", screenshots = listOf("https://example.test/a.png"))
+        val info = hostAnimeDetails().copy(posterUrl = "https://example.test/a.jpg", screenshots = listOf("https://example.test/a.png"))
         val local = video().copy(localPlaybackUrl = "file:///episode.mp4", localBytes = 500_000)
         val title = OfflineTitle(info.toAnimeSummary(), listOf(local, video().copy(id = 2, episode = "2")))
         val state = home.copy(
@@ -273,7 +282,7 @@ class AnimeDetailsLoadStateTest {
     @Test
     fun incompleteDetailsSnapshotsCannotRestoreAbandonedLoadingOperations() {
         val settled = YummyDroidUiState(
-            details = LoadState.Ready(details()), videos = LoadState.Ready(listOf(video())),
+            details = LoadState.Ready(hostAnimeDetails()), videos = LoadState.Ready(listOf(video())),
             detailsExtras = LoadState.Ready(AnimeDetailsExtras()), animeMark = LoadState.Ready(null),
         )
         assertSame<LoadState<AnimeDetails>?>(settled.details, settled.toDetailsRouteCacheOrNull(10)?.details)
@@ -291,7 +300,7 @@ class AnimeDetailsLoadStateTest {
         val local = online.copy(id = 2, dubbing = "Downloaded", localPlaybackUrl = "file:///one.mp4")
         val cache = DetailsRouteCache(
             context = ContentContext(offline = true),
-            details = LoadState.Ready(details()), videos = LoadState.Ready(listOf(online, local)),
+            details = LoadState.Ready(hostAnimeDetails()), videos = LoadState.Ready(listOf(online, local)),
             detailsExtras = LoadState.Error("DNS error"), animeMark = LoadState.Error("DNS error"),
             selectedVideoGroup = online.groupKey, playbackProgress = null, playbackHistory = emptyList(),
         )
@@ -300,7 +309,7 @@ class AnimeDetailsLoadStateTest {
         assertEquals(local.groupKey, state.selectedVideoGroup)
         assertIs<LoadState.Ready<AnimeDetailsExtras>>(state.detailsExtras)
         assertIs<LoadState.Ready<*>>(state.animeMark)
-        val loaded = state.withLoadedAnimeDetails(10, LoadedAnimeDetails(details(), listOf(online, local), false, online.groupKey))
+        val loaded = state.withLoadedAnimeDetails(10, LoadedAnimeDetails(hostAnimeDetails(), listOf(online, local), false, online.groupKey))
         assertTrue(loaded.forcedOfflineMode)
         assertEquals(local.groupKey, loaded.selectedVideoGroup)
     }
@@ -311,13 +320,13 @@ class AnimeDetailsLoadStateTest {
         val second = first.copy(id = 2, episode = "2", index = 2)
         val initial = YummyDroidUiState(
             route = AppRoute.Details(10),
-            details = LoadState.Ready(details()),
+            details = LoadState.Ready(hostAnimeDetails()),
             videos = LoadState.Ready(listOf(first, second)),
             selectedVideoGroup = first.groupKey,
             playbackProgress = progress(),
         )
         fun entries(vararg videos: VideoVariant) = LoadState.Ready(listOf(
-            OfflineAnimeEntry(details().toAnimeSummary(), details(), videos.toList(), 1L),
+            OfflineAnimeEntry(hostAnimeDetails().toAnimeSummary(), hostAnimeDetails(), videos.toList(), 1L),
         ))
         val localFirst = first.copy(localPlaybackUrl = "file:///episode1.mp4")
         val one = initial.copy(offlineEntries = entries(localFirst)).withCurrentOfflineVideos(initial)
@@ -344,7 +353,7 @@ class AnimeDetailsLoadStateTest {
         val saved = progress()
         val state = YummyDroidUiState(
             route = AppRoute.Details(10),
-            details = LoadState.Ready(details()),
+            details = LoadState.Ready(hostAnimeDetails()),
             playbackProgress = saved,
             playbackHistory = listOf(saved),
             playbackHistoryLoading = true,
@@ -381,7 +390,7 @@ class AnimeDetailsLoadStateTest {
         val latest = progress().copy(positionMs = 12_000, updatedAtMs = 999_999)
         val state = YummyDroidUiState(
             route = AppRoute.Details(10),
-            details = LoadState.Ready(details()),
+            details = LoadState.Ready(hostAnimeDetails()),
             playbackProgress = previous,
             playbackHistory = listOf(previous),
             historyAnime = LoadState.Ready(emptyList()),
@@ -401,7 +410,7 @@ class AnimeDetailsLoadStateTest {
         val current = progress()
         val state = YummyDroidUiState(
             route = AppRoute.Details(10),
-            details = LoadState.Ready(details()),
+            details = LoadState.Ready(hostAnimeDetails()),
             playbackProgress = current,
             playbackHistory = listOf(current),
             historyAnime = LoadState.Ready(emptyList()),
@@ -421,7 +430,7 @@ class AnimeDetailsLoadStateTest {
     fun progressPublicationNeverChangesTheActivePlayerState() {
         val state = YummyDroidUiState(
             route = AppRoute.Player(video(), "Anime 10"),
-            details = LoadState.Ready(details()),
+            details = LoadState.Ready(hostAnimeDetails()),
         )
         assertSame(state, state.withLocalPlaybackProgress(progress(), null))
         assertSame(state, state.withStoredPlaybackHistory(10, listOf(progress())))
@@ -463,7 +472,7 @@ class AnimeDetailsLoadStateTest {
             playbackProgress = progress().copy(groupKey = oldVideo.groupKey),
         )
         val loaded = LoadedAnimeDetails(
-            details = details(),
+            details = hostAnimeDetails(),
             videos = listOf(oldVideo, restoredVideo),
             offlineMode = false,
             selectedVideoGroup = restoredVideo.groupKey,
@@ -484,7 +493,7 @@ class AnimeDetailsLoadStateTest {
             playbackProgress = progress().copy(groupKey = progressVideo.groupKey),
         )
         val loaded = LoadedAnimeDetails(
-            details = details(),
+            details = hostAnimeDetails(),
             videos = listOf(progressVideo, defaultVideo),
             offlineMode = false,
             selectedVideoGroup = defaultVideo.groupKey,
@@ -502,7 +511,7 @@ class AnimeDetailsLoadStateTest {
         val otherVoice = historical.copy(id = 3, player = "CVH", dubbing = "Other voice")
         val state = YummyDroidUiState(route = AppRoute.Details(10),
             playbackProgress = progress().copy(groupKey = historical.groupKey))
-        val loaded = LoadedAnimeDetails(details(), listOf(otherVoice, historical, preferred),
+        val loaded = LoadedAnimeDetails(hostAnimeDetails(), listOf(otherVoice, historical, preferred),
             false, otherVoice.groupKey)
         assertEquals(historical.groupKey, state.withLoadedAnimeDetails(10, loaded).selectedVideoGroup)
         val offlineLoaded = loaded.copy(offlineMode = true,
@@ -551,7 +560,7 @@ class AnimeDetailsLoadStateTest {
         val loaded = AnimeDetailsExtras()
         val state = YummyDroidUiState(
             route = AppRoute.Details(10),
-            details = LoadState.Ready(details()),
+            details = LoadState.Ready(hostAnimeDetails()),
             videos = LoadState.Ready(listOf(video(subscribed = true))),
             globalSubscriptions = SubscriptionInboxState(),
         )
@@ -629,7 +638,7 @@ class AnimeDetailsLoadStateTest {
 
     private fun result(offlineMode: Boolean = false): LoadedAnimeDetails {
         return LoadedAnimeDetails(
-            details = details(),
+            details = hostAnimeDetails(),
             videos = listOf(video()),
             offlineMode = offlineMode,
             selectedVideoGroup = "CVH|Voice",
@@ -643,40 +652,6 @@ class AnimeDetailsLoadStateTest {
             filters = BrowseFilters(),
             searchQuery = "",
             selectedVideoGroup = null,
-        )
-    }
-
-    private fun details(): AnimeDetails {
-        return AnimeDetails(
-            id = 10,
-            title = "Anime 10",
-            otherTitles = emptyList(),
-            description = "",
-            posterUrl = "",
-            backdropUrl = null,
-            year = 2026,
-            rating = null,
-            views = 0,
-            status = "",
-            type = "",
-            minAge = "",
-            genreTags = emptyList(),
-            genres = emptyList(),
-            episodeSummary = "",
-            episodeAired = 0,
-            episodeCount = 0,
-            nextEpisodeText = "",
-            durationSeconds = 0,
-            ratingDetails = RatingDetails(),
-            studios = emptyList(),
-            creators = emptyList(),
-            original = "",
-            commentsCount = 0,
-            listsCount = 0,
-            translations = emptyList(),
-            relatedAnime = emptyList(),
-            screenshots = emptyList(),
-            blockedIn = emptyList(),
         )
     }
 

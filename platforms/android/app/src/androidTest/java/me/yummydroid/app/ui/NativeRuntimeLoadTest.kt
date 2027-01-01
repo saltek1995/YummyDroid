@@ -1,21 +1,22 @@
 package me.yummydroid.app.ui
 
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import me.yummydroid.app.LoadState
 import me.yummydroid.app.PlaybackCheckpoint
-import me.yummydroid.app.data.AppSettings
-import me.yummydroid.app.data.PreferredQuality
-import me.yummydroid.app.data.ResolvedVideoStream
 import me.yummydroid.app.data.VideoVariant
+import me.yummydroid.app.player.VideoPhase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -30,29 +31,166 @@ class NativeRuntimeLoadTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
-    fun stableRuntimeUpdatesKeepOneLoadAndGenerationReloadsAtTheObservedPosition() {
+    fun switchingVoicesPreservesAudioOutputWhilePlayingAndAfterExplicitResume() =
+        withFixture {
+            // Different sample rate and channel layout force Media3 to reconfigure its audio sink.
+            val alternate = copyAsset("stereo-60s.mp4")
+            try {
+                verifyVoiceSwitches(alternate.toURI().toString())
+            } finally {
+                alternate.delete()
+            }
+        }
+
+    @Test
+    fun stableRuntimeUpdatesKeepOneLoadAndGenerationReloadsAtTheObservedPosition() =
+        withFixture { verifyLoadsAndRecreation() }
+
+    private fun copyAsset(name: String): File {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val fixture = File(instrumentation.targetContext.cacheDir, "native-runtime-load-fixture.mp4")
-        instrumentation.context.assets.open("media/realtime-buffer/av-180s.mp4").use { input ->
+        val fixture = File(instrumentation.targetContext.cacheDir, "native-runtime-$name")
+        instrumentation.context.assets.open("media/realtime-buffer/$name").use { input ->
             fixture.outputStream().use(input::copyTo)
         }
+        return fixture
+    }
+
+    private fun withFixture(action: RuntimeFixture.() -> Unit) {
+        val fixture = copyAsset("av-180s.mp4")
         val fileUrl = fixture.toURI().toString()
         val video = VideoVariant(1L, 1L, "CVH", dubbing = "fixture", episode = "1", url = fileUrl,
             index = 0, durationSeconds = 180, views = 0L)
-        val progress = mutableListOf<Long>()
-        val failures = mutableListOf<String>()
-        val current = mutableStateOf(binding(video, fileUrl, progress, failures))
-        current.value = current.value.copy(onPlaybackProgress = { _, positionMs, _ ->
-            synchronized(progress) { progress += positionMs }
-            current.value = current.value.copy(startPositionMs = positionMs)
-        })
-        val visible = mutableStateOf(true)
-        var session: NativeVideoPlayerRuntimeSession? = null
+        val runtime = RuntimeFixture(video)
         try {
+            runtime.action()
+        } finally {
+            compose.runOnIdle { runtime.visible.value = false }
+            fixture.delete()
+        }
+    }
+
+    private inner class RuntimeFixture(video: VideoVariant) {
+        private val progress = mutableListOf<Long>()
+        private val failures = mutableListOf<String>()
+        private val current = mutableStateOf(localRuntimeBinding(
+            video = video,
+            animeTitle = "Fixture",
+            playWhenReady = false,
+            offlineMode = false,
+            onPlaybackFailed = { _, positionMs, failure -> synchronized(failures) { failures += "$failure@$positionMs" } },
+            onPlaybackProgress = { _, positionMs, _ -> synchronized(progress) { progress += positionMs } },
+        ))
+        val visible = mutableStateOf(true)
+        private var session: NativeVideoPlayerRuntimeSession? = null
+        private val probe = PlaybackToneProbe()
+        private val decorate = probe::decorate
+
+        @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+        fun verifyVoiceSwitches(alternate: String) {
+            val first = current.value.currentVideo
+            val second = first.copy(id = 3L, dubbing = "Second voice", url = alternate, durationSeconds = 60)
+            current.value = current.value.copy(interactive = true, playWhenReady = true)
+            showPlayer()
+            compose.waitUntil(20_000) { onMain { session?.player?.isPlaying == true } }
+            val player = onMain { requireNotNull(session).player as ExoPlayer }
+            verifyAudio(player, 48_000, 1)
+            for ((index, voice) in listOf(second, first, second).withIndex()) {
+                val paused = index == 1
+                val position = (index + 1) * 15_000L
+                compose.runOnIdle {
+                    if (paused) player.pause()
+                    requireNotNull(session).playbackActions.pauseForSelection()
+                    current.value = current.value.copy(playbackSelectionResolving = true, selectionPositionMs = position)
+                }
+                compose.runOnIdle {
+                    val latest = current.value
+                    current.value = latest.copy(
+                        currentVideo = voice, selectedVideo = voice, startPositionMs = position,
+                        playWhenReady = !paused, playbackSelectionResolving = false, selectionPositionMs = null,
+                        stream = latest.stream.copy(url = voice.url, playbackGeneration = index + 1L),
+                    )
+                }
+                compose.waitUntil(20_000) { onMain {
+                    loadRequests(player) == index + 2L && player.playbackState == Player.STATE_READY
+                } }
+                if (paused) compose.runOnIdle {
+                    assertTrue(!player.playWhenReady)
+                    current.value = current.value.copy(playWhenReady = true)
+                }
+                if (voice == first) verifyAudio(player, 48_000, 1) else verifyAudio(player, 44_100, 2)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                interruptAudioFocus(player)
+                verifyAudio(player, 44_100, 2)
+            }
+        }
+
+        @androidx.annotation.RequiresApi(Build.VERSION_CODES.O)
+        private fun interruptAudioFocus(player: Player) {
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val manager = requireNotNull(context.getSystemService(AudioManager::class.java))
+            val interrupt = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                .setOnAudioFocusChangeListener { }
+                .build()
+            try {
+                assertEquals(AudioManager.AUDIOFOCUS_REQUEST_GRANTED, manager.requestAudioFocus(interrupt))
+                compose.waitUntil(5_000) { onMain {
+                    player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS
+                } }
+                assertTrue(onMain { player.playWhenReady && !player.isPlaying })
+                assertEquals(VideoPhase.Suppressed, onMain {
+                    AndroidMedia3Engine(player).apply { refresh() }.state.value.phase
+                })
+            } finally {
+                manager.abandonAudioFocusRequest(interrupt)
+            }
+        }
+
+        @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+        private fun verifyAudio(player: ExoPlayer, rate: Int, channels: Int) {
+            probe.reset()
+            val before = onMain { player.audioDecoderCounters?.renderedOutputBufferCount ?: 0 }
+            compose.waitUntil(10_000) { onMain {
+                player.isPlaying && (player.audioDecoderCounters?.renderedOutputBufferCount ?: 0) > before + 8
+            } }
+            val tone = if (channels == 1) 440 else 880
+            compose.waitUntil("Missing ${tone}Hz signal on AudioTrack", 5_000) { probe.heard(tone) }
+            compose.runOnIdle {
+                val format = requireNotNull(player.audioFormat)
+                assertEquals(rate, format.sampleRate)
+                assertEquals(channels, format.channelCount)
+                assertTrue(player.volume > 0f)
+                assertEquals(Player.PLAYBACK_SUPPRESSION_REASON_NONE, player.playbackSuppressionReason)
+            }
+            assertTrue("Unexpected playback failure: $failures", failures.isEmpty())
+        }
+
+        fun verifyLoadsAndRecreation() {
+            current.value = current.value.copy(onPlaybackProgress = { _, positionMs, _ ->
+                synchronized(progress) { progress += positionMs }
+                current.value = current.value.copy(startPositionMs = positionMs)
+            })
+            showPlayer()
+            compose.waitUntil(20_000) { onMain { loadRequests(session?.player) == 1L } }
+            val initialPlayer = onMain { requireNotNull(session).player }
+            val initialPlaybackPlayer = onMain { requireNotNull(session).playbackPlayer }
+            assertTrue(onMain { !requireNotNull(session).castSession.isRemotePlayback.value })
+            val resumeAtMs = playUntilProgress(initialPlayer)
+            updateMetadata(resumeAtMs)
+            assertSame(initialPlayer, onMain { requireNotNull(session).player })
+            assertSame(initialPlaybackPlayer, onMain { requireNotNull(session).playbackPlayer })
+            assertEquals(1L, onMain { loadRequests(initialPlayer) })
+            reloadGeneration(initialPlayer, resumeAtMs)
+            verifyPausedCheckpoint(initialPlaybackPlayer)
+            verifyReloadDuringEpisodeChoice(resumeAtMs)
+        }
+
+        private fun showPlayer() {
             compose.setContent {
                 val navigation = remember { AppNavigationController() }
                 CompositionLocalProvider(
                     LocalAppNavigationController provides navigation,
+                    LocalAudioOutputDecorator provides decorate,
                     LocalPlayerViewContent provides rememberPlayerViewContent(),
                 ) {
                     if (visible.value) {
@@ -64,17 +202,18 @@ class NativeRuntimeLoadTest {
                     }
                 }
             }
-            compose.waitUntil(20_000) { onMain { loadRequests(session?.player) == 1L } }
-            val initialPlayer = onMain { requireNotNull(session).player }
-            val initialPlaybackPlayer = onMain { requireNotNull(session).playbackPlayer }
-            assertTrue(onMain { !requireNotNull(session).castSession.isRemotePlayback.value })
+        }
 
+        private fun playUntilProgress(initialPlayer: Player): Long {
             compose.runOnIdle { current.value = current.value.copy(playWhenReady = true) }
             compose.waitUntil(40_000) { onMain { initialPlayer.isPlaying } &&
                 synchronized(progress) { progress.any { it >= 10_000L } } }
             val resumeAtMs = synchronized(progress) { progress.last() }.coerceAtLeast(1L)
             assertTrue("runtime load failed: $failures", failures.isEmpty())
+            return resumeAtMs
+        }
 
+        private fun updateMetadata(resumeAtMs: Long) {
             repeat(100) { index ->
                 compose.runOnIdle {
                     val latest = current.value
@@ -87,10 +226,9 @@ class NativeRuntimeLoadTest {
                 }
             }
             compose.waitForIdle()
-            assertSame(initialPlayer, onMain { requireNotNull(session).player })
-            assertSame(initialPlaybackPlayer, onMain { requireNotNull(session).playbackPlayer })
-            assertEquals(1L, onMain { loadRequests(initialPlayer) })
+        }
 
+        private fun reloadGeneration(initialPlayer: Player, resumeAtMs: Long) {
             compose.runOnIdle {
                 val latest = current.value
                 current.value = latest.copy(
@@ -103,7 +241,43 @@ class NativeRuntimeLoadTest {
             compose.waitUntil(20_000) { onMain { initialPlayer.playbackState == Player.STATE_READY } }
             assertTrue(onMain { kotlin.math.abs(initialPlayer.currentPosition - resumeAtMs) <= 1_000L })
             assertTrue("runtime reload failed: $failures", failures.isEmpty())
+        }
 
+        private fun verifyReloadDuringEpisodeChoice(position: Long) {
+            val player = onMain { requireNotNull(session).player }
+            val before = onMain { loadRequests(player) }
+            compose.runOnIdle {
+                current.value = current.value.copy(episodeResumeChoicePending = true, playWhenReady = true)
+            }
+            var startedBehindChoice = false
+            val listener = object : Player.Listener {
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                    if (playWhenReady) startedBehindChoice = true
+                }
+            }
+            compose.runOnIdle {
+                assertTrue(!player.playWhenReady)
+                player.addListener(listener)
+                val latest = current.value
+                current.value = latest.copy(
+                    stream = latest.stream.copy(playbackGeneration = 2L),
+                    startPositionMs = position,
+                )
+            }
+            compose.waitUntil(20_000) { onMain {
+                loadRequests(player) == before + 1L && player.playbackState == Player.STATE_READY
+            } }
+            compose.runOnIdle {
+                player.removeListener(listener)
+                assertTrue("Reload must not play behind episode choice", !startedBehindChoice && !player.playWhenReady)
+                assertTrue(kotlin.math.abs(player.currentPosition - position) <= 1_000L)
+                current.value = current.value.copy(episodeResumeChoicePending = false)
+            }
+            compose.waitUntil(20_000) { onMain { player.isPlaying } }
+            assertEquals(before + 1L, onMain { loadRequests(player) })
+        }
+
+        private fun verifyPausedCheckpoint(initialPlaybackPlayer: Player) {
             var checkpoint: PlaybackCheckpoint? = null
             compose.runOnIdle {
                 current.value = current.value.copy(playWhenReady = true, onPlaybackCheckpoint = { checkpoint = it })
@@ -132,9 +306,6 @@ class NativeRuntimeLoadTest {
             val restored = onMain { requireNotNull(session).playbackPlayer }
             assertTrue(onMain { !restored.playWhenReady && kotlin.math.abs(restored.currentPosition - pausedAtMs) <= 1_000L })
             assertTrue("runtime recreation failed: $failures", failures.isEmpty())
-        } finally {
-            compose.runOnIdle { visible.value = false }
-            fixture.delete()
         }
     }
 
@@ -152,6 +323,11 @@ class NativeRuntimeLoadTest {
             selectedGroup = binding.selectedKey, streamState = LoadState.Ready(binding.stream),
             playbackMetadataLoading = binding.playbackMetadataLoading, resumeChoicePositionMs = null,
             playWhenReady = binding.playWhenReady, isInPictureInPicture = binding.isInPictureInPicture,
+            episodeResumeChoice = if (binding.episodeResumeChoicePending) {
+                me.yummydroid.app.PlayerEpisodeResumeChoice(
+                    binding.currentVideo.copy(id = 2L, episode = "2"), 21_000L, binding.playbackPreferredQuality,
+                )
+            } else null,
             forcedOfflineMode = binding.offlineMode, allowSubscriptions = binding.allowSubscription,
             canUsePictureInPicture = binding.canUsePictureInPicture,
         )
@@ -170,57 +346,5 @@ class NativeRuntimeLoadTest {
             onBack = binding.onBack, onRegisterModalInputActionHandler = {},
         )
         AndroidClientPlayer(state, presentation, actions, session, controller)
-    }
-
-    private fun binding(
-        video: VideoVariant,
-        fileUrl: String,
-        progress: MutableList<Long>,
-        failures: MutableList<String>,
-    ) =
-        NativeVideoPlayerRuntimeBinding(
-            stream = ResolvedVideoStream(fileUrl, "video/mp4", emptyMap()),
-            animeTitle = "Fixture",
-            currentVideo = video,
-            interactive = false,
-            settings = AppSettings(autoplayNextEpisode = false, skipOpeningsAndEndings = false),
-            startPositionMs = 0L,
-            playbackPreferredQuality = PreferredQuality.Auto,
-            playbackMetadataLoading = false,
-            playbackSelectionResolving = false,
-            playWhenReady = false,
-            groups = mapOf(video.groupKey to listOf(video)),
-            selectedKey = video.groupKey,
-            sourceOptions = emptyList(),
-            selectedSourceKey = null,
-            previousVideo = null,
-            nextVideo = null,
-            allowSubscription = false,
-            subscriptionActive = false,
-            onToggleSubscription = {},
-            onCastSelection = {},
-            onPlayVideoAt = { _, _ -> },
-            onPlaybackFailed = { _, positionMs, failure -> synchronized(failures) { failures += "$failure@$positionMs" } },
-            onPlaybackStarted = {},
-            onPlaybackEnded = {},
-            onPlaybackProgress = { _, positionMs, _ -> synchronized(progress) { progress += positionMs } },
-            canUsePictureInPicture = false,
-            isInPictureInPicture = false,
-            onEnterPictureInPicture = {},
-            onSettingsChange = {},
-            onBack = {},
-            offlineMode = false,
-            modifier = Modifier,
-        )
-
-    private fun loadRequests(player: Player?): Long {
-        val text = player?.playbackLoadDiagnosticsText().orEmpty()
-        return Regex("loadRequests=(\\d+)").find(text)?.groupValues?.get(1)?.toLongOrNull() ?: -1L
-    }
-
-    private fun <T> onMain(block: () -> T): T {
-        var result: Result<T>? = null
-        InstrumentationRegistry.getInstrumentation().runOnMainSync { result = runCatching(block) }
-        return requireNotNull(result).getOrThrow()
     }
 }

@@ -1,39 +1,22 @@
 package me.yummydroid.app.ui
 
-import androidx.media3.common.C
-import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
-import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.analytics.AnalyticsListener
-import androidx.media3.exoplayer.hls.HlsMediaSource
-import androidx.media3.exoplayer.source.LoadEventInfo
-import androidx.media3.exoplayer.source.MediaLoadData
-import androidx.media3.exoplayer.source.MediaSource
-import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.test.utils.FakeClock
-import androidx.media3.test.utils.FakeRenderer
-import androidx.media3.test.utils.TestExoPlayerBuilder
-import androidx.media3.test.utils.robolectric.TestPlayerRunHelper
 import androidx.media3.test.utils.robolectric.RobolectricUtil
-import java.io.IOException
+import androidx.media3.test.utils.robolectric.TestPlayerRunHelper
 import java.util.Collections
-import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import me.yummydroid.app.data.PlaybackProvider
 import me.yummydroid.app.data.ResolvedVideoStream
-import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import okhttp3.mockwebserver.SocketPolicy
-import okio.Buffer
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 
@@ -81,113 +64,117 @@ class ProviderBufferingIntegrationTest {
     private fun exercise(provider: PlaybackProvider, hls: Boolean = true, terminal: Boolean = false,
         failureStatus: Int = if (terminal) 429 else 500, permanentFailure: Boolean = false,
         transientFailures: Int = 1) {
-        val requests = Collections.synchronizedList(mutableListOf<CapturedRequest>())
-        val mp4 = resource("/media/cvh-20s-aac.m4a")
-        var failedRequestCount = 0
-        MockWebServer().use { server ->
-            server.dispatcher = object : Dispatcher() {
-                override fun dispatch(request: RecordedRequest): MockResponse {
-                    val path = request.path!!.substringBefore('?').substringAfterLast('/')
-                    val offset = request.getHeader("Range")?.substringAfter("bytes=")?.substringBefore('-')?.toLongOrNull() ?: 0L
-                    requests += CapturedRequest(path, offset, request.getHeader("Referer"), request.getHeader("User-Agent"), request.getHeader("X-Fixture"))
-                    val failurePoint = if (hls) path == "segment004.m4s" else offset > 0L
-                    if (failurePoint && (permanentFailure || failedRequestCount < transientFailures)) {
-                        failedRequestCount++
-                        return MockResponse().setResponseCode(failureStatus).setBody("fixture transient failure")
-                    }
-                    val data = if (hls) resource("/media/provider-hls/$path") else mp4
-                    val response = MockResponse().setResponseCode(if (offset > 0L) 206 else 200)
-                        .setHeader("Content-Type", if (path.endsWith("m3u8")) "application/vnd.apple.mpegurl" else "audio/mp4")
-                        .setHeader("Accept-Ranges", "bytes")
-                        .setBody(Buffer().write(data, offset.toInt(), data.size - offset.toInt()))
-                    if (offset > 0L) response.setHeader("Content-Range", "bytes $offset-${data.lastIndex}/${data.size}")
-                    if (!hls && offset == 0L) response.setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY)
-                    return response
-                }
-            }
-            server.start()
-            val client = OkHttpClient.Builder().readTimeout(2, TimeUnit.SECONDS).build()
+        val scenario = ProviderScenario(provider, hls, terminal, failureStatus, permanentFailure, transientFailures)
+        val dispatcher = ProviderDispatcher(scenario)
+        withMediaServer(dispatcher) { server ->
             val uri = server.url(if (hls) "/hls/index.m3u8" else "/media/audio.m4a")
-            val stream = ResolvedVideoStream(uri.toString(), if (hls) "application/x-mpegURL" else "audio/mp4",
+            val stream = ResolvedVideoStream(
+                uri.toString(), if (hls) "application/x-mpegURL" else "audio/mp4",
                 mapOf("Referer" to "https://fixture-origin.test/", "User-Agent" to "ProviderFixture/1", "X-Fixture" to provider.name),
-                provider = provider)
-            val dataSources = StreamHttpDataSourceFactory(client, stream)
-            dataSources.update(stream)
-            val policy = PlaybackLoadErrorHandlingPolicy(provider)
-            val factory: MediaSource.Factory = if (hls) HlsMediaSource.Factory(dataSources).setLoadErrorHandlingPolicy(policy)
-                else ProgressiveMediaSource.Factory(dataSources).setContinueLoadingCheckIntervalBytes(4_096).setLoadErrorHandlingPolicy(policy)
+                provider = provider,
+            )
             val clock = FakeClock(true)
-            val renderer = FakeRenderer(C.TRACK_TYPE_AUDIO)
-            val player = TestExoPlayerBuilder(RuntimeEnvironment.getApplication()).setClock(clock).setRenderers(renderer)
-                .setMediaSourceFactory(factory).setLoadControl(DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(1_000, 4_000, 250, 500).setPrioritizeTimeOverSizeThresholds(true).build()).build()
-            var transitions = 0
-            var discontinuities = 0
-            var loadErrors = 0
-            var loadingStarts = 0
-            player.addListener(object : Player.Listener {
-                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) { transitions++ }
-                override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) { discontinuities++ }
-                override fun onIsLoadingChanged(isLoading: Boolean) { if (isLoading) loadingStarts++ }
-            })
-            player.addAnalyticsListener(object : AnalyticsListener {
-                override fun onLoadError(eventTime: AnalyticsListener.EventTime, loadEventInfo: LoadEventInfo,
-                    mediaLoadData: MediaLoadData, error: IOException, wasCanceled: Boolean) { loadErrors++ }
-            })
-            try {
-                player.setMediaItem(MediaItem.fromUri(uri.toString()))
-                player.prepare()
-                TestPlayerRunHelper.advance(player).ignoringNonFatalErrors().untilState(Player.STATE_READY)
-                // HLS briefly reports loading=false between segments; wait for the load-control stop.
-                RobolectricUtil.runMainLooperUntil {
-                    (player.totalBufferedDuration >= 4_000L && !player.isLoading) || player.playerError != null
-                }
-                assertNull(player.playerError)
-                val fullBufferMs = player.totalBufferedDuration
-                assertTrue(fullBufferMs in 3_000L..14_999L, "Expected bounded buffer for $provider, got $fullBufferMs")
-                val initialResets = renderer.positionResetCount
-                val initialDiscontinuities = discontinuities
-                // Advances the player clock, not wall-clock socket time or provider session expiry.
-                clock.advanceTime(30_000L)
-                TestPlayerRunHelper.advance(player).untilPendingCommandsAreFullyHandled()
-                assertEquals(0L, player.currentPosition)
-                if (terminal) {
-                    player.play()
-                    val error = TestPlayerRunHelper.advance(player).ignoringNonFatalErrors().untilPlayerError()
-                    assertEquals(failureStatus, error.playbackHttpDetails()?.statusCode)
-                } else {
-                    TestPlayerRunHelper.play(player).ignoringNonFatalErrors().untilState(Player.STATE_ENDED)
-                    assertNull(player.playerError)
-                    assertTrue(renderer.sampleBufferReadCount > 800)
-                    assertTrue(loadingStarts >= 2)
-                    assertEquals(initialResets, renderer.positionResetCount)
-                    assertEquals(initialDiscontinuities, discontinuities)
-                }
-                assertEquals(1, transitions)
-                val captured = synchronized(requests) { requests.toList() }
-                assertTrue(captured.all { it.referer == "https://fixture-origin.test/" && it.userAgent == "ProviderFixture/1" && it.fixture == provider.name })
-                if (hls) {
-                    assertEquals(if (terminal && !permanentFailure) 1 else if (permanentFailure) 4 else transientFailures + 1,
-                        captured.count { it.path == "segment004.m4s" })
-                    assertTrue(captured.size <= 13 + transientFailures, "Unexpected request retry loop: $captured")
-                    assertEquals(if (permanentFailure) 4 else if (terminal) 1 else transientFailures, loadErrors)
-                } else {
-                    assertEquals(2 + transientFailures, captured.size)
-                    assertTrue(captured[1].offset > 0L)
-                    assertTrue(captured.drop(1).all { it.offset == captured[1].offset })
-                    assertEquals(1 + transientFailures, loadErrors)
-                }
+            withProviderPlayback(stream, hls, clock, boundedLoadControl()) {
+                prepare(stream.url)
+                val fullBufferMs = awaitBoundedBuffer(provider)
+                checkPlayback(clock, scenario)
+                val captured = dispatcher.captured()
+                checkRequests(scenario, captured, loadErrors)
                 println("Provider integration provider=$provider hls=$hls status=$failureStatus terminal=$terminal bufferMs=$fullBufferMs " +
                     "requests=${captured.map { it.path to it.offset }} loadErrors=$loadErrors loadingStarts=$loadingStarts " +
-                    "itemTransitions=$transitions rendererResets=${renderer.positionResetCount} samples=${renderer.sampleBufferReadCount}")
-            } finally {
-                player.release()
-                dataSources.close()
-                client.connectionPool.evictAll()
-                client.dispatcher.executorService.shutdownNow()
+                    "itemTransitions=$transitions rendererResets=${audio.positionResetCount} samples=${audio.sampleBufferReadCount}")
             }
         }
     }
 
-    private fun resource(path: String): ByteArray = javaClass.getResourceAsStream(path)!!.use { it.readBytes() }
+    private data class ProviderScenario(
+        val provider: PlaybackProvider,
+        val hls: Boolean,
+        val terminal: Boolean,
+        val failureStatus: Int,
+        val permanentFailure: Boolean,
+        val transientFailures: Int,
+    )
+
+    private class ProviderDispatcher(private val scenario: ProviderScenario) : Dispatcher() {
+        private val requests = Collections.synchronizedList(mutableListOf<CapturedRequest>())
+        private val mp4 = mediaFixture("cvh-20s-aac.m4a")
+        private var failedRequestCount = 0
+
+        fun captured() = synchronized(requests) { requests.toList() }
+
+        override fun dispatch(request: RecordedRequest): MockResponse {
+            val path = request.mediaFileName
+            val offset = request.mediaOffset
+            requests += CapturedRequest(
+                path, offset, request.getHeader("Referer"), request.getHeader("User-Agent"), request.getHeader("X-Fixture"),
+            )
+            val failurePoint = if (scenario.hls) path == "segment004.m4s" else offset > 0L
+            if (failurePoint && (scenario.permanentFailure || failedRequestCount < scenario.transientFailures)) {
+                failedRequestCount++
+                return MockResponse().setResponseCode(scenario.failureStatus).setBody("fixture transient failure")
+            }
+            if (scenario.hls) return hlsFixtureResponse("provider-hls", path, offset)
+            val response = mp4.mediaResponse(offset)
+            if (offset == 0L) response.setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY)
+            return response
+        }
+    }
+
+    private fun BufferingPlayback.awaitBoundedBuffer(provider: PlaybackProvider): Long {
+        TestPlayerRunHelper.advance(player).ignoringNonFatalErrors().untilState(Player.STATE_READY)
+        // HLS briefly reports loading=false between segments. Wait for the load-control stop.
+        RobolectricUtil.runMainLooperUntil {
+            (player.totalBufferedDuration >= 4_000L && !player.isLoading) || player.playerError != null
+        }
+        assertNull(player.playerError)
+        val fullBufferMs = player.totalBufferedDuration
+        assertTrue(fullBufferMs in 3_000L..14_999L, "Expected bounded buffer for $provider, got $fullBufferMs")
+        return fullBufferMs
+    }
+
+    private fun BufferingPlayback.checkPlayback(clock: FakeClock, scenario: ProviderScenario) {
+        val initialResets = audio.positionResetCount
+        val initialDiscontinuities = discontinuities
+        advanceWhilePaused(clock)
+        if (scenario.terminal) {
+            play()
+            val error = TestPlayerRunHelper.advance(player).ignoringNonFatalErrors().untilPlayerError()
+            assertEquals(scenario.failureStatus, error.playbackHttpDetails()?.statusCode)
+        } else {
+            TestPlayerRunHelper.play(player).ignoringNonFatalErrors().untilState(Player.STATE_ENDED)
+            assertNull(player.playerError)
+            assertTrue(audio.sampleBufferReadCount > 800)
+            assertTrue(loadingStarts >= 2)
+            assertEquals(initialResets, audio.positionResetCount)
+            assertEquals(initialDiscontinuities, discontinuities)
+        }
+        assertEquals(1, transitions)
+    }
+
+    private fun checkRequests(scenario: ProviderScenario, captured: List<CapturedRequest>, loadErrors: Int) {
+        assertTrue(captured.all {
+            it.referer == "https://fixture-origin.test/" && it.userAgent == "ProviderFixture/1" && it.fixture == scenario.provider.name
+        })
+        if (scenario.hls) {
+            checkSegmentRequests(scenario, captured, loadErrors)
+        } else {
+            assertEquals(2 + scenario.transientFailures, captured.size)
+            assertTrue(captured[1].offset > 0L)
+            assertTrue(captured.drop(1).all { it.offset == captured[1].offset })
+            assertEquals(1 + scenario.transientFailures, loadErrors)
+        }
+    }
+
+    private fun checkSegmentRequests(scenario: ProviderScenario, captured: List<CapturedRequest>, loadErrors: Int) {
+        val expectedErrors = when {
+            scenario.permanentFailure -> 4
+            scenario.terminal -> 1
+            else -> scenario.transientFailures
+        }
+        val expectedAttempts = if (scenario.terminal || scenario.permanentFailure) expectedErrors else expectedErrors + 1
+        assertEquals(expectedAttempts, captured.count { it.path == "segment004.m4s" })
+        assertTrue(captured.size <= 13 + scenario.transientFailures, "Unexpected request retry loop: $captured")
+        assertEquals(expectedErrors, loadErrors)
+    }
 }

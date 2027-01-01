@@ -70,17 +70,19 @@ internal class SiteSelectionSession(val target: CatalogTarget) {
         })
     }
 
+    private fun requestOffset(action: CatalogLoad): Int? = when (action) {
+        CatalogLoad.Enter -> if (page == null && error == null) 0 else null
+        CatalogLoad.More -> page?.nextOffset?.takeIf { error == null }
+        CatalogLoad.Refresh -> failedOffset ?: 0
+    }
+
     fun load(
         scope: CoroutineScope,
         action: CatalogLoad,
         fetch: suspend (SiteMenuQuery) -> List<Anime>,
     ): Job? {
         if (request.isActive) return null
-        val offset = when (action) {
-            CatalogLoad.Enter -> if (page == null && error == null) 0 else return null
-            CatalogLoad.More -> page?.nextOffset?.takeIf { error == null } ?: return null
-            CatalogLoad.Refresh -> failedOffset ?: 0
-        }
+        val offset = requestOffset(action) ?: return null
         error = null
         return request.launchLatest(scope) { lease ->
             try {
@@ -112,9 +114,7 @@ internal fun ClientSiteCatalog(
 ) {
     val action = session.target
     val items = session.page?.titles
-    val loading = session.loading
     val failed = session.error != null
-    val canLoadMore = session.page?.nextOffset != null
     val onRefresh = { request(CatalogLoad.Refresh) }
     val error = uiText(when (action) {
         CatalogTarget.Announcements -> R.string.home_upcoming_failed
@@ -123,14 +123,7 @@ internal fun ClientSiteCatalog(
     val empty = uiText(
         if (action == CatalogTarget.Announcements) R.string.ui_no_upcoming_releases_yet else R.string.ui_nothing_found,
     )
-    val loadNext by rememberUpdatedState(request)
-    if (active && !loading && !failed && canLoadMore && !items.isNullOrEmpty()) {
-        LaunchedEffect(grid, items.size) {
-            snapshotFlow { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
-                .first { it >= items.lastIndex - 2 }
-            loadNext(CatalogLoad.More)
-        }
-    }
+    session.SitePagingEffect(grid, active, items, request)
     ShelfOverlay(header = {
         if (failed && items != null) {
             InlineErrorMessage(
@@ -164,5 +157,19 @@ internal fun ClientSiteCatalog(
                 onExitUp = { session.refreshFocus.requestFocusSafely() },
             )
         }
+    }
+}
+
+@Composable
+private fun SiteSelectionSession.SitePagingEffect(
+    grid: LazyGridState, active: Boolean, items: List<Anime>?, request: (CatalogLoad) -> Unit,
+) {
+    val loadNext by rememberUpdatedState(request)
+    if (!active || loading || error != null) return
+    if (page?.nextOffset == null || items.isNullOrEmpty()) return
+    LaunchedEffect(grid, items.size) {
+        snapshotFlow { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+            .first { it >= items.lastIndex - 2 }
+        loadNext(CatalogLoad.More)
     }
 }

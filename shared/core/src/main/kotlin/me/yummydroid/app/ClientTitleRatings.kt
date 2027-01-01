@@ -145,12 +145,15 @@ class AnimeRatingCoordinator(
             throw cancelled
         } catch (failure: Exception) {
             currentCoroutineContext().ensureActive()
-            if (isCurrent(staged) && active()) onFailure(failure, knownRatings[staged.animeId])
+            if (canPublish(staged, active)) onFailure(failure, knownRatings[staged.animeId])
             return
         }
         currentCoroutineContext().ensureActive()
-        if (result.accepted && isCurrent(staged) && active()) onSuccess(result)
+        if (result.accepted && canPublish(staged, active)) onSuccess(result)
     }
+
+    private fun canPublish(staged: StagedAnimeRating, active: () -> Boolean): Boolean =
+        isCurrent(staged) && active()
 
     suspend fun submit(staged: StagedAnimeRating): AnimeRatingUpdate {
         val result = try {

@@ -63,29 +63,7 @@ internal fun ClientToolbar(
     captionOverlay: @Composable BoxScope.() -> Unit = {},
     windowControls: @Composable (Modifier) -> Unit = {},
 ) {
-    val actions = layout.actions
     val split = layout.split
-    val slot = Modifier.toolbarSlot(layout.pitch)
-
-    @Composable
-    fun RowScope.Caption() {
-        val safeWidth = split?.captionWidth
-        val alignment = when {
-            safeWidth == null -> Alignment.Center
-            split.captionAtEnd -> Alignment.CenterEnd
-            else -> Alignment.CenterStart
-        }
-        Box(Modifier.weight(1f).height(ToolbarTarget), contentAlignment = alignment) {
-            if (actions.visible && (safeWidth == null || safeWidth >= 36.dp)) {
-                ShelfToolbarCaption(
-                    title,
-                    if (safeWidth == null) Modifier.fillMaxWidth() else Modifier.width(safeWidth),
-                    count = actions.pageTools?.count,
-                )
-            }
-            captionOverlay()
-        }
-    }
 
     Column(Modifier.fillMaxWidth()) {
         if (layout.separateControls) {
@@ -93,7 +71,7 @@ internal fun ClientToolbar(
                 Modifier.fillMaxWidth().padding(start = layout.gutter, end = layout.controlEnd, top = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Caption()
+                ToolbarTitle(layout, title, captionOverlay)
                 windowControls(Modifier.toolbarSlot(layout.controlPitch))
             }
         }
@@ -109,27 +87,72 @@ internal fun ClientToolbar(
             horizontalArrangement = Arrangement.spacedBy(layout.spacing),
         ) {
             CompositionLocalProvider(LocalDensity provides layout.rowDensity) {
-                if (actions.visible && layout.topTabs && layout.sections > 0) {
-                    val gap = split?.sectionGap
-                    sections(Modifier.width(layout.pitch * layout.sections + (gap?.width ?: 0.dp)), gap)
-                }
-                if (layout.separateControls) Spacer(Modifier.weight(1f))
-                else if (layout.showCaption && !layout.captionAfterFirst) Caption()
-                if (actions.visible) {
-                    ShelfToolbarActions(
-                        actions, slot, layout.hideSearch,
-                        searchSlot = if (layout.expandedSearch) Modifier.weight(1f) else null,
-                    ) { index ->
-                        when {
-                            layout.captionAfterFirst && index == 1 -> Caption()
-                            split?.beforeCamera == index && split.toolGap > 0.dp ->
-                                Spacer(Modifier.width(split.toolGap))
-                            index == layout.spacerBefore -> Spacer(Modifier.weight(1f))
-                        }
-                    }
-                }
-                if (!layout.separateControls) windowControls(slot)
+                ToolbarContent(layout, sections, { ToolbarTitle(layout, title, captionOverlay) }, windowControls)
             }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.ToolbarTitle(
+    layout: ClientToolbarLayout, title: String, captionOverlay: @Composable BoxScope.() -> Unit,
+) {
+    val split = layout.split
+    val actions = layout.actions
+    val safeWidth = split?.captionWidth
+    val alignment = when {
+        safeWidth == null -> Alignment.Center
+        split.captionAtEnd -> Alignment.CenterEnd
+        else -> Alignment.CenterStart
+    }
+    Box(Modifier.weight(1f).height(ToolbarTarget), contentAlignment = alignment) {
+        if (actions.visible && (safeWidth == null || safeWidth >= 36.dp)) {
+            ShelfToolbarCaption(
+                title,
+                if (safeWidth == null) Modifier.fillMaxWidth() else Modifier.width(safeWidth),
+                count = actions.pageTools?.count,
+            )
+        }
+        captionOverlay()
+    }
+}
+
+@Composable
+private fun RowScope.ToolbarContent(
+    layout: ClientToolbarLayout,
+    sections: @Composable (Modifier, SectionGap?) -> Unit,
+    caption: @Composable RowScope.() -> Unit,
+    windowControls: @Composable (Modifier) -> Unit,
+) {
+    val actions = layout.actions
+    val split = layout.split
+    val slot = Modifier.toolbarSlot(layout.pitch)
+    if (layout.topTabs && layout.sections > 0) {
+        val gap = split?.sectionGap
+        sections(Modifier.width(layout.pitch * layout.sections + (gap?.width ?: 0.dp)), gap)
+    }
+    if (layout.separateControls) Spacer(Modifier.weight(1f))
+    else if (layout.showCaption && !layout.captionAfterFirst) caption()
+    if (actions.visible) {
+        ToolbarTools(layout, slot, caption)
+    }
+    if (!layout.separateControls) windowControls(slot)
+}
+
+@Composable
+private fun RowScope.ToolbarTools(
+    layout: ClientToolbarLayout, modifier: Modifier, caption: @Composable RowScope.() -> Unit,
+) {
+    val split = layout.split
+    ShelfToolbarActions(
+        layout.actions, modifier, layout.hideSearch,
+        searchSlot = if (layout.expandedSearch) Modifier.weight(1f) else null,
+    ) { index ->
+        when {
+            layout.captionAfterFirst && index == 1 -> caption()
+            split?.beforeCamera == index && split.toolGap > 0.dp ->
+                Spacer(Modifier.width(split.toolGap))
+            index == layout.spacerBefore -> Spacer(Modifier.weight(1f))
         }
     }
 }
@@ -158,37 +181,43 @@ internal fun ShelfSectionActions(
     val labeled = captionHeight > 0.dp
     Box(modifier.height(ToolbarTarget + captionHeight)) {
         val track = Modifier.matchParentSize()
-        Row(track.sectionBackdrop(position, sections.size, MaterialTheme.colorScheme, gap, labeled, highlight = activeSection != null)) {
-            sections.forEachIndexed { index, section ->
-                if (gap != null && gap.before == index) Spacer(Modifier.width(gap.width))
-                val isCurrent = section == activeSection
-                val requester = requesters[section]
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    val target = if (labeled) Modifier.fillMaxWidth() else Modifier.width(ToolbarTarget)
-                    ToolbarButton(
-                        section.sectionIcon(), section.sectionTitle(),
-                        if (requester != null) target.focusRequester(requester) else target,
-                        sectionButton = true, selected = isCurrent, captionHeight = captionHeight,
-                    ) {
-                        if (isCurrent) onEnterContent() else onSelect(section)
-                    }
-                }
+        val background = track.sectionBackdrop(
+            position, sections.size, MaterialTheme.colorScheme, gap, labeled, highlight = activeSection != null,
+        )
+        ToolbarSectionSlots(background, sections, gap, Alignment.Center) { section ->
+            val isCurrent = section == activeSection
+            val requester = requesters[section]
+            val target = if (labeled) Modifier.fillMaxWidth() else Modifier.width(ToolbarTarget)
+            ToolbarButton(
+                section.sectionIcon(), section.sectionTitle(),
+                if (requester != null) target.focusRequester(requester) else target,
+                sectionButton = true, selected = isCurrent, captionHeight = captionHeight,
+            ) {
+                if (isCurrent) onEnterContent() else onSelect(section)
             }
         }
         // Keep the notification outside the indicator's icon tint layer.
         downloadCount.notificationBadgeText()?.let { text ->
-            Row(Modifier.matchParentSize()) {
-                sections.forEachIndexed { index, section ->
-                    if (gap != null && gap.before == index) Spacer(Modifier.width(gap.width))
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
-                        if (section == BrowseSection.Downloads) {
-                            Box(Modifier.width(ToolbarTarget)) {
-                                Badge(Modifier.align(Alignment.TopEnd)) { Text(text) }
-                            }
-                        }
+            ToolbarSectionSlots(Modifier.matchParentSize(), sections, gap, Alignment.TopCenter) { section ->
+                if (section == BrowseSection.Downloads) {
+                    Box(Modifier.width(ToolbarTarget)) {
+                        Badge(Modifier.align(Alignment.TopEnd)) { Text(text) }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ToolbarSectionSlots(
+    modifier: Modifier, sections: List<BrowseSection>, gap: SectionGap?, alignment: Alignment,
+    content: @Composable (BrowseSection) -> Unit,
+) {
+    Row(modifier) {
+        sections.forEachIndexed { index, section ->
+            if (gap != null && gap.before == index) Spacer(Modifier.width(gap.width))
+            Box(Modifier.weight(1f), contentAlignment = alignment) { content(section) }
         }
     }
 }
@@ -297,13 +326,13 @@ internal fun ToolbarButton(
 ) {
     var focused by remember { mutableStateOf(false) }
     val focusVisible = focused && showsKeyboardFocus()
+    val highlighted = selected || focusVisible
     val colors = MaterialTheme.colorScheme
     val shape = YummyRadii.actionShape
     ActionHint(label, modifier.height(ToolbarTarget + captionHeight), enabled = !expanded && captionHeight == 0.dp) {
         Box(Modifier.fillMaxSize().onFocusChanged { focused = it.hasFocus }) {
             val interaction = remember { MutableInteractionSource() }
-            val hovered by interaction.collectIsHoveredAsState()
-            val pressed by interaction.collectIsPressedAsState()
+            val feedback = interaction.toolbarFeedbackAlpha(enabled)
             Surface(
                 shape = shape,
                 modifier = Modifier.matchParentSize().focusRing(shape, enabled)
@@ -316,57 +345,85 @@ internal fun ToolbarButton(
                 contentColor = when {
                     !enabled -> colors.onSurfaceVariant.copy(alpha = 0.4f)
                     sectionButton -> colors.onSurface
-                    selected || focusVisible -> colors.onPrimary
+                    highlighted -> colors.onPrimary
                     else -> colors.onSurface
                 },
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    if (!sectionButton) {
-                        val plate = if (expanded) Modifier.fillMaxWidth().height(SectionButtonSize) else Modifier.size(SectionButtonSize)
-                        Box(plate
-                            .background(if (selected || focusVisible) colors.primary else colors.surface.copy(alpha = 0.87f), shape)
-                            .border(1.dp, colors.onSurface.copy(alpha = 0.1f), shape))
-                    }
-                    if (focusVisible) Box(Modifier.matchParentSize().border(2.dp, colors.onSurface, shape))
-                    if (enabled && (pressed || hovered)) {
-                        val plate = if (expanded) Modifier.fillMaxWidth().height(SectionButtonSize) else Modifier.size(SectionButtonSize)
-                        Box(plate.background(colors.onSurface.copy(alpha = if (pressed) .16f else .08f), shape))
-                    }
-                    when {
-                        captionHeight > 0.dp -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(Modifier.height(ToolbarTarget), contentAlignment = Alignment.Center) {
-                                Icon(icon, label, Modifier.size(24.dp))
-                            }
-                            Text(
-                                label, Modifier.height(captionHeight).clearAndSetSemantics { },
-                                color = if (selected) colors.primary else colors.onSurfaceVariant,
-                                style = MaterialTheme.typography.labelMedium, lineHeight = 16.sp,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                autoSize = TextAutoSize.StepBased(10.sp, 12.sp),
-                            )
-                        }
-                        expanded -> Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(icon, label, Modifier.size(22.dp))
-                            Text(label, Modifier.clearAndSetSemantics { }, style = MaterialTheme.typography.labelLarge,
-                                color = if (focusVisible || selected) colors.onPrimary else colors.onSurfaceVariant,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis, autoSize = TextAutoSize.StepBased(11.sp, 14.sp))
-                        }
-                        busy -> CircularProgressIndicator(
-                            Modifier.size(20.dp).semantics { contentDescription = label },
-                            color = LocalContentColor.current, strokeWidth = 2.dp,
-                        )
-                        else -> Icon(icon, label, Modifier.size(24.dp))
-                    }
+                    ToolbarPlate(sectionButton, expanded, highlighted, focusVisible, feedback)
+                    ToolbarIcon(icon, label, captionHeight, selected, expanded, highlighted, busy)
                 }
             }
             count.notificationBadgeText()?.let { text ->
                 Badge(Modifier.align(Alignment.TopEnd)) { Text(text) }
             }
         }
+    }
+}
+
+@Composable
+private fun MutableInteractionSource.toolbarFeedbackAlpha(enabled: Boolean): Float {
+    val hovered by collectIsHoveredAsState()
+    val pressed by collectIsPressedAsState()
+    return when {
+        !enabled -> 0f
+        pressed -> .16f
+        hovered -> .08f
+        else -> 0f
+    }
+}
+
+@Composable
+private fun BoxScope.ToolbarPlate(
+    sectionButton: Boolean, expanded: Boolean, highlighted: Boolean, focusVisible: Boolean,
+    feedback: Float,
+) {
+    val colors = MaterialTheme.colorScheme
+    val shape = YummyRadii.actionShape
+    val plate = if (expanded) Modifier.fillMaxWidth().height(SectionButtonSize) else Modifier.size(SectionButtonSize)
+    if (!sectionButton) {
+        Box(plate
+            .background(if (highlighted) colors.primary else colors.surface.copy(alpha = 0.87f), shape)
+            .border(1.dp, colors.onSurface.copy(alpha = 0.1f), shape))
+    }
+    if (focusVisible) Box(Modifier.matchParentSize().border(2.dp, colors.onSurface, shape))
+    if (feedback > 0f) Box(plate.background(colors.onSurface.copy(alpha = feedback), shape))
+}
+
+@Composable
+private fun ToolbarIcon(
+    icon: ImageVector, label: String, captionHeight: Dp, selected: Boolean, expanded: Boolean,
+    highlighted: Boolean, busy: Boolean,
+) {
+    val colors = MaterialTheme.colorScheme
+    when {
+        captionHeight > 0.dp -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.height(ToolbarTarget), contentAlignment = Alignment.Center) {
+                Icon(icon, label, Modifier.size(24.dp))
+            }
+            Text(
+                label, Modifier.height(captionHeight).clearAndSetSemantics { },
+                color = if (selected) colors.primary else colors.onSurfaceVariant,
+                style = MaterialTheme.typography.labelMedium, lineHeight = 16.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                autoSize = TextAutoSize.StepBased(10.sp, 12.sp),
+            )
+        }
+        expanded -> Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(icon, label, Modifier.size(22.dp))
+            Text(label, Modifier.clearAndSetSemantics { }, style = MaterialTheme.typography.labelLarge,
+                color = if (highlighted) colors.onPrimary else colors.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, autoSize = TextAutoSize.StepBased(11.sp, 14.sp))
+        }
+        busy -> CircularProgressIndicator(
+            Modifier.size(20.dp).semantics { contentDescription = label },
+            color = LocalContentColor.current, strokeWidth = 2.dp,
+        )
+        else -> Icon(icon, label, Modifier.size(24.dp))
     }
 }
 

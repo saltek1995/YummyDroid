@@ -110,29 +110,26 @@ class ClientScheduleLoaderTest {
         assertNull(
             scheduleLoadPlan(
                 force = false,
-                cacheInitialized = true,
                 hasReadySchedule = true,
                 loadActive = false,
-                refreshDue = false,
+                refresh = ScheduleRefresh(cacheInitialized = true, refreshDue = false),
             ),
         )
         assertNull(
             scheduleLoadPlan(
                 force = false,
-                cacheInitialized = false,
                 hasReadySchedule = false,
                 loadActive = true,
-                refreshDue = true,
+                refresh = ScheduleRefresh(cacheInitialized = false, refreshDue = true),
             ),
         )
         assertEquals(
             ScheduleLoadPlan.Quiet,
             scheduleLoadPlan(
                 force = false,
-                cacheInitialized = true,
                 hasReadySchedule = true,
                 loadActive = false,
-                refreshDue = true,
+                refresh = ScheduleRefresh(cacheInitialized = true, refreshDue = true),
             ),
         )
     }
@@ -143,40 +140,36 @@ class ClientScheduleLoaderTest {
             ScheduleLoadPlan.Retain,
             scheduleLoadPlan(
                 force = true,
-                cacheInitialized = true,
                 hasReadySchedule = true,
                 loadActive = true,
-                refreshDue = false,
+                refresh = ScheduleRefresh(cacheInitialized = true, refreshDue = false),
             ),
         )
         assertEquals(
             ScheduleLoadPlan.Quiet,
             scheduleLoadPlan(
                 force = false,
-                cacheInitialized = false,
                 hasReadySchedule = true,
                 loadActive = false,
-                refreshDue = false,
+                refresh = ScheduleRefresh(cacheInitialized = false, refreshDue = false),
             ),
         )
         assertEquals(
             ScheduleLoadPlan.Initial,
             scheduleLoadPlan(
                 force = false,
-                cacheInitialized = true,
                 hasReadySchedule = false,
                 loadActive = false,
-                refreshDue = false,
+                refresh = ScheduleRefresh(cacheInitialized = true, refreshDue = false),
             ),
         )
         assertEquals(
             ScheduleLoadPlan.Quiet,
             scheduleLoadPlan(
                 force = false,
-                cacheInitialized = true,
                 hasReadySchedule = true,
                 loadActive = false,
-                refreshDue = true,
+                refresh = ScheduleRefresh(cacheInitialized = true, refreshDue = true),
             ),
         )
     }

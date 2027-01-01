@@ -126,9 +126,12 @@ class WindowsVlcDecodeTest {
                 await(VideoPhase.Paused)
                 val duration = engine.state.value.durationMs
                 assertTrue(duration >= 5_000)
+                val beforeSeek = engine.frames.presentedFrames
                 engine.seekTo(duration - 2_000)
                 engine.play()
-                await(VideoPhase.Playing) { engine.state.value.positionMs >= duration - 2_100 }
+                await(VideoPhase.Playing) {
+                    engine.state.value.positionMs >= duration - 2_100 && engine.frames.presentedFrames > beforeSeek + 1
+                }
                 await(VideoPhase.Ended)
                 assertTrue(engine.frames.displayed)
             }

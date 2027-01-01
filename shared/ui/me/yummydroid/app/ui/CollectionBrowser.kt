@@ -21,16 +21,18 @@ import me.yummydroid.app.data.RepositoryContent
 
 internal const val COLLECTION_PAGE_SIZE = 24
 
+internal data class CollectionFeedScope(val ownerId: Long?, val animeId: Long?)
+
 // The personal tab takes precedence over the title filter without losing it on return.
 internal suspend fun loadCollectionsPage(
-    ownerId: Long?,
-    animeId: Long?,
+    scope: CollectionFeedScope,
     offset: Int,
     limit: Int,
     byOwner: suspend (Long, Int, Int) -> RepositoryContent<List<AnimeCollectionSummary>>,
     byAnime: suspend (Long, Int, Int) -> List<AnimeCollectionSummary>,
     all: suspend (Int, Int) -> List<AnimeCollectionSummary>,
 ): RepositoryContent<List<AnimeCollectionSummary>> {
+    val (ownerId, animeId) = scope
     if (ownerId != null) return byOwner(ownerId, offset, limit)
     val rows = if (animeId != null) byAnime(animeId, offset, limit) else all(offset, limit)
     // Hidden rows still occupy positions in the server response.
@@ -49,10 +51,15 @@ internal fun List<AnimeCollectionSummary>.matchingCollections(query: String): Li
     }
 }
 
-internal fun newCollectionDraft(language: ContentLanguage, animeId: Long?) = CollectionDraft(
-    language = language,
-    entries = listOfNotNull(animeId?.takeIf { it > 0 }?.let { CollectionEntry(it, "#$it") }),
-)
+internal fun newCollectionDraft(
+    language: ContentLanguage, animeId: Long?, adding: CollectionEntry? = null,
+): CollectionDraft {
+    val draft = CollectionDraft(
+        language = language,
+        entries = listOfNotNull(animeId?.takeIf { it > 0 }?.let { CollectionEntry(it, "#$it") }),
+    )
+    return if (adding == null) draft else draft.withEntry(adding)
+}
 
 internal data class CollectionPage<T>(
     val items: List<T> = emptyList(),
@@ -128,6 +135,15 @@ internal class ClientSelectedCollection(val id: Long, val onCount: (Int) -> Unit
     }
 }
 
+internal data class CollectionListSnapshot(
+    val query: String?,
+    val loadedPages: Int,
+    val index: Int,
+    val offset: Int,
+    val lastOpened: Long?,
+    val selection: Long?,
+)
+
 internal class ClientCollectionListState {
     val scroll = LazyGridState()
     val pickerScroll = LazyListState()
@@ -163,14 +179,19 @@ internal class ClientCollectionListState {
         revision++
     }
 
-    fun restore(query: String?, loaded: Int, index: Int, offset: Int, opened: Long?, selection: Long?) {
-        if (query != null) {
-            if (query.isEmpty()) searchField.toggle() else search(query)
+    fun snapshot() = CollectionListSnapshot(
+        query.takeIf { searchField.visible }, loadedPages,
+        scroll.firstVisibleItemIndex, scroll.firstVisibleItemScrollOffset, lastOpened, selected?.id,
+    )
+
+    fun restore(snapshot: CollectionListSnapshot) {
+        if (snapshot.query != null) {
+            if (snapshot.query.isEmpty()) searchField.toggle() else search(snapshot.query)
         }
-        loadedPages = loaded
-        scroll.requestScrollToItem(index, offset)
-        lastOpened = opened
-        if (selection != null) open(selection)
+        loadedPages = snapshot.loadedPages
+        scroll.requestScrollToItem(snapshot.index, snapshot.offset)
+        lastOpened = snapshot.lastOpened
+        if (snapshot.selection != null) open(snapshot.selection)
     }
 
     fun toggleFilter() {

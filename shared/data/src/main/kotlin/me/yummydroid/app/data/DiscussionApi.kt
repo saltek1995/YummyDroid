@@ -15,17 +15,18 @@ enum class CommentTarget(val path: String) { Anime("anime"), Post("post"), Revie
 private data class DiscussionResponse(val comments: List<CommentDto>)
 
 suspend fun YummyAnimeApi.getDiscussionPage(
-    target: CommentTarget, objectId: Long, token: String?, sort: CommentSort, offset: Int, limit: Int,
+    target: CommentTarget, objectId: Long, token: String?, sort: CommentSort, page: PageWindow,
 ): List<AnimeComment> {
+    val (offset, limit) = page
     require(objectId > 0 && offset >= 0 && limit in 1..100)
     require(token == null || token.isNotBlank())
-    val page = transport.get<DiscussionResponse>(
+    val response = transport.get<DiscussionResponse>(
         path = "/comments/${target.path}/$objectId",
         params = listOf("limit" to limit.toString(), "skip" to offset.toString(), "sort" to sort.value),
         authToken = token,
     )
     // Keep every server row so callers can advance skip before merging pages by id.
-    return page.comments.map { it.toAnimeComment() }
+    return response.comments.map { it.toAnimeComment() }
 }
 
 suspend fun YummyAnimeApi.getCommentReplies(commentId: Long, token: String?): List<AnimeComment> {
@@ -34,22 +35,33 @@ suspend fun YummyAnimeApi.getCommentReplies(commentId: Long, token: String?): Li
     return page.comments.map { it.toAnimeComment() }.filter { it.id > 0 && it.id != commentId }.distinctBy { it.id }
 }
 
+class DiscussionCommentDraft(
+    val target: CommentTarget,
+    val objectId: Long,
+    val text: String,
+    val parentId: Long? = null,
+    val replyToId: Long? = null,
+) {
+    internal fun requestBody(): CommentRequestDto {
+        require(objectId > 0 && text.isNotBlank())
+        require((parentId == null && replyToId == null) ||
+            (parentId != null && parentId > 0 && replyToId != null && replyToId > 0))
+        return CommentRequestDto(text = text.trim(), parentComment = parentId, replyToComment = replyToId)
+    }
+}
+
 suspend fun YummyAnimeApi.postDiscussionComment(
-    profileId: Long, target: CommentTarget, objectId: Long, text: String, token: String,
-    parentId: Long? = null, replyToId: Long? = null,
+    profileId: Long, draft: DiscussionCommentDraft, token: String,
 ): AnimeComment {
     require(profileId > 0 && token.isNotBlank())
-    require(objectId > 0 && text.isNotBlank())
-    require((parentId == null && replyToId == null) ||
-        (parentId != null && parentId > 0 && replyToId != null && replyToId > 0))
     val fields = transport.post<JsonObject, CommentRequestDto>(
-        path = "/comments/${target.path}/$objectId",
-        body = CommentRequestDto(text = text.trim(), parentComment = parentId, replyToComment = replyToId),
+        path = "/comments/${draft.target.path}/${draft.objectId}",
+        body = draft.requestBody(),
         authToken = token,
     )
     val created = checkNotNull((fields["comment"] as? JsonObject ?: fields).commentFields()).toAnimeComment()
     check(created.userId == profileId && created.rawText.isNotBlank())
-    check(created.id > 0 && created.id != parentId && created.id != replyToId)
+    check(created.id > 0 && created.id != draft.parentId && created.id != draft.replyToId)
     return created
 }
 
@@ -117,31 +129,33 @@ data class CommentRevision(val current: AnimeComment, val previous: AnimeComment
 
 // These endpoints may omit the payload or restrict access. Only an explicit empty list means no records.
 suspend fun YummyAnimeApi.getCommentVoters(commentId: Long, token: String?): List<CommentVoter>? {
-    val payload = commentInfo(commentId, "vote/users", token)
-    val groups: List<Pair<JsonArray, Int?>> = when (payload) {
-        is JsonArray -> listOf(payload to null)
-        is JsonObject -> {
-            val users = (payload["users"] ?: payload["votes"]) as? JsonArray
-            if (users != null) listOf(users to null) else listOfNotNull(
-                (payload["likes"] as? JsonArray)?.let { it to 1 },
-                (payload["dislikes"] as? JsonArray)?.let { it to -1 },
-            )
-        }
-        else -> return null
-    }
+    val groups = commentInfo(commentId, "vote/users", token).voterGroups()
     if (groups.isEmpty()) return null
     val voters = groups.flatMap { (rows, groupVote) ->
-        rows.mapNotNull { item ->
-            val row = item as? JsonObject ?: return@mapNotNull null
-            val user = row.commentFields()?.toAnimeComment() ?: return@mapNotNull null
-            // A vote record may have its own id, separate from a hidden or removed user.
-            val id = if ("user_id" in row || "user" in row) user.userId else user.id
-            if (id <= 0) return@mapNotNull null
-            val vote = ((row["vote"] ?: row["action"]) as? JsonPrimitive)?.intOrNull
-            CommentVoter(id, user.userName, user.avatarUrl, groupVote ?: vote?.takeIf { it == -1 || it == 1 })
-        }
+        rows.mapNotNull { (it as? JsonObject)?.toVoter(groupVote) }
     }.distinctBy { it.userId }
     return voters.takeIf { it.isNotEmpty() || groups.all { (rows, _) -> rows.isEmpty() } }
+}
+
+private fun JsonElement?.voterGroups(): List<Pair<JsonArray, Int?>> = when (this) {
+    is JsonArray -> listOf(this to null)
+    is JsonObject -> {
+        val users = (get("users") ?: get("votes")) as? JsonArray
+        if (users != null) listOf(users to null) else listOfNotNull(
+            (get("likes") as? JsonArray)?.let { it to 1 },
+            (get("dislikes") as? JsonArray)?.let { it to -1 },
+        )
+    }
+    else -> emptyList()
+}
+
+private fun JsonObject.toVoter(groupVote: Int?): CommentVoter? {
+    val user = commentFields()?.toAnimeComment() ?: return null
+    // A vote record may have its own id, separate from a hidden or removed user.
+    val id = if ("user_id" in this || "user" in this) user.userId else user.id
+    if (id <= 0) return null
+    val vote = ((get("vote") ?: get("action")) as? JsonPrimitive)?.intOrNull
+    return CommentVoter(id, user.userName, user.avatarUrl, groupVote ?: vote?.takeIf { it == -1 || it == 1 })
 }
 
 suspend fun YummyAnimeApi.getCommentHistory(commentId: Long, token: String): List<CommentRevision>? {

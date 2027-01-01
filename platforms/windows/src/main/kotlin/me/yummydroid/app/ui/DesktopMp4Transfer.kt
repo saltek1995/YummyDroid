@@ -7,11 +7,13 @@ import java.nio.channels.FileChannel
 import java.nio.channels.OverlappingFileLockException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE
 import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.nio.file.StandardOpenOption.WRITE
 import java.nio.file.attribute.BasicFileAttributes
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -33,6 +35,20 @@ import okhttp3.OkHttpClient
 import okhttp3.Response
 
 private const val checkpointInterval = 8L * 1024 * 1024
+
+// Both queue previews and transfers run on Dispatchers.IO. Read the bounded identity
+// in one open so a concurrent atomic replacement cannot mix checkpoint versions.
+internal inline fun <reified T> readDesktopCheckpoint(identity: Path, partial: Path): T? {
+    if (!Files.isRegularFile(identity, NOFOLLOW_LINKS) || !Files.isRegularFile(partial, NOFOLLOW_LINKS)) {
+        return null
+    }
+    val raw = identity.readDesktopMetadata(4096) ?: return null
+    return try {
+        Json.decodeFromString<T>(raw.decodeToString())
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+}
 
 private class Mp4Files(video: VideoVariant, downloads: File, storageQuality: PreferredQuality) {
     val directory = downloads.toPath()
@@ -77,6 +93,10 @@ private class Mp4Files(video: VideoVariant, downloads: File, storageQuality: Pre
 
     fun discardAll() {
         discard()
+        discardSegmentedPartials()
+    }
+
+    fun discardSegmentedPartials() {
         discardDesktopHlsPartial(target)
         discardDesktopDashPartial(target)
     }
@@ -85,16 +105,7 @@ private class Mp4Files(video: VideoVariant, downloads: File, storageQuality: Pre
         else Files.readAttributes(partial, BasicFileAttributes::class.java, NOFOLLOW_LINKS).size()
 
     fun saved(): DirectTransferCheckpoint? {
-        if (!Files.isRegularFile(identity, NOFOLLOW_LINKS) || !Files.isRegularFile(partial, NOFOLLOW_LINKS)) {
-            return null
-        }
-        val raw = Files.newInputStream(identity, NOFOLLOW_LINKS).use { it.readNBytes(4097) }
-        if (raw.size > 4096) return null
-        val saved = try {
-            Json.decodeFromString<DirectTransferCheckpoint>(raw.decodeToString())
-        } catch (_: IllegalArgumentException) {
-            return null
-        }
+        val saved = readDesktopCheckpoint<DirectTransferCheckpoint>(identity, partial) ?: return null
         return saved.takeIf {
             it.isUsable() && it.bytes >= 16 && partialSize() >= it.bytes && hasDesktopMp4Header(partialHeader(), it.total)
         }
@@ -121,6 +132,20 @@ internal fun discardDesktopMp4Partial(
     if (!Files.notExists(files.directory, NOFOLLOW_LINKS)) files.locked {
         files.discardAll()
     }
+}
+
+// Preview only transfers that might have a saved checkpoint. MP4, HLS and both
+// separate DASH tracks store their identity beside the recording. The actual
+// preview still validates the files and a resume rechecks them under the lock.
+internal fun desktopCheckpointTargets(entries: Array<File>): Set<String> {
+    val targets = sortedSetOf(String.CASE_INSENSITIVE_ORDER)
+    for (entry in entries) {
+        val name = entry.name
+        if (!name.endsWith(".identity", ignoreCase = true)) continue
+        val suffix = name.indexOf(".mp4.", ignoreCase = true)
+        if (suffix > 0) targets.add(name.substring(0, suffix + ".mp4".length))
+    }
+    return targets
 }
 
 internal fun desktopMp4PartialProgress(
@@ -172,23 +197,62 @@ internal suspend fun transferResolvedDesktopMp4(
             }
             stream.downloadQualityInfo().requireExact(quality)
             val transfer = ClientDirectTransfer(source.toString(), stream.headers, checkpoint = files.saved())
-            transfer.saved?.let { saved ->
-                FileChannel.open(files.partial, WRITE, NOFOLLOW_LINKS).use { it.truncate(saved.bytes) }
-            }
-            try {
-                val size = transfer.download(this, files::discard, files::partialSize, files::partialHeader) { response, plan ->
-                    files.copyResponse(response, plan, limiter, onProgress)
-                }.bytes
-                ensureActive()
-                Files.move(files.partial, files.target)
-                onProgress(size, size)
-                files.target.toFile()
-            } finally {
-                if (!files.hasCheckpoint() || Files.exists(files.target, NOFOLLOW_LINKS)) files.discard()
-            }
+            files.transferDirect(transfer, this, limiter, onProgress)
         }.also {
             // A refreshed link can change format. Keep each resumable input until one file is published.
-            files.discardAll()
+            // Direct transfers already clean their own checkpoint in finally.
+            if (stream.isHlsStream() || stream.isDashStream()) files.discardAll()
+            else files.discardSegmentedPartials()
+        }
+    }
+}
+
+private suspend fun Mp4Files.transferDirect(
+    transfer: ClientDirectTransfer,
+    client: OkHttpClient,
+    limiter: DownloadBandwidthLimiter,
+    onProgress: (Long, Long) -> Unit,
+): File {
+    transfer.saved?.let { saved ->
+        FileChannel.open(partial, WRITE, NOFOLLOW_LINKS).use { it.truncate(saved.bytes) }
+    }
+    try {
+        val size = transfer.download(client, ::discard, ::partialSize, ::partialHeader) { response, plan ->
+            copyResponse(response, plan, limiter, onProgress)
+        }.bytes
+        currentCoroutineContext().ensureActive()
+        Files.move(partial, target)
+        onProgress(size, size)
+        return target.toFile()
+    } finally {
+        if (!hasCheckpoint() || Files.exists(target, NOFOLLOW_LINKS)) discard()
+    }
+}
+
+private class DirectProgress(
+    plan: DirectTransferPlan,
+    private val persist: (DirectTransferCheckpoint) -> Unit,
+    private val onProgress: (Long, Long) -> Unit,
+) {
+    private val checkpoint = plan.checkpoint
+    private val total = plan.totalBytes
+    private var written = plan.startingBytes
+    private var committed = written
+    private var nextUpdate = written
+
+    fun update(size: Long) {
+        written = size
+        if (checkpoint != null && written - committed >= checkpointInterval) flush()
+        if (written >= nextUpdate && (total < 0 || written < total)) {
+            onProgress(written, total)
+            nextUpdate = written + 1024 * 1024
+        }
+    }
+
+    fun flush() {
+        if (checkpoint != null && written > committed) {
+            persist(checkpoint.copy(bytes = written))
+            committed = written
         }
     }
 }
@@ -200,18 +264,14 @@ private suspend fun Mp4Files.copyResponse(
     onProgress: (Long, Long) -> Unit,
 ): Long {
     val prefix = plan.startingBytes
-    val total = plan.totalBytes
-    val checkpoint = plan.checkpoint
     val input = response.body.byteStream()
     val channel = if (prefix == 0L) FileChannel.open(partial, CREATE_NEW, WRITE, NOFOLLOW_LINKS)
         else FileChannel.open(partial, WRITE, NOFOLLOW_LINKS)
     channel.use {
         if (channel.size() != prefix) throw InvalidDirectTransfer()
         channel.position(prefix)
-        var written = prefix
-        var committed = prefix
+        val progress = DirectProgress(plan, { saveCheckpoint(channel, it) }, onProgress)
         val buffer = ByteBuffer.allocate(64 * 1024)
-        var nextUpdate = prefix
         try {
             return plan.copyBody(
                 input = input,
@@ -220,20 +280,10 @@ private suspend fun Mp4Files.copyResponse(
                     limiter.throttle(count.toLong())
                     channel.writeFully(buffer.clear().limit(count))
                 },
-                onProgress = { _, size ->
-                    written = size
-                    if (checkpoint != null && written - committed >= checkpointInterval) {
-                        saveCheckpoint(channel, checkpoint.copy(bytes = written))
-                        committed = written
-                    }
-                    if (written >= nextUpdate && (total < 0 || written < total)) {
-                        onProgress(written, total)
-                        nextUpdate = written + 1024 * 1024
-                    }
-                },
+                onProgress = { _, size -> progress.update(size) },
             )
         } finally {
-            if (checkpoint != null && written > committed) saveCheckpoint(channel, checkpoint.copy(bytes = written))
+            progress.flush()
         }
     }
 }

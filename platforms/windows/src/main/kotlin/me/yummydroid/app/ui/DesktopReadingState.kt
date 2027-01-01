@@ -21,16 +21,30 @@ internal fun desktopReadingPages(api: YummyAnimeApi, reader: ReviewSession? = nu
     reviews = api::getAllReviews,
 )
 
+private class WindowReadingAccess(
+    token: String?, viewerId: Long?, news: Boolean,
+    postSession: PostSession?, reviewSession: ReviewSession?, voting: DesktopVoteSession?,
+) {
+    val credential = token?.takeIf { it.isNotBlank() && viewerId != null && viewerId > 0 }
+    private val viewer = viewerId.takeIf { credential != null }
+    val posts = postSession?.takeIf { news && it.profileId == viewer }
+    val reviews = reviewSession?.takeIf { !news && it.profileId == viewer }
+    val votes = voting?.takeIf { it.owner == viewer }
+}
+
 @Composable
 internal fun ReadingBrowserState.WindowReader(
     api: YummyAnimeApi, news: Boolean, animeId: Long?, ownerId: Long?,
     token: String?, viewerId: Long?, onAnime: ((Long) -> Unit)?, onUser: (Long) -> Unit, onDismiss: () -> Unit,
     animeTitle: String = "",
 ) {
-    val readerToken = token?.takeIf { it.isNotBlank() && viewerId != null && viewerId > 0 }
-    val posts = LocalPostSession.current?.takeIf { news && readerToken != null && it.profileId == viewerId }
-    val reviews = LocalReviewSession.current?.takeIf { !news && readerToken != null && it.profileId == viewerId }
-    val votes = LocalDesktopVotes.current?.takeIf { readerToken != null && it.owner == viewerId }
+    val access = WindowReadingAccess(
+        token, viewerId, news, LocalPostSession.current, LocalReviewSession.current, LocalDesktopVotes.current,
+    )
+    val readerToken = access.credential
+    val posts = access.posts
+    val reviews = access.reviews
+    val votes = access.votes
     val route = ReadingRoute(news, animeId, ownerId, posts?.profileId ?: reviews?.profileId)
     key(api, route, token, viewerId, posts, reviews) {
         ReadingScreen(

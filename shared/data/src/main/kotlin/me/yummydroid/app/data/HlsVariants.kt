@@ -27,19 +27,49 @@ fun String.singleFileHlsVariants(baseUrl: String): List<HlsVariant> =
 fun String.downloadHlsVariants(baseUrl: String, audioId: String?): List<HlsVariant> =
     parseHlsVariants(baseUrl, HlsRenditions(this, baseUrl, audioId, allowSeparate = true))
 
+private val audioCodecs = setOf("mp4a", "aac", "ac-3", "ec-3", "ac-4", "opus", "flac", "alac", "mp3", "vorbis")
+
+/** Unknown codecs and missing metadata are not evidence of an audio-only variant. */
+private fun String.isAudioOnlyVariant(): Boolean {
+    if (!contains("CODECS", ignoreCase = true)) return false
+    val attributes = try {
+        hlsAttributes()
+    } catch (_: IOException) {
+        return false
+    }
+    if ("VIDEO" in attributes || "RESOLUTION" in attributes) return false
+    val codecs = attributes["CODECS"] ?: return false
+    return codecs.split(',').all { it.trim().substringBefore('.').lowercase() in audioCodecs }
+}
+
+/** Keep EXT-X-MEDIA audio groups and their URIs. Only skip competing audio-only STREAM-INF pairs. */
+fun String.videoPlaylistLines(): Sequence<String> {
+    if (!contains("#EXT-X-STREAM-INF", ignoreCase = true)) return lineSequence()
+    return sequence {
+        var skipUri = false
+        for (raw in lineSequence()) {
+            val line = raw.trim()
+            if (line.startsWith("#EXT-X-STREAM-INF:", ignoreCase = true)) {
+                skipUri = line.isAudioOnlyVariant()
+                if (skipUri) continue
+            } else if (skipUri && line.isNotEmpty() && !line.startsWith('#')) {
+                skipUri = false
+                continue
+            }
+            yield(raw)
+        }
+    }
+}
+
 private fun String.parseHlsVariants(baseUrl: String, renditions: HlsRenditions?): List<HlsVariant> {
     val variants = mutableListOf<HlsVariant>()
     var pendingVariant: HlsVariantMetadata? = null
-    var pendingAudio: String? = null
-    var master = false
-    lineSequence().forEach { rawLine ->
+    val master = contains("#EXT-X-STREAM-INF:", ignoreCase = true)
+    videoPlaylistLines().forEach { rawLine ->
         val line = rawLine.trim()
         when {
             line.startsWith("#EXT-X-STREAM-INF", ignoreCase = true) -> {
-                master = true
-                val audio = renditions?.choose(line.hlsAttributes())
-                pendingVariant = if (renditions == null || audio != null) line.toHlsVariantMetadata() else null
-                pendingAudio = audio?.url
+                pendingVariant = line.variantWithAudio(renditions)
             }
             line.isNotBlank() && !line.startsWith("#") -> {
                 pendingVariant?.let { metadata ->
@@ -48,7 +78,7 @@ private fun String.parseHlsVariants(baseUrl: String, renditions: HlsRenditions?)
                         width = metadata.width,
                         bandwidth = metadata.bandwidth,
                         url = line.resolveUrlAgainst(baseUrl),
-                        audioPlaylistUrl = pendingAudio,
+                        audioPlaylistUrl = metadata.audioPlaylistUrl,
                     )
                 }
                 pendingVariant = null
@@ -60,7 +90,7 @@ private fun String.parseHlsVariants(baseUrl: String, renditions: HlsRenditions?)
 }
 
 fun String.hlsSourceQualities(): List<SourceQuality> {
-    return lineSequence()
+    return videoPlaylistLines()
         .map { it.trim() }
         .filter { line -> line.startsWith("#EXT-X-STREAM-INF", ignoreCase = true) }
         .map { line ->
@@ -137,13 +167,21 @@ private data class HlsVariantMetadata(
     val height: Int?,
     val width: Int?,
     val bandwidth: Int,
+    val audioPlaylistUrl: String?,
 )
 
-private fun String.toHlsVariantMetadata(): HlsVariantMetadata {
+private fun String.variantWithAudio(renditions: HlsRenditions?): HlsVariantMetadata? {
+    if (renditions == null) return toHlsVariantMetadata()
+    val audio = renditions.choose(hlsAttributes()) ?: return null
+    return toHlsVariantMetadata(audio.url)
+}
+
+private fun String.toHlsVariantMetadata(audioPlaylistUrl: String? = null): HlsVariantMetadata {
     val resolution = hlsResolutionRegex.find(this)?.groupValues
     return HlsVariantMetadata(
         width = resolution?.get(1)?.toIntOrNull(),
         height = resolution?.get(2)?.toIntOrNull(),
+        audioPlaylistUrl = audioPlaylistUrl,
         bandwidth = hlsBandwidthRegex
             .find(this)
             ?.groupValues

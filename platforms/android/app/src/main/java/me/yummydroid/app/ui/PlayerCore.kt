@@ -32,6 +32,7 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioOffloadSupport
 import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.AudioOutputProvider
 import androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
@@ -336,17 +337,10 @@ internal class PlaybackTrackSelector(context: Context) : DefaultTrackSelector(co
         if (params.maxVideoHeight == Int.MAX_VALUE) {
             return super.selectVideoTrack(mappedTrackInfo, rendererFormatSupports, mixedMimeTypeSupports, params, selectedAudioLanguage)
         }
-        val heights = buildSet {
+        val heights = buildSet<Int> {
             for (renderer in 0 until mappedTrackInfo.rendererCount) {
                 if (mappedTrackInfo.getRendererType(renderer) != C.TRACK_TYPE_VIDEO) continue
-                val groups = mappedTrackInfo.getTrackGroups(renderer)
-                for (group in 0 until groups.length) {
-                    for (track in 0 until groups[group].length) {
-                        if (mappedTrackInfo.getTrackSupport(renderer, group, track) != C.FORMAT_HANDLED) continue
-                        val format = groups[group].getFormat(track)
-                        if (format.height > 0 && format.roleFlags and C.ROLE_FLAG_TRICK_PLAY == 0) add(format.height)
-                    }
-                }
+                mappedTrackInfo.collectVideoHeights(renderer, this)
             }
         }
         val target = heights.selectForPreferredQuality(
@@ -359,6 +353,17 @@ internal class PlaybackTrackSelector(context: Context) : DefaultTrackSelector(co
             .setForceHighestSupportedBitrate(true)
             .build()
         return super.selectVideoTrack(mappedTrackInfo, rendererFormatSupports, mixedMimeTypeSupports, fixed, selectedAudioLanguage)
+    }
+
+    private fun MappedTrackInfo.collectVideoHeights(renderer: Int, heights: MutableSet<Int>) {
+        val groups = getTrackGroups(renderer)
+        for (group in 0 until groups.length) {
+            for (track in 0 until groups[group].length) {
+                if (getTrackSupport(renderer, group, track) != C.FORMAT_HANDLED) continue
+                val format = groups[group].getFormat(track)
+                if (format.height > 0 && format.roleFlags and C.ROLE_FLAG_TRICK_PLAY == 0) heights.add(format.height)
+            }
+        }
     }
 }
 
@@ -375,6 +380,7 @@ internal fun createVideoPlayer(
         .build()
     val trackSelector = PlaybackTrackSelector(context).apply {
         parameters = buildUponParameters()
+            .setAllowInvalidateSelectionsOnRendererCapabilitiesChange(true)
             .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
             .setMaxVideoBitrate(Int.MAX_VALUE)
             .build()
@@ -458,6 +464,10 @@ private val castOptionalHeaders = setOf(
 internal fun ResolvedVideoStream.canPlayOnCast(): Boolean {
     if (provider == PlaybackProvider.Yummy || isBrowserFrame) return false
     if (url.startsWith("file:", true) || url.startsWith("content:", true)) return true
+    return allowsDirectCastRequest()
+}
+
+private fun ResolvedVideoStream.allowsDirectCastRequest(): Boolean {
     // CVH validates the original browser identity and referer on its CDN.
     if (sessionDescriptor != null || provider == PlaybackProvider.Cvh) return false
     val media = url.toHttpUrlOrNull() ?: return false
@@ -543,6 +553,7 @@ internal fun Player.hasActivePlaybackIntent(): Boolean =
 internal class YummyRenderersFactory(
     context: Context,
     decoderMode: PlayerDecoderMode = PlayerDecoderMode.Auto,
+    private val decorateAudioOutput: (AudioOutputProvider) -> AudioOutputProvider = { it },
 ) : SubtitleDelayRenderersFactory(context) {
     init {
         setEnableDecoderFallback(true)
@@ -560,7 +571,7 @@ internal class YummyRenderersFactory(
         val sink = DefaultAudioSink.Builder(context)
             .setEnableFloatOutput(enableFloatOutput)
             .setEnableAudioOutputPlaybackParameters(enableAudioTrackPlaybackParams)
-            .setAudioOutputProvider(outputProvider)
+            .setAudioOutputProvider(decorateAudioOutput(outputProvider))
             .build()
         return if (me.yummydroid.app.BuildConfig.DEBUG) sink.withPlaybackGainDiagnostics() else sink
     }

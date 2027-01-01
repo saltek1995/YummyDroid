@@ -191,31 +191,35 @@ class CommunityProfileEditFlowTest {
             ClassicAuditTheme {
                 if (!dismissed) CommunityProfileEditor(
                     profileId = profileId,
-                    load = {
-                        loads++
-                        if (failFirstLoad && loads == 1) throw IOException()
-                        EditableCommunityProfile(
-                            profileId, "Profile $profileId", ProfileListsVisibility.Friends,
-                            mapOf(ProfileLink.Telegram to true), avatarUrl = "avatar", bannerUrl = "banner",
-                        )
-                    },
+                    load = { loadProfile(failFirstLoad) },
                     changeImage = { kind, change ->
                         assertEquals(ProfileImageChange.Remove, change)
                         pictures += kind
                         if (failFirstBanner && kind == ProfileImageKind.Banner && pictures.size == 2) throw IOException()
                     },
-                    save = { _, draft ->
-                        writes += draft
-                        if (committed) throw CommittedMutationRefreshException(IOException())
-                        if (failSave) throw IOException()
-                        UserProfile(draft.profileId, "Test", "", about = draft.about)
-                    },
+                    save = { _, draft -> saveProfile(draft, committed, failSave) },
                     refresh = { refreshes++; UserProfile(profileId, "Test", "") },
                     onSaved = { saved = it; dismissed = true },
                     onDismiss = { dismissed = true },
                 )
             }
         }
+    }
+
+    private fun loadProfile(failFirstLoad: Boolean): EditableCommunityProfile {
+        loads++
+        if (failFirstLoad && loads == 1) throw IOException()
+        return EditableCommunityProfile(
+            profileId, "Profile $profileId", ProfileListsVisibility.Friends,
+            mapOf(ProfileLink.Telegram to true), avatarUrl = "avatar", bannerUrl = "banner",
+        )
+    }
+
+    private fun saveProfile(draft: EditableCommunityProfile, committed: Boolean, failSave: Boolean): UserProfile {
+        writes += draft
+        if (committed) throw CommittedMutationRefreshException(IOException())
+        if (failSave) throw IOException()
+        return UserProfile(draft.profileId, "Test", "", about = draft.about)
     }
 
     private fun node(text: String) = compose.onNodeWithText(text)

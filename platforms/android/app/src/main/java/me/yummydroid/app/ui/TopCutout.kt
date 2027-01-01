@@ -58,6 +58,13 @@ internal class WindowCutouts(
         for (delay in longArrayOf(80, 320, 1000, 2500)) view.postDelayed(recheck, delay)
     }
 
+    private fun canReuseSnapshot(root: View, displayId: Int, insets: WindowInsets?): Boolean {
+        val last = lastPanel ?: return false
+        return !dirty && previousInsets == insets && last.id == displayId &&
+            last.window.left == location[0] && last.window.top == location[1] &&
+            last.window.width == root.width && last.window.height == root.height
+    }
+
     fun refresh() {
         val root = view.rootView
         if (!view.isAttachedToWindow || root.width == 0 || root.height == 0) return
@@ -65,9 +72,7 @@ internal class WindowCutouts(
         val insets = view.rootWindowInsets
         val display = view.display ?: return
         val last = lastPanel
-        if (!dirty && previousInsets == insets && last != null && display.displayId == last.id &&
-            last.window.left == location[0] && last.window.top == location[1] &&
-            last.window.width == root.width && last.window.height == root.height) return
+        if (canReuseSnapshot(root, display.displayId, insets)) return
         val window = IntRect(location[0], location[1], location[0] + root.width, location[1] + root.height)
         val mode = display.mode
         val panel = IntSize(mode.physicalWidth, mode.physicalHeight)
@@ -76,9 +81,13 @@ internal class WindowCutouts(
         previousInsets = insets
         lastPanel = key
         if (last != key && (hinged || last != null)) recheckPanel()
-        val previousPanel = panels.previousBounds(panel, snapshot, key.rotation)
+        updateSnapshot(key, insets)
+    }
+
+    private fun updateSnapshot(key: CutoutPanel, insets: WindowInsets?) {
+        val previousPanel = panels.previousBounds(key.size, snapshot, key.rotation)
         val retained = if (hinged || previousPanel != null) panels.lastKnown(key) else null
-        val updated = view.readCutouts(window, insets, previousPanel, retained, panels.previousNativeSize)
+        val updated = view.readCutouts(key.window, insets, previousPanel, retained, panels.previousNativeSize)
         panels.record(key, updated)
         if (updated == snapshot) return
         snapshot = updated

@@ -230,6 +230,7 @@ class SettingsNavigationUiTest {
         compose.onNodeWithText("Default quality").performScrollTo().assertIsDisplayed()
         list.performScrollToNode(hasText("App language"))
         compose.onNodeWithText("App language").performScrollTo().assertIsDisplayed()
+        val separator = Regex("[^a-z0-9]+")
         for ((section, control) in listOf(
             "Network and app" to "Site domains",
             "Saved discussions" to "Save discussions I open",
@@ -242,7 +243,7 @@ class SettingsNavigationUiTest {
         )) {
             choose(section)
             compose.onNodeWithText(control).assertIsDisplayed()
-            compose.captureCatalogPage("android-settings-phone-${section.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')}")
+            compose.captureCatalogPage("android-settings-phone-${section.lowercase().replace(separator, "-").trim('-')}")
         }
     }
 

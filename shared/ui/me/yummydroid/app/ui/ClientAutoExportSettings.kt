@@ -31,7 +31,8 @@ internal fun <T : Any> ClientAutoExportSettings(
         val tree = selected ?: return@LaunchedEffect
         if (busy) return@LaunchedEffect
         val available = withContext(Dispatchers.IO) { runCatching { folder.hasAccess(tree) }.getOrDefault(false) }
-        if (!available && !busy && selected == tree && error == null) error = R.string.auto_export_folder_error
+        if (available || busy) return@LaunchedEffect
+        if (selected == tree && error == null) error = R.string.auto_export_folder_error
     }
 
     fun select(uri: T?) {
@@ -66,18 +67,25 @@ internal fun <T : Any> ClientAutoExportSettings(
         }
     }
 
+    AutoExportFolderControls(selected != null, folderName, ::chooseFolder, onDisable = { select(null) })
+    error?.let { InlineErrorMessage(uiText(it)) }
+}
+
+@Composable
+private fun AutoExportFolderControls(
+    selected: Boolean, folderName: String, chooseFolder: () -> Unit, onDisable: () -> Unit,
+) {
     SettingsSwitchRow(
         title = uiText(R.string.auto_export_mp4),
-        checked = selected != null,
-        onCheckedChange = { enabled -> if (enabled) chooseFolder() else select(null) },
+        checked = selected,
+        onCheckedChange = { enabled -> if (enabled) chooseFolder() else onDisable() },
     )
-    if (selected != null) {
+    if (selected) {
         SettingsActionRow(
             title = uiText(R.string.auto_export_folder),
             value = folderName,
-            onClick = ::chooseFolder,
+            onClick = chooseFolder,
             isPicker = true,
         )
     }
-    error?.let { InlineErrorMessage(uiText(it)) }
 }

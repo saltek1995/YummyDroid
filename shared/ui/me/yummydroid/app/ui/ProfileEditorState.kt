@@ -5,7 +5,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import me.yummydroid.app.data.CommittedMutationRefreshException
 import me.yummydroid.app.data.EditableCommunityProfile
 import me.yummydroid.app.data.ProfileImageKind
@@ -105,9 +108,13 @@ internal class ProfileEditorState(
         if (stage != ProfileEditorStage.Editing || preparing != null) return
         preparing = kind
         clearImageError()
-        scope.launch {
+        // Install cleanup before the first dispatch. The picker may outlive its screen.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                prepare()?.let { changeImage(kind, it) }
+                yield()
+                val image = prepare() ?: return@launch
+                ensureActive()
+                changeImage(kind, image)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -166,46 +173,51 @@ internal class ProfileEditorState(
                     original = load().also { check(it.profileId == profileId) }
                     stage = ProfileEditorStage.Editing
                 }
-                ProfileEditorStage.Saving -> {
-                    for ((kind, picture) in images) {
-                        writeImage(kind, picture)
-                        imageCommitted = true
-                        images = images - kind
-                    }
-                    val edited = checkNotNull(draft)
-                    if (edited != original) {
-                        val updated = writeFields(checkNotNull(original), edited)
-                        original = edited
-                        resetFields()
-                        if (updated != null) {
-                            if (updated.id == profileId) return updated
-                            stage = ProfileEditorStage.RefreshFailed
-                            return null
-                        }
-                    }
-                    stage = ProfileEditorStage.Refreshing
-                }
+                ProfileEditorStage.Saving -> return savePendingChanges()
                 ProfileEditorStage.Refreshing -> return refresh().also { check(it.id == profileId) }
                 else -> Unit
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            stage = when {
-                stage == ProfileEditorStage.Loading -> ProfileEditorStage.LoadFailed
-                stage == ProfileEditorStage.Refreshing -> ProfileEditorStage.RefreshFailed
-                failure is CommittedMutationRefreshException -> {
-                    original = draft
-                    resetFields()
-                    ProfileEditorStage.RefreshFailed
-                }
-                imageCommitted -> ProfileEditorStage.Partial
-                else -> {
-                    saveFailed = true
-                    ProfileEditorStage.Editing
-                }
-            }
+            stage = failedStage(failure)
         }
         return null
+    }
+
+    private suspend fun savePendingChanges(): UserProfile? {
+        for ((kind, picture) in images) {
+            writeImage(kind, picture)
+            imageCommitted = true
+            images = images - kind
+        }
+        val edited = checkNotNull(draft)
+        if (edited != original) {
+            val updated = writeFields(checkNotNull(original), edited)
+            original = edited
+            resetFields()
+            if (updated != null) {
+                if (updated.id == profileId) return updated
+                stage = ProfileEditorStage.RefreshFailed
+                return null
+            }
+        }
+        stage = ProfileEditorStage.Refreshing
+        return null
+    }
+
+    private fun failedStage(failure: Exception): ProfileEditorStage = when {
+        stage == ProfileEditorStage.Loading -> ProfileEditorStage.LoadFailed
+        stage == ProfileEditorStage.Refreshing -> ProfileEditorStage.RefreshFailed
+        failure is CommittedMutationRefreshException -> {
+            original = draft
+            resetFields()
+            ProfileEditorStage.RefreshFailed
+        }
+        imageCommitted -> ProfileEditorStage.Partial
+        else -> {
+            saveFailed = true
+            ProfileEditorStage.Editing
+        }
     }
 }

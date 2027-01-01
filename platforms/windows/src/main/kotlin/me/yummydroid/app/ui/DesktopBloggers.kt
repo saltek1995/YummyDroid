@@ -21,13 +21,14 @@ internal class DesktopBloggerSession(
     private val votes: DesktopVoteSession? = null,
 ) {
     private val session = token?.takeIf { it.isNotBlank() && viewerId != null && viewerId > 0 }
-    val state = BloggerState(
+    val state = bloggerStateForViewer(
         animeId = animeId,
-        bloggers = { api.getBloggers(session, it) },
-        authorVideos = { id, offset -> api.getBloggerVideos(id, offset, session) },
-        animeVideos = { id, offset -> api.getAnimeBloggerVideos(id, offset, session) },
-        subscribe = if (session == null) null else { id, subscribed ->
-            withContext(Dispatchers.IO) { api.setBloggerSubscription(session, id, subscribed) }
+        viewer = session,
+        bloggers = api::getBloggers,
+        authorVideos = api::getBloggerVideos,
+        animeVideos = api::getAnimeBloggerVideos,
+        subscribe = { token, id, subscribed ->
+            withContext(Dispatchers.IO) { api.setBloggerSubscription(token, id, subscribed) }
         },
     )
 

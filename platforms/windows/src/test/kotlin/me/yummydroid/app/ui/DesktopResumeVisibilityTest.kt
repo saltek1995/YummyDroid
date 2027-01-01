@@ -1,6 +1,5 @@
 package me.yummydroid.app.ui
 
-import java.util.prefs.AbstractPreferences
 import kotlinx.coroutines.flow.produceIn
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -13,19 +12,7 @@ import org.junit.Test
 
 class DesktopResumeVisibilityTest {
     private val progress = PlaybackProgress(42, 2, "Recent", "", "group", "2", 42_000, 120_000, 10)
-    private val store = object : AbstractPreferences(null, "") {
-        private val values = mutableMapOf<String, String>()
-
-        override fun getSpi(key: String) = values[key]
-        override fun putSpi(key: String, value: String) { values[key] = value }
-        override fun removeSpi(key: String) { values.remove(key) }
-        override fun keysSpi() = values.keys.toTypedArray()
-        override fun childrenNamesSpi() = emptyArray<String>()
-        override fun childSpi(name: String): AbstractPreferences = error("Unexpected child $name")
-        override fun removeNodeSpi() = values.clear()
-        override fun syncSpi() = Unit
-        override fun flushSpi() = Unit
-    }
+    private val store = DesktopTestPreferences()
 
     @Test
     fun undoUsesDismissalOrderAfterReopeningAndNewPlaybackRestoresTheTitle() {

@@ -228,6 +228,27 @@ class AllohaHttpTelemetryTest {
         }
     }
 
+    @Test fun switchCompletionWaitsForANewRenderedFrameAndPlaybackProgress() {
+        server().use { server ->
+            val clock = Clock()
+            val engine = AllohaHttpTelemetry(descriptor(server), OkHttpClient(), { clock.at }, autoSchedule = false)
+            try {
+                engine.update(playing())
+                val changed = playing(10100).copy(qualityHeight = 720)
+                engine.update(changed)
+                clock.advance(100)
+                engine.update(changed.copy(positionMs = 10200, renderedFirstFrame = false))
+                clock.advance(100)
+                engine.update(changed.copy(positionMs = 10200))
+                clock.advance(100)
+                engine.update(changed.copy(positionMs = 10300))
+                engine.flush()
+                val completed = events(payload(take(server))).single { type(it) == "switch_complete" }
+                assertEquals(300, completed["switchToFirstFrameMs"]!!.jsonPrimitive.int)
+            } finally { engine.close() }
+        }
+    }
+
     @Test fun earlyCloseSendsIncompleteFinalViewAndBoundsEventQueue() {
         server().use { server ->
             val clock = Clock()

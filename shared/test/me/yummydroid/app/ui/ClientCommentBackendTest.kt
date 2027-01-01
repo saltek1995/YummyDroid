@@ -32,25 +32,32 @@ class ClientCommentBackendTest {
     )
 
     @Test
-    fun unsupportedOrDeclinedVerificationPreservesTheDraftAndEditor() = runBlocking {
-        for (declined in listOf(false, true)) {
-            val state = discussion { request ->
-                if (request.method == "GET") """{"comments":[{"id":7,"user_id":9,"text":"Root"}]}"""
-                else throw CaptchaRequiredException("challenge")
-            }
-            if (declined) state.captchaRetry = { _, _ -> false }
-            state.send("Unsent")
-            assertEquals(CommentFailure.Captcha, state.error)
-            assertEquals("Unsent", state.draft)
-            assertFalse(state.sending)
-            state.feed.load()
-            state.begin(DiscussionAction.Reply, 7)
-            assertNotNull(state.editor).draft = "Reply"
-            state.submitEditor { error("Unconfirmed submission") }
-            assertEquals(CommentFailure.Captcha, state.error)
-            assertEquals("Reply", state.editor?.draft)
-            assertEquals(0, state.posted)
+    fun unsupportedVerificationPreservesTheDraftAndEditor() = runBlocking {
+        assertDraftSurvivesVerification(declined = false)
+    }
+
+    @Test
+    fun declinedVerificationPreservesTheDraftAndEditor() = runBlocking {
+        assertDraftSurvivesVerification(declined = true)
+    }
+
+    private suspend fun assertDraftSurvivesVerification(declined: Boolean) {
+        val state = discussion { request ->
+            if (request.method == "GET") """{"comments":[{"id":7,"user_id":9,"text":"Root"}]}"""
+            else throw CaptchaRequiredException("challenge")
         }
+        if (declined) state.captchaRetry = { _, _ -> false }
+        state.send("Unsent")
+        assertEquals(CommentFailure.Captcha, state.error)
+        assertEquals("Unsent", state.draft)
+        assertFalse(state.sending)
+        state.feed.load()
+        state.begin(DiscussionAction.Reply, 7)
+        assertNotNull(state.editor).draft = "Reply"
+        state.submitEditor { error("Unconfirmed submission") }
+        assertEquals(CommentFailure.Captcha, state.error)
+        assertEquals("Reply", state.editor?.draft)
+        assertEquals(0, state.posted)
     }
 
     @Test
@@ -227,6 +234,26 @@ class ClientCommentBackendTest {
     }
 
     @Test
+    fun blankOrThreadSubmissionsCannotReplaceTheFeedDraft() = runBlocking {
+        val state = discussion { request ->
+            assertEquals("GET", request.method)
+            """{"comments":[{"id":7,"user_id":9,"text":"Root"}]}"""
+        }
+        state.feed.load()
+        state.draft = "Existing draft"
+        state.requestPost("   ") { error("Blank submission") }
+        state.send("   ")
+        state.openRoot(state.feed.rows.single())
+        assertNotNull(state.thread)
+        state.requestPost("In thread") { error("Thread submission") }
+        state.send("In thread")
+        assertTrue(state.back())
+        assertEquals("Existing draft", state.draft)
+        assertNull(state.error)
+        assertEquals(0, state.posted)
+    }
+
+    @Test
     fun guestsReadPublicPagesWithoutLookingUpAStoredSession() = runBlocking {
         val api = api { request ->
             assertNull(request.header("Authorization"))
@@ -243,6 +270,10 @@ class ClientCommentBackendTest {
             assertEquals(7L, discussion.feed.rows.single().id)
             assertFalse(discussion.canPost)
             assertNull(discussion.viewer)
+            discussion.requestPost("Guest") { error("Guest submission") }
+            discussion.send("Guest")
+            assertEquals("", discussion.draft)
+            assertNull(discussion.error)
         }
     }
 
@@ -276,6 +307,12 @@ class ClientCommentBackendTest {
             ClientCommentBackend.forSession(api, CommentTarget.Anime, "session", 42, votes), 11,
         )
         discussion.feed.load()
+        discussion.vote(7, 0)
+        discussion.vote(7, 2)
+        discussion.openActions(7)
+        discussion.vote(7, -1)
+        assertTrue(discussion.back())
+        assertTrue(choices.isEmpty())
         discussion.vote(7, 1)
         assertEquals(4L, discussion.feed.rows.single().likes)
         assertFailsWith<CancellationException> { discussion.vote(7, 1) }

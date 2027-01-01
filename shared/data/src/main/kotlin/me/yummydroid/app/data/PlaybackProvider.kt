@@ -9,18 +9,22 @@ enum class PlaybackProvider { Unknown, Alloha, Cvh, Kodik, Aksor, Sibnet, Vk, Yu
 val VideoVariant.isPlaybackOnlySource: Boolean
     get() = playbackProvider() == PlaybackProvider.Yummy
 
+private val yummyPlayerNames = setOf("yummy", "yummyplayer", "yummy player")
+private val vkPlayerNames = setOf("vk", "вк")
+
+private fun String.isYummyPlayerUrl(): Boolean =
+    contains("yummyplayer.me", ignoreCase = true) && normalizeUrl().toHttpUrlOrNull()?.host == "yummyplayer.me"
+
 fun VideoVariant.playbackProvider(): PlaybackProvider {
     val name = player.cleanVideoSourceLabel().lowercase()
     return when {
-        name == "yummy" || name == "yummyplayer" || name == "yummy player" ||
-            (url.contains("yummyplayer.me", ignoreCase = true) &&
-                url.normalizeUrl().toHttpUrlOrNull()?.host == "yummyplayer.me") -> PlaybackProvider.Yummy
+        name in yummyPlayerNames || url.isYummyPlayerUrl() -> PlaybackProvider.Yummy
         "alloha" in name -> PlaybackProvider.Alloha
         "cvh" in name || "cdnvideohub" in name -> PlaybackProvider.Cvh
         "kodik" in name -> PlaybackProvider.Kodik
         "aksor" in name || "askor" in name -> PlaybackProvider.Aksor
         "sibnet" in name -> PlaybackProvider.Sibnet
-        name == "vk" || name == "вк" || "vkvideo" in name -> PlaybackProvider.Vk
+        name in vkPlayerNames || "vkvideo" in name -> PlaybackProvider.Vk
         else -> PlaybackProvider.Unknown
     }
 }
@@ -51,18 +55,9 @@ fun VideoVariant.playbackRequest(
         url.startsWith("/") -> (siteBaseUrl.urlOrigin() ?: return null) + url
         else -> url
     }
-    val uri = try {
-        java.net.URI(absolute)
-    } catch (_: java.net.URISyntaxException) {
-        return null
-    }
-    if (uri.host == null) return null
-    if ((!uri.scheme.equals("https", true) && !uri.scheme.equals("http", true)) ||
-        uri.rawUserInfo != null || uri.port == 0 || uri.port > 65535
-    ) return null
-    val target = absolute
+    if (absoluteWebUri(absolute) == null) return null
     return try {
-        PlaybackRequest(target, playbackRoute(target, playbackProvider(), knownSite))
+        PlaybackRequest(absolute, playbackRoute(absolute, playbackProvider(), knownSite))
     } catch (_: IOException) {
         null
     }

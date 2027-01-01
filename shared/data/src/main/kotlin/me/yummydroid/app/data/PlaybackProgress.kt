@@ -19,10 +19,15 @@ fun PlaybackProgress.sameProgressEpisodeAs(other: PlaybackProgress): Boolean {
     return animeId == other.animeId && progressSyncKey() == other.progressSyncKey()
 }
 
+fun String.savedPlaybackVoiceKey(): String {
+    val label = substringAfter('|')
+    return if (label.isSubtitleLabel()) label.subscriptionVoiceKey() else label.normalizedVoiceKey()
+}
+
 fun PlaybackProgress.progressSyncKey(): String {
     val episodeKey = episode.trim()
     if (episodeKey.isNotBlank()) {
-        val voiceKey = groupKey.substringAfter('|', groupKey).normalizedVoiceKey()
+        val voiceKey = groupKey.savedPlaybackVoiceKey()
         return if (voiceKey.isNotBlank()) {
             "anime:$animeId:episode:$episodeKey:voice:$voiceKey"
         } else {

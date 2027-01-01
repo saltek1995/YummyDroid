@@ -490,10 +490,12 @@ class DownloadServiceTest {
     @Test
     fun preRunningPauseDoesNotClearStopRequest() {
         val result = resolveDownloadTaskInterruptionHandling(
-            taskCancelRequested = false,
-            parentCancelRequested = false,
-            taskPauseRequested = true,
-            parentPauseRequested = false,
+            interruption = resolveDownloadTaskInterruption(
+                taskCancelRequested = false,
+                parentCancelRequested = false,
+                taskPauseRequested = true,
+                parentPauseRequested = false,
+            ),
             clearStopRequestOnCancel = true,
             clearStopRequestOnPause = false,
         )
@@ -511,10 +513,12 @@ class DownloadServiceTest {
     @Test
     fun retryCheckpointPauseClearsStopRequestAndResetsNetworkWait() {
         val result = resolveDownloadTaskInterruptionHandling(
-            taskCancelRequested = false,
-            parentCancelRequested = false,
-            taskPauseRequested = true,
-            parentPauseRequested = false,
+            interruption = resolveDownloadTaskInterruption(
+                taskCancelRequested = false,
+                parentCancelRequested = false,
+                taskPauseRequested = true,
+                parentPauseRequested = false,
+            ),
             clearStopRequestOnCancel = true,
             clearStopRequestOnPause = true,
             waitingForUnmetered = false,
@@ -533,10 +537,12 @@ class DownloadServiceTest {
     @Test
     fun cancelCheckpointClearsStopRequest() {
         val result = resolveDownloadTaskInterruptionHandling(
-            taskCancelRequested = true,
-            parentCancelRequested = false,
-            taskPauseRequested = false,
-            parentPauseRequested = false,
+            interruption = resolveDownloadTaskInterruption(
+                taskCancelRequested = true,
+                parentCancelRequested = false,
+                taskPauseRequested = false,
+                parentPauseRequested = false,
+            ),
             clearStopRequestOnCancel = true,
             clearStopRequestOnPause = false,
         )

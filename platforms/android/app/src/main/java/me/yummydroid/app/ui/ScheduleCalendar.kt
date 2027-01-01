@@ -10,7 +10,9 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -165,6 +167,27 @@ internal fun ScheduleSection(
     )
 }
 
+@Composable
+private fun rememberScheduleBatch(params: ScheduleReadyParams, data: SchedulePage): MutableIntState? {
+    // On a fresh TV page the calendar alone can consume a whole frame. Keep the
+    // complete grid and focus tree, then populate the two visible rows in order.
+    // A restored or already displayed grid never re-enters this initial stage.
+    val context = LocalContext.current
+    val batch = remember(params.gridState) {
+        val atStart = params.gridState.firstVisibleItemIndex == 0 && params.gridState.firstVisibleItemScrollOffset == 0
+        if (params.showCalendarInGrid && atStart && context.isTelevisionDevice() && data.visibleItems.isNotEmpty()) {
+            mutableIntStateOf(0)
+        } else null
+    }
+    if (batch != null) {
+        LaunchedEffect(batch) {
+            withFrameNanos { batch.intValue = 1 }
+            withFrameNanos { batch.intValue = 2 }
+        }
+    }
+    return batch
+}
+
 // BrowseScheduleReadyContent
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
@@ -177,22 +200,7 @@ internal fun ScheduleReadyContent(
     internalCalendarFocusRequestNonce: Long,
     suppressCalendarFocusAfterBackToTop: Boolean,
 ) {
-    // On a fresh TV page the calendar alone can consume a whole frame. Keep the
-    // complete grid and focus tree, then populate the two visible rows in order.
-    // A restored or already displayed grid never re-enters this initial stage.
-    val context = LocalContext.current
-    val batch = remember(params.gridState) {
-        val atStart = params.gridState.firstVisibleItemIndex == 0 && params.gridState.firstVisibleItemScrollOffset == 0
-        if (params.showCalendarInGrid && atStart && context.isTelevisionDevice() && data.visibleItems.isNotEmpty()) {
-            androidx.compose.runtime.mutableIntStateOf(0)
-        } else null
-    }
-    if (batch != null) {
-        LaunchedEffect(batch) {
-            withFrameNanos { batch.intValue = 1 }
-            withFrameNanos { batch.intValue = 2 }
-        }
-    }
+    val batch = rememberScheduleBatch(params, data)
     val posterWidth = layout.grid.posterWidthPx()
     BrowsePosterPrefetch(
         gridState = params.gridState,

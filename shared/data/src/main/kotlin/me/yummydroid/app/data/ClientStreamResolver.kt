@@ -47,15 +47,17 @@ suspend fun resolveClientStream(
     screenHeightPx: Int? = null,
 ): ResolvedVideoStream = ClientStreamResolver(client, screenHeightPx = screenHeightPx).resolve(video, preferredQuality)
 
+internal fun OkHttpClient.playbackCookieProvider() = PlaybackCookieProvider { url ->
+    url.toHttpUrlOrNull()?.let { cookieJar.loadForRequest(it) }
+        ?.joinToString("; ") { "${it.name}=${it.value}" }
+}
+
 /** The same resolver drives native playback and downloads. Browser work stays with the host. */
 class ClientStreamResolver(
     client: OkHttpClient,
     private val siteDomainResolver: SiteDomainResolver? = null,
     private val browser: PlaybackBrowser? = null,
-    cookieProvider: PlaybackCookieProvider = PlaybackCookieProvider { url ->
-        url.toHttpUrlOrNull()?.let { client.cookieJar.loadForRequest(it) }
-            ?.joinToString("; ") { "${it.name}=${it.value}" }
-    },
+    cookieProvider: PlaybackCookieProvider = client.playbackCookieProvider(),
     subtitleTrackMaterializer: PlaybackSubtitleMaterializer? = null,
     private val nativeTrackSelection: Boolean = false,
     private val screenHeightPx: Int? = null,
@@ -78,31 +80,26 @@ class ClientStreamResolver(
         if (video.isExternalVideo) throw IOException("${video.externalVideoService} videos open externally")
         val url = video.url.trim().let { if (it.startsWith("//")) "https:$it" else it }
         val resolveStartedNanos = System.nanoTime()
-        val source = url.toHttpUrlOrNull()
-        val siteBaseUrl = if (source != null && siteDomainResolver?.isKnownSiteHost(source.host) == true) {
-            source.toString().urlOrigin() ?: throw IOException("Invalid video origin")
-        } else fallbackSiteBaseUrl()
+        val siteBaseUrl = siteBaseUrlFor(url)
         val domainsReadyNanos = System.nanoTime()
         val policy = currentCoroutineContext()[HttpRequestPolicy] ?: PlaybackResolveRequestPolicy(
             // HTTP 403 alone is not proof of a provider-wide rate limit.
             stopOnForbidden = video.url.isAllohaIframeUrl(),
         )
         if (policy is DownloadSourceRequestPolicy && video.isPlaybackOnlySource) throw UnsupportedDownloadFormat()
+        val preferences = StreamPreferences(preferredQuality, waitForRuntimeSubtitles, screenHeightPx)
         return withContext(Dispatchers.IO + policy) {
             suspend fun resolveStream(): ResolvedVideoStream {
-                val stream = resolveInternal(video, preferredQuality, waitForRuntimeSubtitles, siteBaseUrl, screenHeightPx)
+                val stream = resolveInternal(video, siteBaseUrl, preferences)
                 // An interactive frame owns its media session. Never probe its HTML as a manifest.
                 if (stream.isBrowserFrame) return stream
                 val streamReadyNanos = System.nanoTime()
                 val processed = streamPostProcessor.process(
-                    stream, validateSubtitles = (waitForRuntimeSubtitles || stream.runtimeMetadataResolved) &&
-                        !(policy is DownloadSourceRequestPolicy && video.playbackProvider() == PlaybackProvider.Alloha),
-                    deferSubtitles = stream.provider == PlaybackProvider.Alloha &&
-                        stream.runtimeMetadataResolved && stream.skipPlaybackProbe && policy is PlaybackResolveRequestPolicy,
+                    stream,
+                    validateSubtitles = preferences.validateSubtitles(stream, video, policy),
+                    deferSubtitles = stream.deferSubtitles(policy),
                     // A native track selector reads the master itself, with its provider session active.
-                    playbackHeight = if (!nativeTrackSelection && screenHeightPx != null) {
-                        preferredQuality.playbackTargetHeight(screenHeightPx)
-                    } else null,
+                    playbackHeight = if (nativeTrackSelection) null else preferences.playbackHeight,
                 )
                 policy.beforeRequest() // A queued WebView success must not overtake a restriction.
                 if (video.url.isAllohaIframeUrl()) {
@@ -120,36 +117,45 @@ class ClientStreamResolver(
         }
     }
 
+    private fun siteBaseUrlFor(url: String): String {
+        val source = url.toHttpUrlOrNull() ?: return fallbackSiteBaseUrl()
+        if (siteDomainResolver?.isKnownSiteHost(source.host) != true) return fallbackSiteBaseUrl()
+        return source.toString().urlOrigin() ?: throw IOException("Invalid video origin")
+    }
+
+    private class StreamPreferences(
+        val quality: PreferredQuality,
+        val waitForRuntimeSubtitles: Boolean,
+        val screenHeightPx: Int?,
+    ) {
+        val playbackHeight: Int? get() = screenHeightPx?.let { quality.playbackTargetHeight(it) }
+
+        fun validateSubtitles(stream: ResolvedVideoStream, video: VideoVariant, policy: HttpRequestPolicy): Boolean =
+            (waitForRuntimeSubtitles || stream.runtimeMetadataResolved) &&
+                !(policy is DownloadSourceRequestPolicy && video.playbackProvider() == PlaybackProvider.Alloha)
+    }
+
+    private fun ResolvedVideoStream.deferSubtitles(policy: HttpRequestPolicy): Boolean =
+        provider == PlaybackProvider.Alloha && runtimeMetadataResolved && skipPlaybackProbe &&
+            policy is PlaybackResolveRequestPolicy
+
     private suspend fun resolveInternal(
         video: VideoVariant,
-        preferredQuality: PreferredQuality,
-        waitForRuntimeSubtitles: Boolean,
         siteBaseUrl: String,
-        screenHeightPx: Int?,
+        preferences: StreamPreferences,
     ): ResolvedVideoStream {
         val request = if (siteDomainResolver == null) video.playbackRequest(siteBaseUrl)
             else video.playbackRequest(siteBaseUrl, siteDomainResolver::isKnownSiteHost)
-        return resolveInternalForBaseUrl(
-            video, request ?: throw IOException("Invalid video URL"), siteBaseUrl,
-            preferredQuality, waitForRuntimeSubtitles, screenHeightPx,
-        )
-    }
-
-    private suspend fun resolveInternalForBaseUrl(
-        video: VideoVariant,
-        request: PlaybackRequest,
-        siteBaseUrl: String,
-        preferredQuality: PreferredQuality,
-        waitForRuntimeSubtitles: Boolean,
-        screenHeightPx: Int?,
-    ): ResolvedVideoStream {
+        if (request == null) throw IOException("Invalid video URL")
         val sourceUrl = request.url
         val route = request.route
+        val preferredQuality = preferences.quality
+        val screenHeightPx = preferences.screenHeightPx
         val providerQuality = preferredQuality.providerQuality(screenHeightPx)
         suspend fun page() = genericStreamResolver.resolve(sourceUrl, siteBaseUrl, preferredQuality, screenHeightPx)
         suspend fun discover() = browser?.discover(
             sourceUrl, siteBaseUrl, providerQuality,
-            waitForRuntimeSubtitles = waitForRuntimeSubtitles || route == PlaybackRoute.Alloha,
+            waitForRuntimeSubtitles = preferences.waitForRuntimeSubtitles || route == PlaybackRoute.Alloha,
         ) ?: page()
         return route.resolveAdaptively(
             browserAvailable = browser?.available == true,

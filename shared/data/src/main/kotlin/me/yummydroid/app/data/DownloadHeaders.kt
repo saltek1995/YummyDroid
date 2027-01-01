@@ -9,7 +9,8 @@ fun parseDownloadContentRange(contentRange: String?): LongRange {
     val end = range.groupValues[2].toLongOrNull()
     val total = range.groupValues[3].toLongOrNull()
     if (total == null && range.groupValues[3] != "*") throw IOException("Invalid download Content-Range size")
-    if (start == null || end == null || end < start || (total != null && end >= total)) {
+    if (start == null || end == null) throw IOException("Invalid download Content-Range bounds")
+    if (end < start || (total != null && end >= total)) {
         throw IOException("Invalid download Content-Range bounds")
     }
     return start..end

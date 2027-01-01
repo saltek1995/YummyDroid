@@ -34,6 +34,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.composed
 import androidx.compose.ui.focus.onFocusChanged
@@ -363,6 +365,7 @@ private fun RequestDetailsFocusEffect(
     val screenUiState = model.screenUiState
     val detailsId = model.details.id
     val focusLayoutSize = presentation.focusLayout.size
+    val inputMode = LocalInputModeManager.current
     val shouldRestore = model.retainedFocusRequestNonce > 0L &&
         (screenUiState.retainedFocusKey != null || screenUiState.suppressInitialFocusOnReactivation)
     UiControlEffect(
@@ -374,8 +377,12 @@ private fun RequestDetailsFocusEffect(
     ) {
         repeat(8) {
             withFrameNanos { }
-            val restored = focusGridState.requestFocusByKey(screenUiState.retainedFocusKey) == true ||
-                (screenUiState.retainedFocusKey == null && focusGridState.requestLastFocusedFocus())
+            val retained = screenUiState.retainedFocusKey
+            val restored = when {
+                retained != null -> focusGridState.requestFocusByKey(retained) == true
+                inputMode.inputMode == InputMode.Keyboard -> focusGridState.requestRetainedOrFirstAvailableFocus()
+                else -> focusGridState.requestLastFocusedFocus()
+            }
             if (restored) {
                 screenUiState.suppressInitialFocusOnReactivation = false
                 return@UiControlEffect
@@ -494,15 +501,19 @@ internal object DetailsFocusBlockKey {
 }
 
 // DetailsFocusResolver
+internal data class DetailsCommentFocus(
+    val expanded: Boolean,
+    val count: Int = 0,
+    val failed: Boolean = false,
+)
+
 internal fun resolveDetailsFocusLayout(
     details: AnimeDetails,
     auth: AuthUiState,
     detailsExtras: LoadState<AnimeDetailsExtras>,
     forcedOfflineMode: Boolean,
     relatedExpanded: Boolean,
-    commentsExpanded: Boolean,
-    commentCount: Int = 0,
-    commentsFailed: Boolean = false,
+    comments: DetailsCommentFocus,
     offlineActions: Int = 0,
     order: List<DetailsFocusBlock> = defaultDetailsSectionOrder,
 ): DetailsFocusLayout {
@@ -523,10 +534,10 @@ internal fun resolveDetailsFocusLayout(
             } else {
                 detailsCommentsFocusItemCount(
                     extrasReady = extras != null,
-                    commentCount = commentCount,
+                    commentCount = comments.count,
                     isAuthorized = auth.profile != null,
-                    expanded = commentsExpanded,
-                    hasPagingError = commentsFailed,
+                    expanded = comments.expanded,
+                    hasPagingError = comments.failed,
                 )
             },
         ),

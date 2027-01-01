@@ -48,14 +48,8 @@ internal fun ClientKeyboardGuide(
     // Let the links use arrows for focus. Page keys go through the dialog's scroll binding.
     val navigation = Modifier.navigationEntryFocus(true).onFocusChanged { reading = it.isFocused }
         .onPreviewKeyEvent {
-            if (!reading || it.type != KeyEventType.KeyDown || it.isAltPressed || it.isCtrlPressed ||
-                it.isMetaPressed || it.isShiftPressed
-            ) return@onPreviewKeyEvent false
-            val distance = when (it.key) {
-                Key.DirectionDown -> step
-                Key.DirectionUp -> -step
-                else -> return@onPreviewKeyEvent false
-            }
+            if (!reading) return@onPreviewKeyEvent false
+            val distance = it.guideScrollDistance(step) ?: return@onPreviewKeyEvent false
             if (distance > 0 && !scroll.canScrollForward) return@onPreviewKeyEvent false
             scope.launch { scroll.scrollBy(distance) }
             true
@@ -77,6 +71,15 @@ internal fun ClientKeyboardGuide(
             }
             item { footer() }
         }
+    }
+}
+
+private fun KeyEvent.guideScrollDistance(step: Float): Float? {
+    if (type != KeyEventType.KeyDown || isAltPressed || isCtrlPressed || isMetaPressed || isShiftPressed) return null
+    return when (key) {
+        Key.DirectionDown -> step
+        Key.DirectionUp -> -step
+        else -> null
     }
 }
 

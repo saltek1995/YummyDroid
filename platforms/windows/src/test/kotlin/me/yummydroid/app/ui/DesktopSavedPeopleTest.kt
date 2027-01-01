@@ -6,7 +6,6 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
-import java.io.File
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicInteger
@@ -21,26 +20,15 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.swing.Swing
 import kotlinx.coroutines.withTimeout
 import me.yummydroid.app.data.AppAppearance
+import me.yummydroid.app.data.YummyAnimeApi
 import me.yummydroid.app.formatNotificationTimestamp
 import me.yummydroid.app.ui.theme.YummyDroidTheme
-import org.jetbrains.skia.EncodedImageFormat
 
 @OptIn(ExperimentalComposeUiApi::class)
 class DesktopSavedPeopleTest {
     @Test
     fun signedInViewerSeesTheWebsiteStreakAndFormatBreakdownOnTheirProfile() = runBlocking(Dispatchers.Swing) {
-        val today = LocalDate.now()
-        val days = (0L until 70).joinToString(",") { ago ->
-            val at = today.minusDays(ago).atTime(12, 0).atZone(ZoneId.systemDefault()).toEpochSecond()
-            val episodes = (ago * 13 + ago * ago / 3) % 12
-            """{"when":$at,"ep_count":$episodes,"duration":${episodes * 1440}}"""
-        }
-        val api = offlineCommunityApi { request ->
-            assertEquals("/users/id7", request.url.encodedPath)
-            """{"id":7,"nickname":"Мира","register_date":1600000000,"days_online":3,"watches":{"sum":[
-                {"name":"ТВ-сериалы","spent_time":330000},{"name":"Фильмы","spent_time":9600},
-                {"name":"OVA","spent_time":2400}],"history":[$days]}}"""
-        }
+        val api = activityApi()
         val person = ClientAccountPage.Person(7)
         val navigation = ClientAccountNavigation(openPage = {
             when (it) {
@@ -64,45 +52,61 @@ class DesktopSavedPeopleTest {
                     time += 50_000_000L
                     val text = scene.semanticsOwners.flatMap { labels(it.rootSemanticsNode) }
                     if ("Время просмотра по форматам" in text) {
-                        assertTrue(listOf("Мира", "Дней подряд онлайн", "3", "ТВ-сериалы", "Фильмы", "OVA")
-                            .all { it in text }, text.toString())
-                        assertTrue(text.any { it.replace('\u00A0', ' ') == "95 ч" })
-                        assertTrue(listOf("Мои рецензии", "Мои публикации", "Статистика просмотров", "Списки аниме")
-                            .all { it in text }, text.toString())
-                        assertFalse(text.any { it == "Друзья" || it == "Коллекции" || it == "Мои коллекции" })
-                        assertFalse(text.any { it.startsWith("Время просмотра ·") })
+                        assertActivityLabels(text)
                         break
                     }
                     delay(5)
                 }
             }
             repeat(10) { scene.render(time).close(); time += 50_000_000L }
-            fun nodes(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::nodes)
-            val layout = scene.semanticsOwners.flatMap { nodes(it.rootSemanticsNode) }
-            fun bounds(text: String) = layout.first {
-                it.config.getOrNull(SemanticsProperties.Text).orEmpty().any { label -> label.text == text }
-            }.boundsInRoot
-            val stats = bounds("Статистика просмотров")
-            val joined = bounds("Дата регистрации · ${formatNotificationTimestamp(1_600_000_000)}")
-            val recent = bounds("Серий за последние 180 дней · ${(0L until 70).sumOf { (it * 13 + it * it / 3) % 12 }}")
-            assertTrue(joined.bottom <= recent.top && recent.bottom <= stats.top)
-            val lists = bounds("Списки аниме")
-            val reviews = bounds("Мои рецензии")
-            val posts = bounds("Мои публикации")
-            assertTrue(stats.right <= lists.left && reviews.right <= posts.left)
-            assertTrue(stats.top < lists.bottom && lists.top < stats.bottom)
-            assertTrue(reviews.top < posts.bottom && posts.top < reviews.bottom)
-            assertTrue(stats.bottom <= reviews.top && lists.bottom <= posts.top)
-            assertTrue(maxOf(reviews.bottom, posts.bottom) <= bounds("Активность за 70 дней").top)
-            val directory = File("build/reports/gui-audit").apply { mkdirs() }
-            scene.render(time).use { image ->
-                checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { png ->
-                    directory.resolve("desktop-960x640-activity.png").writeBytes(png.bytes)
-                }
-            }
+            assertActivityLayout(scene.testNodes())
+            scene.saveAuditImage(time, "desktop-960x640-activity.png")
         } finally {
             scene.close()
         }
+    }
+
+    private fun activityApi(): YummyAnimeApi {
+        val today = LocalDate.now()
+        val days = (0L until 70).joinToString(",") { ago ->
+            val at = today.minusDays(ago).atTime(12, 0).atZone(ZoneId.systemDefault()).toEpochSecond()
+            val episodes = (ago * 13 + ago * ago / 3) % 12
+            """{"when":$at,"ep_count":$episodes,"duration":${episodes * 1440}}"""
+        }
+        return offlineCommunityApi { request ->
+            assertEquals("/users/id7", request.url.encodedPath)
+            """{"id":7,"nickname":"Мира","register_date":1600000000,"days_online":3,"watches":{"sum":[
+                {"name":"ТВ-сериалы","spent_time":330000},{"name":"Фильмы","spent_time":9600},
+                {"name":"OVA","spent_time":2400}],"history":[$days]}}"""
+        }
+    }
+
+    private fun assertActivityLabels(text: List<String>) {
+        assertTrue(listOf("Мира", "Дней подряд онлайн", "3", "ТВ-сериалы", "Фильмы", "OVA")
+            .all { it in text }, text.toString())
+        assertTrue(text.any { it.replace('\u00A0', ' ') == "95 ч" })
+        assertTrue(listOf("Мои рецензии", "Мои публикации", "Статистика просмотров", "Списки аниме")
+            .all { it in text }, text.toString())
+        assertFalse(text.any { it == "Друзья" || it == "Коллекции" || it == "Мои коллекции" })
+        assertFalse(text.any { it.startsWith("Время просмотра ·") })
+    }
+
+    private fun assertActivityLayout(layout: List<SemanticsNode>) {
+        fun bounds(text: String) = layout.first {
+            it.config.getOrNull(SemanticsProperties.Text).orEmpty().any { label -> label.text == text }
+        }.boundsInRoot
+        val stats = bounds("Статистика просмотров")
+        val joined = bounds("Дата регистрации · ${formatNotificationTimestamp(1_600_000_000)}")
+        val recent = bounds("Серий за последние 180 дней · ${(0L until 70).sumOf { (it * 13 + it * it / 3) % 12 }}")
+        assertTrue(joined.bottom <= recent.top && recent.bottom <= stats.top)
+        val lists = bounds("Списки аниме")
+        val reviews = bounds("Мои рецензии")
+        val posts = bounds("Мои публикации")
+        assertTrue(stats.right <= lists.left && reviews.right <= posts.left)
+        assertTrue(stats.top < lists.bottom && lists.top < stats.bottom)
+        assertTrue(reviews.top < posts.bottom && posts.top < reviews.bottom)
+        assertTrue(stats.bottom <= reviews.top && lists.bottom <= posts.top)
+        assertTrue(maxOf(reviews.bottom, posts.bottom) <= bounds("Активность за 70 дней").top)
     }
 
     @Test

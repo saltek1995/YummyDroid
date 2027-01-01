@@ -3,11 +3,10 @@ package me.yummydroid.app.ui
 import java.io.File
 import java.io.IOException
 import java.lang.ref.WeakReference
-import java.nio.file.DirectoryIteratorException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
-import java.nio.file.StandardOpenOption.WRITE
 import java.nio.file.attribute.BasicFileAttributes
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.Serializable
@@ -52,14 +51,16 @@ internal data class DesktopDownloadTicket(
                 slot.voiceKey == video.downloadPlanVoiceKey
         }
 
+    fun canResumeAs(requested: VideoVariant, requestedQuality: PreferredQuality): Boolean =
+        !complete && quality == requestedQuality && canResume && requested.matchesDownloadSource(video, sourceKey)
+
     fun sameMediaAs(other: DesktopDownloadTicket): Boolean =
         video.animeId == other.video.animeId && video.id == other.video.id && quality == other.quality &&
             video.playerId == other.video.playerId && sourceKey == other.sourceKey &&
             video.groupKey == other.video.groupKey && video.downloadEpisodeKey == other.video.downloadEpisodeKey
 }
 
-/** Blocking operations, serialized by the caller within each viewer's directory. */
-internal object DesktopDownloadTickets {
+internal object DesktopDownloadLocks {
     // A replacement queue may scan the directory while its predecessor is
     // persisting a pause. Order these operations even across owner instances.
     private val directoryLocks = mutableMapOf<Path, WeakReference<Mutex>>()
@@ -71,11 +72,15 @@ internal object DesktopDownloadTickets {
         directoryLocks.entries.removeIf { it.value.get() == null }
         return Mutex().also { directoryLocks[key] = WeakReference(it) }
     }
+}
 
+/** Blocking operations, serialized by the caller within each viewer's directory. */
+internal object DesktopDownloadTickets {
     private const val PLAN_VERSION = 3
     private const val MAX_BYTES = 16 * 1024
     private const val MAX_PLAN_BYTES = 4 * 1024 * 1024
     private val safePlanId = Regex("[a-zA-Z0-9_-]{1,128}")
+    private val planFileName = Regex("""YummyDroid-[1-9][0-9]{0,18}-${safePlanId.pattern}\.plan""")
 
     // Never serialize VideoVariant itself. It can contain signed URLs, previews and local paths.
     @Serializable
@@ -136,6 +141,12 @@ internal object DesktopDownloadTickets {
     private fun DownloadPlanMember.valid() =
         planId.matches(safePlanId) && total <= 100_000 && slot.valid()
 
+    private fun DownloadPlanResults.validFor(member: DownloadPlanMember, closed: Boolean): Boolean {
+        val available = member.total - member.unavailable
+        if (size !in 1..available || (closed && size != available)) return false
+        return completed.all { it.valid() && it !in cancelled } && cancelled.all { it.valid() }
+    }
+
     // Older versions saved explicit qualities beside an unsuffixed MP4. An interrupted
     // transfer must continue using its original checkpoint, including HLS and DASH parts.
     fun transferQuality(directory: File, video: VideoVariant, quality: PreferredQuality): PreferredQuality {
@@ -144,22 +155,29 @@ internal object DesktopDownloadTickets {
         if (!Files.isDirectory(root, NOFOLLOW_LINKS) ||
             !Files.notExists(root.resolve(desktopMp4FileName(video, quality) + ".info"), NOFOLLOW_LINKS)
         ) return quality
-        val legacy = ticketFor(directory, desktopMp4FileName(video))
-        return if (legacy != null && !legacy.complete && legacy.quality == quality &&
-            legacy.canResume && video.matchesDownloadSource(legacy.video, legacy.sourceKey)
-        ) legacy.storageQuality else quality
+        val legacy = ticketFor(directory, desktopMp4FileName(video)) ?: return quality
+        return if (legacy.canResumeAs(video, quality)) legacy.storageQuality else quality
     }
 
     fun ticketFor(directory: File, mediaName: String): DesktopDownloadTicket? {
         require(desktopRecordingName.matches(mediaName))
         val path = directory.toPath().resolve("$mediaName.info")
-        return if (Files.isRegularFile(path, NOFOLLOW_LINKS)) readTicket(path) else null
+        return if (Files.isRegularFile(path, NOFOLLOW_LINKS)) decodeTicket(path) else null
     }
 
     fun canUseCheckpoint(directory: File, ticket: DesktopDownloadTicket): Boolean {
         val path = directory.toPath().resolve(ticket.mediaName + ".info")
-        if (Files.notExists(path, NOFOLLOW_LINKS)) return true
-        val saved = ticketFor(directory, ticket.mediaName) ?: return false
+        // Only a missing entry frees the slot. An unreadable or damaged one
+        // must never be treated as permission to overwrite another transfer.
+        val attributes = try {
+            Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+        } catch (_: NoSuchFileException) {
+            return true
+        } catch (_: IOException) {
+            return false
+        }
+        if (!attributes.isRegularFile) return false
+        val saved = decodeTicket(path) ?: return false
         return saved.sameMediaAs(ticket) && (saved.complete || saved.member == ticket.member)
     }
 
@@ -187,23 +205,33 @@ internal object DesktopDownloadTickets {
         return directory.toPath().resolve("YummyDroid-$animeId-${member.planId}.plan")
     }
 
+    // Older ledgers have just the two sets. Only a known terminal ledger is eligible for cleanup.
+    @Serializable
+    private class StoredResults(
+        val completed: Set<DownloadPlanSlot> = emptySet(),
+        val cancelled: Set<DownloadPlanSlot> = emptySet(),
+        val closed: Boolean = false,
+    )
+
+    private fun Path.readResults(): StoredResults? {
+        if (!Files.isDirectory(parent, NOFOLLOW_LINKS) || !Files.isRegularFile(this, NOFOLLOW_LINKS)) return null
+        val bytes = readDesktopMetadata(MAX_PLAN_BYTES) ?: return null
+        return try {
+            Json.decodeFromString<StoredResults>(bytes.decodeToString(throwOnInvalidSequence = true))
+        } catch (_: IOException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+
     fun results(directory: File, animeId: Long, member: DownloadPlanMember): DownloadPlanResults {
         val path = resultPath(directory, animeId, member)
-        if (!Files.isDirectory(path.parent, NOFOLLOW_LINKS) || !Files.isRegularFile(path, NOFOLLOW_LINKS)) {
-            return DownloadPlanResults()
-        }
-        val bytes = Files.newInputStream(path, NOFOLLOW_LINKS).use { it.readNBytes(MAX_PLAN_BYTES + 1) }
-        if (bytes.size > MAX_PLAN_BYTES) return DownloadPlanResults()
-        return try {
-            Json.decodeFromString<DownloadPlanResults>(bytes.decodeToString(throwOnInvalidSequence = true)).takeIf {
-                it.size <= member.total - member.unavailable &&
-                    it.completed.all { slot -> slot.valid() && slot !in it.cancelled } && it.cancelled.all { slot -> slot.valid() }
-            } ?: DownloadPlanResults()
-        } catch (_: IOException) {
-            DownloadPlanResults()
-        } catch (_: IllegalArgumentException) {
-            DownloadPlanResults()
-        }
+        if (Files.notExists(path, NOFOLLOW_LINKS)) return DownloadPlanResults()
+        val saved = path.readResults() ?: throw IOException("Unreadable download plan results")
+        val results = DownloadPlanResults(saved.completed, saved.cancelled)
+        if (!results.validFor(member, saved.closed)) throw IOException("Invalid download plan results")
+        return results
     }
 
     fun record(directory: File, ticket: DesktopDownloadTicket, state: DownloadTaskState) {
@@ -212,50 +240,81 @@ internal object DesktopDownloadTickets {
         val previous = results(directory, ticket.video.animeId, member)
         val next = previous.record(member.slot, state)
         if (next === previous) return
-        if (next.size == member.total - member.unavailable) {
-            if (Files.isRegularFile(path, NOFOLLOW_LINKS)) Files.deleteIfExists(path)
-        } else {
-            writeMetadata(path, Json.encodeToString(next), MAX_PLAN_BYTES)
+        val stored = StoredResults(next.completed, next.cancelled, closed = next.size == member.total - member.unavailable)
+        writeMetadata(path, Json.encodeToString(stored), MAX_PLAN_BYTES)
+    }
+
+    // Called under the viewer lock using the existing scan. Even one unreadable label
+    // might belong to a released slot, so an incomplete inventory cannot prove retirement.
+    fun pruneClosedPlans(directory: File, entries: Array<File>, tickets: Collection<DesktopDownloadTicket>) {
+        val plans = entries.filter { it.name.endsWith(".plan") && it.name.matches(planFileName) }
+        if (plans.isEmpty() || tickets.size != entries.count { it.name.isTicketName() }) return
+        val pending = tickets.mapNotNullTo(mutableSetOf()) { ticket ->
+            if (ticket.complete) null else ticket.member?.let { resultPath(directory, ticket.video.animeId, it) }
+        }
+        for (plan in plans) {
+            val path = directory.toPath().resolve(plan.name)
+            if (path !in pending) path.retireClosedPlan()
+        }
+    }
+
+    private fun Path.retireClosedPlan() {
+        try {
+            val saved = readResults() ?: return
+            if (saved.closed && (saved.completed.isNotEmpty() || saved.cancelled.isNotEmpty())) Files.deleteIfExists(this)
+        } catch (_: IOException) {
+            // A later scan can retry without losing the recording or its outcome.
         }
     }
 
     private fun writeMetadata(target: Path, text: String, limit: Int) {
         val root = target.parent
         check(Files.isDirectory(root, NOFOLLOW_LINKS))
-        check(Files.notExists(target, NOFOLLOW_LINKS) || Files.isRegularFile(target, NOFOLLOW_LINKS))
-        val bytes = text.encodeToByteArray(throwOnInvalidSequence = true)
-        require(bytes.size <= limit)
-        val temporary = Files.createTempFile(root, ".YummyDroid-", ".tmp")
-        try {
-            Files.write(temporary, bytes, WRITE, NOFOLLOW_LINKS)
-            replaceDesktopFile(temporary, target)
-        } finally {
-            Files.deleteIfExists(temporary)
-        }
+        check(Files.isRegularFile(target, NOFOLLOW_LINKS) || Files.notExists(target, NOFOLLOW_LINKS))
+        target.writeDesktopMetadata(text, limit, ".YummyDroid-")
     }
 
-    fun read(directory: File, onIncomplete: () -> Unit = {}): List<DesktopDownloadTicket> {
+    // A media scan already has a listing. Use only its names, rooted at the
+    // validated viewer directory, and isolate an unreadable ticket from its siblings.
+    fun read(
+        directory: File,
+        entries: Array<File>? = null,
+        beforeRead: () -> Unit = {},
+        onIncomplete: () -> Unit = {},
+    ): List<DesktopDownloadTicket> {
         val root = directory.toPath()
         if (!Files.isDirectory(root, NOFOLLOW_LINKS)) return emptyList()
-        return try {
-            Files.newDirectoryStream(root, "YummyDroid-*.mp4.info").use { entries ->
-                entries.mapNotNull { path ->
-                    try { readTicket(path) } catch (_: IOException) { onIncomplete(); null }
-                }.sortedBy { it.createdAt }
-            }
-        } catch (_: IOException) {
+        val names = entries?.asSequence()?.map { it.name } ?: directory.list()?.asSequence()
+        if (names == null) {
             onIncomplete()
-            emptyList()
-        } catch (_: DirectoryIteratorException) {
-            onIncomplete()
-            emptyList()
+            return emptyList()
         }
+        return names.filter { it.isTicketName() }
+            .mapNotNull { name ->
+                beforeRead()
+                try {
+                    readTicket(root.resolve(name), onIncomplete)
+                } catch (_: IOException) {
+                    onIncomplete()
+                    null
+                }
+            }
+            .sortedBy { it.createdAt }
+            .toList()
     }
 
-    private fun readTicket(path: Path): DesktopDownloadTicket? {
+    private fun String.isTicketName() = startsWith("YummyDroid-") && endsWith(".mp4.info")
+
+    private fun readTicket(path: Path, onIncomplete: () -> Unit): DesktopDownloadTicket? {
         if (!Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS).isRegularFile) return null
-        val bytes = Files.newInputStream(path, NOFOLLOW_LINKS).use { it.readNBytes(MAX_BYTES + 1) }
-        if (bytes.size > MAX_BYTES) return null
+        val ticket = decodeTicket(path)
+        // A repaired ticket must still be discoverable by this viewer on refresh.
+        if (ticket == null) onIncomplete()
+        return ticket
+    }
+
+    private fun decodeTicket(path: Path): DesktopDownloadTicket? {
+        val bytes = path.readDesktopMetadata(MAX_BYTES) ?: return null
         return try {
             val stored = Json.decodeFromString<StoredTicket>(bytes.decodeToString(throwOnInvalidSequence = true))
             stored.restore().takeIf { path.fileName.toString() == it.mediaName + ".info" }

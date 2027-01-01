@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -98,25 +99,35 @@ internal fun ChatScreen(
                     selected = inbox.dialogs.find { it.userId == user.id } ?: newPeer(user.id, user.nickname, user.avatarUrl)
                 },
             )
-            else -> MessagePanel(
-                title = uiText(R.string.community_messages),
-                pages = inbox.pages,
-                onDismiss = onDismiss,
-                load = inbox::load,
-                header = {
-                    val label = uiText(R.string.messages_new)
-                    Box(Modifier.weight(1f)) {
-                        DialogActionButton(
-                            label, { choosing = true },
-                            modifier = Modifier.semantics { contentDescription = label },
-                            primary = true,
-                        )
-                    }
-                },
-            ) { item, modifier, _ ->
-                DialogPreview(item, modifier) { selected = item }
-            }
+            else -> InboxPanel(inbox, onDismiss, { choosing = true }) { selected = it }
         }
+    }
+}
+
+@Composable
+private fun InboxPanel(
+    inbox: ChatInbox,
+    onDismiss: () -> Unit,
+    onNew: () -> Unit,
+    onSelect: (CommunityDialog) -> Unit,
+) {
+    MessagePanel(
+        title = uiText(R.string.community_messages),
+        pages = inbox.pages,
+        onDismiss = onDismiss,
+        load = inbox::load,
+        header = {
+            val label = uiText(R.string.messages_new)
+            Box(Modifier.weight(1f)) {
+                DialogActionButton(
+                    label, onNew,
+                    modifier = Modifier.semantics { contentDescription = label },
+                    primary = true,
+                )
+            }
+        },
+    ) { item, modifier, _ ->
+        DialogPreview(item, modifier) { onSelect(item) }
     }
 }
 
@@ -199,42 +210,58 @@ private fun Conversation(
         onDismiss = onBack,
         load = chat::load,
         header = {
-            DialogMenuRow(Icons.Default.Person, name, modifier = Modifier.weight(1f), onClick = { onUser(peer.userId) })
-            if (chat.checkingStatus) {
-                Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { LoadingIndicator() }
-            } else if (chat.canBlock) {
-                val block = peer.blocked != true
-                DialogActionIconButton(
-                    if (block) Icons.Default.Block else Icons.Default.LockOpen,
-                    uiText(if (block) R.string.messages_block else R.string.messages_unblock),
-                    { chat.prompt(MessageAction.Block(block)) }, enabled = !chat.busy,
-                )
-            }
+            ConversationHeader(chat, name) { onUser(peer.userId) }
         },
         feedback = {
-            // Read window focus inside this dialog. Its parent can be unfocused while the chat is active.
-            val active = visible && canPoll()
-            LaunchedEffect(chat, active) {
-                if (!active) return@LaunchedEffect
-                val list = chat.pages.list
-                while (true) {
-                    delay(15_000)
-                    chat.poll { !list.canScrollForward && !list.isScrollInProgress }
-                }
-            }
-            if (chat.statusFailed) {
-                ProfileListRetry(uiText(R.string.messages_block_status_failed)) { scope.launch { chat.checkStatus() } }
-            }
-            if (chat.readFailed) ChatError(uiText(R.string.messages_read_failed))
-            if (chat.sendFailed) ChatError(uiText(R.string.messages_send_failed))
-            if (chat.changeFailed && chat.action == null) ChatError(uiText(R.string.messages_change_failed))
-            if (chat.editor.error) ChatError(uiText(R.string.social_draft_failed))
+            ConversationPolling(chat, visible, canPoll)
+            ConversationFeedback(chat) { scope.launch { chat.checkStatus() } }
         },
         composer = { compact, narrow -> MessageComposer(chat, compact, narrow) },
     ) { item, modifier, stackActions ->
         MessageBubble(chat, item, name, modifier, stackActions)
     }
     chat.action?.let { action -> MessageConfirmation(chat, action, name) }
+}
+
+@Composable
+private fun RowScope.ConversationHeader(chat: ChatConversation, name: String, onUser: () -> Unit) {
+    val peer = chat.peer
+    DialogMenuRow(Icons.Default.Person, name, modifier = Modifier.weight(1f), onClick = onUser)
+    if (chat.checkingStatus) {
+        Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { LoadingIndicator() }
+    } else if (chat.canBlock) {
+        val block = peer.blocked != true
+        DialogActionIconButton(
+            if (block) Icons.Default.Block else Icons.Default.LockOpen,
+            uiText(if (block) R.string.messages_block else R.string.messages_unblock),
+            { chat.prompt(MessageAction.Block(block)) }, enabled = !chat.busy,
+        )
+    }
+}
+
+@Composable
+private fun ConversationPolling(chat: ChatConversation, visible: Boolean, canPoll: @Composable () -> Boolean) {
+    // Read window focus inside this dialog. Its parent can be unfocused while the chat is active.
+    val active = visible && canPoll()
+    LaunchedEffect(chat, active) {
+        if (!active) return@LaunchedEffect
+        val list = chat.pages.list
+        while (true) {
+            delay(15_000)
+            chat.poll { !list.canScrollForward && !list.isScrollInProgress }
+        }
+    }
+}
+
+@Composable
+private fun ConversationFeedback(chat: ChatConversation, retryStatus: () -> Unit) {
+    if (chat.statusFailed) {
+        ProfileListRetry(uiText(R.string.messages_block_status_failed)) { retryStatus() }
+    }
+    if (chat.readFailed) ChatError(uiText(R.string.messages_read_failed))
+    if (chat.sendFailed) ChatError(uiText(R.string.messages_send_failed))
+    if (chat.changeFailed && chat.action == null) ChatError(uiText(R.string.messages_change_failed))
+    if (chat.editor.error) ChatError(uiText(R.string.social_draft_failed))
 }
 
 @Composable
@@ -282,23 +309,8 @@ private fun <T> MessagePanel(
                 val narrow = maxWidth < 340.dp
                 val emptyInbox = composer == null && pages.items.isEmpty()
                 Column(Modifier.fillMaxWidth()) {
-                    // Several failures can coexist. Keep the list and draft reachable even with the IME open.
-                    Column(
-                        Modifier.fillMaxWidth().heightIn(max = if (emptyInbox) availableHeight else availableHeight * 0.3f)
-                            .dialogVerticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        val failed = pages.failedAt
-                        if (failed != null && !pages.loading) {
-                            ProfileListRetry(uiText(R.string.messages_load_failed)) { scope.launch { load(failed) } }
-                        }
-                        if (pages.busy) {
-                            Box(
-                                Modifier.fillMaxWidth().height(if (emptyInbox) YummySizes.actionSize else 36.dp),
-                                contentAlignment = Alignment.Center,
-                            ) { LoadingIndicator() }
-                        }
-                        feedback()
+                    MessageStatus(pages, availableHeight, emptyInbox, feedback) { cursor ->
+                        scope.launch { load(cursor) }
                     }
                     MessageList(pages, Modifier.weight(1f, fill = false), load, stackActions, row)
                     if (composer != null) {
@@ -317,6 +329,60 @@ private fun <T> MessagePanel(
 }
 
 @Composable
+private fun MessageStatus(
+    pages: MessagePages<*>,
+    availableHeight: Dp,
+    emptyInbox: Boolean,
+    feedback: @Composable () -> Unit,
+    retry: (Long) -> Unit,
+) {
+    // Several failures can coexist. Keep the list and draft reachable even with the IME open.
+    Column(
+        Modifier.fillMaxWidth().heightIn(max = if (emptyInbox) availableHeight else availableHeight * 0.3f)
+            .dialogVerticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        val failed = pages.failedAt
+        if (failed != null && !pages.loading) {
+            ProfileListRetry(uiText(R.string.messages_load_failed)) { retry(failed) }
+        }
+        if (pages.busy) {
+            Box(
+                Modifier.fillMaxWidth().height(if (emptyInbox) YummySizes.actionSize else 36.dp),
+                contentAlignment = Alignment.Center,
+            ) { LoadingIndicator() }
+        }
+        feedback()
+    }
+}
+
+private fun MessagePages<*>.showEmptyState(cursor: Long?) = items.isEmpty() && cursor == null && !busy && failedAt == null
+
+@Composable
+private fun MessagePageAction(pages: MessagePages<*>, onClick: () -> Unit) {
+    CenteredListAction(
+        text = uiText(if (pages.history) R.string.messages_older else R.string.messages_more),
+        onClick = onClick,
+        enabled = !pages.writing,
+        loading = pages.loading,
+    )
+}
+
+@Composable
+private fun EmptyMessages(history: Boolean) {
+    if (history) Text(uiText(R.string.messages_start))
+    else Row(
+        Modifier.fillMaxWidth().heightIn(min = 32.dp),
+        horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val muted = MaterialTheme.colorScheme.onSurfaceVariant
+        Icon(Icons.Default.Forum, null, Modifier.size(20.dp), tint = muted)
+        Text(uiText(R.string.messages_empty), style = MaterialTheme.typography.bodyMedium, color = muted)
+    }
+}
+
+@Composable
 private fun <T> MessageList(
     pages: MessagePages<T>,
     modifier: Modifier,
@@ -326,36 +392,15 @@ private fun <T> MessageList(
 ) {
     val scope = rememberCoroutineScope()
     val next = pages.next
-    val loadMore: @Composable () -> Unit = {
-        if (next != null) {
-            CenteredListAction(
-                text = uiText(if (pages.history) R.string.messages_older else R.string.messages_more),
-                onClick = { scope.launch { load(next) } },
-                enabled = !pages.writing,
-                loading = pages.loading,
-            )
-        }
-    }
     LazyColumn(
         state = pages.list,
         modifier = modifier.fillMaxWidth().navigationScrollRegion(pages.list),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (pages.history && next != null) item { loadMore() }
-        if (pages.items.isEmpty() && next == null && !pages.busy && pages.failedAt == null) {
-            item {
-                if (pages.history) Text(uiText(R.string.messages_start))
-                else Row(
-                    Modifier.fillMaxWidth().heightIn(min = 32.dp),
-                    horizontalArrangement = Arrangement.spacedBy(YummySpacing.sm),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val muted = MaterialTheme.colorScheme.onSurfaceVariant
-                    Icon(Icons.Default.Forum, null, Modifier.size(20.dp), tint = muted)
-                    Text(uiText(R.string.messages_empty), style = MaterialTheme.typography.bodyMedium, color = muted)
-                }
-            }
+        if (pages.history && next != null) item {
+            MessagePageAction(pages) { scope.launch { load(next) } }
         }
+        if (pages.showEmptyState(next)) item { EmptyMessages(pages.history) }
         items(pages.items, key = pages.id) { item ->
             val id = pages.id(item)
             row(
@@ -365,6 +410,8 @@ private fun <T> MessageList(
                 stackActions,
             )
         }
-        if (!pages.history && next != null) item { loadMore() }
+        if (!pages.history && next != null) item {
+            MessagePageAction(pages) { scope.launch { load(next) } }
+        }
     }
 }

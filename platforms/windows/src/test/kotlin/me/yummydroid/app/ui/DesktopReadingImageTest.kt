@@ -11,10 +11,7 @@ import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEvent
-import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
@@ -58,13 +55,10 @@ class DesktopReadingImageTest {
                 time += 100_000_000L
             }
         }
-        fun nodes() = scene.semanticsOwners.last().rootSemanticsNode.descendants().filterNot { it.boundsInRoot.isEmpty }
+        fun nodes() = scene.semanticsOwners.last().rootSemanticsNode.testSubtree().filterNot { it.boundsInRoot.isEmpty }
         fun viewer() = nodes().any { it.config.getOrNull(SemanticsProperties.PaneTitle) == "Panel 1" }
         fun action(label: String) = nodes().single { node ->
-            SemanticsActions.OnClick in node.config && (
-                label in node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() ||
-                    node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label }
-                )
+            SemanticsActions.OnClick in node.config && node.hasTestLabel(label)
         }
         fun click(label: String) {
             assertTrue(action(label).config[SemanticsActions.OnClick].action!!.invoke())
@@ -83,8 +77,7 @@ class DesktopReadingImageTest {
             assertTrue(viewer())
             click("Retry")
             assertTrue(viewer())
-            scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyDown))
-            scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyUp))
+            scene.sendTestKey(Key.Escape)
             settle()
             assertEquals(false, viewer())
             assertEquals(listOf("first", "first", "first", "first"), requests)
@@ -98,10 +91,5 @@ class DesktopReadingImageTest {
         } finally {
             scene.close()
         }
-    }
-
-    private fun SemanticsNode.descendants(): Sequence<SemanticsNode> = sequence {
-        yield(this@descendants)
-        for (child in children) yieldAll(child.descendants())
     }
 }

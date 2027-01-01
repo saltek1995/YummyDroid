@@ -20,20 +20,15 @@ import me.yummydroid.app.R
 // The last two poster rows trigger paging for focus, wheel and touch input.
 internal fun shouldLoadMoreNearBrowseIndex(
     index: Int,
-    itemCount: Int,
-    columnsCount: Int,
-    canLoadMore: Boolean,
-    isLoadingMore: Boolean,
-    hasError: Boolean,
+    page: VisualGridPage,
+    paging: PagingUiState,
     lastRequestItemCount: Int,
 ): Boolean {
-    if (index < 0 || columnsCount <= 0 || itemCount <= 0) return false
-    if (!canLoadMore) return false
-    if (isLoadingMore) return false
-    if (hasError) return false
-    if (lastRequestItemCount == itemCount) return false
-    val focusedRow = index / columnsCount
-    val lastLoadedRow = (itemCount - 1) / columnsCount
+    if (index < 0 || page.columns <= 0 || page.itemCount <= 0) return false
+    if (!paging.canRequestAnimePage(reset = false) || paging.error != null) return false
+    if (lastRequestItemCount == page.itemCount) return false
+    val focusedRow = index / page.columns
+    val lastLoadedRow = (page.itemCount - 1) / page.columns
     return lastLoadedRow - focusedRow < 2
 }
 
@@ -49,17 +44,17 @@ internal fun BrowsePagingEffect(
     enabled: Boolean,
     load: () -> Unit,
 ) {
-    if (!enabled || count == 0 || !paging.canRequestAnimePage(reset = false) || paging.error != null) return
+    if (!enabled || count == 0) return
+    if (!paging.canRequestAnimePage(reset = false) || paging.error != null) return
     val currentLoad by rememberUpdatedState(load)
     LaunchedEffect(grid, count, columns, leadingItems, paging.nextOffset) {
         val expected = leadingItems + count
+        val page = VisualGridPage(count, columns)
         snapshotFlow {
             val info = grid.layoutInfo
             val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
             info.totalItemsCount == expected && shouldLoadMoreNearBrowseIndex(
-                index = last - leadingItems, itemCount = count, columnsCount = columns,
-                canLoadMore = paging.canLoadMore, isLoadingMore = paging.isLoadingMore,
-                hasError = paging.error != null, lastRequestItemCount = -1,
+                index = last - leadingItems, page = page, paging = paging, lastRequestItemCount = -1,
             )
         }.first { it }
         currentLoad()

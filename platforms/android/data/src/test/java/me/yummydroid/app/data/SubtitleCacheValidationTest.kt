@@ -55,6 +55,21 @@ class SubtitleCacheValidationTest {
     }
 
     @Test
+    fun invalidCuesForTheDestinationFormatNeverReplaceThePreviousFile() {
+        val directory = createTempDirectory("yummy-subtitle-format").toFile()
+        try {
+            val file = File(directory, "subtitle.ass")
+            file.writeText("previous")
+            val webVtt = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello."
+            assertFalse(file.writeVerifiedSubtitleCacheFile(webVtt, "application/octet-stream"))
+            assertEquals("previous", file.readText())
+            assertFalse(directory.hasTemporarySubtitleFiles())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun invalidSubtitleCacheWriteDoesNotReplaceExistingFile() {
         val directory = createTempDirectory("yummy-subtitle-cache").toFile()
         try {

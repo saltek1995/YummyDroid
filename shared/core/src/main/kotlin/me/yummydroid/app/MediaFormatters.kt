@@ -67,44 +67,39 @@ private const val MINUTES_PER_HOUR = 60L
 private const val SECONDS_PER_HOUR = 3_600L
 
 // ByteSizeFormatter
-public fun formatByteSize(bytes: Long): String {
-    return formatByteSize(
-        bytes = bytes,
-        byteUnit = "B",
-        kilobyteUnit = "KB",
-        megabyteUnit = "MB",
-        gigabyteUnit = "GB",
-    )
-}
+public data class ByteSizeUnits(
+    val byteUnit: String,
+    val kilobyteUnit: String,
+    val megabyteUnit: String,
+    val gigabyteUnit: String,
+)
 
-public fun formatByteSize(
-    bytes: Long,
-    byteUnit: String,
-    kilobyteUnit: String,
-    megabyteUnit: String,
-    gigabyteUnit: String,
-): String {
+private val defaultByteSizeUnits = ByteSizeUnits("B", "KB", "MB", "GB")
+
+public fun formatByteSize(bytes: Long): String = formatByteSize(bytes, defaultByteSizeUnits)
+
+public fun formatByteSize(bytes: Long, units: ByteSizeUnits): String {
     val safeBytes = bytes.coerceAtLeast(0L)
     return when {
         safeBytes >= BYTES_PER_GIGABYTE -> String.format(
             Locale.US,
             "%.1f %s",
             safeBytes / BYTES_PER_GIGABYTE.toDouble(),
-            gigabyteUnit,
+            units.gigabyteUnit,
         )
         safeBytes >= BYTES_PER_MEGABYTE -> String.format(
             Locale.US,
             "%.1f %s",
             safeBytes / BYTES_PER_MEGABYTE.toDouble(),
-            megabyteUnit,
+            units.megabyteUnit,
         )
         safeBytes >= BYTES_PER_KILOBYTE -> String.format(
             Locale.US,
             "%.0f %s",
             safeBytes / BYTES_PER_KILOBYTE.toDouble(),
-            kilobyteUnit,
+            units.kilobyteUnit,
         )
-        else -> "$safeBytes $byteUnit"
+        else -> "$safeBytes ${units.byteUnit}"
     }
 }
 

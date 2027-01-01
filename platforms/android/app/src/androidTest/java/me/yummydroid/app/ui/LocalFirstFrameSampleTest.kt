@@ -26,9 +26,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import me.yummydroid.app.data.AppSettings
-import me.yummydroid.app.data.PreferredQuality
-import me.yummydroid.app.data.ResolvedVideoStream
 import me.yummydroid.app.data.VideoVariant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -58,83 +55,91 @@ class LocalFirstFrameSampleTest {
     }
 
     private fun sample(url: String, opening: Int) {
-        var firstFrameMs: Long? = null
-        var failure: String? = null
-        lateinit var player: ExoPlayer
-        lateinit var texture: TextureView
-        val binding = binding(url, opening) { failure = it }
+        val sample = FrameSample()
+        val binding = binding(url, opening) { sample.failure = it }
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
-            scenario.onActivity { activity ->
-                // Include composition and native player construction, excluding activity launch and fixture I/O.
-                val openedAtMs = SystemClock.elapsedRealtime()
-                activity.setContent {
-                    CompositionLocalProvider(
-                        LocalAppNavigationController provides remember { AppNavigationController() },
-                        LocalPlayerCastEnabled provides false,
-                    ) {
-                        val session = rememberNativeVideoPlayerRuntimeSession(binding)
-                        val local = requireNotNull(session.reusablePlayer).player
-                        DisposableEffect(local) {
-                            player = local
-                            local.volume = 0f
-                            val listener = object : AnalyticsListener {
-                                override fun onRenderedFirstFrame(eventTime: EventTime, output: Any, renderTimeMs: Long) {
-                                    if (firstFrameMs == null) firstFrameMs = renderTimeMs - openedAtMs
-                                }
+            scenario.onActivity { activity -> sample.open(activity, binding) }
+            runBlocking(Dispatchers.Main) { sample.measure(opening) }
+        }
+    }
+
+    private inner class FrameSample {
+        private var firstFrameMs: Long? = null
+        var failure: String? = null
+        private lateinit var player: ExoPlayer
+        private lateinit var texture: TextureView
+
+        fun open(activity: ComponentActivity, binding: NativeVideoPlayerRuntimeBinding) {
+            // Include composition and native player construction, excluding activity launch and fixture I/O.
+            val openedAtMs = SystemClock.elapsedRealtime()
+            activity.setContent {
+                CompositionLocalProvider(
+                    LocalAppNavigationController provides remember { AppNavigationController() },
+                    LocalPlayerCastEnabled provides false,
+                ) {
+                    val session = rememberNativeVideoPlayerRuntimeSession(binding)
+                    val local = requireNotNull(session.reusablePlayer).player
+                    DisposableEffect(local) {
+                        player = local
+                        local.volume = 0f
+                        val listener = object : AnalyticsListener {
+                            override fun onRenderedFirstFrame(eventTime: EventTime, output: Any, renderTimeMs: Long) {
+                                if (firstFrameMs == null) firstFrameMs = renderTimeMs - openedAtMs
                             }
-                            local.addAnalyticsListener(listener)
-                            onDispose { local.removeAnalyticsListener(listener) }
                         }
-                        BindNativeVideoPlayerRuntimeEffects(binding, session)
-                        AndroidView(
-                            modifier = Modifier.fillMaxSize().nativeVideoPresentation(session),
-                            factory = { context ->
-                                inflateYummyPlayerView(context).apply {
-                                    this.player = session.displayModePlayer
-                                    useController = false
-                                    texture = videoSurfaceView as TextureView
-                                }
-                            },
-                            update = { session.playerView.value = it },
-                        )
+                        local.addAnalyticsListener(listener)
+                        onDispose { local.removeAnalyticsListener(listener) }
                     }
+                    BindNativeVideoPlayerRuntimeEffects(binding, session)
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize().nativeVideoPresentation(session),
+                        factory = { context ->
+                            inflateYummyPlayerView(context).apply {
+                                this.player = session.displayModePlayer
+                                useController = false
+                                texture = videoSurfaceView as TextureView
+                            }
+                        },
+                        update = { session.playerView.value = it },
+                    )
                 }
             }
-            runBlocking(Dispatchers.Main) {
-                withTimeout(20_000L) {
-                    while (firstFrameMs == null || !player.isPlaying) {
-                        check(failure == null) { failure.orEmpty() }
-                        delay(16L)
-                    }
+        }
+
+        suspend fun measure(opening: Int) {
+            withTimeout(20_000L) {
+                while (firstFrameMs == null || !player.isPlaying) {
+                    check(failure == null) { failure.orEmpty() }
+                    delay(16L)
                 }
-                assertEquals("video:$opening", player.currentMediaItem?.mediaId)
-                val counters = requireNotNull(player.videoDecoderCounters)
-                counters.ensureUpdated()
-                val rendered = counters.renderedOutputBufferCount
-                val skipped = counters.skippedOutputBufferCount
-                val dropped = counters.droppedBufferCount
-                val position = player.currentPosition
-                val started = SystemClock.elapsedRealtime()
-                delay(2_000L)
-                val windowMs = SystemClock.elapsedRealtime() - started
-                val endPosition = player.currentPosition
-                check(failure == null) { failure.orEmpty() }
-                assertEquals("video:$opening", player.currentMediaItem?.mediaId)
-                assertTrue("Playback did not advance", endPosition > position)
-                check(counters === player.videoDecoderCounters) { "Video decoder changed during sample" }
-                counters.ensureUpdated()
-                val frameCount = counters.renderedOutputBufferCount - rendered
-                val skipCount = counters.skippedOutputBufferCount - skipped
-                val dropCount = counters.droppedBufferCount - dropped
-                assertTrue("No video frames during playback", frameCount > 0)
-                assertPicture(texture)
-                Log.i(
-                    "LocalFirstFrameSample",
-                    "opening=$opening firstFrameMs=$firstFrameMs windowMs=$windowMs " +
-                        "positionStartMs=$position positionEndMs=$endPosition " +
-                        "rendered=$frameCount skipped=$skipCount dropped=$dropCount",
-                )
             }
+            assertEquals("video:$opening", player.currentMediaItem?.mediaId)
+            val counters = requireNotNull(player.videoDecoderCounters)
+            counters.ensureUpdated()
+            val rendered = counters.renderedOutputBufferCount
+            val skipped = counters.skippedOutputBufferCount
+            val dropped = counters.droppedBufferCount
+            val position = player.currentPosition
+            val started = SystemClock.elapsedRealtime()
+            delay(2_000L)
+            val windowMs = SystemClock.elapsedRealtime() - started
+            val endPosition = player.currentPosition
+            check(failure == null) { failure.orEmpty() }
+            assertEquals("video:$opening", player.currentMediaItem?.mediaId)
+            assertTrue("Playback did not advance", endPosition > position)
+            check(counters === player.videoDecoderCounters) { "Video decoder changed during sample" }
+            counters.ensureUpdated()
+            val frameCount = counters.renderedOutputBufferCount - rendered
+            val skipCount = counters.skippedOutputBufferCount - skipped
+            val dropCount = counters.droppedBufferCount - dropped
+            assertTrue("No video frames during playback", frameCount > 0)
+            assertPicture(texture)
+            Log.i(
+                "LocalFirstFrameSample",
+                "opening=$opening firstFrameMs=$firstFrameMs windowMs=$windowMs " +
+                    "positionStartMs=$position positionEndMs=$endPosition " +
+                    "rendered=$frameCount skipped=$skipCount dropped=$dropCount",
+            )
         }
     }
 
@@ -160,20 +165,12 @@ class LocalFirstFrameSampleTest {
             id = opening.toLong(), animeId = 1, player = "Local", dubbing = "Fixture", episode = "1",
             url = url, index = 1, durationSeconds = 180, views = 0, localPlaybackUrl = url,
         )
-        return NativeVideoPlayerRuntimeBinding(
-            stream = ResolvedVideoStream(url, "video/mp4", emptyMap()),
-            animeTitle = "Test pattern", currentVideo = video, interactive = false,
-            settings = AppSettings(autoplayNextEpisode = false, skipOpeningsAndEndings = false),
-            startPositionMs = 0L, playbackPreferredQuality = PreferredQuality.Auto,
-            playbackMetadataLoading = false, playbackSelectionResolving = false, playWhenReady = true,
-            groups = mapOf(video.groupKey to listOf(video)), selectedKey = video.groupKey,
-            sourceOptions = emptyList(), selectedSourceKey = null, previousVideo = null, nextVideo = null,
-            allowSubscription = false, subscriptionActive = false, onToggleSubscription = {},
-            onCastSelection = {}, onPlayVideoAt = { _, _ -> },
+        return localRuntimeBinding(
+            video = video,
+            animeTitle = "Test pattern",
+            playWhenReady = true,
+            offlineMode = true,
             onPlaybackFailed = { _, _, error -> failed(error.toString()) },
-            onPlaybackStarted = {}, onPlaybackEnded = {}, onPlaybackProgress = { _, _, _ -> },
-            canUsePictureInPicture = false, isInPictureInPicture = false, onEnterPictureInPicture = {},
-            onSettingsChange = {}, onBack = {}, offlineMode = true, modifier = Modifier,
         )
     }
 }

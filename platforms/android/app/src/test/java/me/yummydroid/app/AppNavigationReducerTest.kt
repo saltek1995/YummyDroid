@@ -6,18 +6,16 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
-import me.yummydroid.app.data.AnimeDetails
 import me.yummydroid.app.data.BrowseFilters
 import me.yummydroid.app.data.PlaybackProgress
 import me.yummydroid.app.data.PreferredQuality
-import me.yummydroid.app.data.RatingDetails
 import me.yummydroid.app.data.UserProfile
 import me.yummydroid.app.data.VideoVariant
 
 class AppNavigationReducerTest {
     @Test
     fun cachedRevisitAndRefreshKeepTheSameDataAndVisitThroughBack() {
-        val cached = detailsCache(null, null, listOf(video(animeId = 10)))
+        val cached = cachedTitleRoute(null, null, listOf(video(animeId = 10)))
         val branch = YummyDroidUiState().screenPath().openTitle(10).openTitle(20).openTitle(10)
         val state = YummyDroidUiState().withDetailsRouteCache(
             AppRoute.Details(10), branch.parents, cached, titleVisit = branch.current.titleVisit,
@@ -293,7 +291,7 @@ class AppNavigationReducerTest {
             section = BrowseSection.History,
             selectedVideoGroup = "CVH|AniDUB",
         )
-        val cached = detailsCache(
+        val cached = cachedTitleRoute(
             selectedVideoGroup = "CVH|AniDUB",
             progress = playbackProgress(animeId = 10, groupKey = "Alloha|MiraiDUB"),
             videos = listOf(video(animeId = 10, player = "Alloha", dubbing = "MiraiDUB")),
@@ -368,7 +366,7 @@ class AppNavigationReducerTest {
             route = AppRoute.Details(10),
             section = BrowseSection.Catalog,
         )
-        val cached = detailsCache(
+        val cached = cachedTitleRoute(
             selectedVideoGroup = "CVH|AniDUB",
             progress = null,
             videos = listOf(video(animeId = 10)),
@@ -393,7 +391,7 @@ class AppNavigationReducerTest {
     fun backNavigationRejectsDifferentProfileLanguageAndOfflineSnapshots() {
         val entry = navigationEntry(route = AppRoute.Details(10), section = BrowseSection.Catalog)
         val guest = YummyDroidUiState()
-        val cached = detailsCache(selectedVideoGroup = null, progress = null, videos = listOf(video(animeId = 10)))
+        val cached = cachedTitleRoute(selectedVideoGroup = null, progress = null, videos = listOf(video(animeId = 10)))
         val contexts = listOf(
             guest.contentContext().copy(profileId = 42),
             guest.contentContext().copy(offline = true),
@@ -412,7 +410,7 @@ class AppNavigationReducerTest {
     @Test
     fun cachedOfflineBackAfterDownloadRemovalUsesLoadFailureHandling() {
         val state = YummyDroidUiState(forcedOfflineMode = true, offlineEntries = LoadState.Ready(emptyList()))
-        val cached = detailsCache(selectedVideoGroup = null, progress = null, videos = listOf(video(animeId = 10)))
+        val cached = cachedTitleRoute(selectedVideoGroup = null, progress = null, videos = listOf(video(animeId = 10)))
             .copy(context = state.contentContext())
         val transition = restoreTransition(
             state = state,
@@ -420,6 +418,65 @@ class AppNavigationReducerTest {
             cachedDetails = cached,
         )
         assertEquals(listOf(NavigationEffect.LoadAnimeDetails(10)), transition.effects)
+    }
+
+    @Test
+    fun returningToAPlayerRestoresItsTitleAndEpisodeListWithoutReopeningTheCoveredTitle() {
+        val current = video(10)
+        val route = AppRoute.Player(current, "First", playWhenReady = false)
+        val player = navigationEntry(route, BrowseSection.Catalog, selectedVideoGroup = current.groupKey)
+        val cached = cachedTitleRoute(current.groupKey, playbackProgress(10, current.groupKey), listOf(
+            current, current.copy(id = 101, episode = "2", index = 2),
+        )).copy(details = LoadState.Ready(hostAnimeDetails().copy(id = 10, title = "First")))
+        val covered = YummyDroidUiState(
+            route = AppRoute.Details(20), navigationBackStack = listOf(player),
+            details = LoadState.Ready(hostAnimeDetails().copy(id = 20, title = "Other")),
+            videos = LoadState.Ready(listOf(video(20))), savedTitleId = 20,
+            playbackProgress = playbackProgress(20, "Other"), playbackHistoryLoading = true,
+        )
+        val back = backNavigationTransition(covered, { null }, { id -> cached.takeIf { id == 10L } })
+        assertEquals(route, back.state.route)
+        assertSame(cached.details, back.state.details)
+        assertSame(cached.videos, back.state.videos)
+        assertEquals(cached.playbackProgress, back.state.playbackProgress)
+        assertFalse(back.state.offlineTitleMode)
+        assertFalse(back.state.playbackHistoryLoading)
+        assertEquals(listOf(NavigationEffect.PlayVideo(route)), back.effects)
+
+        for (invalid in listOf(null, cached.copy(context = ContentContext(profileId = 42)),
+            cached.copy(details = LoadState.Ready(hostAnimeDetails().copy(id = 20))))) {
+            val state = restoreTransition(covered, player, cachedDetails = invalid).state
+            assertEquals(route, state.route)
+            assertEquals(null, state.details.readyDataOrNull())
+            assertEquals(listOf(current), state.videos.readyListOrEmpty())
+            assertEquals(null, state.playbackProgress)
+            assertTrue(state.playbackHistory.isEmpty())
+            assertFalse(state.playbackHistoryLoading)
+            assertEquals(null, state.savedTitleId)
+        }
+    }
+
+    @Test
+    fun aLocalFileKeepsTheOriginalVisitModeWhenReturningThroughAnotherCard() {
+        val local = video(10).copy(localPlaybackUrl = "file:///local.mp4", localBytes = 1_000)
+        assertTrue(local.isOfflineAvailable)
+        val route = AppRoute.Player(local, "Mixed")
+        val cache = cachedTitleRoute(local.groupKey, null, listOf(local, video(10).copy(id = 102, episode = "2")))
+            .copy(details = LoadState.Ready(hostAnimeDetails(10)))
+        val covered = YummyDroidUiState(route = AppRoute.Details(20))
+        val online = YummyDroidUiState(route = route)
+        val restored = restoreTransition(covered, online.navigationEntry(), cachedDetails = cache).state
+        assertSame(cache.videos, restored.videos)
+        assertFalse(restored.offlineTitleMode)
+
+        val saved = online.copy(savedTitleId = 10)
+        val player = restoreTransition(covered, saved.navigationEntry(), cachedDetails = cache).state
+        assertTrue(player.offlineTitleMode)
+        assertEquals(listOf(local), player.videos.readyListOrEmpty())
+        val entry = saved.copy(route = AppRoute.Details(10)).navigationEntry()
+        val title = restoreTransition(covered, entry, cachedDetails = cache)
+        assertEquals(10L, title.state.savedTitleId)
+        assertEquals(listOf(NavigationEffect.LoadAnimeDetails(10)), title.effects)
     }
 
     @Test
@@ -506,56 +563,6 @@ class AppNavigationReducerTest {
             filters = filters,
             searchQuery = searchQuery,
             selectedVideoGroup = selectedVideoGroup,
-        )
-    }
-
-    private fun detailsCache(
-        selectedVideoGroup: String?,
-        progress: PlaybackProgress?,
-        videos: List<VideoVariant>,
-    ): DetailsRouteCache {
-        return DetailsRouteCache(
-            details = LoadState.Ready(animeDetails()),
-            videos = LoadState.Ready(videos),
-            detailsExtras = LoadState.Ready(AnimeDetailsExtras()),
-            animeMark = LoadState.Ready(null),
-            selectedVideoGroup = selectedVideoGroup,
-            playbackProgress = progress,
-            playbackHistory = progress?.let(::listOf).orEmpty(),
-        )
-    }
-
-    private fun animeDetails(): AnimeDetails {
-        return AnimeDetails(
-            id = 10,
-            title = "Anime",
-            otherTitles = emptyList(),
-            description = "",
-            posterUrl = "",
-            backdropUrl = null,
-            year = 2026,
-            rating = null,
-            views = 0,
-            status = "",
-            type = "",
-            minAge = "",
-            genreTags = emptyList(),
-            genres = emptyList(),
-            episodeSummary = "",
-            episodeAired = 0,
-            episodeCount = 0,
-            nextEpisodeText = "",
-            durationSeconds = 0,
-            ratingDetails = RatingDetails(),
-            studios = emptyList(),
-            creators = emptyList(),
-            original = "",
-            commentsCount = 0,
-            listsCount = 0,
-            translations = emptyList(),
-            relatedAnime = emptyList(),
-            screenshots = emptyList(),
-            blockedIn = emptyList(),
         )
     }
 

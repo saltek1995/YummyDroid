@@ -558,6 +558,10 @@ internal class DesktopState(
             if (recovery.syncHistory) refreshHistory()
             if (recovery.reload == null) return
         }
+        restoreContentAfterConnectionChange(offline, title, current)
+    }
+
+    private fun restoreContentAfterConnectionChange(offline: Boolean, title: Long?, current: LoadedAnimeDetails?) {
         when {
             title != null && current != null -> {
                 if (offline) {
@@ -588,7 +592,7 @@ internal class DesktopState(
     suspend fun login(
         user: UserProfile, session: String, remember: Boolean, expectedRevision: Long = sessionRevision,
         rememberOutgoing: Boolean = false,
-    ) = accounts.login(user, session, remember, expectedRevision, rememberOutgoing)
+    ) = accounts.login(ClientAuthSession(session, user), remember, expectedRevision, rememberOutgoing)
 
     fun phonePairing(rememberOutgoing: Boolean): DesktopPhonePairing {
         val revision = sessionRevision
@@ -1114,7 +1118,7 @@ internal class DesktopState(
                 animeId, videos, episodeHistory(animeId), ::current,
                 storedIds = { siteVideoIds[animeId].orEmpty().toList() },
                 persist = { ids, send ->
-                    reset = shelf.resetTitleProgress(owner, animeId, keys, ids, send)
+                    reset = shelf.resetTitleProgress(owner, DesktopTitleReset(animeId, keys, ids), send)
                     true
                 },
                 publish = {
@@ -1545,7 +1549,7 @@ internal class DesktopState(
 
     private fun loadLibrary(replace: Boolean, cached: LibraryPage? = null) {
         val user = profile ?: return
-        val credential = token ?: return
+        val session = ClientAuthSession(token ?: return, user)
         val viewport = libraryViewport ?: return
         val visit = currentLibrary?.takeIf { cached == null } ?: LibraryVisit(
             context, library, viewport, libraryPages, accountEdits?.pending.orEmpty(),
@@ -1561,7 +1565,7 @@ internal class DesktopState(
         suspend fun load() {
             visit.load(
                 action,
-                fetch = { query, offset, limit -> catalog.libraryPage(user, credential, query, offset, limit) },
+                fetch = { query, offset, limit -> catalog.libraryPage(session, query, offset, limit) },
                 offlineMessage = text(R.string.ui_offline_mode_unavailable),
                 incompleteMessage = text(R.string.library_incomplete),
                 readOffline = {
@@ -2146,6 +2150,7 @@ internal class DesktopState(
         val revision = playerRevision
         val available = downloads.recordings.orEmpty()
         if (saved !in available) return null
+        fun currentPlayer() = viewer == owner && revision == playerRevision
         val screenHeight = playbackScreenHeightPx()
         val queue = withContext(Dispatchers.IO) {
             desktopRecordingQueue(
@@ -2153,11 +2158,13 @@ internal class DesktopState(
                 explicitFile = quality == null,
             )
         }
+        currentCoroutineContext().ensureActive()
+        if (!currentPlayer()) return null
         val initialKey = queue.recordings[queue.startIndex].resumeKey
         var accepting = true
         val progress = PlaybackProgressSession(initialKey, from, hasSavedPosition = initialKey in positions)
         fun record(current: DesktopDownloads.Recording, time: Long, duration: Long) {
-            if (!accepting || viewer != owner || revision != playerRevision) return
+            if (!accepting || !currentPlayer()) return
             val key = current.resumeKey
             val position = progress.record(key, time, duration) ?: return
             val id = current.ticket?.video?.animeId

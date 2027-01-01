@@ -109,99 +109,144 @@ internal fun NotificationInboxScreen(
 ) = key(profileId) {
     // IDs may repeat across viewers. Pending actions belong to this inbox only.
     val list = scroll ?: rememberLazyListState()
-    var choosing by remember { mutableStateOf(false) }
-    var confirmReadAll by remember { mutableStateOf(false) }
+    val dialogs = remember { InboxDialogsState() }
     val selection = remember(onDeleteSelected != null) { NotificationSelection() }
     val visible = remember(state.rows, hidden) {
         state.rows.shownNotifications(hidden)
     }
-    val allHidden = hidden.size == NotificationCategory.entries.size
-    val filteredEmpty = visible.isEmpty() && (state.rows.isNotEmpty() || allHidden && state.paging.canLoadMore)
+    val projection = InboxProjection(state, hidden, visible)
     val canSelect = onDeleteSelected != null && visible.isNotEmpty()
     if (canSelect && selection.open) {
         NotificationSelectionDialog(visible, selection, onDeleteSelected)
     } else {
         val focusFilter = remember(active) { active && returnId == null }
-        val actions: @Composable () -> Unit = {
-            if (canSelect) {
-                DialogHeaderAction(
-                    Icons.Default.Checklist, uiText(R.string.notification_select), { selection.open = true },
-                    enabled = !state.loading,
-                )
-            }
-            if (onCategoriesChanged != null) {
-                Box {
-                    val hiddenCount = uiText(R.string.profile_inbox_hidden_count, hidden.size)
-                    DialogHeaderAction(
-                        Icons.Default.FilterList, uiText(R.string.notification_filter_title), { choosing = true },
-                        Modifier.navigationEntryFocus(focusFilter && state.error == null)
-                            .semantics { if (hidden.isNotEmpty()) stateDescription = hiddenCount },
-                        enabled = !state.loading,
-                    )
-                    if (hidden.isNotEmpty()) Box(
-                        Modifier.align(Alignment.TopEnd).padding(7.dp).size(7.dp)
-                            .background(MaterialTheme.colorScheme.primary, CircleShape),
-                    )
-                }
-            }
-            DialogHeaderAction(
-                Icons.Default.Refresh, uiText(R.string.ui_refresh), onRefresh,
-                Modifier.navigationEntryFocus(active && state.error != null), enabled = !state.loading,
-            )
-        }
         ShelfDialog(
             maxPanelWidth = 600.dp,
             onDismissRequest = onDismiss,
             paneTitle = uiText(R.string.ui_notifications),
             text = {
                 NotificationList(
-                    state = state.copy(
-                        rows = visible,
-                        paging = if (allHidden) state.paging.copy(canLoadMore = false) else state.paging,
-                    ),
+                    state = projection.displayed,
                     scroll = list,
                     returnId = returnId.takeIf { active && !state.loading },
                     onReturned = onReturned,
-                    filteredEmpty = filteredEmpty,
+                    filteredEmpty = projection.filteredEmpty,
                     onLoadMore = onLoadMore,
-                    onEditCategories = { choosing = true },
+                    onEditCategories = { dialogs.choosing = true },
                     onOpenNotification = onOpenNotification,
                     onMarkRead = onMarkRead,
-                    onMarkAllRead = {
-                        if (hidden.isNotEmpty() || state.paging.canLoadMore || state.unread != null) confirmReadAll = true
-                        else onMarkAllRead()
-                    },
+                    onMarkAllRead = { dialogs.requestReadAll(projection, onMarkAllRead) },
                     onDelete = onDelete,
-                    actions = actions,
+                    actions = {
+                        InboxActions(
+                            state, hidden, active, focusFilter, onRefresh,
+                            select = if (canSelect) ({ selection.open = true }) else null,
+                            filter = if (onCategoriesChanged != null) ({ dialogs.choosing = true }) else null,
+                        )
+                    },
                 )
             },
             confirmButton = null,
         )
-        if (choosing && onCategoriesChanged != null) {
-            NotificationCategoriesDialog(
-                disabled = hidden,
-                notifications = state.rows,
-                onDismiss = { choosing = false },
-                onApply = { draft ->
-                    if (draft != hidden) {
-                        onCategoriesChanged(draft)
-                        onReturned()
-                        list.requestScrollToItem(0)
-                    }
-                    choosing = false
-                },
+        InboxDialogs(dialogs, hidden, state.rows, onCategoriesChanged, onMarkAllRead) {
+            onReturned()
+            list.requestScrollToItem(0)
+        }
+    }
+}
+
+private class InboxProjection(
+    private val source: NotificationInboxSnapshot,
+    private val hidden: Set<NotificationCategory>,
+    private val visible: List<SiteNotification>,
+) {
+    private val allHidden = hidden.size == NotificationCategory.entries.size
+    val filteredEmpty get() = visible.isEmpty() && (source.rows.isNotEmpty() || allHidden && source.paging.canLoadMore)
+    val requiresConfirmation get() = hidden.isNotEmpty() || source.paging.canLoadMore || source.unread != null
+    val displayed get() = source.copy(
+        rows = visible,
+        paging = if (allHidden) source.paging.copy(canLoadMore = false) else source.paging,
+    )
+}
+
+@Composable
+private fun InboxActions(
+    state: NotificationInboxSnapshot,
+    hidden: Set<NotificationCategory>,
+    active: Boolean,
+    focusFilter: Boolean,
+    onRefresh: () -> Unit,
+    select: (() -> Unit)?,
+    filter: (() -> Unit)?,
+) {
+    if (select != null) {
+        DialogHeaderAction(
+            Icons.Default.Checklist, uiText(R.string.notification_select), select,
+            enabled = !state.loading,
+        )
+    }
+    if (filter != null) {
+        Box {
+            val hiddenCount = uiText(R.string.profile_inbox_hidden_count, hidden.size)
+            DialogHeaderAction(
+                Icons.Default.FilterList, uiText(R.string.notification_filter_title), filter,
+                Modifier.navigationEntryFocus(focusFilter && state.error == null)
+                    .semantics { if (hidden.isNotEmpty()) stateDescription = hiddenCount },
+                enabled = !state.loading,
+            )
+            if (hidden.isNotEmpty()) Box(
+                Modifier.align(Alignment.TopEnd).padding(7.dp).size(7.dp)
+                    .background(MaterialTheme.colorScheme.primary, CircleShape),
             )
         }
-        if (confirmReadAll) {
-            val scope = uiText(R.string.profile_inbox_read_account)
-            ConfirmActionDialog(
-                title = uiText(R.string.ui_mark_all_read),
-                message = if (hidden.isEmpty()) scope else scope + "\n" + uiText(R.string.notification_filter_mark_all),
-                confirmText = uiText(R.string.ui_mark_all_read),
-                dismiss = { confirmReadAll = false },
-                confirm = onMarkAllRead,
-            )
-        }
+    }
+    DialogHeaderAction(
+        Icons.Default.Refresh, uiText(R.string.ui_refresh), onRefresh,
+        Modifier.navigationEntryFocus(active && state.error != null), enabled = !state.loading,
+    )
+}
+
+private class InboxDialogsState {
+    var choosing by mutableStateOf(false)
+    var confirmReadAll by mutableStateOf(false)
+
+    fun requestReadAll(projection: InboxProjection, markAllRead: () -> Unit) {
+        if (projection.requiresConfirmation) confirmReadAll = true else markAllRead()
+    }
+}
+
+@Composable
+private fun InboxDialogs(
+    dialogs: InboxDialogsState,
+    hidden: Set<NotificationCategory>,
+    rows: List<SiteNotification>,
+    onCategoriesChanged: ((Set<NotificationCategory>) -> Unit)?,
+    onMarkAllRead: () -> Unit,
+    resetList: () -> Unit,
+) {
+    if (dialogs.choosing && onCategoriesChanged != null) {
+        NotificationCategoriesDialog(
+            disabled = hidden,
+            notifications = rows,
+            onDismiss = { dialogs.choosing = false },
+            onApply = { draft ->
+                if (draft != hidden) {
+                    onCategoriesChanged(draft)
+                    resetList()
+                }
+                dialogs.choosing = false
+            },
+        )
+    }
+    if (dialogs.confirmReadAll) {
+        val scope = uiText(R.string.profile_inbox_read_account)
+        ConfirmActionDialog(
+            title = uiText(R.string.ui_mark_all_read),
+            message = if (hidden.isEmpty()) scope else scope + "\n" + uiText(R.string.notification_filter_mark_all),
+            confirmText = uiText(R.string.ui_mark_all_read),
+            dismiss = { dialogs.confirmReadAll = false },
+            confirm = onMarkAllRead,
+        )
     }
 }
 

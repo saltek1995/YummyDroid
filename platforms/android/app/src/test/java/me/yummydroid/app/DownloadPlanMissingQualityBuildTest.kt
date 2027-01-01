@@ -3,23 +3,12 @@ package me.yummydroid.app
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import me.yummydroid.app.data.matchingVoiceKey
 
 class DownloadPlanMissingQualityBuildTest {
     @Test
     fun emptyQualitySelectionReportsEveryEpisodeAsMissingQuality() {
-        val first = downloadPlanTestVideo(id = 1, player = "CVH", dubbing = "Voice A", episode = "1", quality = 1080)
-        val second = downloadPlanTestVideo(id = 2, player = "CVH", dubbing = "Voice A", episode = "2", quality = 1080)
-
-        val result = buildDownloadPlan(
-            animeId = 100,
-            animeTitle = "Anime",
-            videos = listOf(first, second),
-            acceptableQualities = emptyList(),
-            selectedVoiceKeys = setOf(first.matchingVoiceKey),
-            voiceOrder = listOf(first.matchingVoiceKey),
-            onlyMissing = false,
-        )
+        val episodes = listOf(planEpisode(1), planEpisode(2, episode = "2"))
+        val result = testDownloadPlan(episodes, voices = listOf(episodes.first()), qualities = emptyList())
 
         assertEquals(2, result.totalEpisodes)
         assertEquals(0, result.selectedVoiceCount)

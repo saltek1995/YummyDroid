@@ -48,11 +48,13 @@ class AppUiConfigurationTest {
         assertNull(
             resolveAppUiConfiguration(
                 isTelevision = false,
-                widthPixels = 1080,
-                heightPixels = 2400,
-                currentDensityDpi = 440,
-                stableDensityDpi = 440,
-                currentFontScale = AppFontScale,
+                display = AppDisplayMetrics(
+                    widthPixels = 1080,
+                    heightPixels = 2400,
+                    currentDensityDpi = 440,
+                    stableDensityDpi = 440,
+                    currentFontScale = AppFontScale,
+                ),
             ),
         )
     }
@@ -68,11 +70,13 @@ class AppUiConfigurationTest {
             ),
             resolveAppUiConfiguration(
                 isTelevision = false,
-                widthPixels = 1080,
-                heightPixels = 2400,
-                currentDensityDpi = 440,
-                stableDensityDpi = 440,
-                currentFontScale = AppFontScale,
+                display = AppDisplayMetrics(
+                    widthPixels = 1080,
+                    heightPixels = 2400,
+                    currentDensityDpi = 440,
+                    stableDensityDpi = 440,
+                    currentFontScale = AppFontScale,
+                ),
                 interfaceScale = InterfaceScale.fromPercent(120),
             ),
         )
@@ -89,11 +93,13 @@ class AppUiConfigurationTest {
             ),
             resolveAppUiConfiguration(
                 isTelevision = false,
-                widthPixels = 1080,
-                heightPixels = 2400,
-                currentDensityDpi = 440,
-                stableDensityDpi = 440,
-                currentFontScale = 1.5f,
+                display = AppDisplayMetrics(
+                    widthPixels = 1080,
+                    heightPixels = 2400,
+                    currentDensityDpi = 440,
+                    stableDensityDpi = 440,
+                    currentFontScale = 1.5f,
+                ),
             ),
         )
     }
@@ -109,11 +115,13 @@ class AppUiConfigurationTest {
             ),
             resolveAppUiConfiguration(
                 isTelevision = false,
-                widthPixels = 1080,
-                heightPixels = 2400,
-                currentDensityDpi = 528,
-                stableDensityDpi = 440,
-                currentFontScale = AppFontScale,
+                display = AppDisplayMetrics(
+                    widthPixels = 1080,
+                    heightPixels = 2400,
+                    currentDensityDpi = 528,
+                    stableDensityDpi = 440,
+                    currentFontScale = AppFontScale,
+                ),
             ),
         )
     }
@@ -123,11 +131,13 @@ class AppUiConfigurationTest {
         assertNull(
             resolveAppUiConfiguration(
                 isTelevision = true,
-                widthPixels = 1920,
-                heightPixels = 1080,
-                currentDensityDpi = 320,
-                stableDensityDpi = 320,
-                currentFontScale = AppFontScale,
+                display = AppDisplayMetrics(
+                    widthPixels = 1920,
+                    heightPixels = 1080,
+                    currentDensityDpi = 320,
+                    stableDensityDpi = 320,
+                    currentFontScale = AppFontScale,
+                ),
             ),
         )
     }
@@ -143,11 +153,13 @@ class AppUiConfigurationTest {
             ),
             resolveAppUiConfiguration(
                 isTelevision = true,
-                widthPixels = 1920,
-                heightPixels = 1080,
-                currentDensityDpi = 160,
-                stableDensityDpi = 160,
-                currentFontScale = AppFontScale,
+                display = AppDisplayMetrics(
+                    widthPixels = 1920,
+                    heightPixels = 1080,
+                    currentDensityDpi = 160,
+                    stableDensityDpi = 160,
+                    currentFontScale = AppFontScale,
+                ),
             ),
         )
     }
@@ -163,11 +175,13 @@ class AppUiConfigurationTest {
             ),
             resolveAppUiConfiguration(
                 isTelevision = true,
-                widthPixels = 3840,
-                heightPixels = 2160,
-                currentDensityDpi = 320,
-                stableDensityDpi = 320,
-                currentFontScale = AppFontScale,
+                display = AppDisplayMetrics(
+                    widthPixels = 3840,
+                    heightPixels = 2160,
+                    currentDensityDpi = 320,
+                    stableDensityDpi = 320,
+                    currentFontScale = AppFontScale,
+                ),
             ),
         )
     }
@@ -183,11 +197,13 @@ class AppUiConfigurationTest {
             ),
             resolveAppUiConfiguration(
                 isTelevision = true,
-                widthPixels = 3840,
-                heightPixels = 2160,
-                currentDensityDpi = 640,
-                stableDensityDpi = 640,
-                currentFontScale = AppFontScale,
+                display = AppDisplayMetrics(
+                    widthPixels = 3840,
+                    heightPixels = 2160,
+                    currentDensityDpi = 640,
+                    stableDensityDpi = 640,
+                    currentFontScale = AppFontScale,
+                ),
                 interfaceScale = InterfaceScale.fromPercent(50),
             ),
         )
@@ -204,11 +220,13 @@ class AppUiConfigurationTest {
             ),
             resolveAppUiConfiguration(
                 isTelevision = true,
-                widthPixels = 3840,
-                heightPixels = 2160,
-                currentDensityDpi = 320,
-                stableDensityDpi = 320,
-                currentFontScale = AppFontScale,
+                display = AppDisplayMetrics(
+                    widthPixels = 3840,
+                    heightPixels = 2160,
+                    currentDensityDpi = 320,
+                    stableDensityDpi = 320,
+                    currentFontScale = AppFontScale,
+                ),
                 interfaceScale = InterfaceScale.fromPercent(130),
             ),
         )

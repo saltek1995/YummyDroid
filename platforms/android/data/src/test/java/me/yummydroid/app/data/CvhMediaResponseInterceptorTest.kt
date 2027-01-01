@@ -1,5 +1,6 @@
 package me.yummydroid.app.data
 
+import java.io.EOFException
 import java.io.IOException
 import java.net.InetAddress
 import java.net.ProtocolException
@@ -10,6 +11,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import okhttp3.Dns
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -136,6 +138,26 @@ class CvhMediaResponseInterceptorTest {
     }
 
     @Test
+    fun earlyHttp2EndOfStreamIsReportedEvenWhenTheConnectionStaysOpen() {
+        MockWebServer().use { server ->
+            val protocols = listOf(Protocol.H2_PRIOR_KNOWLEDGE)
+            server.protocols = protocols
+            server.enqueue(MockResponse().setResponseCode(206).setBody("abc")
+                .setHeader("Content-Range", "bytes 0-5/12").setHeader("Content-Length", "6"))
+            val client = client().newBuilder().protocols(protocols).build()
+            val partial = request(server).newBuilder().header("Range", "bytes=0-5").build()
+
+            client.newCall(partial).execute().use { response ->
+                val source = response.body.source()
+                assertEquals("abc", source.readUtf8(3))
+                val failure = assertFailsWith<EOFException> { source.exhausted() }
+                assertEquals("Truncated CVH response body", failure.message)
+            }
+            assertEquals(1, server.requestCount)
+        }
+    }
+
+    @Test
     fun cancellationTlsAndProtocolFailuresAreNeverRetried() {
         for (kind in listOf("cancel", "wrapped cancellation", "tls", "protocol")) {
             var attempts = 0
@@ -187,7 +209,15 @@ class CvhMediaResponseInterceptorTest {
 
     @Test
     fun signedAccessCodesStopOnPrimaryAndPreserveActualStatusAndReason() {
-        for (reason in listOf(1, 8, 10, 11, 18, 21)) {
+        val reasons = mapOf(
+            1 to "media link expired",
+            8 to "request rate limited",
+            10 to "User-Agent changed",
+            11 to "Referer rejected",
+            18 to "IP address changed",
+            21 to "media host changed",
+        )
+        for ((reason, description) in reasons) {
             MockWebServer().use { server ->
                 server.enqueue(MockResponse().setResponseCode(403).setBody(" $reason\n")
                     .setHeader("Retry-After", "120"))
@@ -198,12 +228,20 @@ class CvhMediaResponseInterceptorTest {
                 }
                 assertEquals(403, failure.responseCode)
                 assertEquals(reason, failure.reasonCode)
+                assertEquals("CVH: $description (HTTP 403, code $reason)", failure.message)
                 assertEquals(if (reason == 8) 429 else 403, failure.statusCode)
                 kotlin.test.assertTrue(failure.retryAtEpochMs!! >= startedAt + 120_000L)
                 assertEquals(1, server.requestCount)
                 assertEquals("primary.test:${server.port}", server.takeRequest().getHeader("Host"))
             }
         }
+    }
+
+    @Test
+    fun unrecognizedReasonKeepsItsStatusAndCodeInTheDiagnostic() {
+        val failure = CvhMediaAccessException(401, 99, null)
+        assertEquals(401, failure.statusCode)
+        assertEquals("CVH: media access denied (HTTP 401, code 99)", failure.message)
     }
 
     @Test

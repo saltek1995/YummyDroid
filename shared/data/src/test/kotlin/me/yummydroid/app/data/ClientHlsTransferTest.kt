@@ -20,6 +20,19 @@ class ClientHlsTransferTest {
     )
 
     @Test
+    fun partLimitIncludesBothEndpointsAndRejectsInvalidOffsetsBeforeWriting() {
+        assertEquals(10L, ClientHlsTransfer(plan, partLimit = 6, fileLimit = 10).total)
+        for (range in listOf(-1L..2L, 9L..4L, 4L..10L)) {
+            val media = plan.parts.last().copy(range = range)
+            val broken = plan.copy(parts = listOf(plan.parts.first(), media))
+            val failure = assertFailsWith<IOException> {
+                ClientHlsTransfer(broken, partLimit = 6, fileLimit = 100)
+            }
+            assertEquals("Invalid media range", failure.message, range.toString())
+        }
+    }
+
+    @Test
     fun legacyFormatsResolveToTheSameDurablePrefixAndRejectWrongSizes() = runBlocking {
         val transfer = ClientHlsTransfer(plan, 100, 200)
         val json = """{"version":1,"signature":"${plan.signature}","completed":1,"bytes":4,"total":10}"""

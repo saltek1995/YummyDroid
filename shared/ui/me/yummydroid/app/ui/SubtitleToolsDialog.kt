@@ -69,7 +69,7 @@ internal fun SubtitleToolsDialog(
         options.filter { matchesSubtitleQuery(it.label, it.language, query, locale) }
     }
     val localLabel = fileName?.ifBlank { uiText(R.string.subtitle_local_file) }
-    val showLocal = localLabel != null && matchesSubtitleQuery(localLabel, null, query, locale)
+    val visibleFile = localLabel?.takeIf { matchesSubtitleQuery(it, null, query, locale) }
     val title = uiText(R.string.ui_subtitles)
     val subtitlesEnabled = fileSelected || !off
     ShelfDialog(
@@ -85,45 +85,12 @@ internal fun SubtitleToolsDialog(
             fontWeight = FontWeight.SemiBold,
         )
         if (options.isNotEmpty() || localLabel != null) {
-            val searchLabel = uiText(R.string.subtitle_search)
-            OutlinedTextField(
-                colors = shelfFieldColors(),
-                value = query,
-                onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth().navigationFocusTarget(textInput = true)
-                    .semantics { contentDescription = searchLabel },
-                shape = YummyRadii.actionShape,
-                placeholder = { Text(searchLabel, style = MaterialTheme.typography.bodyMedium) },
-                singleLine = true,
-            )
+            SubtitleTrackSearch(query) { query = it }
         }
-        DialogRadioRow(
-            title = uiText(R.string.ui_off),
-            selected = !subtitlesEnabled,
-            onClick = { onSelect(null) },
+        SubtitleTrackPicker(
+            filtered, locale, query, subtitlesEnabled, visibleFile, fileSelected,
+            onlineFile, downloadsLeft, onSelect, onSelectFile,
         )
-        if (showLocal) {
-            DialogRadioRow(
-                title = localLabel,
-                subtitle = when {
-                    !onlineFile -> uiText(R.string.subtitle_local_file)
-                    downloadsLeft != null -> uiText(R.string.open_subtitles_remaining, downloadsLeft)
-                    else -> "OpenSubtitles"
-                },
-                selected = fileSelected,
-                onClick = onSelectFile,
-            )
-        }
-        if (query.isNotBlank() && filtered.isEmpty() && !showLocal) Text(uiText(R.string.ui_nothing_found))
-        filtered.forEach { track ->
-            val language = track.language?.let { Locale.forLanguageTag(it).getDisplayLanguage(locale) }
-            DialogRadioRow(
-                title = track.label,
-                subtitle = language?.takeUnless { track.label.contains(it, ignoreCase = true) },
-                selected = !fileSelected && track.selected,
-                onClick = { onSelect(track) },
-            )
-        }
         if (failure == SubtitleFailure.Track) {
             Text(uiText(R.string.subtitle_track_error), color = MaterialTheme.colorScheme.error)
         }
@@ -140,23 +107,97 @@ internal fun SubtitleToolsDialog(
             SubtitleDelayControl(delayMs, onDelay)
         }
         HorizontalDivider(color = divider)
-        DialogMenuRow(
-            icon = Icons.Default.FolderOpen,
-            label = uiText(R.string.subtitle_open_file),
-            enabled = !importing,
-            loading = importing,
-            onClick = onOpenDocument,
-        )
-        if (failure == SubtitleFailure.File) {
-            Text(uiText(R.string.subtitle_file_error), color = MaterialTheme.colorScheme.error)
-        }
-        if (onOpenSearch != null) DialogMenuRow(
-            icon = Icons.Default.Search,
-            label = uiText(R.string.open_subtitles_search),
-            enabled = !importing,
-            onClick = onOpenSearch,
+        SubtitleImportActions(importing, failure, onOpenDocument, onOpenSearch)
+    }
+}
+
+@Composable
+private fun SubtitleTrackSearch(query: String, onChange: (String) -> Unit) {
+    val searchLabel = uiText(R.string.subtitle_search)
+    OutlinedTextField(
+        colors = shelfFieldColors(),
+        value = query,
+        onValueChange = onChange,
+        modifier = Modifier.fillMaxWidth().navigationFocusTarget(textInput = true)
+            .semantics { contentDescription = searchLabel },
+        shape = YummyRadii.actionShape,
+        placeholder = { Text(searchLabel, style = MaterialTheme.typography.bodyMedium) },
+        singleLine = true,
+    )
+}
+
+@Composable
+private fun SubtitleTrackPicker(
+    filtered: List<SubtitleRow>,
+    locale: Locale,
+    query: String,
+    subtitlesEnabled: Boolean,
+    visibleFile: String?,
+    fileSelected: Boolean,
+    onlineFile: Boolean,
+    downloadsLeft: Int?,
+    onSelect: (SubtitleRow?) -> Unit,
+    onSelectFile: () -> Unit,
+) {
+    DialogRadioRow(
+        title = uiText(R.string.ui_off),
+        selected = !subtitlesEnabled,
+        onClick = { onSelect(null) },
+    )
+    if (visibleFile != null) {
+        DialogRadioRow(
+            title = visibleFile,
+            subtitle = subtitleFileDescription(onlineFile, downloadsLeft),
+            selected = fileSelected,
+            onClick = onSelectFile,
         )
     }
+    if (query.isNotBlank() && filtered.isEmpty() && visibleFile == null) Text(uiText(R.string.ui_nothing_found))
+    SubtitleTrackRows(filtered, locale, fileSelected, onSelect)
+}
+
+@Composable
+private fun subtitleFileDescription(online: Boolean, downloadsLeft: Int?) = when {
+    !online -> uiText(R.string.subtitle_local_file)
+    downloadsLeft != null -> uiText(R.string.open_subtitles_remaining, downloadsLeft)
+    else -> "OpenSubtitles"
+}
+
+@Composable
+private fun SubtitleTrackRows(
+    filtered: List<SubtitleRow>, locale: Locale, fileSelected: Boolean, onSelect: (SubtitleRow) -> Unit,
+) {
+    filtered.forEach { track ->
+        val language = track.language?.let { Locale.forLanguageTag(it).getDisplayLanguage(locale) }
+        DialogRadioRow(
+            title = track.label,
+            subtitle = language?.takeUnless { track.label.contains(it, ignoreCase = true) },
+            selected = !fileSelected && track.selected,
+            onClick = { onSelect(track) },
+        )
+    }
+}
+
+@Composable
+private fun SubtitleImportActions(
+    importing: Boolean, failure: SubtitleFailure?, onOpenDocument: () -> Unit, onOpenSearch: (() -> Unit)?,
+) {
+    DialogMenuRow(
+        icon = Icons.Default.FolderOpen,
+        label = uiText(R.string.subtitle_open_file),
+        enabled = !importing,
+        loading = importing,
+        onClick = onOpenDocument,
+    )
+    if (failure == SubtitleFailure.File) {
+        Text(uiText(R.string.subtitle_file_error), color = MaterialTheme.colorScheme.error)
+    }
+    if (onOpenSearch != null) DialogMenuRow(
+        icon = Icons.Default.Search,
+        label = uiText(R.string.open_subtitles_search),
+        enabled = !importing,
+        onClick = onOpenSearch,
+    )
 }
 
 @Composable

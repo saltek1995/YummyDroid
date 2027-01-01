@@ -282,14 +282,11 @@ internal fun DetailsLayerScreen(
     }
 }
 
-// YummyDroidHomeLayer
 @Composable
-internal fun HomeLayerScreen(
-    layer: AppScreenLayer,
+private fun homeSectionNavigation(
     interactive: Boolean,
-    runtime: YummyDroidAppLayerRuntime,
-) {
-    val actions = runtime.actions
+    actions: YummyDroidAppActions,
+): (BrowseSection) -> Unit {
     val navigation = LocalCatalogNavigation.current
     val primary = navigation?.activePageFor(AppScreenKey.Home)?.takeIf { it.primarySection != null }
     if (navigation != null && primary != null && interactive) {
@@ -301,6 +298,21 @@ internal fun HomeLayerScreen(
             onDispose { if (navigation.backHandler === back) navigation.backHandler = null }
         }
     }
+    return { section ->
+        if (primary != null) navigation.reset()
+        actions.onBrowseSectionChange(section)
+    }
+}
+
+// YummyDroidHomeLayer
+@Composable
+internal fun HomeLayerScreen(
+    layer: AppScreenLayer,
+    interactive: Boolean,
+    runtime: YummyDroidAppLayerRuntime,
+) {
+    val actions = runtime.actions
+    val changeSection = homeSectionNavigation(interactive, actions)
     key(AppScreenKey.Home) {
         BrowseScreen(
             state = layer.state,
@@ -332,10 +344,7 @@ internal fun HomeLayerScreen(
             onRefresh = activeLayerValue(interactive, actions.onRefresh, {}),
             onRefreshFilterCatalog = activeLayerValue(interactive, actions.onRefreshFilterCatalog, {}),
             onLoadMoreAnime = activeLayerValue(interactive, actions.onLoadMoreAnime, {}),
-            onBrowseSectionChange = activeLayerValue(interactive, { section: BrowseSection ->
-                if (primary != null) navigation.reset()
-                actions.onBrowseSectionChange(section)
-            }, { _ -> }),
+            onBrowseSectionChange = activeLayerValue(interactive, changeSection, { _ -> }),
             onFiltersChange = activeLayerValue(interactive, actions.onFiltersChange, { _ -> }),
             onResetFilters = activeLayerValue(interactive, actions.onResetFilters, {}),
             onOpenSettings = activeLayerValue(interactive, runtime.onOpenSettings, {}),
@@ -426,6 +435,7 @@ private fun playerScreenActionsForLayer(
     return PlayerScreenActions(
         onSelectGroup = activeLayerValue(active, actions.onSelectVideoGroup, { _ -> }),
         onSelection = activeLayerValue(active, actions.onSelection, {}),
+        onFrameSelection = activeLayerValue(active, actions.onFrameSelection, { _, _ -> false }),
         onChooseResumePosition = activeLayerValue(active, actions.onChoosePlayerResumePosition, { _ -> }),
         onToggleVideoSubscription = activeLayerValue(
             active,

@@ -19,17 +19,20 @@ data class DownloadTaskIdentity(
     val playerId: Long? = null,
     val sourceKey: String = "",
 ) {
-    fun matches(existing: DownloadTaskIdentity): Boolean {
-        if (existing.animeId != animeId || existing.planId != planId || existing.videoId != videoId ||
-            existing.groupKey != groupKey || existing.preferredQualityName != preferredQualityName
-        ) return false
-        if (sourceKey.isNotBlank() && existing.sourceKey.isNotBlank() && sourceKey != existing.sourceKey) return false
-        if (playerId != null && existing.playerId != null && playerId != existing.playerId) return false
-        if (episodeKey.isNotBlank() && existing.episodeKey.isNotBlank() &&
-            existing.episodeKey.removePrefix("index:") != episodeKey.removePrefix("index:")
-        ) return false
-        return voiceKey.isBlank() || existing.voiceKey.isBlank() || existing.voiceKey == voiceKey
-    }
+    fun matches(existing: DownloadTaskIdentity): Boolean =
+        animeId == existing.animeId && planId == existing.planId && videoId == existing.videoId &&
+            groupKey == existing.groupKey && preferredQualityName == existing.preferredQualityName &&
+            matchesSource(existing) && matchesEpisode(existing)
+
+    // Older entries may have only part of the source and episode identity.
+    private fun matchesSource(existing: DownloadTaskIdentity) =
+        (sourceKey.isBlank() || existing.sourceKey.isBlank() || sourceKey == existing.sourceKey) &&
+            (playerId == null || existing.playerId == null || playerId == existing.playerId)
+
+    private fun matchesEpisode(existing: DownloadTaskIdentity) =
+        (episodeKey.isBlank() || existing.episodeKey.isBlank() ||
+            episodeKey.removePrefix("index:") == existing.episodeKey.removePrefix("index:")) &&
+            (voiceKey.isBlank() || existing.voiceKey.isBlank() || voiceKey == existing.voiceKey)
 }
 
 interface DownloadQueueEntry {
@@ -39,11 +42,19 @@ interface DownloadQueueEntry {
 
 fun Iterable<DownloadQueueEntry>.queuedVideoIds(animeId: Long, resumingPlanId: String? = null): Set<Long> =
     mapNotNullTo(mutableSetOf()) { entry ->
-        val task = entry.identity
-        if (entry.queueState.isUnfinished && task.animeId == animeId &&
-            (resumingPlanId.isNullOrBlank() || task.planId != resumingPlanId)
-        ) task.videoId else null
+        val task = entry.unfinishedTask(animeId) ?: return@mapNotNullTo null
+        if (resumingPlanId.isNullOrBlank() || task.planId != resumingPlanId) task.videoId else null
     }
+
+private fun DownloadQueueEntry.unfinishedTask(animeId: Long): DownloadTaskIdentity? =
+    identity.takeIf { queueState.isUnfinished && it.animeId == animeId }
+
+private fun DownloadQueueEntry.reservedSlot(animeId: Long, resumingPlanId: String?): DownloadPlanSlot? {
+    val task = unfinishedTask(animeId) ?: return null
+    if (!resumingPlanId.isNullOrBlank() && task.planId == resumingPlanId) return null
+    if (task.episodeKey.isBlank() || task.voiceKey.isBlank()) return null
+    return DownloadPlanSlot(task.episodeKey.removePrefix("index:"), task.voiceKey)
+}
 
 // A refreshed catalogue may no longer contain the reserved provider ID.
 fun Iterable<DownloadQueueEntry>.reservedDownloadIds(
@@ -52,12 +63,7 @@ fun Iterable<DownloadQueueEntry>.reservedDownloadIds(
     resumingPlanId: String? = null,
 ): Set<Long> {
     val ids = queuedVideoIds(animeId, resumingPlanId).toMutableSet()
-    val positions = mapNotNullTo(mutableSetOf()) { entry ->
-        val task = entry.identity
-        if (entry.queueState.isUnfinished && task.animeId == animeId && task.planId != resumingPlanId &&
-            task.episodeKey.isNotBlank() && task.voiceKey.isNotBlank()
-        ) DownloadPlanSlot(task.episodeKey.removePrefix("index:"), task.voiceKey) else null
-    }
+    val positions = mapNotNullTo(mutableSetOf()) { it.reservedSlot(animeId, resumingPlanId) }
     if (positions.isNotEmpty()) videos.forEach { video ->
         if (video.animeId == animeId && DownloadPlanSlot(video.downloadEpisodeKey, video.downloadPlanVoiceKey) in positions) {
             ids += video.id

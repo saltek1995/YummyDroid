@@ -265,6 +265,47 @@ internal fun DownloadPlanDialog(
         val provider = selectedVideo?.downloadProvider?.takeIf { key -> voice.variants.any { it.downloadProvider == key } }
         DownloadPlanDialogMutableState(voice, selected, provider ?: voice.provider)
     }
+    val choices = rememberDownloadSources(state, initial, catalog, group, downloaded, queued, selected)
+    if (choices == null) {
+        ShelfDialog(uiText(R.string.client_download_title), onDismiss) {
+            Text(uiText(R.string.client_download_source_unavailable))
+        }
+        return
+    }
+    val presentation = rememberDownloadPresentation(state, choices, animeId, animeTitle, onResolveSampledQualities)
+    DownloadPlanDialogContent(presentation, DownloadPlanDialogUiActions(
+        onDismiss = onDismiss,
+        onStepChange = state::changeStep,
+        retry = { state.probeRevision++ },
+        onOnlyMissingToggle = { state.onlyMissing = !state.onlyMissing },
+        onVoiceSelected = state::selectVoice,
+        onSourceSelected = state::selectProvider,
+        onQualitySelected = state::selectQuality,
+        onRangeChange = state::enterRange,
+        onEpisodesSelected = state::selectEpisodes,
+        onConfirm = {
+            val result = presentation.planResult
+            if (presentation.canSubmit && result != null) onConfirm(result.plan)
+        },
+    ))
+}
+
+private class DownloadSources(
+    val voices: List<DownloadVoiceChoice>,
+    val providers: List<DownloadVoiceChoice>,
+    val source: DownloadVoiceChoice,
+)
+
+@Composable
+private fun rememberDownloadSources(
+    state: DownloadPlanDialogMutableState,
+    initial: List<DownloadVoiceChoice>,
+    catalog: List<VideoVariant>,
+    group: String?,
+    downloaded: Set<Long>,
+    queued: Set<Long>,
+    selected: PreferredQuality,
+): DownloadSources? {
     val quality = state.selectedQuality
     val voices = if (state.onlyMissing && quality == selected) initial else remember(
         catalog, group, downloaded, queued, state.onlyMissing, quality,
@@ -280,24 +321,26 @@ internal fun DownloadPlanDialog(
     val providerOptions = remember(pendingVoice, providers, downloaded, queued, state.onlyMissing, quality) {
         pendingVoice?.providers(downloaded, queued, state.onlyMissing, quality) ?: providers
     }
-    if (source == null || state.pendingVoiceKey != null && pendingVoice == null) {
-        ShelfDialog(uiText(R.string.client_download_title), onDismiss) {
-            Text(uiText(R.string.client_download_source_unavailable))
-        }
-        return
-    }
+    if (source == null || state.pendingVoiceKey != null && pendingVoice == null) return null
+    return DownloadSources(voices, providerOptions, source)
+}
+
+@Composable
+private fun rememberDownloadPresentation(
+    state: DownloadPlanDialogMutableState,
+    choices: DownloadSources,
+    animeId: Long,
+    animeTitle: String,
+    onResolveSampledQualities: suspend (Set<String>, List<VideoVariant>) -> Map<String, List<PreferredQuality>>,
+): DownloadPlanDialogUiState {
+    val source = choices.source
+    val quality = state.selectedQuality
     val grid = remember(source, state.picked, state.episodeRange) { state.grid(source) }
     val variants = remember(grid) { source.selectedVariants(grid.checked) }
     val probe = remember(grid) { variants.ifEmpty { source.episodes } }
     val sample = rememberDownloadQualities(source.key, probe, state.probeRevision, onResolveSampledQualities)
     val retryAt = (sample?.error as? DownloadSourceCoolingDown)?.retryAtMs ?: 0L
-    val error = when {
-        sample?.error == null -> null
-        sample.error is UnsupportedDownloadFormat -> uiText(R.string.client_download_playback_only)
-        retryAt > 0L -> uiText(R.string.ui_download_source_cooldown,
-            ((retryAt - System.currentTimeMillis()).coerceAtLeast(0L) + 59_999L) / 60_000L)
-        else -> uiText(R.string.ui_some_sources_did_not_respond)
-    }
+    val error = downloadQualityError(sample?.error, retryAt)
     val options = sample?.options.orEmpty()
     // The global "best" preference only seeds the picker. Once visible, the height stays fixed.
     val effectiveQuality = if (quality == PreferredQuality.Auto) options.firstOrNull() ?: quality else quality
@@ -310,10 +353,10 @@ internal fun DownloadPlanDialog(
         DownloadPlanBuildRequest(animeId, animeTitle, variants, effectiveQuality, source.key, state.onlyMissing)
     } else null
     val result = rememberDownloadPlan(request)
-    val presentation = DownloadPlanDialogUiState(
+    return DownloadPlanDialogUiState(
         step = state.step,
-        voices = voices,
-        providers = providerOptions,
+        voices = choices.voices,
+        providers = choices.providers,
         episodeRange = state.episodeRange,
         onlyMissing = state.onlyMissing,
         selectedQuality = effectiveQuality,
@@ -323,16 +366,13 @@ internal fun DownloadPlanDialog(
         planResult = result,
         grid = grid,
     )
-    DownloadPlanDialogContent(presentation, DownloadPlanDialogUiActions(
-        onDismiss = onDismiss,
-        onStepChange = state::changeStep,
-        retry = { state.probeRevision++ },
-        onOnlyMissingToggle = { state.onlyMissing = !state.onlyMissing },
-        onVoiceSelected = state::selectVoice,
-        onSourceSelected = state::selectProvider,
-        onQualitySelected = state::selectQuality,
-        onRangeChange = state::enterRange,
-        onEpisodesSelected = state::selectEpisodes,
-        onConfirm = { if (presentation.canSubmit && result != null) onConfirm(result.plan) },
-    ))
+}
+
+@Composable
+private fun downloadQualityError(error: Throwable?, retryAt: Long): String? = when {
+    error == null -> null
+    error is UnsupportedDownloadFormat -> uiText(R.string.client_download_playback_only)
+    retryAt > 0L -> uiText(R.string.ui_download_source_cooldown,
+        ((retryAt - System.currentTimeMillis()).coerceAtLeast(0L) + 59_999L) / 60_000L)
+    else -> uiText(R.string.ui_some_sources_did_not_respond)
 }

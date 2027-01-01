@@ -40,23 +40,47 @@ class NotificationInboxController(
     fun submit(scope: CoroutineScope, command: NotificationInboxCommand) {
         val viewer = activeViewer()?.takeIf { it > 0 } ?: return
         val owner = session
-        fun active() = session == owner && activeViewer() == viewer
         if (command == NotificationInboxCommand.Append && pendingAppend?.isActive == true) return
-        val request = if (command is NotificationInboxCommand.Delete) command.copy(ids = command.ids.toSet()) else command
-        val job = operations.launch(scope) {
-            if (!active()) return@launch
+        val snapshot = if (command is NotificationInboxCommand.Delete) command.copy(ids = command.ids.toSet()) else command
+        val request = Request(scope, viewer, owner, snapshot)
+        val job = operations.launch(scope) { request.run() }
+        if (snapshot == NotificationInboxCommand.Append) pendingAppend = job
+    }
+
+    private inner class Request(
+        private val scope: CoroutineScope,
+        private val viewer: Long,
+        private val owner: Long,
+        private val command: NotificationInboxCommand,
+    ) {
+        private val append = command == NotificationInboxCommand.Append
+        private val loading = append || command == NotificationInboxCommand.Refresh
+        private fun active() = session == owner && activeViewer() == viewer
+
+        suspend fun run() {
+            if (!active()) return
             val previous = current()
-            val append = request == NotificationInboxCommand.Append
-            val loading = append || request == NotificationInboxCommand.Refresh
             val paging = previous.paging
-            val offset = if (append) paging.nextOffset?.takeIf { paging.canLoadMore } ?: return@launch else 0
+            val offset = if (append) paging.nextOffset?.takeIf { paging.canLoadMore } ?: return else 0
             onStarted()
             if (loading) publish(previous.copy(
                 loading = !append, error = null,
                 paging = paging.copy(isLoadingMore = append, error = null),
             ))
-            val result = try {
-                execute(viewer, request, previous, offset)
+            val result = perform(previous, offset)
+            currentCoroutineContext().ensureActive()
+            if (!active()) return
+            result.update?.let { update ->
+                val next = update(current())
+                publish(next)
+                if (active()) next.unread?.let(onUnread)
+            }
+            if (active()) complete(result, paging)
+        }
+
+        private suspend fun perform(previous: NotificationInboxSnapshot, offset: Int): Outcome =
+            try {
+                execute(viewer, command, previous, offset)
             } catch (failure: Exception) {
                 if (failure is CancellationException || !currentCoroutineContext().isActive) {
                     // A covered screen can lose its composition while retaining this session.
@@ -66,25 +90,23 @@ class NotificationInboxController(
                 }
                 Outcome(failure = failure)
             }
-            currentCoroutineContext().ensureActive()
-            if (!active()) return@launch
-            result.update?.let { update ->
-                val next = update(current())
-                publish(next)
-                if (active()) next.unread?.let(onUnread)
-            }
-            if (!active()) return@launch
+
+        private fun complete(result: Outcome, paging: PagingUiState) {
             var failure = result.failure
-            var retry = request.takeIf { result.update == null }
-            if (request is NotificationInboxCommand.Delete) {
+            var retry = command.takeIf { result.update == null }
+            if (command is NotificationInboxCommand.Delete) {
                 val remaining = current().rows.mapNotNullTo(linkedSetOf()) {
-                    it.id.takeIf { id -> id > 0 && id in request.ids }
+                    it.id.takeIf { id -> id > 0 && id in command.ids }
                 }
-                request.onRemaining(remaining)
-                retry = if (remaining.isEmpty()) null else request.copy(ids = remaining)
+                command.onRemaining(remaining)
+                retry = if (remaining.isEmpty()) null else command.copy(ids = remaining)
                 if (failure == null && remaining.isNotEmpty()) failure = IllegalStateException(NOTIFICATION_DELETE_FAILED_KEY)
             }
-            if (failure == null || !active()) return@launch
+            if (failure == null || !active()) return
+            reportFailure(failure, retry, paging)
+        }
+
+        private fun reportFailure(failure: Throwable, retry: NotificationInboxCommand?, paging: PagingUiState) {
             if (loading) {
                 val message = loadError(failure, append)
                 publish(current().copy(
@@ -92,9 +114,8 @@ class NotificationInboxController(
                     paging = paging.copy(isLoadingMore = false, error = message.takeIf { append }),
                 ))
             }
-            onFailure(request, failure, retry?.let { pending -> { if (active()) submit(scope, pending) } })
+            onFailure(command, failure, retry?.let { pending -> { if (active()) submit(scope, pending) } })
         }
-        if (request == NotificationInboxCommand.Append) pendingAppend = job
     }
 
     // A confirmed change and a device synchronization error can arrive together.

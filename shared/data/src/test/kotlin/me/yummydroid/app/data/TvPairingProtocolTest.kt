@@ -7,10 +7,9 @@ import java.io.DataOutputStream
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
-import java.net.Socket
 import java.net.SocketTimeoutException
-import javax.net.ssl.SSLSocket
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -18,6 +17,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -88,65 +88,83 @@ class TvPairingProtocolTest {
     private enum class PairingCase { Pinned, WrongTicket, Declined, WrongPin, OffSubnet, FailedCommit }
 
     private suspend fun exerciseLoopback(scenario: PairingCase) = coroutineScope {
-        val tv = identity()
-        val phone = identity()
-        val host = address(127, 0, 0, 1)
-        val ready = CompletableDeferred<TvPairingOffer>()
-        val displayed = CompletableDeferred<String>()
-        val phoneCode = CompletableDeferred<String>()
-        val tvResult = async {
-            runCatching {
-                runTvPairing { deadline ->
-                    receivePairingSession(
-                        host, tv, deadline,
-                        acceptsPeer = { it == host && scenario != PairingCase.OffSubnet },
-                        onReady = { ready.complete(it) },
-                        onCode = { displayed.complete(it) },
-                    ) { id, token ->
-                        if (scenario == PairingCase.FailedCommit) throw IOException("synthetic commit failure")
-                        id to token
-                    }
-                }
-            }
-        }
-        val offer = withTimeout(5_000) { ready.await() }
-        val port = offer.qr.substringBefore("/${tv.certificate.pairingPin()}").substringAfterLast(':').toInt()
-        val ticket = offer.qr.substringAfterLast('/').hexToByteArray()
-        assertEquals(tvPairingOffer(host, port, tv.certificate.pairingPin(), ticket).qr, offer.qr)
+        val loopback = PairingLoopback(scenario)
+        val tvResult = async { loopback.receive() }
+        val (port, ticket) = loopback.awaitOffer()
         if (scenario == PairingCase.WrongTicket) ticket[0] = ticket[0].inc()
-        val pin = if (scenario == PairingCase.WrongPin) phone.certificate.pairingPin() else tv.certificate.pairingPin()
-        var tokenRead = false
-        val phoneResult = runCatching {
-            Socket(host, port).use { raw ->
-                val factory = phone.context(pin).socketFactory
-                (factory.createSocket(raw, host.hostAddress, port, true) as SSLSocket).use { socket ->
-                    val code = socket.startPairingHandshake(false, phone, pin, PairingDeadline { 0L })
-                    socket.soTimeout = 5_000
-                    sendConfirmedSession(
-                        DataInputStream(socket.inputStream), DataOutputStream(socket.outputStream), 17, ticket,
-                        confirm = {
-                            assertTrue(displayed.isCompleted)
-                            phoneCode.complete(code)
-                            scenario != PairingCase.Declined
-                        },
-                        beforeSend = { socket.checkPairingPeerValidity() },
-                        readToken = {
-                            assertTrue(displayed.isCompleted && phoneCode.isCompleted)
-                            tokenRead = true
-                            "session-fixture"
-                        },
-                    )
+
+        val phoneResult = loopback.send(port, ticket)
+        val received = withTimeout(5_000) { tvResult.await() }
+        loopback.assertOutcome(phoneResult, received, ticket)
+    }
+
+    private inner class PairingLoopback(private val scenario: PairingCase) {
+        private val tv = identity()
+        private val phone = identity()
+        private val host = address(127, 0, 0, 1)
+        private val tvPin = tv.certificate.pairingPin()
+        private val ready = CompletableDeferred<TvPairingOffer>()
+        private val displayed = CompletableDeferred<String>()
+        private val phoneCode = CompletableDeferred<String>()
+        private var tokenRead = false
+
+        suspend fun receive() = runCatching {
+            runTvPairing { deadline ->
+                receivePairingSession(
+                    host, tv, deadline,
+                    acceptsPeer = { it == host && scenario != PairingCase.OffSubnet },
+                    onReady = { ready.complete(it) },
+                    onCode = { displayed.complete(it) },
+                ) { id, token ->
+                    if (scenario == PairingCase.FailedCommit) throw IOException("synthetic commit failure")
+                    id to token
                 }
             }
         }
-        val received = withTimeout(5_000) { tvResult.await() }
-        if (scenario !in listOf(PairingCase.Pinned, PairingCase.FailedCommit)) {
-            assertFalse(tokenRead)
-            assertTrue(phoneResult.isFailure)
-            assertTrue(received.isFailure)
-            assertEquals(scenario == PairingCase.Declined, phoneCode.isCompleted)
-            assertEquals(scenario == PairingCase.Declined, displayed.isCompleted)
-        } else {
+
+        suspend fun awaitOffer(): Pair<Int, ByteArray> {
+            val offer = withTimeout(5_000) { ready.await() }
+            val port = offer.qr.substringBefore("/$tvPin").substringAfterLast(':').toInt()
+            val ticket = offer.qr.substringAfterLast('/').hexToByteArray()
+            assertEquals(tvPairingOffer(host, port, tvPin, ticket).qr, offer.qr)
+            return port to ticket
+        }
+
+        suspend fun send(port: Int, ticket: ByteArray): Result<Unit> {
+            val pin = if (scenario == PairingCase.WrongPin) phone.certificate.pairingPin() else tvPin
+            val target = TvPairingTarget(InetSocketAddress(host, port), pin, ticket)
+            // The receiver in this JVM already owns the process-wide pairing lock.
+            return withTimeout(5_000) {
+                withContext(Dispatchers.IO) { runCatching { sendFromPhone(target) } }
+            }
+        }
+
+        private suspend fun sendFromPhone(target: TvPairingTarget) {
+            sendPairingSession(
+                target, phone, PairingDeadline { System.nanoTime() / 1_000_000L }, profileId = 17,
+                bindSocket = { it.bind(InetSocketAddress(host, 0)) },
+                confirm = { code ->
+                    assertTrue(displayed.isCompleted)
+                    phoneCode.complete(code)
+                    scenario != PairingCase.Declined
+                },
+                readToken = {
+                    assertTrue(displayed.isCompleted && phoneCode.isCompleted)
+                    tokenRead = true
+                    "session-fixture"
+                },
+            )
+        }
+
+        suspend fun assertOutcome(phoneResult: Result<Unit>, received: Result<Pair<Long, String>>, ticket: ByteArray) {
+            if (scenario !in listOf(PairingCase.Pinned, PairingCase.FailedCommit)) {
+                assertFalse(tokenRead)
+                assertTrue(phoneResult.isFailure)
+                assertTrue(received.isFailure)
+                assertEquals(scenario == PairingCase.Declined, phoneCode.isCompleted)
+                assertEquals(scenario == PairingCase.Declined, displayed.isCompleted)
+                return
+            }
             if (scenario == PairingCase.FailedCommit) {
                 assertTrue(phoneResult.exceptionOrNull() is IOException)
                 assertEquals("TV pairing failed", received.exceptionOrNull()?.message)

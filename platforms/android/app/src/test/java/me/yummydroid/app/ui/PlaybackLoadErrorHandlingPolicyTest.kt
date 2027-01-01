@@ -138,16 +138,21 @@ class PlaybackLoadErrorHandlingPolicyTest {
     fun ordinaryForbiddenResponsesKeepExistingRecoveryForOtherKnownProviders() {
         for (provider in PlaybackProvider.entries.filter { it != PlaybackProvider.Unknown && it != PlaybackProvider.Alloha }) {
             val policy = PlaybackLoadErrorHandlingPolicy(provider)
-            for (error in listOf(httpError(403), IOException(httpError(403)))) {
-                assertEquals(2_000L, policy.getRetryDelayMsFor(errorInfo(error, 1)))
-                for (attempt in 2..8) {
-                    assertEquals(maxOf(2_000L, minOf((attempt - 1) * 1_000L, 5_000L)),
-                        policy.getRetryDelayMsFor(errorInfo(error, attempt)))
-                }
-                assertNull(policy.getFallbackSelectionFor(alternatives, errorInfo(error, 1)))
-            }
+            assertForbiddenRecovery(provider, policy, httpError(403))
+            assertForbiddenRecovery(provider, policy, IOException(httpError(403)))
         }
         assertNull(PlaybackLoadErrorHandlingPolicy().getFallbackSelectionFor(alternatives, errorInfo(httpError(403), 1)))
+    }
+
+    private fun assertForbiddenRecovery(
+        provider: PlaybackProvider,
+        policy: PlaybackLoadErrorHandlingPolicy,
+        error: IOException,
+    ) {
+        val expected = listOf(2_000L, 2_000L, 2_000L, 3_000L, 4_000L, 5_000L, 5_000L, 5_000L)
+        val actual = (1..expected.size).map { attempt -> policy.getRetryDelayMsFor(errorInfo(error, attempt)) }
+        assertEquals(expected, actual, "$provider, ${error.javaClass.simpleName}")
+        assertNull(policy.getFallbackSelectionFor(alternatives, errorInfo(error, 1)))
     }
 
     @Test

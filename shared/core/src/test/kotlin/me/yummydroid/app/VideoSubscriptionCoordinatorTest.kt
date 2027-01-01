@@ -1,6 +1,9 @@
 package me.yummydroid.app
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -72,6 +75,18 @@ class VideoSubscriptionCoordinatorTest {
         val rejected = assertFailsWith<IllegalStateException> { controller.toggle(selected, emptyList()) }
         assertEquals(SUBSCRIPTION_DISABLE_FAILED_KEY, rejected.message)
         assertEquals(listOf(8L), calls)
+    }
+
+    @Test
+    fun legacyRemovalWithAKnownVideoDoesNotFetchOrGuessAReplacement() = runBlocking {
+        val removed = mutableListOf<Long>()
+        val coordinator = coordinator(
+            fetchVideos = { error("The subscription already identifies the video") },
+            unsubscribeVideo = { removed.add(it) },
+        )
+        val target = subscription(10, "Alloha", 7).copy(videoId = 42)
+        assertEquals(42L, coordinator.removeSubscription(target))
+        assertEquals(listOf(42L), removed)
     }
 
     @Test
@@ -301,6 +316,39 @@ class VideoSubscriptionCoordinatorTest {
     }
 
     @Test
+    fun switchingViewerDuringRefreshCannotExposeThePreviousListWhenOffline() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        var viewer = 42L
+        var current = SubscriptionInboxState(LoadState.Ready(listOf(subscription(10, "Kodik", 3))))
+        val secondViewerStates = mutableListOf<SubscriptionInboxState>()
+        val inbox = ClientSubscriptionInbox(
+            subscriptions = coordinator(fetchSubscriptions = { owner ->
+                if (owner == 42L) {
+                    started.complete(Unit)
+                    awaitCancellation()
+                }
+                error("offline")
+            }),
+            viewer = { viewer },
+            state = { current },
+            publish = { current = it; if (viewer == 43L) secondViewerStates += it },
+            loadError = { it.message.orEmpty() },
+            onRemoved = { _, _, _ -> error("Unexpected removal") },
+            onRemoveFailure = { _, _ -> error("Unexpected removal") },
+        )
+        coroutineScope {
+            inbox.refresh(this)
+            started.await()
+            assertEquals(1, current.rows?.size)
+            viewer = 43L
+            inbox.refresh(this)
+        }
+        assertEquals(listOf(true, false), secondViewerStates.map { it.busy })
+        assertEquals(listOf(null, null), secondViewerStates.map { it.rows })
+        assertEquals("offline", current.error)
+    }
+
+    @Test
     fun leavingDuringRefreshRestoresThePreviousInboxAndAllowsRetry() = runBlocking {
         val original = SubscriptionInboxState(LoadState.Ready(listOf(subscription(10, "Kodik", 3))))
         var current = original
@@ -331,15 +379,12 @@ class VideoSubscriptionCoordinatorTest {
         subscribeVideo: suspend (Long) -> Boolean = { true },
         unsubscribeVideo: suspend (Long) -> Boolean = { true },
         deleteSubscription: suspend (VideoSubscription) -> Boolean = { error("Unexpected subscription deletion") },
-    ): VideoSubscriptionCoordinator {
-        return VideoSubscriptionCoordinator(
-            fetchSubscriptions = fetchSubscriptions,
-            fetchVideos = fetchVideos,
-            subscribeVideo = subscribeVideo,
-            unsubscribeVideo = unsubscribeVideo,
-            deleteSubscription = deleteSubscription,
-        )
-    }
+    ) = VideoSubscriptionCoordinator(
+        fetchSubscriptions, fetchVideos,
+        subscribeVideo = subscribeVideo,
+        unsubscribeVideo = unsubscribeVideo,
+        deleteSubscription = deleteSubscription,
+    )
 
     private fun subscription(animeId: Long, player: String, playerId: Long): VideoSubscription {
         return VideoSubscription(
@@ -352,24 +397,7 @@ class VideoSubscriptionCoordinatorTest {
         )
     }
 
-    private fun video(
-        id: Long,
-        player: String,
-        playerId: Long,
-        voice: String,
-    ): VideoVariant {
-        return VideoVariant(
-            id = id,
-            animeId = 10,
-            player = player,
-            playerId = playerId,
-            dubbing = voice,
-            episode = "1",
-            url = "https://video.test/$id",
-            index = 1,
-            durationSeconds = null,
-            views = 0,
-        )
-    }
-
+    private fun video(id: Long, player: String, playerId: Long, voice: String) =
+        episodeFixture(1, animeId = 10, player = player, dubbing = voice)
+            .copy(id = id, playerId = playerId, url = "https://video.test/$id")
 }

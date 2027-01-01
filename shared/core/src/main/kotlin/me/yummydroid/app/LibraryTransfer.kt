@@ -175,14 +175,16 @@ private fun parseMalXml(text: String, reader: LibraryFileReader) {
             }
         }
 
-        override fun endElement(uri: String?, localName: String?, qName: String) {
-            if (inAnime && depth == 3) {
-                val validLength = value.length <= MAX_XML_FIELD_LENGTH
-                when (qName) {
-                    "series_animedb_id" -> id = if (id == null && validLength) value.toString().trim() else ""
-                    "my_status" -> status = if (status == null && validLength) value.toString() else ""
-                }
+        private fun readAnimeField(qName: String) {
+            val validLength = value.length <= MAX_XML_FIELD_LENGTH
+            when (qName) {
+                "series_animedb_id" -> id = if (id == null && validLength) value.toString().trim() else ""
+                "my_status" -> status = if (status == null && validLength) value.toString() else ""
             }
+        }
+
+        override fun endElement(uri: String?, localName: String?, qName: String) {
+            if (inAnime && depth == 3) readAnimeField(qName)
             if (inAnime && depth == 2) reader.row(id?.toLongOrNull(), status)
             depth--
         }

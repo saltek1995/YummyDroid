@@ -213,8 +213,10 @@ class DownloadExecutionLimitsTest {
 
         limits.update(settings.copy(downloadParallelism = 2, downloadSpeedLimitMegabytesPerSecond = 3))
         started[1].await()
+        assertEquals(2, limits.parallelism)
         assertEquals(3L * 1024L * 1024L, limits.speedBytesPerSecond)
         limits.update(settings.copy(downloadParallelism = 1))
+        assertEquals(1, limits.parallelism)
         finished[0].complete(Unit)
         jobs[0].join()
         yield()

@@ -116,6 +116,17 @@ private fun String.pageMediaCandidates(
     val json = pageJson()
     if (json != null) return buildList { collectPageMedia(base, json) }.distinctBy { it.source.url }
 
+    val media = htmlMediaCandidates(base)
+    if (media.isNotEmpty()) return media
+    // Keep the existing script fallback, without reinterpreting a rejected video element as a URL.
+    val script = replace(mediaTag, "").replace(excludedField, "")
+    val fallback = script.extractDirectStreamUrls(baseUrl).firstNotNullOfOrNull { base.mediaSource(it) }
+        ?: return emptyList()
+    val supplemental = scriptSubtitles(script).mapNotNull { base.subtitle(it.url, it.label, it.language, it.mimeType) }
+    return listOf(PageMediaCandidate(fallback, supplemental))
+}
+
+private fun String.htmlMediaCandidates(base: HttpUrl): List<PageMediaCandidate> {
     val media = mutableListOf<PageMediaSource>()
     val tracks = mutableListOf<PageSubtitle>()
     var inVideo = false
@@ -134,21 +145,18 @@ private fun String.pageMediaCandidates(
         }
         val src = attributes["src"] ?: continue
         if (name == "track") {
-            if (inVideo && attributes["kind"].isSubtitleKind()) {
-                base.subtitle(src, attributes["label"], attributes["srclang"], attributes["type"])?.let(tracks::add)
-            }
-            continue
+            if (inVideo) base.htmlSubtitle(src, attributes)?.let(tracks::add)
+        } else {
+            val height = (attributes["data-height"] ?: attributes["label"] ?: attributes["height"]).mediaHeight()
+            base.mediaSource(src, attributes["type"], height)?.let(media::add)
         }
-        val height = (attributes["data-height"] ?: attributes["label"] ?: attributes["height"]).mediaHeight()
-        base.mediaSource(src, attributes["type"], height)?.let(media::add)
     }
-    if (media.isNotEmpty()) return media.distinctBy { it.url }.map { PageMediaCandidate(it, tracks) }
-    // Keep the existing script fallback, without reinterpreting a rejected video element as a URL.
-    val script = replace(mediaTag, "").replace(excludedField, "")
-    val fallback = script.extractDirectStreamUrls(baseUrl).firstNotNullOfOrNull { base.mediaSource(it) }
-        ?: return emptyList()
-    val supplemental = scriptSubtitles(script).mapNotNull { base.subtitle(it.url, it.label, it.language, it.mimeType) }
-    return listOf(PageMediaCandidate(fallback, supplemental))
+    return media.distinctBy { it.url }.map { PageMediaCandidate(it, tracks) }
+}
+
+private fun HttpUrl.htmlSubtitle(src: String, attributes: Map<String, String>): PageSubtitle? {
+    if (!attributes["kind"].isSubtitleKind()) return null
+    return subtitle(src, attributes["label"], attributes["srclang"], attributes["type"])
 }
 
 private fun JsonObject.text(name: String): String? = (this[name] as? JsonPrimitive)?.contentOrNull
@@ -168,22 +176,20 @@ private fun JsonObject.subtitleTracks(base: HttpUrl): List<PageSubtitle> = build
         val value = (field as? JsonPrimitive)?.contentOrNull?.pageJson() ?: field
         val entries = if (value is JsonArray) value else listOf(value)
         for (entry in entries) {
-            when (entry) {
-                is JsonPrimitive -> if (entry.isString) base.subtitle(entry.content)?.let(::add)
-                is JsonObject -> {
-                    if (!(entry.text("kind") ?: entry.text("role")).isSubtitleKind()) continue
-                    val url = subtitleUrlKeys.firstNotNullOfOrNull { name ->
-                        (entry[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
-                    } ?: continue
-                    val label = entry.text("label") ?: entry.text("title") ?: entry.text("name") ?: entry.text("displayName")
-                    val language = entry.text("srclang") ?: entry.text("lang") ?: entry.text("language")
-                    val type = entry.text("mimeType") ?: entry.text("type")
-                    base.subtitle(url, label, language, type)?.let(::add)
-                }
-                else -> Unit
-            }
+            entry.pageSubtitle(base)?.let(::add)
         }
     }
+}
+
+private fun JsonElement.pageSubtitle(base: HttpUrl): PageSubtitle? {
+    if (this is JsonPrimitive && isString) return base.subtitle(content)
+    if (this !is JsonObject || !(text("kind") ?: text("role")).isSubtitleKind()) return null
+    val url = subtitleUrlKeys.firstNotNullOfOrNull { name ->
+        (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
+    } ?: return null
+    val label = text("label") ?: text("title") ?: text("name") ?: text("displayName")
+    val language = text("srclang") ?: text("lang") ?: text("language")
+    return base.subtitle(url, label, language, text("mimeType") ?: text("type"))
 }
 
 private fun HttpUrl.subtitle(
@@ -192,24 +198,7 @@ private fun HttpUrl.subtitle(
     language: String? = null,
     type: String? = null,
 ): PageSubtitle? {
-    // Validate before resolution too. OkHttp normalizes backslashes and empty user info.
-    val value = raw.trim()
-    val reference = try {
-        URI(value)
-    } catch (_: URISyntaxException) {
-        return null
-    }
-    if (reference.rawUserInfo != null || reference.rawPath.isNullOrEmpty() ||
-        (reference.isAbsolute || value.startsWith("//")) && reference.host == null
-    ) return null
-    val target = resolve(value) ?: return null
-    val host = target.host.trimEnd('.')
-    if (target.username.isNotEmpty() || target.password.isNotEmpty() ||
-        '.' !in host || ':' in host || host.substringAfterLast('.').all(Char::isDigit) ||
-        host.endsWith(".local") || host.endsWith(".localhost") || host.endsWith(".internal") || host.endsWith(".home.arpa")
-    ) return null
-    val url = target.toString()
-    if (PlaybackUrlPolicy.isAdvertising(url, declaredMedia = true)) return null
+    val url = resolveSubtitleUrl(raw.trim()) ?: return null
     val declared = when (type?.trim()?.lowercase()) {
         "vtt", "webvtt" -> "text/vtt"
         "srt" -> "application/x-subrip"
@@ -220,6 +209,26 @@ private fun HttpUrl.subtitle(
     if (declared == null && !type.isSubtitleKind()) return null
     val mime = url.subtitleMimeTypeFromUrl() ?: declared?.takeIf { url.mimeTypeFromUrl() == null } ?: return null
     return PageSubtitle(url, label?.trim().orEmpty(), language?.trim()?.ifEmpty { null }, mime)
+}
+
+private fun String.isSubtitleReference(): Boolean {
+    // Validate before resolution too. OkHttp normalizes backslashes and empty user info.
+    val reference = try {
+        URI(this)
+    } catch (_: URISyntaxException) {
+        return false
+    }
+    if (reference.rawUserInfo != null || reference.rawPath.isNullOrEmpty()) return false
+    return reference.host != null || (!reference.isAbsolute && !startsWith("//"))
+}
+
+private fun HttpUrl.resolveSubtitleUrl(value: String): String? {
+    if (!value.isSubtitleReference()) return null
+    val target = resolve(value) ?: return null
+    val host = target.host.trimEnd('.')
+    if (target.username.isNotEmpty() || target.password.isNotEmpty()) return null
+    if (!host.isPublicPlaybackHost() || host.endsWith(".internal") || host.endsWith(".home.arpa")) return null
+    return target.toString().takeUnless { PlaybackUrlPolicy.isAdvertising(it, declaredMedia = true) }
 }
 
 /** Follow media containers only, carrying the format and the quality down to the actual link. */

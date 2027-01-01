@@ -42,14 +42,13 @@ internal fun focusBorderOpacity(elapsedNanos: Long): Float =
 internal data class FocusBorderGeometry(val origin: Offset, val frame: Size, val radius: CornerRadius)
 
 internal fun focusBorderGeometry(
-    widthPx: Float,
-    heightPx: Float,
+    size: Size,
     strokeWidthPx: Float,
     highlightStrokeWidthPx: Float,
     cornerRadiusPx: Float,
 ): FocusBorderGeometry {
     val inset = maxOf(strokeWidthPx, highlightStrokeWidthPx) / 2f
-    val frame = Size((widthPx - 2 * inset).coerceAtLeast(0f), (heightPx - 2 * inset).coerceAtLeast(0f))
+    val frame = Size((size.width - 2 * inset).coerceAtLeast(0f), (size.height - 2 * inset).coerceAtLeast(0f))
     val radius = cornerRadiusPx.coerceIn(0f, frame.minDimension / 2f)
     return FocusBorderGeometry(Offset(inset, inset), frame, CornerRadius(radius))
 }
@@ -77,7 +76,7 @@ internal fun Modifier.animatedFocusBorder(
         val base = Stroke(borderWidth.toPx())
         val highlight = Stroke(highlightWidth.toPx())
         val (origin, frame, radius) = focusBorderGeometry(
-            size.width, size.height, base.width, highlight.width, cornerRadius.toPx(),
+            size, base.width, highlight.width, cornerRadius.toPx(),
         )
         val pivot = Offset(size.width / 2f, size.height / 2f)
         // The end stops match. Rotate the shader, keeping the outline fixed.

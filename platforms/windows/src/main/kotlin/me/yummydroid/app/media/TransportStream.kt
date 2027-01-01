@@ -29,6 +29,7 @@ internal suspend fun readTransportStream(input: FileChannel, sink: Mp4SampleSink
     tsCheck(segmentStarts.all { it in 0 until size && it % TS_PACKET_SIZE == 0L }, "Invalid MPEG-TS segment offset")
     val stream = TransportStream(AvcAacSamples(sink))
     val block = ByteBuffer.allocate(256 * TS_PACKET_SIZE)
+    val packet = TsPacket(block.array())
     var position = 0L
     for (segmentEnd in segmentStarts.sorted() + size) {
         if (segmentEnd == 0L) continue
@@ -41,13 +42,49 @@ internal suspend fun readTransportStream(input: FileChannel, sink: Mp4SampleSink
                 position += read
             }
             for (start in 0 until block.limit() step TS_PACKET_SIZE) {
-                stream.packet(block.array(), start)
+                packet.start = start
+                stream.packet(packet)
             }
         }
         stream.endSegment()
     }
     context.ensureActive()
     stream.finish()
+}
+
+/** A reusable view into the input block. Consumers finish each packet before advancing [start]. */
+internal class TsPacket(val bytes: ByteArray) {
+    var start = 0
+    val end get() = start + TS_PACKET_SIZE
+    private val flags get() = bytes.tsWord(start + 1)
+    private val control get() = bytes.tsByte(start + 3)
+    val pid get() = flags and 0x1fff
+    val unitStart get() = flags and 0x4000 != 0
+    val counter get() = control and 15
+    val payload get() = control and 0x10 != 0
+    val padding get() = payload && offset == end
+    var offset = 0
+        private set
+
+    fun validate(seen: Boolean) {
+        val adaptation = control and 0x20 != 0
+        tsCheck(bytes.tsByte(start) == 0x47 && flags and 0x8000 == 0, "Damaged MPEG-TS packet")
+        tsCheck(control and 0xc0 == 0, "Scrambled MPEG-TS packet")
+        tsCheck(payload || (adaptation && !unitStart), "Invalid MPEG-TS packet flags")
+        offset = start + 4
+        if (adaptation) {
+            val length = bytes.tsByte(offset++)
+            tsCheck(if (payload) offset + length <= end else offset + length == end, "Invalid MPEG-TS adaptation length")
+            if (length > 0) validateAdaptation(bytes, offset, offset + length, seen)
+            offset += length
+        }
+    }
+
+    // Some muxers bump the payload counter to 15 with empty packets at the end of each track.
+    fun validatePadding(tables: TsTables) {
+        tsCheck(!unitStart && (pid == tables.videoPid || pid == tables.audioPid) && bytes.tsByte(start + 5) == 0 &&
+            (start + 6 until end).all { bytes.tsByte(it) == 0xff }, "Invalid MPEG-TS padding")
+    }
 }
 
 private class TransportStream(private val samples: AvcAacSamples) {
@@ -71,50 +108,31 @@ private class TransportStream(private val samples: AvcAacSamples) {
         restarted = false
     }
 
-    fun packet(bytes: ByteArray, start: Int) {
-        val flags = bytes.tsWord(start + 1)
-        val pid = flags and 0x1fff
-        val unitStart = flags and 0x4000 != 0
-        val control = bytes.tsByte(start + 3)
-        val payload = control and 0x10 != 0
-        val adaptation = control and 0x20 != 0
-        tsCheck(bytes.tsByte(start) == 0x47 && flags and 0x8000 == 0, "Damaged MPEG-TS packet")
-        tsCheck(control and 0xc0 == 0, "Scrambled MPEG-TS packet")
-        tsCheck(payload || (adaptation && !unitStart), "Invalid MPEG-TS packet flags")
-        val end = start + TS_PACKET_SIZE
-        var offset = start + 4
-        if (adaptation) {
-            val length = bytes.tsByte(offset++)
-            tsCheck(if (payload) offset + length <= end else offset + length == end, "Invalid MPEG-TS adaptation length")
-            if (length > 0) validateAdaptation(bytes, offset, offset + length, continuity[pid] != null)
-            offset += length
-        }
-        // Some muxers bump the payload counter to 15 with empty packets at the end of each track.
-        val padding = payload && offset == end
-        if (padding) {
-            tsCheck(!unitStart && (pid == tables.videoPid || pid == tables.audioPid) && bytes.tsByte(start + 5) == 0 &&
-                (start + 6 until end).all { bytes.tsByte(it) == 0xff }, "Invalid MPEG-TS padding")
-        }
+    fun packet(packet: TsPacket) {
+        val pid = packet.pid
+        packet.validate(continuity[pid] != null)
+        if (packet.padding) packet.validatePadding(tables)
         if (tables.ignored(pid)) return
         val sequence = continuity[pid] ?: Continuity().also { continuity[pid] = it }
-        val next = control and 15
-        if (!sequence.started && canRestart) {
-            // Independent segments reset all counters together, starting with PAT, PMT and new PES.
-            // A natural wrap to zero is ambiguous until a counter actually breaks continuity.
-            canRestart = unitStart && next == 0 && when (pid) {
-                0 -> true
-                tables.pmtPid -> continuity[0]?.started == true
-                else -> continuity[tables.pmtPid]?.started == true
-            }
-            tsCheck(canRestart || !restarted, "Inconsistent MPEG-TS segment restart")
-            if (canRestart && sequence.restartAtZero(bytes, start)) restarted = true
-        }
-        if (!sequence.accept(bytes, start, next, payload, padding)) return
+        if (!sequence.started && canRestart) checkRestart(packet, sequence)
+        if (!sequence.accept(packet)) return
         when (pid) {
-            tables.videoPid -> video.packet(bytes, offset, end, unitStart)
-            tables.audioPid -> audio.packet(bytes, offset, end, unitStart)
-            else -> tables.packet(pid, bytes, offset, end, unitStart)
+            tables.videoPid -> video.packet(packet)
+            tables.audioPid -> audio.packet(packet)
+            else -> tables.packet(packet)
         }
+    }
+
+    // Independent segments reset all counters together, starting with PAT, PMT and new PES.
+    // A natural wrap to zero is ambiguous until a counter actually breaks continuity.
+    private fun checkRestart(packet: TsPacket, sequence: Continuity) {
+        canRestart = packet.unitStart && packet.counter == 0 && when (packet.pid) {
+            0 -> true
+            tables.pmtPid -> continuity[0]?.started == true
+            else -> continuity[tables.pmtPid]?.started == true
+        }
+        tsCheck(canRestart || !restarted, "Inconsistent MPEG-TS segment restart")
+        if (canRestart && sequence.restartAtZero(packet)) restarted = true
     }
 
     fun finish() {
@@ -156,35 +174,40 @@ private class Continuity {
         started = false
     }
 
-    fun restartAtZero(bytes: ByteArray, start: Int): Boolean {
-        if (counter == -1 || counter == 15 || (counter == 0 && duplicate(bytes, start))) return false
+    fun restartAtZero(packet: TsPacket): Boolean {
+        if (counter == -1 || counter == 15) return false // First packet or natural wrap.
+        if (counter == 0 && duplicate(packet)) return false // Let accept discard the retransmission.
         counter = -1
         canRepeat = false
         return true
     }
 
-    private fun duplicate(bytes: ByteArray, start: Int) = canRepeat &&
-        Arrays.equals(previous, 0, previous.size, bytes, start, start + TS_PACKET_SIZE)
+    private fun duplicate(packet: TsPacket) = canRepeat &&
+        Arrays.equals(previous, 0, previous.size, packet.bytes, packet.start, packet.end)
+
+    private fun startPacket(packet: TsPacket) {
+        tsCheck(!padding || packet.padding, "Unexpected packet after MPEG-TS padding")
+        tsCheck(!packet.padding || (started && packet.counter != 0), "Unexpected MPEG-TS padding")
+        started = true
+        padding = packet.padding
+    }
 
     // Adaptation-only packets keep the previous count. One identical retransmission
     // is legal and must not append the same bytes to the elementary stream twice.
-    fun accept(bytes: ByteArray, start: Int, next: Int, payload: Boolean, empty: Boolean): Boolean {
-        tsCheck(!padding || empty, "Unexpected packet after MPEG-TS padding")
-        tsCheck(!empty || (started && next != 0), "Unexpected MPEG-TS padding")
-        started = true
-        padding = empty
+    fun accept(packet: TsPacket): Boolean {
+        startPacket(packet)
         if (counter >= 0) {
-            if (payload && next == counter && duplicate(bytes, start)) {
+            if (packet.payload && packet.counter == counter && duplicate(packet)) {
                 canRepeat = false
                 return false
             }
-            val expected = if (payload) (counter + 1) and 15 else counter
-            tsCheck(next == expected, "MPEG-TS packet loss")
+            val expected = if (packet.payload) (counter + 1) and 15 else counter
+            tsCheck(packet.counter == expected, "MPEG-TS packet loss")
         }
-        counter = next
-        canRepeat = payload
-        if (payload) bytes.copyInto(previous, 0, start, start + TS_PACKET_SIZE)
-        return payload && !empty
+        counter = packet.counter
+        canRepeat = packet.payload
+        if (packet.payload) packet.bytes.copyInto(previous, 0, packet.start, packet.end)
+        return packet.payload && !padding
     }
 }
 
@@ -214,24 +237,29 @@ private class PesBuffer(
     private val limit = if (video) 32 * 1024 * 1024 else 65535 + 6
     private var previousDts: Long? = null
 
-    fun packet(bytes: ByteArray, offset: Int, end: Int, start: Boolean) {
-        if (start && count > 0) finish()
-        tsCheck(start || count > 0, "Unexpected MPEG-TS PES continuation")
-        tsCheck(count + end - offset <= limit, "Oversized MPEG-TS PES")
-        write(bytes, offset, end - offset)
+    fun packet(packet: TsPacket) {
+        if (packet.unitStart && count > 0) finish()
+        tsCheck(packet.unitStart || count > 0, "Unexpected MPEG-TS PES continuation")
+        val size = packet.end - packet.offset
+        tsCheck(count + size <= limit, "Oversized MPEG-TS PES")
+        write(packet.bytes, packet.offset, size)
         if (count >= 6) {
             val length = buf.tsWord(4)
             tsCheck(if (length == 0) video else count <= length + 6, "Invalid MPEG-TS PES length")
         }
     }
 
-    fun finish() {
+    private fun validateHeader() {
         tsCheck(count >= 9 && buf.tsWord(0) == 0 && buf.tsByte(2) == 1, "Missing MPEG-TS PES header")
         val stream = buf.tsByte(3)
         tsCheck(if (video) stream in 0xe0..0xef else stream in 0xc0..0xdf, "Unexpected MPEG-TS PES stream")
         val length = buf.tsWord(4)
         tsCheck(length == 0 || count == length + 6, "Truncated MPEG-TS PES")
         tsCheck(buf.tsByte(6) and 0xf0 == 0x80, "Unsupported or scrambled MPEG-TS PES")
+    }
+
+    fun finish() {
+        validateHeader()
         val timing = buf.tsByte(7) ushr 6
         val offset = 9 + buf.tsByte(8)
         tsCheck(timing >= 2 && offset >= (if (timing == 3) 19 else 14) && offset < count,

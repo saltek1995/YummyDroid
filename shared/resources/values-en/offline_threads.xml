@@ -7,7 +7,6 @@
     <string name="saved_threads_read_only">Read only</string>
     <string name="saved_threads_clear">Clear saved discussions</string>
     <string name="saved_threads_cleared">Copies removed</string>
-    <string name="saved_threads_error">Could not read or save discussions on this device.</string>
     <string name="saved_threads_time">Saved %1$s · Read only</string>
     <string name="saved_threads_truncated">Only part of this long discussion was saved.</string>
     <string name="saved_threads_anime">Anime #%1$d</string>

@@ -3,6 +3,7 @@ package me.yummydroid.app
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.NoCredentialException
 import androidx.credentials.exceptions.domerrors.AbortError
+import androidx.credentials.exceptions.domerrors.NotSupportedError
 import androidx.credentials.exceptions.domerrors.TimeoutError
 import androidx.credentials.exceptions.publickeycredential.GetPublicKeyCredentialDomException
 import java.io.IOException
@@ -38,6 +39,7 @@ class PasskeyLoginTest {
     @Test
     fun errorsAllowPasswordFallbackWithoutExposingProviderOrServerDetails() {
         assertEquals("missing", message(NoCredentialException("provider details")))
+        assertEquals("unavailable", message(GetPublicKeyCredentialDomException(NotSupportedError())))
         assertEquals("unavailable", message(PasskeyUnavailableException()))
         assertEquals("failed", message(IOException("server details")))
     }

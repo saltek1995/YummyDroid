@@ -19,10 +19,12 @@ class ByteSizeFormatterTest {
             "1.5 MiB",
             formatByteSize(
                 bytes = 1_572_864,
-                byteUnit = "byte",
-                kilobyteUnit = "KiB",
-                megabyteUnit = "MiB",
-                gigabyteUnit = "GiB",
+                units = ByteSizeUnits(
+                    byteUnit = "byte",
+                    kilobyteUnit = "KiB",
+                    megabyteUnit = "MiB",
+                    gigabyteUnit = "GiB",
+                ),
             ),
         )
     }

@@ -90,21 +90,22 @@ internal fun detailsSectionTitle(section: DetailsFocusBlock): String = uiText(wh
     DetailsFocusBlock.Comments -> R.string.ui_comments
 })
 
-internal fun visibleTitleSections(
-    order: List<DetailsFocusBlock>,
-    hasScreenshots: Boolean,
-    hasRelated: Boolean,
-    showOnline: Boolean,
-    combinedFailure: Boolean,
-): List<DetailsFocusBlock> {
-    // When the two online sections share one failed request, keep just the first retry.
-    val firstOnline = order.firstOrNull { it.online }
-    return order.filter { section ->
-        when (section) {
-            DetailsFocusBlock.Screenshots -> hasScreenshots
-            DetailsFocusBlock.RelatedAnime -> hasRelated
-            DetailsFocusBlock.Recommendations, DetailsFocusBlock.Comments ->
-                showOnline && (!combinedFailure || section == firstOnline)
+internal data class TitleSectionAvailability(
+    val hasScreenshots: Boolean,
+    val hasRelated: Boolean,
+    val showOnline: Boolean,
+    val combinedFailure: Boolean,
+) {
+    fun visibleIn(order: List<DetailsFocusBlock>): List<DetailsFocusBlock> {
+        // When the two online sections share one failed request, keep just the first retry.
+        val firstOnline = order.firstOrNull { it.online }
+        return order.filter { section ->
+            when (section) {
+                DetailsFocusBlock.Screenshots -> hasScreenshots
+                DetailsFocusBlock.RelatedAnime -> hasRelated
+                DetailsFocusBlock.Recommendations, DetailsFocusBlock.Comments ->
+                    showOnline && (!combinedFailure || section == firstOnline)
+            }
         }
     }
 }
@@ -131,13 +132,17 @@ internal fun TitleSections(
     combinedFailure: (@Composable () -> Unit)? = null,
 ) {
     val frames = remember(details.screenshots) { details.screenshots.take(DetailsScreenshotLimit) }
-    val sections = visibleTitleSections(
-        order, frames.isNotEmpty(), details.relatedAnime.isNotEmpty(), showOnline, combinedFailure != null,
+    val availability = TitleSectionAvailability(
+        hasScreenshots = frames.isNotEmpty(),
+        hasRelated = details.relatedAnime.isNotEmpty(),
+        showOnline = showOnline,
+        combinedFailure = combinedFailure != null,
     )
-    for (section in sections) key(section) {
-        if (section.online && combinedFailure != null) {
-            combinedFailure()
-        } else when (section) {
+    val openRelated: (Long, Any?) -> Unit = { id, focusKey ->
+        if (id > 0 && id != details.id) onOpenAnime(id, focusKey)
+    }
+    for (section in availability.visibleIn(order)) key(section) {
+        when (section) {
             DetailsFocusBlock.Screenshots -> CompositionLocalProvider(
                 LocalScreenshotFallbacks provides details.screenshotFallbacks,
             ) { screenshots(frames) }
@@ -146,11 +151,11 @@ internal fun TitleSections(
                 expanded = relatedExpanded,
                 onToggle = { onRelatedExpandedChange(!relatedExpanded) },
                 compact = windowWidth < 680.dp,
-                onOpenAnime = { id, focusKey -> if (id > 0 && id != details.id) onOpenAnime(id, focusKey) },
+                onOpenAnime = openRelated,
                 focus = relatedFocus,
             )
-            DetailsFocusBlock.Recommendations -> similar()
-            DetailsFocusBlock.Comments -> comments()
+            DetailsFocusBlock.Recommendations -> (combinedFailure ?: similar)()
+            DetailsFocusBlock.Comments -> (combinedFailure ?: comments)()
         }
     }
 }

@@ -102,28 +102,37 @@ private fun CollectionPickerRow(item: AnimeCollectionSummary, count: Int?, modif
                 item.title.ifBlank { uiText(R.string.collection_untitled) }, style = MaterialTheme.typography.titleSmall,
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
-            val hasDetails = count != null || item.ownerName.isNotBlank()
-            if (item.isPublic == false || hasDetails) Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(YummySpacing.xs),
-            ) {
-                if (item.isPublic == false) {
-                    Icon(Icons.Default.Lock, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
-                    CommunityCaption(uiText(R.string.collection_private))
-                    if (hasDetails) VerticalDivider(Modifier.padding(horizontal = YummySpacing.xs).height(12.dp))
-                }
-                if (count != null) CommunityCaption(uiText(R.string.collection_size, count))
-                if (item.ownerName.isNotBlank()) {
-                    Text(
-                        if (count == null) item.ownerName else "· ${item.ownerName}",
-                        Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+            CollectionPickerDetails(item, count)
             if (item.description.isNotBlank()) {
                 Text(item.description, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }
+}
+
+@Composable
+private fun CollectionPickerDetails(item: AnimeCollectionSummary, count: Int?) {
+    val hasDetails = count != null || item.ownerName.isNotBlank()
+    if (item.isPublic != false && !hasDetails) return
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(YummySpacing.xs),
+    ) {
+        if (item.isPublic == false) PrivateCollectionLabel(hasDetails)
+        if (count != null) CommunityCaption(uiText(R.string.collection_size, count))
+        if (item.ownerName.isNotBlank()) {
+            Text(
+                if (count == null) item.ownerName else "· ${item.ownerName}",
+                Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PrivateCollectionLabel(hasDetails: Boolean) {
+    Icon(Icons.Default.Lock, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+    CommunityCaption(uiText(R.string.collection_private))
+    if (hasDetails) VerticalDivider(Modifier.padding(horizontal = YummySpacing.xs).height(12.dp))
 }

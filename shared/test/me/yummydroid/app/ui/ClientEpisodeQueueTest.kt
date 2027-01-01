@@ -8,6 +8,8 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import me.yummydroid.app.PlaybackQualityPreferences
 import me.yummydroid.app.data.OfflineVideoFile
+import me.yummydroid.app.data.PlaybackProgress
+import me.yummydroid.app.data.matchingEpisodeKey
 import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.SourceQuality
 import me.yummydroid.app.data.VideoVariant
@@ -20,6 +22,29 @@ class ClientEpisodeQueueTest {
         episode = number.toString(), index = number, url = "https://example.test/$number.mp4",
         durationSeconds = null, views = 0,
     )
+
+    @Test
+    fun firstEpisodeAndNumberedExtrasKeepSeparateChoicesAndProgress() {
+        val first = episode(1)
+        val saved = PlaybackProgress(first.animeId, first.id, groupKey = first.groupKey, episode = first.episode,
+            positionMs = 41_000, durationMs = 90_000, updatedAtMs = 2)
+        val extras = listOf("OVA #01", "OAD1", "ONA-1", "Special 1").mapIndexed { index, label ->
+            episode(index + 3).copy(episode = label)
+        }
+        val pool = extras + first + episode(2)
+        assertEquals(pool.size, EpisodeCatalog(pool).episodeCount)
+        assertEquals(pool.toSet(), playerEpisodeQueue(first, pool).episodes.toSet())
+        assertEquals(saved, EpisodeProgressIndex(listOf(saved)).progressFor(first))
+        for (extra in extras) {
+            assertNull(EpisodeProgressIndex(listOf(saved)).progressFor(extra))
+            assertEquals(0L, first.playerSelection(extra, 41_000, PreferredQuality.Auto, true).positionMs)
+        }
+        assertEquals(extras.first().matchingEpisodeKey, first.copy(episode = "1 [ova]").matchingEpisodeKey)
+        assertEquals(extras.last().matchingEpisodeKey, first.copy(episode = "Спецвыпуск 01").matchingEpisodeKey)
+        for (label in listOf("Episode 01", "01 [Филлер]", "1 (recap)")) {
+            assertEquals(first.matchingEpisodeKey, first.copy(episode = label).matchingEpisodeKey)
+        }
+    }
 
     @Test
     fun qualityReplayAndEpisodeChangesNeverOverwriteTheManualSource() {

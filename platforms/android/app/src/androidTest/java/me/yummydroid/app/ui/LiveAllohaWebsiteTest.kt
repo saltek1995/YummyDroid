@@ -31,6 +31,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicInteger
 import java.io.ByteArrayInputStream
+import java.io.File
 
 /**
  * Opt-in browser-player comparator. This deliberately uses one real WebView and does not invoke
@@ -59,7 +60,7 @@ class LiveAllohaWebsiteTest {
         val suppressEvents = args.getString("liveSuppressEvents") == "true"
         val captureGate = args.getString("liveCaptureGate")?.also {
             require(it.matches(Regex("[A-Za-z0-9_-]{1,64}")))
-        }?.let { java.io.File(InstrumentationRegistry.getInstrumentation().targetContext.filesDir, it) }
+        }?.let { File(InstrumentationRegistry.getInstrumentation().targetContext.filesDir, it) }
         captureGate?.delete()
         val webViewRef = AtomicReference<WebView?>()
         val snapshot = AtomicReference(PlayerSnapshot())
@@ -75,48 +76,67 @@ class LiveAllohaWebsiteTest {
                         webView.webViewClient = stoppingClient(terminal, terminalReason, sourceHost,
                             suppressEvents, suppressedEvents)
                         webViewRef.set(webView)
-                        val startupDelay = args.getString("liveStartupDelayMs")?.toLongOrNull()?.coerceIn(0L, 15_000L) ?: 0L
-                        if (captureGate != null) {
-                            webView.loadUrl("about:blank")
-                            Log.i(LOG_TAG, "captureGateWaiting=true")
-                        } else webView.postDelayed({
-                            if (webViewRef.get() === webView) loadPlayerFrame(webView, sourceUrl)
-                        }, startupDelay)
+                        startWhenReady(webView, webViewRef, sourceUrl, captureGate)
                     }
                 })
             }
             if (captureGate != null) {
-                val gateDeadline = SystemClock.elapsedRealtime() + 180_000L
-                while (!captureGate.exists() && SystemClock.elapsedRealtime() < gateDeadline) Thread.sleep(100L)
-                check(captureGate.exists()) { "Capture was not armed; no provider navigation performed" }
-                captureGate.delete()
-                Log.i(LOG_TAG, "captureGateReleased=true")
+                awaitCaptureGate(captureGate)
                 onMain { loadPlayerFrame(requireNotNull(webViewRef.get()), sourceUrl) }
             }
             waitForPlayback(webViewRef, snapshot, terminal, terminalReason)
             assertTrue("website request failed: ${terminalReason.get()}", !terminal.get())
-            val final = snapshot.get()
-            val minutes = requestedMinutes()
-            assertTrue("insufficient safe player progress: ${final.positionMs}",
-                if (startupOnly()) final.durationMs >= 600_000L && final.positionMs >= 15_000L
-                else if (fullEpisode()) final.completed else final.completed || final.positionMs >= minutes * 60_000L)
-            if (final.completed) Thread.sleep(10_000L) // Capture the site's own end-of-view flush.
+            assertProgress(snapshot.get())
             if (suppressEvents) assertTrue("No /events POST was suppressed", suppressedEvents.get() >= 3)
         } finally {
             Log.i(LOG_TAG, "suppressedEvents=${suppressedEvents.get()}")
-            onMain {
-                scriptHandler?.let(::removeDocumentStartScript)
-                webViewRef.getAndSet(null)?.let { view ->
-                    view.stopLoading()
-                    view.removeJavascriptInterface(SNAPSHOT_BRIDGE)
-                    view.loadUrl("about:blank")
-                    view.removeAllViews()
-                    view.destroy()
-                }
-            }
+            onMain { disposeWebView(scriptHandler, webViewRef) }
             compose.runOnIdle { visible.value = false }
             compose.waitForIdle()
         }
+    }
+
+    private fun disposeWebView(scriptHandler: Any?, webViewRef: AtomicReference<WebView?>) {
+        scriptHandler?.let(::removeDocumentStartScript)
+        webViewRef.getAndSet(null)?.let { view ->
+            view.stopLoading()
+            view.removeJavascriptInterface(SNAPSHOT_BRIDGE)
+            view.loadUrl("about:blank")
+            view.removeAllViews()
+            view.destroy()
+        }
+    }
+
+    private fun startWhenReady(
+        webView: WebView,
+        webViewRef: AtomicReference<WebView?>,
+        sourceUrl: String,
+        captureGate: File?,
+    ) {
+        val startupDelay = InstrumentationRegistry.getArguments().getString("liveStartupDelayMs")
+            ?.toLongOrNull()?.coerceIn(0L, 15_000L) ?: 0L
+        if (captureGate != null) {
+            webView.loadUrl("about:blank")
+            Log.i(LOG_TAG, "captureGateWaiting=true")
+        } else webView.postDelayed({
+            if (webViewRef.get() === webView) loadPlayerFrame(webView, sourceUrl)
+        }, startupDelay)
+    }
+
+    private fun awaitCaptureGate(captureGate: File) {
+        val gateDeadline = SystemClock.elapsedRealtime() + 180_000L
+        while (!captureGate.exists() && SystemClock.elapsedRealtime() < gateDeadline) Thread.sleep(100L)
+        check(captureGate.exists()) { "Capture was not armed; no provider navigation performed" }
+        captureGate.delete()
+        Log.i(LOG_TAG, "captureGateReleased=true")
+    }
+
+    private fun assertProgress(final: PlayerSnapshot) {
+        val minutes = requestedMinutes()
+        assertTrue("insufficient safe player progress: ${final.positionMs}",
+            if (startupOnly()) final.hasStarted()
+            else if (fullEpisode()) final.completed else final.completed || final.positionMs >= minutes * 60_000L)
+        if (final.completed) Thread.sleep(10_000L) // Capture the site's own end-of-view flush.
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -148,8 +168,7 @@ class LiveAllohaWebsiteTest {
                     terminal.set(true)
                 }
                 if (terminal.get()) return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
-                if (suppressEvents && request.url.scheme == "https" && request.url.host == sourceHost &&
-                    request.url.path == "/events" && request.method == "POST") {
+                if (suppressEvents && request.isEventPost(sourceHost)) {
                     Log.i(LOG_TAG, "suppressedEvents=${suppressedEvents.incrementAndGet()}")
                     return WebResourceResponse("application/json", "UTF-8", ByteArrayInputStream("{}".toByteArray()))
                 }
@@ -187,6 +206,9 @@ class LiveAllohaWebsiteTest {
             }
         }
 
+    private fun WebResourceRequest.isEventPost(sourceHost: String) =
+        url.scheme == "https" && url.host == sourceHost && url.path == "/events" && method == "POST"
+
     private fun waitForPlayback(
         webViewRef: AtomicReference<WebView?>,
         snapshot: AtomicReference<PlayerSnapshot>,
@@ -198,40 +220,45 @@ class LiveAllohaWebsiteTest {
         val startupDeadline = started + STARTUP_TIMEOUT_MS
         val deadline = started + if (fullEpisode()) 40 * 60_000L else requiredMs + 3 * 60_000L
         var nextLog = 0L
-        var previousPosition = 0L
-        var previousObservationAt = started
-        var playedMs = 0L
+        val progress = ObservedPlayback(started)
         while (SystemClock.elapsedRealtime() < deadline && !terminal.get()) {
             if (webViewRef.get() == null) break
             if (SystemClock.elapsedRealtime() >= nextLog) {
-                val value = snapshot.get()
-                Log.i(LOG_TAG, "position=${value.positionMs} buffer=${value.bufferedMs} ready=${value.readyState} " +
-                    "paused=${value.paused} size=${value.width}x${value.height} opens=${value.socketOpens} closes=${value.socketCloses} code=${value.closeCode} " +
-                    "configs=${value.configUpdates} versions=${value.tokenVersions} sends=${value.sends} " +
-                    "currentTimes=${value.currentTimes} terminal=${reason.get()}")
+                logPlayback(snapshot.get(), reason.get())
                 nextLog = SystemClock.elapsedRealtime() + 30_000L
             }
             val value = snapshot.get()
-            if (startupOnly() && value.durationMs >= 600_000L && value.positionMs >= 15_000L) return
-            val observedAt = SystemClock.elapsedRealtime()
-            val delta = value.positionMs - previousPosition
-            if (delta in 1..(observedAt - previousObservationAt + 1_500L)) playedMs += delta
-            previousPosition = value.positionMs
-            previousObservationAt = observedAt
-            if (value.completed) {
-                assertTrue("Playback skipped part of the episode: played=$playedMs duration=${value.durationMs}",
-                    !fullEpisode() || playedMs >= value.durationMs - 10_000L)
-                Log.i(LOG_TAG, "episodeCompleted=true playedMs=$playedMs durationMs=${value.durationMs}")
-                return
-            }
-            if (!fullEpisode() && value.positionMs >= requiredMs) return
-            if (value.positionMs < 1_000L && SystemClock.elapsedRealtime() >= startupDeadline) {
+            if (progressReached(value, progress, requiredMs)) return
+            if (value.startupTimedOut(startupDeadline)) {
                 reason.compareAndSet(null, "startup-no-video")
                 terminal.set(true)
                 return
             }
             Thread.sleep(1_000L)
         }
+    }
+
+    private fun progressReached(value: PlayerSnapshot, progress: ObservedPlayback, requiredMs: Long): Boolean {
+        if (startupOnly() && value.hasStarted()) return true
+        progress.record(value.positionMs, SystemClock.elapsedRealtime())
+        if (!value.completed) return !fullEpisode() && value.positionMs >= requiredMs
+        val playedMs = progress.playedMs
+        assertTrue("Playback skipped part of the episode: played=$playedMs duration=${value.durationMs}",
+            !fullEpisode() || playedMs >= value.durationMs - 10_000L)
+        Log.i(LOG_TAG, "episodeCompleted=true playedMs=$playedMs durationMs=${value.durationMs}")
+        return true
+    }
+
+    private fun PlayerSnapshot.hasStarted() = durationMs >= 600_000L && positionMs >= 15_000L
+
+    private fun PlayerSnapshot.startupTimedOut(deadline: Long) =
+        positionMs < 1_000L && SystemClock.elapsedRealtime() >= deadline
+
+    private fun logPlayback(value: PlayerSnapshot, reason: String?) {
+        Log.i(LOG_TAG, "position=${value.positionMs} buffer=${value.bufferedMs} ready=${value.readyState} " +
+            "paused=${value.paused} size=${value.width}x${value.height} opens=${value.socketOpens} closes=${value.socketCloses} code=${value.closeCode} " +
+            "configs=${value.configUpdates} versions=${value.tokenVersions} sends=${value.sends} " +
+            "currentTimes=${value.currentTimes} terminal=$reason")
     }
 
     private fun requestedMinutes() = InstrumentationRegistry.getArguments().getString("liveMinutes")
@@ -266,12 +293,6 @@ class LiveAllohaWebsiteTest {
             allow="accelerometer *; autoplay *; clipboard-write *; encrypted-media *; gyroscope *; picture-in-picture *; fullscreen *" allowfullscreen></iframe></body></html>
         """.trimIndent()
         webView.loadDataWithBaseURL(DEFAULT_SITE_BASE_URL, html, "text/html", "UTF-8", null)
-    }
-
-    private fun <T> onMain(block: () -> T): T {
-        var result: Result<T>? = null
-        InstrumentationRegistry.getInstrumentation().runOnMainSync { result = runCatching(block) }
-        return requireNotNull(result).getOrThrow()
     }
 
     private data class PlayerSnapshot(

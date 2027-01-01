@@ -8,6 +8,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import me.yummydroid.app.data.PlayerBufferPreset
+import me.yummydroid.app.player.PlaybackSample
 import me.yummydroid.app.player.PlaybackStallTracker
 import me.yummydroid.app.player.PlaybackWait
 import me.yummydroid.app.player.isPlaybackEndCloseOrBuffered
@@ -19,9 +20,9 @@ class PlayerBufferFallbackTest {
     @Test
     fun castBufferingDoesNotTreatIdlePhoneNetworkAsAStall() {
         val timeout = playbackNetworkStallTimeoutMs(6_000L, isLoading = false, remote = true)
-        val tracker = PlaybackStallTracker(0L, 0L, 0L)
-        assertFalse(tracker.isStalled(24_000L, 0L, 0L, true, timeout))
-        assertTrue(tracker.isStalled(60_000L, 0L, 0L, true, timeout))
+        val tracker = PlaybackStallTracker(0L, PlaybackSample(0L, 0L))
+        assertFalse(tracker.isStalled(24_000L, PlaybackSample(0L, 0L), true, timeout))
+        assertTrue(tracker.isStalled(60_000L, PlaybackSample(0L, 0L), true, timeout))
     }
 
     @Test

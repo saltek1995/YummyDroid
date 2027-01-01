@@ -100,13 +100,15 @@ fun Throwable.canDeferAccountEdit(connected: Boolean = true): Boolean = isOfflin
 
 fun Throwable.isOfflineTransportFailure(connected: Boolean = true): Boolean {
     val causes = generateSequence(this) { it.cause }.take(8)
-    if (causes.any {
-        it is CommittedMutationRefreshException || it is CaptchaRequiredException ||
-            it is ApiHttpException || it is CancellationException
-    }) return false
-    return !connected || causes.any {
-        it is UnknownHostException || it is SocketException || it is SocketTimeoutException || it is EOFException
+    var offline = !connected
+    for (cause in causes) {
+        when (cause) {
+            is CommittedMutationRefreshException, is CaptchaRequiredException,
+            is ApiHttpException, is CancellationException -> return false
+            is UnknownHostException, is SocketException, is SocketTimeoutException, is EOFException -> offline = true
+        }
     }
+    return offline
 }
 
 /** Hosts can bracket writes with cache invalidation and recheck the session before supplying a token. */
@@ -153,38 +155,34 @@ class ClientOfflineAccountActions(
         replayLock.withLock {
             waitingForNetwork = false
             val session = sessionFor(profileId) ?: return@withLock 0
-            val file = file(profileId)
+            val queue = ReplayQueue(file(profileId), fileLock, ::decodeActions) { it.encodeAppJson() }
             while (true) {
                 currentCoroutineContext().ensureActive()
-                // A callback can suspend while another screen replaces the next edit.
-                val action = synchronized(fileLock) { file.readActions().firstOrNull() } ?: break
+                val action = queue.snapshot().firstOrNull() ?: return@withLock 0
                 if (!connected() || sessionFor(profileId)?.token != session.token) break
-                var refreshFailure: Throwable? = null
-                val confirmedMark = try {
-                    send(session, action)
-                } catch (committed: CommittedMutationRefreshException) {
-                    // The PUT/DELETE succeeded. Only the subsequent GET failed.
-                    refreshFailure = committed.cause
-                    null
-                } catch (failure: Exception) {
-                    failure.propagateCancellation()
-                    currentCoroutineContext().ensureActive()
-                    waitingForNetwork = failure.isOfflineTransportFailure()
-                    return@withLock synchronized(fileLock) { file.readActions().size }
-                }
-                val acknowledged = synchronized(fileLock) {
-                    // An edit can supersede an in-flight write. Only acknowledge the exact head we sent.
-                    val latest = file.readActions()
-                    if (latest.firstOrNull() != action) return@synchronized false
-                    file.writeJson(latest.drop(1))
-                    true
-                }
+                val confirmed = replay(session, action) ?: break
+                // A changed head supersedes this response. The callback may enqueue a new head too.
+                val removed = queue.acknowledge(action, requireHead = true)
                 currentCoroutineContext().ensureActive()
-                if (acknowledged && sessionFor(profileId)?.token == session.token) onApplied(action, confirmedMark)
-                refreshFailure?.propagateCancellation()
+                if (removed && sessionFor(profileId)?.token == session.token) onApplied(action, confirmed.mark)
+                confirmed.refreshFailure?.propagateCancellation()
             }
-            synchronized(fileLock) { file.readActions().size }
+            queue.snapshot().size
         }
+    }
+
+    private class ConfirmedEdit(val mark: UserAnimeMark?, val refreshFailure: Throwable? = null)
+
+    private suspend fun replay(session: ClientAuthSession, action: OfflineAccountAction): ConfirmedEdit? = try {
+        ConfirmedEdit(send(session, action))
+    } catch (committed: CommittedMutationRefreshException) {
+        // The PUT/DELETE succeeded. Acknowledge it before propagating cancellation of the subsequent GET.
+        ConfirmedEdit(null, committed.cause)
+    } catch (failure: Exception) {
+        failure.propagateCancellation()
+        currentCoroutineContext().ensureActive()
+        waitingForNetwork = failure.isOfflineTransportFailure()
+        null
     }
 
     // Coroutine stack-trace recovery can wrap the original refresh exception at a dispatcher boundary.
@@ -213,10 +211,12 @@ class ClientOfflineAccountActions(
         animeId > 0 && (this !is OfflineAccountAction.Rating || rating == rating.normalizedRating())
 
     // Fail closed on damaged or newer data. Treating an unreadable queue as empty would erase pending edits.
-    private fun File.readActions(): List<OfflineAccountAction> {
-        if (!exists()) return emptyList()
+    private fun File.readActions(): List<OfflineAccountAction> =
+        if (exists()) decodeActions(readText()) else emptyList()
+
+    private fun decodeActions(text: String): List<OfflineAccountAction> {
         val actions = try {
-            AppJson.decodeFromString<List<OfflineAccountAction>>(readText())
+            AppJson.decodeFromString<List<OfflineAccountAction>>(text)
         } catch (error: IllegalArgumentException) {
             throw IOException("Cannot read pending account changes.", error)
         }

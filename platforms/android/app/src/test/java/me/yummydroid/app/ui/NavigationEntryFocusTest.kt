@@ -12,19 +12,10 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.test.assertIsFocused
-import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
-import org.junit.Rule
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = ComposeTestApplication::class)
-class NavigationEntryFocusTest {
-    @get:Rule val compose = createComposeRule()
-
+class NavigationEntryFocusTest : RobolectricComposeFixture() {
     @Test
     fun keyboardEntryWaitsForAnActiveLayerAndRespectsDialogOwnership() {
         val controller = AppNavigationController()

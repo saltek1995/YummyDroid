@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.core.net.toUri
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import okhttp3.OkHttpClient
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlinx.coroutines.currentCoroutineContext
@@ -12,8 +13,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+private const val SUBTITLE_CACHE_DIR = "subtitle_streams"
+
 fun clearSubtitleCache(cacheDir: File) = SubtitleCacheAccess.clear {
-    File(cacheDir, "subtitle_streams").deleteRecursively()
+    File(cacheDir, SUBTITLE_CACHE_DIR).clearCacheChildren()
 }
 
 // SubtitleCacheFiles
@@ -24,22 +27,23 @@ internal fun File.subtitleTextOrNull(): String? = withStorageFilePublicationLock
 
 internal fun File.writeVerifiedSubtitleCacheFile(text: String, mimeType: String): Boolean {
     val directory = parentFile ?: return false
-    if (!directory.exists() && !directory.mkdirs()) return false
     val bytes = text.toByteArray(Charsets.UTF_8)
     val tempFile = File(directory, "$name.${System.nanoTime()}.tmp")
 
     return try {
+        // Validate once using the final extension, before replacing the previous cache.
+        if (!bytes.toString(Charsets.UTF_8).hasSubtitleCues(mimeType, name)) return false
+        if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) return false
         tempFile.writeSynced(bytes)
-        check(tempFile.matchesSubtitleCache(bytes, mimeType))
+        check(tempFile.matchesSubtitleBytes(bytes))
         withStorageFilePublicationLock {
             replaceAtomicallyWith(tempFile)
-            matchesSubtitleCache(bytes, mimeType)
+            matchesSubtitleBytes(bytes)
         }
     } catch (failure: Throwable) {
+        runCatching { tempFile.delete() }
         failure.throwIfCancellation()
         false
-    } finally {
-        runCatching { tempFile.delete() }
     }
 }
 
@@ -50,12 +54,8 @@ private fun File.writeSynced(bytes: ByteArray) {
     }
 }
 
-private fun File.matchesSubtitleCache(bytes: ByteArray, mimeType: String): Boolean {
-    if (!isFile || length() != bytes.size.toLong()) return false
-    val storedBytes = readBytes()
-    return storedBytes.contentEquals(bytes) &&
-        storedBytes.toString(Charsets.UTF_8).hasSubtitleCues(mimeType = mimeType, uri = name)
-}
+private fun File.matchesSubtitleBytes(bytes: ByteArray): Boolean =
+    isFile && length() == bytes.size.toLong() && readBytes().contentEquals(bytes)
 
 internal fun File.hasSubtitleCues(mimeType: String? = null): Boolean {
     return subtitleTextOrNull()?.hasSubtitleCues(mimeType = mimeType, uri = name) == true
@@ -232,7 +232,7 @@ internal class SubtitleTrackMaterializer(
         kotlinx.coroutines.currentCoroutineContext()[SubtitlePreparation]?.takeIf { usePreparation }?.let { preparation ->
             val response = preparation.response(url, headers)
             if (response == null || !response.isSuccessful || response.body.isEmpty()) {
-                throw java.io.IOException("Optional subtitle is unavailable")
+                throw IOException("Optional subtitle is unavailable")
             }
             return response.bodyString()
         }
@@ -257,15 +257,18 @@ internal class SubtitleTrackMaterializer(
         return currentTimeMs() - lastModified() <= SUBTITLE_CACHE_TTL_MS
     }
 
+    // Access under the same publication lock as the cache files. Reads still check each file's TTL.
+    private var lastCleanupMs: Long? = null
+
     private fun cleanupOldSubtitleFiles(directory: File?) {
         val now = currentTimeMs()
-        directory
-            ?.listFiles { file -> file.isFile && file.name.startsWith(SUBTITLE_CACHE_FILE_PREFIX) }
-            ?.forEach { file ->
-                if (now - file.lastModified() > SUBTITLE_CACHE_TTL_MS) {
-                    runCatching { file.delete() }
-                }
-            }
+        val last = lastCleanupMs
+        if (last != null && now - last in 0L until CLEANUP_INTERVAL_MS) return
+        val entries = directory?.listFiles { _, name -> name.startsWith(SUBTITLE_CACHE_FILE_PREFIX) } ?: return
+        lastCleanupMs = now
+        for (file in entries) {
+            if (now - file.lastModified() > SUBTITLE_CACHE_TTL_MS && file.isFile) file.delete()
+        }
     }
 
     private fun ResolvedSubtitleTrack.withSubtitleCacheFile(
@@ -285,7 +288,7 @@ internal class SubtitleTrackMaterializer(
     }
 
     private companion object {
-        const val SUBTITLE_CACHE_DIR = "subtitle_streams"
+        const val CLEANUP_INTERVAL_MS = 10L * 60L * 1000L
         const val SUBTITLE_CACHE_FILE_PREFIX = "subtitle_"
         const val SUBTITLE_CACHE_TTL_MS = 6L * 60L * 60L * 1000L
         const val WEBVTT_HEADER_MIN_BYTES = 8L

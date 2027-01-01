@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,6 +39,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import me.yummydroid.app.InputAction
@@ -124,12 +126,9 @@ private fun searchRemoteInputPolicy(
         if (focusState.auxiliaryFocused || event.type != KeyEventType.KeyDown) false else {
             val command = resolveSearchRemoteInputCommand(
                 action = inputActionForKeyCode(event.nativeKeyEvent.keyCode),
-                focusedHistoryIndex = focusState.focusedHistoryIndex,
-                inputFocused = focusState.inputFocused,
-                micFocused = focusState.micFocused,
-                visibleHistoryCount = visibleHistory.size,
+                focus = focusState,
+                visibleHistory = visibleHistory.indices,
                 historyFocusRequesterCount = historyFocusRequesters.size,
-                clearFocused = focusState.clearFocused,
                 hasQuery = actions.draft.isNotEmpty(),
             )
             remoteInputExecutor.execute(command)
@@ -146,17 +145,11 @@ private fun SearchDialogPanel(state: ClientSearchState, onLaunchVoiceSearch: () 
         SearchDialogBackdrop(actions::dismissSearch)
         val window = currentWindowSizeDp()
         val short = window.height < 360.dp || (actions.layout == SearchLayout.Phone && window.height < window.width)
-        val gutter = if (actions.isTelevision) 40.dp else if (window.width < 320.dp) 6.dp else 16.dp
-        val margin = maxOf(gutter, (window.width - 680.dp) / 2)
-        val top = if (short) 0.dp else 12.dp
-        val camera = currentTopCutout(top, top + 64.dp)
-            ?.takeIf { it.left < window.width - margin && it.right > margin }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .systemBarsPadding().imePadding()
-                .padding(start = gutter, end = gutter, top = camera?.bottom ?: top,
-                    bottom = if (short) 0.dp else 22.dp),
+                .padding(searchPanelPadding(window, actions.isTelevision, short)),
             contentAlignment = Alignment.TopCenter,
         ) {
             Surface(
@@ -186,6 +179,16 @@ private fun SearchDialogPanel(state: ClientSearchState, onLaunchVoiceSearch: () 
             }
         }
     }
+}
+
+@Composable
+private fun searchPanelPadding(window: DpSize, isTelevision: Boolean, short: Boolean): PaddingValues {
+    val gutter = if (isTelevision) 40.dp else if (window.width < 320.dp) 6.dp else 16.dp
+    val margin = maxOf(gutter, (window.width - 680.dp) / 2)
+    val top = if (short) 0.dp else 12.dp
+    val camera = currentTopCutout(top, top + 64.dp)
+        ?.takeIf { it.left < window.width - margin && it.right > margin }
+    return PaddingValues(start = gutter, end = gutter, top = camera?.bottom ?: top, bottom = if (short) 0.dp else 22.dp)
 }
 
 @Composable
@@ -260,29 +263,21 @@ private class SearchRemoteInputExecutor(
 
 internal fun resolveSearchRemoteInputCommand(
     action: InputAction?,
-    focusedHistoryIndex: Int,
-    visibleHistoryCount: Int,
+    focus: SearchDialogFocusState,
+    visibleHistory: IntRange,
     historyFocusRequesterCount: Int,
-    inputFocused: Boolean,
-    micFocused: Boolean,
-    clearFocused: Boolean = false,
     hasQuery: Boolean = false,
 ): SearchRemoteInputCommand = when (action) {
-    InputAction.Up -> resolveSearchUpCommand(focusedHistoryIndex, inputFocused, micFocused)
-    InputAction.Down -> resolveSearchDownCommand(focusedHistoryIndex, historyFocusRequesterCount)
-    InputAction.Left -> if (clearFocused) SearchRemoteInputCommand.FocusInput
-        else resolveSearchLeftCommand(focusedHistoryIndex, inputFocused, micFocused)
+    InputAction.Up -> focus.resolveSearchUpCommand()
+    InputAction.Down -> resolveSearchDownCommand(focus.focusedHistoryIndex, historyFocusRequesterCount)
+    InputAction.Left -> if (focus.clearFocused) SearchRemoteInputCommand.FocusInput else focus.resolveSearchLeftCommand()
     InputAction.Right -> when {
-        micFocused -> SearchRemoteInputCommand.FocusInput
-        inputFocused && !clearFocused && hasQuery -> SearchRemoteInputCommand.FocusClear
+        focus.micFocused -> SearchRemoteInputCommand.FocusInput
+        focus.inputFocused && !focus.clearFocused && hasQuery -> SearchRemoteInputCommand.FocusClear
         else -> SearchRemoteInputCommand.None
     }
-    InputAction.Confirm -> if (clearFocused) SearchRemoteInputCommand.ClearQuery else resolveSearchConfirmCommand(
-        focusedHistoryIndex = focusedHistoryIndex,
-        visibleHistoryCount = visibleHistoryCount,
-        inputFocused = inputFocused,
-        micFocused = micFocused,
-    )
+    InputAction.Confirm -> if (focus.clearFocused) SearchRemoteInputCommand.ClearQuery
+        else focus.resolveSearchConfirmCommand(visibleHistory)
     InputAction.Play,
     InputAction.Pause,
     InputAction.PlayPause,
@@ -292,11 +287,7 @@ internal fun resolveSearchRemoteInputCommand(
     null -> SearchRemoteInputCommand.None
 }
 
-private fun resolveSearchUpCommand(
-    focusedHistoryIndex: Int,
-    inputFocused: Boolean,
-    micFocused: Boolean,
-): SearchRemoteInputCommand {
+private fun SearchDialogFocusState.resolveSearchUpCommand(): SearchRemoteInputCommand {
     return when {
         focusedHistoryIndex > 0 -> SearchRemoteInputCommand.FocusHistory(
             index = focusedHistoryIndex - 1,
@@ -322,11 +313,7 @@ private fun resolveSearchDownCommand(
     }
 }
 
-private fun resolveSearchLeftCommand(
-    focusedHistoryIndex: Int,
-    inputFocused: Boolean,
-    micFocused: Boolean,
-): SearchRemoteInputCommand {
+private fun SearchDialogFocusState.resolveSearchLeftCommand(): SearchRemoteInputCommand {
     return when {
         inputFocused -> SearchRemoteInputCommand.FocusMic
         !micFocused && focusedHistoryIndex < 0 -> SearchRemoteInputCommand.FocusMic
@@ -334,16 +321,10 @@ private fun resolveSearchLeftCommand(
     }
 }
 
-private fun resolveSearchConfirmCommand(
-    focusedHistoryIndex: Int,
-    visibleHistoryCount: Int,
-    inputFocused: Boolean,
-    micFocused: Boolean,
-): SearchRemoteInputCommand {
+private fun SearchDialogFocusState.resolveSearchConfirmCommand(visibleHistory: IntRange): SearchRemoteInputCommand {
+    val index = focusedHistoryIndex
     return when {
-        focusedHistoryIndex in 0 until visibleHistoryCount -> {
-            SearchRemoteInputCommand.SelectHistory(focusedHistoryIndex)
-        }
+        index in visibleHistory -> SearchRemoteInputCommand.SelectHistory(index)
         micFocused -> SearchRemoteInputCommand.LaunchVoiceSearch
         inputFocused -> SearchRemoteInputCommand.SubmitCurrentQuery
         else -> SearchRemoteInputCommand.FocusInput

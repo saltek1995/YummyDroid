@@ -13,7 +13,7 @@ import me.yummydroid.app.data.matchingVoiceKey
 class DownloadPlanSelectionTest {
     @Test
     fun qualitySamplingUsesOnlySelectedVoiceSourceAndEpisodesIncludingZero() {
-        val zero = downloadPlanTestVideo(1, "CVH", "Voice A", "0", 720)
+        val zero = planEpisode(1, episode = "0", quality = 720)
         val first = zero.copy(id = 2, episode = "1")
         val outsideRange = zero.copy(id = 3, episode = "100")
         val otherSource = first.copy(id = 4, player = "Kodik")
@@ -31,7 +31,7 @@ class DownloadPlanSelectionTest {
 
     @Test
     fun savedPlanAllowsOnlyTheOriginalVideoEvenIfTheSameProviderOffersAReplacement() {
-        val chosen = downloadPlanTestVideo(1, "CVH", "Voice A", "1", 720)
+        val chosen = planEpisode(1, quality = 720)
         val other = chosen.copy(id = 2, player = "Kodik")
         val videos = listOf(chosen, other)
         val result = buildDownloadPlan(
@@ -61,29 +61,12 @@ class DownloadPlanSelectionTest {
 
     @Test
     fun missingVoiceAndMissingQualityAreCountedSeparately() {
-        val selectedVoiceLowQuality = downloadPlanTestVideo(
-            id = 1,
-            player = "CVH",
-            dubbing = "Voice A",
-            episode = "1",
-            quality = 720,
-        )
-        val otherVoice = downloadPlanTestVideo(
-            id = 2,
-            player = "Kodik",
-            dubbing = "Voice B",
-            episode = "2",
-            quality = 1080,
-        )
+        val selectedVoiceLowQuality = planEpisode(1, quality = 720)
+        val otherVoice = planEpisode(2, episode = "2", player = "Kodik", dubbing = "Voice B")
 
-        val result = buildDownloadPlan(
-            animeId = 100,
-            animeTitle = "Anime",
+        val result = testDownloadPlan(
             videos = listOf(selectedVoiceLowQuality, otherVoice),
-            acceptableQualities = listOf(PreferredQuality.P1080),
-            selectedVoiceKeys = setOf(selectedVoiceLowQuality.matchingVoiceKey),
-            voiceOrder = listOf(selectedVoiceLowQuality.matchingVoiceKey),
-            onlyMissing = false,
+            voices = listOf(selectedVoiceLowQuality),
         )
 
         assertEquals(1, result.missingSelectedQuality)
@@ -93,17 +76,12 @@ class DownloadPlanSelectionTest {
 
     @Test
     fun episodeSelectionCountsExcludedEpisodes() {
-        val first = downloadPlanTestVideo(id = 1, player = "CVH", dubbing = "Voice A", episode = "1", quality = 1080)
-        val second = downloadPlanTestVideo(id = 2, player = "CVH", dubbing = "Voice A", episode = "2", quality = 1080)
+        val first = planEpisode(1)
+        val second = planEpisode(2, episode = "2")
 
-        val result = buildDownloadPlan(
-            animeId = 100,
-            animeTitle = "Anime",
+        val result = testDownloadPlan(
             videos = listOf(first, second),
-            acceptableQualities = listOf(PreferredQuality.P1080),
-            selectedVoiceKeys = setOf(first.matchingVoiceKey),
-            voiceOrder = listOf(first.matchingVoiceKey),
-            onlyMissing = false,
+            voices = listOf(first),
             episodeSelectionsByVoice = mapOf(
                 first.matchingVoiceKey to DownloadEpisodeSelection(listOf(1..1)),
             ),

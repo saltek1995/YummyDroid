@@ -30,7 +30,7 @@ data class VideoSubscription(
 
 // VideoSubscriptionMatching
 // The API can list both subtitles and a dub from the same studio, or just "Субтитры".
-private fun String.isSubtitleLabel(): Boolean =
+internal fun String.isSubtitleLabel(): Boolean =
     trim().startsWith("Субтитры", ignoreCase = true) || trim().startsWith("Subtitles", ignoreCase = true)
 
 internal fun String.subscriptionVoiceKey(): String {
@@ -113,6 +113,3 @@ fun VideoSubscription.matchesVideoPlayer(video: VideoVariant): Boolean {
 
 fun VideoSubscription.matchesVideo(video: VideoVariant): Boolean =
     matchesVideoPlayer(video) && matchingVoiceKey.isNotBlank() && matchingVoiceKey == video.subscriptionVoiceKey
-
-val VideoSubscription.matchingPlayerKey: String
-    get() = player.cleanVideoSourceLabel().normalizedVoiceKey()

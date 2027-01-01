@@ -112,6 +112,12 @@ internal fun <T> rememberSubtitleEpisode(video: VideoVariant, create: () -> T): 
 internal fun <T : Any> rememberEpisodeSubtitles(video: VideoVariant): SubtitleToolsSession<T> =
     rememberSubtitleEpisode(video) { SubtitleToolsSession() }
 
+private suspend fun SubtitleToolsSession<*>.selectTrack(row: SubtitleRow?, disable: () -> Unit) {
+    if (row == null) disable() else row.select()
+    choice = row?.identity ?: SubtitleChoice.Off
+    open = false
+}
+
 @Composable
 internal fun <T : Any> rememberPlayerSubtitles(
     session: SubtitleToolsSession<T>,
@@ -154,6 +160,7 @@ internal fun <T : Any> rememberPlayerSubtitles(
     }
     suspend fun activate(file: SubtitleFile<T>, id: Int?, remaining: Int?) {
         apply(file.subtitle)
+        session.error = null
         session.file = file
         session.fileSelected = true
         session.onlineFileId = id
@@ -179,21 +186,20 @@ internal fun <T : Any> rememberPlayerSubtitles(
                 delayMs = session.delayMs, onDelay = session::changeDelay,
                 loading = loading, importing = session.busy, failure = session.error,
                 onSelect = { row -> request(SubtitleFailure.Track, row?.requiresNetwork == true) {
-                    if (row == null) disable() else row.select()
-                    session.choice = row?.identity ?: SubtitleChoice.Off
-                    session.open = false
+                    session.selectTrack(row, disable)
                 } },
                 onSelectFile = { request(SubtitleFailure.File) { activate(checkNotNull(session.file), session.onlineFileId, session.downloadsLeft) } },
                 onlineFile = session.onlineFileId != null, downloadsLeft = session.downloadsLeft,
                 onOpenSearch = if (offline) null else ({ searching = true }),
                 onOpenDocument = { request(SubtitleFailure.File) { pick()?.let { activate(it, null, null) } } },
                 retry = retry.takeUnless { offline },
-                onDismiss = { searching = false; session.open = false },
+                onDismiss = {
+                    searching = false
+                    session.error = null
+                    session.open = false
+                },
             )
         }
     }
-    return@key {
-        session.error = null
-        session.open = true
-    }
+    return@key { session.open = true }
 }

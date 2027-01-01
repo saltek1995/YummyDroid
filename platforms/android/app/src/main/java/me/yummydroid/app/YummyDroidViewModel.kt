@@ -132,6 +132,8 @@ class YummyDroidViewModel(
     fun playVideoAt(video: VideoVariant, startPositionMs: Long) = runtime.playVideoAt(video, startPositionMs)
 
     fun selectPlayerVideo(change: me.yummydroid.app.player.PlayerSelection) = runtime.selectPlayerVideo(change)
+    fun selectFrameSelection(change: me.yummydroid.app.player.PlayerSelection, generation: Long) =
+        runtime.selectFrameSelection(change, generation)
 
     fun choosePlayerResumePosition(startPositionMs: Long) = runtime.choosePlayerResumePosition(startPositionMs)
 

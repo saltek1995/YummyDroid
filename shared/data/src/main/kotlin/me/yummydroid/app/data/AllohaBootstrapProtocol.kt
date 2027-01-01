@@ -41,26 +41,32 @@ internal fun JsonObject.withAllohaBootstrapSelection(): JsonObject {
 }
 
 fun parseAllohaBootstrapPage(html: String, pageUrl: String): AllohaBootstrapPage {
-    val user = assignment(html, "userParam")?.let(::scalarObject) ?: unsupported()
-    val token = user["token"]?.trim().orEmpty()
-    val domain = user["domain"]?.trim().orEmpty()
-    if (token.isEmpty() || domain.isEmpty()) unsupported()
-    val movie = assignment(html, "movie")?.let(::scalarObject) ?: unsupported()
-    if (movie["type"]?.trim().isNullOrEmpty()) unsupported()
+    val user = scalarAssignment(html, "userParam", "token", "domain")
+    val movie = scalarAssignment(html, "movie", "type")
+    return AllohaBootstrapPage(
+        userParam = user,
+        fileList = activeFileList(html),
+        movie = movie,
+        viewportSeed = viewportContent(html) ?: unsupported(),
+        bundleUrl = bundleUrl(html, pageUrl) ?: unsupported(),
+    )
+}
+
+private fun scalarAssignment(html: String, name: String, vararg required: String): JsonObject {
+    val expression = assignment(html, name) ?: unsupported()
+    if (!expression.startsWith('{') || !expression.endsWith('}')) unsupported()
+    val fields = scalarObject(expression) ?: unsupported()
+    if (required.any { fields[it].isNullOrBlank() }) unsupported()
+    return JsonObject(fields.mapValues { JsonPrimitive(it.value) })
+}
+
+private fun activeFileList(html: String): JsonObject {
     val fileExpression = assignment(html, "fileList") ?: unsupported()
     val fileArgument = jsonParseArgument(fileExpression) ?: unsupported()
     val fileList = runCatching { VIDEO_RESOLVER_JSON.parseToJsonElement(fileArgument) as? JsonObject }.getOrNull() ?: unsupported()
     val active = fileList["active"] as? JsonObject ?: unsupported()
     if ((active["id"] as? JsonPrimitive)?.contentOrNull.isNullOrBlank()) unsupported()
-    val viewport = viewportContent(html) ?: unsupported()
-    val bundle = bundleUrl(html, pageUrl) ?: unsupported()
-    return AllohaBootstrapPage(
-        userParam = JsonObject(user.mapValues { JsonPrimitive(it.value) }),
-        fileList = fileList,
-        movie = JsonObject(movie.mapValues { JsonPrimitive(it.value) }),
-        viewportSeed = viewport,
-        bundleUrl = bundle,
-    )
+    return fileList
 }
 
 fun extractAllohaBootstrapGuard(
@@ -89,37 +95,37 @@ private fun assignment(source: String, name: String): String? {
     return matches.singleOrNull()
 }
 
-private fun expressionAt(source: String, offset: Int): String? {
+private fun skipWhitespace(source: String, offset: Int): Int {
     var start = offset
-    while (start < source.length && source[start].isWhitespace()) start++
-    return when (source.getOrNull(start)) {
-        '{' -> balanced(source, start, '{', '}')
-        else -> if (source.startsWith("JSON.parse", start)) {
-            val open = source.indexOf('(', start)
-            if (open < 0) null else balanced(source, open, '(', ')')?.let { "JSON.parse$it" }
-        } else null
-    }
+    while (source.getOrNull(start)?.isWhitespace() == true) start++
+    return start
+}
+
+private fun expressionAt(source: String, offset: Int): String? {
+    val start = skipWhitespace(source, offset)
+    if (source.getOrNull(start) == '{') return balanced(source, start, '{', '}')
+    if (!source.startsWith("JSON.parse", start)) return null
+    val open = source.indexOf('(', start)
+    if (open < 0) return null
+    return balanced(source, open, '(', ')')?.let { "JSON.parse$it" }
 }
 
 private fun scalarObject(expression: String): Map<String, String>? {
-    if (!expression.startsWith('{') || !expression.endsWith('}')) return null
     val result = linkedMapOf<String, String>()
-    var index = 1
-    while (index < expression.length - 1) {
-        index = skipSpaceAndComma(expression, index)
-        if (index >= expression.length - 1) break
-        val key = readKey(expression, index) ?: return null
-        index = key.second
-        index = skipSpaceAndComma(expression, index)
-        if (expression.getOrNull(index) != ':') return null
-        index = skipSpaceAndComma(expression, index + 1)
-        val value = readScalar(expression, index)
-        if (value != null) {
-            result[key.first] = value.first
-            index = value.second
+    var index = skipSpaceAndComma(expression, 1)
+    while (index < expression.lastIndex) {
+        val (key, keyEnd) = readKey(expression, index) ?: return null
+        val colon = skipSpaceAndComma(expression, keyEnd)
+        if (expression.getOrNull(colon) != ':') return null
+        val valueStart = skipSpaceAndComma(expression, colon + 1)
+        val value = readScalar(expression, valueStart)
+        val end = if (value != null) {
+            result[key] = value.first
+            value.second
         } else {
-            index = skipValue(expression, index) ?: return null
+            skipValue(expression, valueStart) ?: return null
         }
+        index = skipSpaceAndComma(expression, end)
     }
     return result
 }
@@ -137,13 +143,10 @@ private fun readScalar(source: String, index: Int): Pair<String, Int>? = when (s
 
 private fun jsonParseArgument(expression: String): String? {
     val match = Regex("""^JSON\.parse\s*\(""").find(expression) ?: return null
-    var start = match.range.last + 1
-    while (expression.getOrNull(start)?.isWhitespace() == true) start++
-    val quoted = readQuoted(expression, start) ?: return null
-    var end = quoted.second
-    while (expression.getOrNull(end)?.isWhitespace() == true) end++
-    if (expression.getOrNull(end) != ')' || expression.substring(end + 1).trim().isNotEmpty()) return null
-    return decodeJsString(quoted.first)
+    val start = skipWhitespace(expression, match.range.last + 1)
+    val (argument, end) = readQuoted(expression, start) ?: return null
+    if (expression.substring(end).trim() != ")") return null
+    return decodeJsString(argument)
 }
 
 private fun skipValue(source: String, index: Int): Int? {
@@ -181,36 +184,51 @@ private fun skipSpaceAndComma(source: String, initial: Int): Int {
     return i
 }
 
+private fun String.quoteAt(index: Int): Char? = getOrNull(index)?.takeIf { it in "'\"" }
+
 private fun readQuoted(source: String, start: Int): Pair<String, Int>? {
-    val quote = source.getOrNull(start) ?: return null
-    if (quote != '\'' && quote != '"') return null
+    val quote = source.quoteAt(start) ?: return null
     var i = start + 1
     while (i < source.length) {
-        if (source[i] == '\\') { i += 2; continue }
         if (source[i] == quote) return source.substring(start, i + 1) to i + 1
-        i++
+        i += if (source[i] == '\\') 2 else 1
     }
     return null
 }
 
+private val jsEscapes = mapOf(
+    '\\' to '\\', '\'' to '\'', '"' to '"', '/' to '/',
+    'n' to '\n', 'r' to '\r', 't' to '\t', 'b' to '\b', 'f' to '\u000C',
+)
+
 private fun decodeJsString(raw: String): String? {
-    if (raw.length < 2 || raw.first() != raw.last() || raw.first() !in "'\"") return null
-    val out = StringBuilder(); var i = 1
-    while (i < raw.length - 1) {
-        val c = raw[i++]
-        if (c != '\\') { out.append(c); continue }
-        when (val escape = raw.getOrNull(i++) ?: return null) {
-            '\\' -> out.append('\\'); '\'' -> out.append('\''); '"' -> out.append('"'); '/' -> out.append('/')
-            'n' -> out.append('\n'); 'r' -> out.append('\r'); 't' -> out.append('\t'); 'b' -> out.append('\b'); 'f' -> out.append('\u000C')
-            'x' -> { val hex = raw.substringOrNull(i, i + 2) ?: return null; out.append(hex.toIntOrNull(16)?.toChar() ?: return null); i += 2 }
-            'u' -> { val hex = raw.substringOrNull(i, i + 4) ?: return null; out.append(hex.toIntOrNull(16)?.toChar() ?: return null); i += 4 }
-            else -> return null
-        }
+    if (raw.length < 2 || raw.quoteAt(0) != raw.last()) return null
+    val out = StringBuilder()
+    var start = 1
+    var slash = raw.indexOf('\\', start)
+    while (slash >= 0) {
+        out.append(raw, start, slash)
+        val (character, end) = readJsEscape(raw, slash + 1) ?: return null
+        out.append(character)
+        start = end
+        slash = raw.indexOf('\\', start)
     }
-    return out.toString()
+    return out.append(raw, start, raw.lastIndex).toString()
 }
 
-private fun String.substringOrNull(start: Int, end: Int): String? = if (start <= end && end <= length) substring(start, end) else null
+private fun readJsEscape(raw: String, index: Int): Pair<Char, Int>? {
+    val escape = raw[index]
+    jsEscapes[escape]?.let { return it to index + 1 }
+    val digits = when (escape) {
+        'x' -> 2
+        'u' -> 4
+        else -> return null
+    }
+    val end = index + 1 + digits
+    if (end > raw.lastIndex) return null
+    val code = raw.substring(index + 1, end).toIntOrNull(16) ?: return null
+    return code.toChar() to end
+}
 
 private fun balanced(source: String, start: Int, open: Char, close: Char): String? {
     var depth = 0; var i = start

@@ -74,6 +74,32 @@ class DpadFocusPolicyTest {
     }
 
     @Test
+    fun returningToTitleWithOnlyRootFocusRecoversOnceAndKeepsTheNextKeyForTheButton() {
+        val controller = AppNavigationController()
+        val title = AppScreenKey.Details(7)
+        val window = Any()
+        val play = NavigationFocusTarget({ true }, { null }, { true })
+        val stale = NavigationFocusTarget({ false }, { null }, { true }).also { it.focused = true }
+        controller.registerFocusTarget(window, play)
+        controller.registerFocusTarget(window, stale)
+        controller.contentHasFocus = true
+        var restored = 0
+        controller.registerDpadFocusRecoveryHandler(title) {
+            restored++
+            play.focused = true
+            true
+        }
+        val confirm = InputActionEvent(InputAction.Confirm)
+        controller.enterDialog(window)
+        assertFalse(controller.restoreScreenFocusBeforeDispatch(confirm, title, false))
+        controller.leaveDialog(window)
+        assertTrue(controller.restoreScreenFocusBeforeDispatch(confirm, title, false))
+        assertFalse(controller.restoreScreenFocusBeforeDispatch(confirm, title, false))
+        assertFalse(controller.restoreScreenFocusBeforeDispatch(InputActionEvent(InputAction.Left), title, false))
+        assertEquals(1, restored)
+    }
+
+    @Test
     fun dialogAndPlayerNeverRecoverTheCoveredScreen() {
         val controller = AppNavigationController()
         val dialog = Any()

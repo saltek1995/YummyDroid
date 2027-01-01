@@ -23,6 +23,7 @@ import me.yummydroid.app.data.PlaybackRuntimeSession
 import me.yummydroid.app.data.PlaybackRuntimeState
 import me.yummydroid.app.data.ResolvedSubtitleTrack
 import me.yummydroid.app.player.PLAYBACK_SEEK_BUFFER_GRACE_MS
+import me.yummydroid.app.player.PlaybackSample
 import me.yummydroid.app.player.PlaybackWait
 import me.yummydroid.app.player.PlaybackWatchdog
 import me.yummydroid.app.player.resolvedPlaybackDurationMs
@@ -64,7 +65,10 @@ internal class WindowsVlcEngine(
     private var seeking = false
     private var eventManager: Pointer? = null
     private val attached = mutableListOf<Int>()
-    private var waitingSince = 0L
+    private var observedOutput = frames.output
+    private var sourceHeight: Int? = null
+    private val pictureProgress = VlcPictureProgress()
+    private var resynchronized = false
     private var pendingSubtitle: Int? = null
     private var pendingDelayUs: Long? = null
     private val subtitleFiles = mutableListOf<File>()
@@ -171,6 +175,8 @@ internal class WindowsVlcEngine(
             )
             return@submit
         }
+        // The jump in media time must not be mistaken for advancing audio.
+        pictureProgress.reset()
         session?.seek(target)
         seeking = true
         suppressedUntilMs = nowMs() + PLAYBACK_SEEK_BUFFER_GRACE_MS
@@ -246,10 +252,14 @@ internal class WindowsVlcEngine(
         return result.await()
     }
 
-    internal suspend fun loadSubtitle(track: ResolvedSubtitleTrack): SubtitleDocument {
+    internal suspend fun awaitSubtitleReady(): Boolean {
         // The metadata can be visible before open() has started the provider session or VLC can select a track.
         val ready = state.first { it.phase != VideoPhase.Opening && it.phase != VideoPhase.Buffering }
-        check(ready.phase == VideoPhase.Playing || ready.phase == VideoPhase.Paused)
+        return ready.phase == VideoPhase.Playing || ready.phase == VideoPhase.Paused
+    }
+
+    internal suspend fun loadSubtitle(track: ResolvedSubtitleTrack): SubtitleDocument {
+        check(awaitSubtitleReady())
         val lease = session
         check(input.sessionDescriptor == null || lease != null)
         return track.loadDocument(mediaClient, lease)
@@ -278,7 +288,8 @@ internal class WindowsVlcEngine(
     private fun checkAttachment(snapshot: VideoSnapshot) {
         val request = attachment ?: return
         val id = snapshot.subtitleId
-        if (id >= 0 && id !in request.existingIds && (request.knownId == null || request.knownId == id)) {
+        val matchesRequest = request.knownId == null || request.knownId == id
+        if (id >= 0 && id !in request.existingIds && matchesRequest) {
             attachment = null
             subtitleIds[request.bytes] = id
             request.result.complete(id)
@@ -294,60 +305,12 @@ internal class WindowsVlcEngine(
     }
 
     private fun open(): Pointer {
-        val arguments = buildList {
-            add("--quiet")
-            add("--no-video-title-show")
-            add("--no-osd")
-            // VLC may discard the entire first batch before the memory output sees a frame,
-            // especially when starting partway through a GOP with an audio clock.
-            add("--no-drop-late-frames")
-            // DirectSound adjusts the individual audio buffer. Prevent fallback to MMDevice,
-            // which writes the persistent Windows audio session shared by other player instances.
-            add("--aout=directsound,none")
-            add("--no-volume-save")
-            add("--sub-text-scale=${input.subtitleAppearance.normalized().sizePercent}")
-            // A master with separate audio must stay intact. Start at the requested representation.
-            input.targetHeight?.takeIf { it > 0 }?.let {
-                add("--adaptive-logic=highest")
-                add("--adaptive-maxheight=$it")
-            }
-        }.toTypedArray()
+        val arguments = vlcArguments()
         val vlc = checkNotNull(api.libvlc_new(arguments.size, arguments))
         instance = vlc
         if (input.location.isVlcUri()) require(networkInput || input.location.startsWith("file:", true))
-        if (networkInput) {
-            input.sessionDescriptor?.let { descriptor ->
-                session = descriptor.open(mediaClient)
-                updateSession()
-            }
-            // LibVLC 3 only accepts User-Agent and Referer as native media options.
-            val customHeaders = input.headers.keys.any { !it.equals("User-Agent", true) && !it.equals("Referer", true) }
-            val filterAudio = input.provider.yummyDashAudioRole(input.providerAudioId) != null
-            val segmented = input.location.looksLikeAdaptiveStreamUrl(input.mimeType)
-            if (session != null || input.provider == PlaybackProvider.Cvh || customHeaders || filterAudio || segmented) {
-                source = WindowsVlcDataSource(input, session, mediaClient)
-            }
-        }
-        val location = source?.location ?: input.location
-        val media = checkNotNull(
-            if (location.isVlcUri()) api.libvlc_media_new_location(vlc, location)
-            else api.libvlc_media_new_path(vlc, location),
-        )
-        val handle = try {
-            val position = snapshots.value.positionMs
-            if (!playWhenReady) api.libvlc_media_add_option(media, ":start-paused")
-            if (position > 0) api.libvlc_media_add_option(media, ":start-time=${position / 1000.0}")
-            for ((key, value) in input.headers.takeIf { networkInput && source == null }.orEmpty()) {
-                if (value.any { it == '\r' || it == '\n' || it == '\u0000' }) continue
-                when (key.lowercase()) {
-                    "user-agent" -> api.libvlc_media_add_option(media, ":http-user-agent=$value")
-                    "referer" -> api.libvlc_media_add_option(media, ":http-referrer=$value")
-                }
-            }
-            checkNotNull(api.libvlc_media_player_new_from_media(media)).also { player = it }
-        } finally {
-            api.libvlc_media_release(media)
-        }
+        if (networkInput) openNetworkSource()
+        val handle = createPlayer(vlc, source?.location ?: input.location)
         api.libvlc_video_set_callbacks(handle, frames.lock, null, frames.display, null)
         api.libvlc_video_set_format_callbacks(handle, frames.format, frames.cleanup)
         val manager = api.libvlc_media_player_event_manager(handle)
@@ -361,56 +324,199 @@ internal class WindowsVlcEngine(
         return handle
     }
 
+    private fun vlcArguments(): Array<String> = buildList {
+        add("--quiet")
+        add("--no-video-title-show")
+        add("--no-osd")
+        // VLC may discard the entire first batch before the memory output sees a frame,
+        // especially when starting partway through a GOP with an audio clock.
+        add("--no-drop-late-frames")
+        // DirectSound adjusts the individual audio buffer. Prevent fallback to MMDevice,
+        // which writes the persistent Windows audio session shared by other player instances.
+        add("--aout=directsound,none")
+        add("--no-volume-save")
+        add("--sub-text-scale=${input.subtitleAppearance.normalized().sizePercent}")
+        // A master with separate audio must stay intact. Start at the requested representation.
+        input.targetHeight?.takeIf { it > 0 }?.let {
+            add("--adaptive-logic=highest")
+            add("--adaptive-maxheight=$it")
+        }
+    }.toTypedArray()
+
+    private fun openNetworkSource() {
+        input.sessionDescriptor?.let { descriptor ->
+            session = descriptor.open(mediaClient)
+            updateSession()
+        }
+        // LibVLC 3 only accepts User-Agent and Referer as native media options.
+        val customHeaders = input.headers.keys.any { !it.equals("User-Agent", true) && !it.equals("Referer", true) }
+        val filterAudio = input.provider.yummyDashAudioRole(input.providerAudioId) != null
+        val segmented = input.location.looksLikeAdaptiveStreamUrl(input.mimeType)
+        if (session != null || input.provider == PlaybackProvider.Cvh || customHeaders || filterAudio || segmented) {
+            source = WindowsVlcDataSource(input, session, mediaClient)
+        }
+    }
+
+    private fun createPlayer(vlc: Pointer, location: String): Pointer {
+        val media = checkNotNull(
+            if (location.isVlcUri()) api.libvlc_media_new_location(vlc, location)
+            else api.libvlc_media_new_path(vlc, location),
+        )
+        return try {
+            val position = snapshots.value.positionMs
+            if (!playWhenReady) api.libvlc_media_add_option(media, ":start-paused")
+            if (position > 0) api.libvlc_media_add_option(media, ":start-time=${position / 1000.0}")
+            if (networkInput && source == null) addNativeHeaders(media)
+            checkNotNull(api.libvlc_media_player_new_from_media(media)).also { player = it }
+        } finally {
+            api.libvlc_media_release(media)
+        }
+    }
+
+    private fun addNativeHeaders(media: Pointer) {
+        for ((key, value) in input.headers) {
+            if (value.any { it == '\r' || it == '\n' || it == '\u0000' }) continue
+            when (key.lowercase()) {
+                "user-agent" -> api.libvlc_media_add_option(media, ":http-user-agent=$value")
+                "referer" -> api.libvlc_media_add_option(media, ":http-referrer=$value")
+            }
+        }
+    }
+
+    private data class VlcSample(
+        val phase: VideoPhase,
+        val positionMs: Long,
+        val fill: Int?,
+        val awaitingPicture: Boolean,
+    ) {
+        val waiting = awaitingPicture || phase == VideoPhase.Opening || phase == VideoPhase.Buffering
+    }
+
     private fun poll() {
         val handle = player ?: return
         val previous = snapshots.value
         if (previous.phase == VideoPhase.Ended) return
+        val now = nowMs()
+        val sample = readPlayback(handle, previous, now)
+        handlePause(handle, previous, sample.phase)
+        val tracks = runCatching { subtitleTracks(handle) }.getOrDefault(previous.subtitleTracks)
+        applySubtitleDelay(handle)
+        publishSnapshot(handle, previous, sample, tracks)
+        if (playbackStalled(sample.waiting, now)) {
+            failure = source?.failure?.takeUnless { it.isTransientSourceFailure }
+                ?: PlaybackFailure(PlaybackFailureKind.BufferingTimeout, playWhenReady = playWhenReady)
+            return failPlayback()
+        }
+        checkAttachment(snapshots.value)
+        if (attachment == null) selectSubtitle(handle, tracks)
+        if (!sample.waiting) seeking = false
+        updateSession()
+        if (sample.phase == VideoPhase.Ended) session?.ended()
+    }
+
+    private fun readPlayback(handle: Pointer, previous: VideoSnapshot, now: Long): VlcSample {
         val nativeState = api.libvlc_media_player_get_state(handle)
         val fill = cachePercent.get().takeUnless { it == NO_CACHE_EVENT }
         val time = api.libvlc_media_player_get_time(handle)
+        observeOutput(handle, frames.output)
         // A final 100% event can be missing. Retire the partial fill once playback actually advances.
-        val advancing = frames.displayed && time > previous.positionMs
-        val phase = when (nativeState) {
+        val advancing = observedOutput.displayed && time > previous.positionMs
+        val phase = playbackPhase(nativeState, fill != null && !advancing)
+        checkPlayback(nativeState, phase)
+        val awaitingPicture = waitingForFrame(handle, nativeState, phase, time, previous.positionMs, now)
+        // VLC can display the first picture before it reports the HLS start time.
+        // Explicit seeks (including a rewind to zero) already published their target.
+        val position = time.takeIf { it > 0L } ?: previous.positionMs
+        return VlcSample(phase, position, fill, awaitingPicture)
+    }
+
+    private fun observeOutput(handle: Pointer, output: WindowsVlcFrames.Output) {
+        if (output !== observedOutput) {
+            pictureProgress.outputChanged(output.pictureId != observedOutput.pictureId)
+            observedOutput = output
+            sourceHeight = null
+        }
+        // The size query can lag the first picture. Cache only a valid result for this output.
+        if (output.displayed && sourceHeight == null) sourceHeight = mediaHeight(handle)
+    }
+
+    // The RV32 output can have extra lines for the decoder.
+    private fun mediaHeight(handle: Pointer): Int? {
+        val height = IntArray(1)
+        if (api.libvlc_video_get_size(handle, 0, IntArray(1), height) != 0) return null
+        return height[0].takeIf { it > 0 }
+    }
+
+    private fun waitingForFrame(
+        handle: Pointer, nativeState: Int, phase: VideoPhase, time: Long, previousMs: Long, now: Long,
+    ): Boolean {
+        val advancing = time > previousMs
+        if (nativeState != STATE_PLAYING || !playWhenReady || now < (suppressedUntilMs ?: Long.MIN_VALUE)) {
+            pictureProgress.reset()
+            return phase == VideoPhase.Playing && !observedOutput.displayed
+        }
+        if (phase == VideoPhase.Buffering && !advancing) {
+            pictureProgress.buffering(now)
+            return false
+        }
+        val count = frames.presentedFrames
+        val stalled = pictureProgress.observe(observedOutput.displayed, count, time, advancing, now)
+        if (stalled && advancing && !resynchronized) resynchronize(handle, time, count)
+        return pictureProgress.waiting
+    }
+
+    private fun resynchronize(handle: Pointer, time: Long, count: Long) {
+        if (api.libvlc_media_player_is_seekable(handle) == 0) return
+        // The decoder may already have delivered a new picture while we sampled the player.
+        if (frames.output !== observedOutput || frames.presentedFrames != count) return
+        resynchronized = true
+        api.libvlc_media_player_set_time(handle, time)
+    }
+
+    private fun playbackPhase(nativeState: Int, buffering: Boolean): VideoPhase =
+        when (nativeState) {
             0, 1 -> VideoPhase.Opening
             2 -> VideoPhase.Buffering
-            3 -> if (fill != null && !advancing) VideoPhase.Buffering else VideoPhase.Playing
+            STATE_PLAYING -> if (buffering) VideoPhase.Buffering else VideoPhase.Playing
             4 -> VideoPhase.Paused
             6 -> VideoPhase.Ended
             else -> VideoPhase.Failed
         }
+
+    private fun checkPlayback(nativeState: Int, phase: VideoPhase) {
         // A broken frame callback can itself trigger a LibVLC error. Refreshing the URL cannot fix it.
         check(!frames.failed)
-        if (encounteredError || nativeState == STATE_ERROR || phase == VideoPhase.Ended && !frames.displayed) {
+        val endedWithoutVideo = phase == VideoPhase.Ended && !frames.output.hasPicture
+        if (encounteredError || nativeState == STATE_ERROR || endedWithoutVideo) {
             // LibVLC's generic input error also covers decoder failures. Only the transport
             // can positively identify a failed request that merits refreshing the URL.
             error("LibVLC media input failed")
         }
         check(phase != VideoPhase.Failed)
-        val awaitingPicture = phase == VideoPhase.Playing && !frames.displayed
-        if (awaitingPicture) {
-            val now = System.nanoTime()
-            if (waitingSince == 0L) waitingSince = now
-            check(now - waitingSince < TimeUnit.SECONDS.toNanos(10))
-        } else {
-            waitingSince = 0
-        }
+    }
 
+    private fun handlePause(handle: Pointer, previous: VideoSnapshot, phase: VideoPhase) {
         if (phase == VideoPhase.Playing || phase == VideoPhase.Buffering) pauseIfReady(handle)
         // At time zero VLC can pause before presenting the first picture. Request exactly
         // one frame while paused, without starting the clock or changing the audio session.
-        if (phase == VideoPhase.Paused && previous.phase != VideoPhase.Paused && !playWhenReady &&
-            previous.positionMs == 0L && !frames.displayed
-        ) api.libvlc_media_player_next_frame(handle)
-        val tracks = runCatching { subtitleTracks(handle) }.getOrDefault(previous.subtitleTracks)
-        applySubtitleDelay(handle)
-        val waiting = awaitingPicture || phase == VideoPhase.Opening || phase == VideoPhase.Buffering
-        if (!waiting && fill != null) cachePercent.compareAndSet(fill, NO_CACHE_EVENT)
+        val enteredPause = phase == VideoPhase.Paused && previous.phase != VideoPhase.Paused
+        if (!enteredPause || playWhenReady) return
+        if (previous.positionMs == 0L && !frames.output.hasPicture) api.libvlc_media_player_next_frame(handle)
+    }
+
+    private fun publishSnapshot(
+        handle: Pointer,
+        previous: VideoSnapshot,
+        sample: VlcSample,
+        tracks: List<VideoTrack>,
+    ) {
+        val (phase, position, fill, awaitingPicture) = sample
+        if (!sample.waiting && fill != null) cachePercent.compareAndSet(fill, NO_CACHE_EVENT)
         val length = api.libvlc_media_player_get_length(handle)
         val volume = api.libvlc_audio_get_volume(handle)
-        val position = time.takeIf { it > 0 || it == 0L && phase == VideoPhase.Playing } ?: previous.positionMs
         snapshots.value = previous.copy(
             phase = if (awaitingPicture) VideoPhase.Opening else phase,
-            bufferingPercent = fill.takeIf { waiting },
+            bufferingPercent = fill.takeIf { sample.waiting },
             positionMs = position,
             receivedThroughMs = source?.segments?.throughMs(position),
             durationMs = length.takeIf { it > 0 } ?: previous.durationMs,
@@ -419,36 +525,32 @@ internal class WindowsVlcEngine(
             subtitleTracks = tracks,
             subtitleId = runCatching { api.libvlc_video_get_spu(handle) }.getOrDefault(-1),
             receivedBytes = source?.receivedBytes ?: 0L,
+            videoHeight = sourceHeight,
+            videoQualities = source?.segments?.videoQualities.orEmpty(),
         )
+    }
+
+    private fun playbackStalled(waiting: Boolean, now: Long): Boolean {
         val snapshot = snapshots.value
-        val stall = watchdog.observe(
-            nowMs = nowMs(),
+        return watchdog.observe(
+            nowMs = now,
             wait = when {
                 !waiting -> null
-                frames.displayed -> PlaybackWait.Rebuffer
+                frames.output.hasPicture -> PlaybackWait.Rebuffer
                 else -> PlaybackWait.Startup
             },
             preset = input.bufferPreset,
             enabled = playWhenReady && !closed,
             suppressedUntilMs = suppressedUntilMs,
-            positionMs = snapshot.positionMs,
-            bufferedPositionMs = snapshot.bufferedPositionMs ?: 0L,
-            durationMs = resolvedPlaybackDurationMs(snapshot.durationMs, 0L, input.durationSeconds),
-            receivedBytes = snapshot.receivedBytes,
-            bufferingPercent = snapshot.bufferingPercent ?: 0,
-            isLoading = source?.loading ?: networkInput,
-        )
-        if (stall != null) {
-            failure = source?.failure?.takeUnless { it.isTransientSourceFailure }
-                ?: PlaybackFailure(PlaybackFailureKind.BufferingTimeout, playWhenReady = playWhenReady)
-            failPlayback()
-            return
-        }
-        checkAttachment(snapshots.value)
-        if (attachment == null) selectSubtitle(handle, tracks)
-        if (!waiting) seeking = false
-        updateSession()
-        if (phase == VideoPhase.Ended) session?.ended()
+            sample = PlaybackSample(
+                positionMs = snapshot.positionMs,
+                bufferedPositionMs = snapshot.bufferedPositionMs ?: 0L,
+                durationMs = resolvedPlaybackDurationMs(snapshot.durationMs, 0L, input.durationSeconds),
+                receivedBytes = snapshot.receivedBytes,
+                bufferingPercent = snapshot.bufferingPercent ?: 0,
+                isLoading = source?.loading ?: networkInput,
+            ),
+        ) != null
     }
 
     private fun updateSession() {
@@ -468,7 +570,7 @@ internal class WindowsVlcEngine(
             manifestUrl = input.location,
             subtitleLanguage = state.subtitleTracks.firstOrNull { it.id == state.subtitleId }?.label,
             completedMediaBytes = source?.completedMediaBytes ?: 0L,
-            renderedFirstFrame = frames.displayed,
+            renderedFirstFrame = frames.output.hasPicture,
         ))
     }
 
@@ -528,13 +630,17 @@ internal class WindowsVlcEngine(
         instance?.let { runCatching { api.libvlc_release(it) } }
         instance = null
         frames.close()
+        observedOutput = frames.output
+        sourceHeight = null
         Reference.reachabilityFence(events)
         cachePercent.set(NO_CACHE_EVENT)
         encounteredError = false
-        waitingSince = 0
+        pictureProgress.reset()
+        resynchronized = false
     }
 
     private companion object {
+        const val STATE_PLAYING = 3
         const val NO_CACHE_EVENT = -1
         const val PLAYER_BUFFERING = 0x103
         const val PLAYER_ERROR = 0x10A

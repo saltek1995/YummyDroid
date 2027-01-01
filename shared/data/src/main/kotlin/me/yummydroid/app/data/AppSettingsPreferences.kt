@@ -134,28 +134,7 @@ private fun Map<String, *>.getInt(key: String, defaultValue: Int): Int = this[ke
 fun AppSettingsPreferences.saveAppSettings(settings: AppSettings) {
     val normalizedSettings = settings.normalized()
     edit {
-        putString(KEY_DEFAULT_QUALITY, normalizedSettings.defaultQuality.name)
-        putString(KEY_DECODER_MODE, normalizedSettings.decoderMode.name)
-        putString(KEY_PLAYER_BUFFER_PRESET, normalizedSettings.playerBufferPreset.name)
-        putString(KEY_PLAYER_SPEED, normalizedSettings.playerSpeed.name)
-        putString(KEY_SUBTITLE_APPEARANCE, normalizedSettings.subtitleAppearance.encodeAppJson())
-        putInt(KEY_SEEK_SECONDS, normalizedSettings.seekSeconds)
-        putInt(KEY_SKIP_COUNTDOWN_SECONDS, normalizedSettings.skipCountdownSeconds)
-        putInt(KEY_NEXT_EPISODE_DELAY_SECONDS, normalizedSettings.nextEpisodeDelaySeconds)
-        putBoolean(KEY_SHOW_SKIP_TIMELINE_MARKERS, normalizedSettings.showSkipTimelineMarkers)
-        putBoolean(KEY_MATCH_DISPLAY_MODE_TO_VIDEO, normalizedSettings.matchDisplayModeToVideo)
-        putBoolean(KEY_SKIP_OPENINGS_AND_ENDINGS, normalizedSettings.skipOpeningsAndEndings)
-        putBoolean(KEY_AUTOPLAY_NEXT_EPISODE, normalizedSettings.autoplayNextEpisode)
-        putInt(KEY_WATCHED_THRESHOLD_PERCENT, normalizedSettings.watchedThresholdPercent)
-        putBoolean(KEY_WATCHED_BY_REMAINING_TIME, normalizedSettings.watchedByRemainingTime)
-        putInt(KEY_WATCHED_SHORT_SECONDS, normalizedSettings.watchedRemainingTime.shortSeconds)
-        putInt(KEY_WATCHED_REGULAR_SECONDS, normalizedSettings.watchedRemainingTime.regularSeconds)
-        putInt(KEY_WATCHED_FEATURE_SECONDS, normalizedSettings.watchedRemainingTime.featureSeconds)
-        putBoolean(KEY_AUTO_MARK_WATCHING_ON_PLAYBACK, normalizedSettings.autoMarkWatchingOnPlayback)
-        putBoolean(
-            KEY_AUTO_MARK_WATCHED_ON_COMPLETED_FINAL_EPISODE,
-            normalizedSettings.autoMarkWatchedOnCompletedFinalEpisode,
-        )
+        savePlaybackSettings(normalizedSettings)
         putBoolean(KEY_NOTIFICATIONS_ENABLED, normalizedSettings.notificationsEnabled)
         putBoolean(KEY_WATCH_NEXT, normalizedSettings.watchNextEnabled)
         putBoolean(KEY_TV_CHANNEL_ENABLED, normalizedSettings.tvChannelEnabled)
@@ -195,6 +174,28 @@ fun AppSettingsPreferences.saveAppSettings(settings: AppSettings) {
         putString(KEY_BROWSE_FILTERS, normalizedSettings.savedBrowseFilters.encodeAppJson())
         putInt(KEY_BROWSE_FILTER_VERSION, 1)
     }
+}
+
+private fun AppSettingsPreferences.Editor.savePlaybackSettings(settings: AppSettings) {
+    putString(KEY_DEFAULT_QUALITY, settings.defaultQuality.name)
+    putString(KEY_DECODER_MODE, settings.decoderMode.name)
+    putString(KEY_PLAYER_BUFFER_PRESET, settings.playerBufferPreset.name)
+    putString(KEY_PLAYER_SPEED, settings.playerSpeed.name)
+    putString(KEY_SUBTITLE_APPEARANCE, settings.subtitleAppearance.encodeAppJson())
+    putInt(KEY_SEEK_SECONDS, settings.seekSeconds)
+    putInt(KEY_SKIP_COUNTDOWN_SECONDS, settings.skipCountdownSeconds)
+    putInt(KEY_NEXT_EPISODE_DELAY_SECONDS, settings.nextEpisodeDelaySeconds)
+    putBoolean(KEY_SHOW_SKIP_TIMELINE_MARKERS, settings.showSkipTimelineMarkers)
+    putBoolean(KEY_MATCH_DISPLAY_MODE_TO_VIDEO, settings.matchDisplayModeToVideo)
+    putBoolean(KEY_SKIP_OPENINGS_AND_ENDINGS, settings.skipOpeningsAndEndings)
+    putBoolean(KEY_AUTOPLAY_NEXT_EPISODE, settings.autoplayNextEpisode)
+    putInt(KEY_WATCHED_THRESHOLD_PERCENT, settings.watchedThresholdPercent)
+    putBoolean(KEY_WATCHED_BY_REMAINING_TIME, settings.watchedByRemainingTime)
+    putInt(KEY_WATCHED_SHORT_SECONDS, settings.watchedRemainingTime.shortSeconds)
+    putInt(KEY_WATCHED_REGULAR_SECONDS, settings.watchedRemainingTime.regularSeconds)
+    putInt(KEY_WATCHED_FEATURE_SECONDS, settings.watchedRemainingTime.featureSeconds)
+    putBoolean(KEY_AUTO_MARK_WATCHING_ON_PLAYBACK, settings.autoMarkWatchingOnPlayback)
+    putBoolean(KEY_AUTO_MARK_WATCHED_ON_COMPLETED_FINAL_EPISODE, settings.autoMarkWatchedOnCompletedFinalEpisode)
 }
 
 private fun AppSettingsPreferences.Editor.saveSectionOrders(key: String, orders: Map<String, List<String>>) {

@@ -21,16 +21,18 @@ enum class DownloadQueueState {
     fun percent(downloadedBytes: Long, totalBytes: Long, fraction: Float? = null): Int? {
         if (this == Completed) return 100
         if (this == Closed) return null
-        if (totalBytes > 0) {
-            if (downloadedBytes >= totalBytes) return 100
-            if (downloadedBytes <= 0) return if (this == Running) 0 else null
-            // Even a Double can round two distinct byte counts to the same value.
-            return (downloadedBytes.toDouble() / totalBytes * 100).roundToInt().coerceAtMost(99)
-        }
+        if (totalBytes > 0) return bytePercent(downloadedBytes, totalBytes)
         // Segment and batch counts can provide progress without a known byte size.
         if (fraction == null || !fraction.isFinite()) return null
         if (fraction >= 1f) return 100
         return (fraction * 100f).roundToInt().coerceIn(0, 99)
+    }
+
+    private fun bytePercent(downloadedBytes: Long, totalBytes: Long): Int? {
+        if (downloadedBytes >= totalBytes) return 100
+        if (downloadedBytes <= 0) return if (this == Running) 0 else null
+        // Even a Double can round two distinct byte counts to the same value.
+        return (downloadedBytes.toDouble() / totalBytes * 100).roundToInt().coerceAtMost(99)
     }
 }
 

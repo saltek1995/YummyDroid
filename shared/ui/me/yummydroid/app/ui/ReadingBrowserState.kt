@@ -144,10 +144,6 @@ internal class ReadingBrowserState {
         }
     }
 
-    fun query(route: ReadingRoute, filter: ReviewStatus = status) = ReadingQuery(
-        route, order, if (route.ownReviews) filter else ReviewStatus.Approved, category?.uri,
-    )
-
     fun open(entry: ReadingSummary, revision: Int) {
         articleScroll = LazyListState()
         openedAt = revision
@@ -167,3 +163,7 @@ internal class ReadingBrowserState {
         returnToRow = null
     }
 }
+
+internal fun ReadingBrowserState.query(route: ReadingRoute, filter: ReviewStatus = status) = ReadingQuery(
+    route, order, if (route.ownReviews) filter else ReviewStatus.Approved, category?.uri,
+)

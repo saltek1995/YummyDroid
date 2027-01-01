@@ -69,14 +69,18 @@ data class DownloadPlan(
         if (task.animeId != animeId || task.planId != id) return null
         return items.singleOrNull { item ->
             item.videoId == task.videoId && (item.animeId == null || item.animeId == animeId) &&
-                (task.episodeKey.isBlank() || task.episodeKey.removePrefix("index:") == item.slot.episodeKey) &&
-                (task.voiceKey.isBlank() || task.voiceKey == item.voiceKey) &&
-                (task.groupKey.isBlank() || task.groupKey == item.groupKey) &&
-                (task.playerId == null || item.playerId == null || item.playerId == task.playerId) &&
-                (task.sourceKey.isBlank() || item.sourceKeys.isEmpty() || task.sourceKey in item.sourceKeys) &&
-                task.preferredQualityName == item.qualityName
+                item.matchesEpisode(task) && item.matchesProvider(task) && task.preferredQualityName == item.qualityName
         }
     }
+
+    private fun DownloadPlanItem.matchesEpisode(task: DownloadTaskIdentity) =
+        (task.episodeKey.isBlank() || task.episodeKey.removePrefix("index:") == slot.episodeKey) &&
+            (task.voiceKey.isBlank() || task.voiceKey == voiceKey) &&
+            (task.groupKey.isBlank() || task.groupKey == groupKey)
+
+    private fun DownloadPlanItem.matchesProvider(task: DownloadTaskIdentity) =
+        (task.playerId == null || playerId == null || playerId == task.playerId) &&
+            (task.sourceKey.isBlank() || sourceKeys.isEmpty() || task.sourceKey in sourceKeys)
 
     fun reconcile(tasks: List<DownloadTaskUi>): DownloadPlan? {
         var plan = this
@@ -263,19 +267,23 @@ fun DownloadPlanItem.sourceCandidates(videos: List<VideoVariant>): List<VideoVar
     val matches = videos.filter { it.id == videoId && (animeId == null || it.animeId == animeId) }
     val first = matches.firstOrNull() ?: return emptyList()
     if (sourceKeys.size != 1 && first.player.cleanVideoSourceLabel().isBlank()) return emptyList()
-    val consistent = matches.all {
-        !it.isPlaybackOnlySource && it.groupKey == groupKey && it.downloadPlanVoiceKey == voiceKey && it.downloadEpisodeKey == normalizedEpisodeKey &&
-            it.playerId == first.playerId && it.downloadSourceKey == first.downloadSourceKey &&
-            it.animeId == first.animeId && (playerId == null || it.playerId == playerId) &&
-            (sourceKeys.isEmpty() || it.downloadSourceKey in sourceKeys)
-    }
+    val consistent = matches.all { acceptsEpisode(it) && acceptsProvider(it, first) }
     return if (consistent) listOf(first) else emptyList()
 }
+
+private fun DownloadPlanItem.acceptsEpisode(video: VideoVariant) =
+    !video.isPlaybackOnlySource && video.groupKey == groupKey &&
+        video.downloadPlanVoiceKey == voiceKey && video.downloadEpisodeKey == normalizedEpisodeKey
+
+private fun DownloadPlanItem.acceptsProvider(video: VideoVariant, first: VideoVariant) =
+    video.playerId == first.playerId && video.downloadSourceKey == first.downloadSourceKey &&
+        video.animeId == first.animeId && (playerId == null || video.playerId == playerId) &&
+        (sourceKeys.isEmpty() || video.downloadSourceKey in sourceKeys)
 
 private fun List<VideoVariant>.selectDownloadPlanCandidate(
     preferredQuality: PreferredQuality,
     canProvide: (VideoVariant, PreferredQuality) -> Boolean,
-    sourceComparator: Comparator<VideoVariant> = downloadPlanSourceComparator(),
+    sourceComparator: Comparator<VideoVariant>,
 ): VideoVariant? = asSequence()
     .filter { canProvide(it, preferredQuality) }
     .minWithOrNull(sourceComparator)
@@ -293,35 +301,20 @@ fun buildDownloadPlan(
     selectedSourcesByVoice: Map<String, Set<String>> = emptyMap(),
     canProvide: (VideoVariant, PreferredQuality) -> Boolean = VideoVariant::canMaybeProvideDownloadQuality,
 ): DownloadPlanBuildResult {
-    val quality = acceptableQualities.distinct().singleOrNull()
-    if (quality == null) {
-        return buildEmptyQualityDownloadPlanResult(
-            animeId = animeId,
-            animeTitle = animeTitle,
-            videos = videos,
-            onlyMissing = onlyMissing,
-        )
-    }
+    val draft = DownloadPlanDraft(animeId, animeTitle, onlyMissing)
+    val quality = acceptableQualities.distinct().singleOrNull() ?: return draft.missingQuality(videos)
     val orderedVoices = voiceOrder
         .filter { it in selectedVoiceKeys }
         .distinct()
     val matchingTitle = videos.filter { it.animeId == animeId && !it.isPlaybackOnlySource }
     val videosByEpisode = matchingTitle.groupBy(VideoVariant::downloadEpisodeKey)
     val episodeSlots = matchingTitle.sortedDownloadEpisodeSlots()
-    // Resolve each source once for the whole plan, before checking availability by episode.
-    val byVoice = matchingTitle.groupBy(VideoVariant::downloadPlanVoiceKey)
-    val providers = orderedVoices.associateWith { voice ->
-        val requested = selectedSourcesByVoice[voice]
-        byVoice[voice].orEmpty()
-            .filter { requested == null || requested.singleOrNull() == it.downloadSourceKey }
-            .minWithOrNull(downloadPlanSourceComparator())
-    }
     val context = DownloadPlanBuildContext(
         quality = quality,
         orderedVoices = orderedVoices,
         onlyMissing = onlyMissing,
         episodeSelectionsByVoice = episodeSelectionsByVoice,
-        providers = providers,
+        providers = matchingTitle.planProviders(orderedVoices, selectedSourcesByVoice),
         canProvide = canProvide,
     )
     val accumulator = DownloadPlanAccumulator()
@@ -339,42 +332,55 @@ fun buildDownloadPlan(
     }
 
     return accumulator.toBuildResult(
-        plan = createDownloadPlan(
-            animeId = animeId,
-            animeTitle = animeTitle,
-            qualityOrder = listOf(quality),
-            onlyMissing = onlyMissing,
-            items = accumulator.items,
-        ),
+        plan = draft.create(listOf(quality), accumulator.items),
         totalCoverage = episodeSlots.episodeSlotCoverage(),
         selectedVoiceCount = orderedVoices.size,
     )
 }
 
-private fun buildEmptyQualityDownloadPlanResult(
-    animeId: Long,
-    animeTitle: String,
-    videos: List<VideoVariant>,
-    onlyMissing: Boolean,
-): DownloadPlanBuildResult {
-    val totalCoverage = videos.episodeCoverage()
-    val emptyCoverage = emptyList<DownloadEpisodeSlot>().episodeSlotCoverage()
-    return DownloadPlanBuildResult(
-        plan = createDownloadPlan(
-            animeId = animeId,
-            animeTitle = animeTitle,
-            qualityOrder = emptyList(),
-            onlyMissing = onlyMissing,
-            items = emptyList(),
-        ),
-        totalCoverage = totalCoverage,
-        scheduledCoverage = emptyCoverage,
-        selectedVoiceCount = 0,
-        downloadedCoverage = emptyCoverage,
-        missingVoiceCoverage = emptyCoverage,
-        missingQualityCoverage = totalCoverage,
-        excludedCoverage = emptyCoverage,
+// Resolve each source once for the whole plan, before checking availability by episode.
+private fun List<VideoVariant>.planProviders(
+    orderedVoices: List<String>,
+    selectedSourcesByVoice: Map<String, Set<String>>,
+): Map<String, VideoVariant?> {
+    val byVoice = groupBy(VideoVariant::downloadPlanVoiceKey)
+    return orderedVoices.associateWith { voice ->
+        val requested = selectedSourcesByVoice[voice]
+        byVoice[voice].orEmpty()
+            .filter { requested == null || requested.singleOrNull() == it.downloadSourceKey }
+            .minWithOrNull(downloadPlanSourceComparator())
+    }
+}
+
+private class DownloadPlanDraft(
+    private val animeId: Long,
+    private val animeTitle: String,
+    private val onlyMissing: Boolean,
+) {
+    fun create(qualityOrder: List<PreferredQuality>, items: List<DownloadPlanItem>) = DownloadPlan(
+        id = UUID.randomUUID().toString(),
+        animeId = animeId,
+        animeTitle = animeTitle,
+        preferredQualityName = qualityOrder.firstOrNull()?.name ?: PreferredQuality.Auto.name,
+        qualityNames = qualityOrder.map { it.name },
+        onlyMissing = onlyMissing,
+        items = items,
     )
+
+    fun missingQuality(videos: List<VideoVariant>): DownloadPlanBuildResult {
+        val totalCoverage = videos.episodeCoverage()
+        val emptyCoverage = emptyList<DownloadEpisodeSlot>().episodeSlotCoverage()
+        return DownloadPlanBuildResult(
+            plan = create(emptyList(), emptyList()),
+            totalCoverage = totalCoverage,
+            scheduledCoverage = emptyCoverage,
+            selectedVoiceCount = 0,
+            downloadedCoverage = emptyCoverage,
+            missingVoiceCoverage = emptyCoverage,
+            missingQualityCoverage = totalCoverage,
+            excludedCoverage = emptyCoverage,
+        )
+    }
 }
 
 private data class DownloadPlanBuildContext(
@@ -477,24 +483,6 @@ private fun VideoVariant.toDownloadPlanItem(
         sourceKeys = setOf(downloadSourceKey),
         playerId = playerId,
         animeId = animeId,
-    )
-}
-
-private fun createDownloadPlan(
-    animeId: Long,
-    animeTitle: String,
-    qualityOrder: List<PreferredQuality>,
-    onlyMissing: Boolean,
-    items: List<DownloadPlanItem>,
-): DownloadPlan {
-    return DownloadPlan(
-        id = UUID.randomUUID().toString(),
-        animeId = animeId,
-        animeTitle = animeTitle,
-        preferredQualityName = qualityOrder.firstOrNull()?.name ?: PreferredQuality.Auto.name,
-        qualityNames = qualityOrder.map { it.name },
-        onlyMissing = onlyMissing,
-        items = items,
     )
 }
 

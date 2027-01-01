@@ -271,6 +271,66 @@ class NativeBufferingLifecycleTest {
     }
 
     @Test
+    fun startupTimesOutOnceWithoutAFirstFrameEvenWhileBytesKeepArriving() {
+        val timeouts = mutableListOf<Long>()
+        var received = 0L
+        player.playbackStateValue = Player.STATE_BUFFERING
+        player.isLoadingValue = true
+        player.positionMs = 42_000L
+        mountBeforeFirstFrame(timeouts) { received }
+
+        repeat(59) {
+            received += 1_024
+            harness.advanceSecond()
+        }
+        assertEquals(emptyList<Long>(), timeouts)
+        received += 1_024
+        harness.advanceSecond()
+        assertEquals(listOf(42_000L), timeouts)
+        player.emitPlaybackState()
+        harness.advanceSeconds(60)
+        assertEquals(listOf(42_000L), timeouts)
+    }
+
+    @Test
+    fun pauseSuspendsStartupAndFirstFrameClearsTheDeadlineBeforePlayingIsReported() {
+        val timeouts = mutableListOf<Long>()
+        mountBeforeFirstFrame(timeouts)
+        harness.advanceSeconds(9)
+        player.emitPlayWhenReady(false)
+        harness.advanceSeconds(60)
+        assertEquals(emptyList<Long>(), timeouts)
+
+        player.emitPlayWhenReady(true)
+        harness.flush()
+        harness.advanceSeconds(9)
+        player.emitFirstFrame()
+        harness.advanceSeconds(60)
+        assertEquals(emptyList<Long>(), timeouts)
+    }
+
+    @Test
+    fun retryingTheSameUrlGivesTheNewAttemptItsOwnStartupDeadline() {
+        val original = mutableListOf<Long>()
+        val retry = mutableListOf<Long>()
+        val stream = ResolvedVideoStream("https://fixture.invalid/retry.mp4", null, emptyMap())
+        val current = mutableStateOf(binding(original, stream = stream))
+        harness.setContent { NativePlayerLifecycle(current.value) }
+        harness.flush()
+        harness.advanceSeconds(9)
+
+        current.value = binding(retry, stream = stream.copy(playbackGeneration = 1))
+        harness.flush()
+        assertEquals(1, player.removeCount)
+        assertEquals(2, player.addCount)
+        harness.advanceSeconds(9)
+        assertEquals(emptyList<Long>(), retry)
+        harness.advanceSecond()
+        assertEquals(emptyList<Long>(), original)
+        assertEquals(listOf(100_000L), retry)
+    }
+
+    @Test
     fun readyWithAdvancingBufferForSeventySecondsDoesNotReportAZeroTimeout() {
         val timeouts = mutableListOf<Long>()
         mount(timeouts)
@@ -280,6 +340,35 @@ class NativeBufferingLifecycleTest {
         }
 
         assertEquals(emptyList<Long>(), timeouts)
+    }
+
+    @Test
+    fun inactiveSurfaceSuspendsSamplingAndRestartsWithAFreshDeadline() {
+        val active = mutableStateOf(true)
+        val timeouts = mutableListOf<Long>()
+        var samples = 0
+        harness.setContent {
+            NativePlayerLifecycle(binding(timeouts, acceptsFailures = active.value, receivedBytes = { samples++; 0L }))
+        }
+        harness.flush()
+        player.emitIsPlaying(true)
+        player.playbackStateValue = Player.STATE_BUFFERING
+        player.isLoadingValue = false
+        player.emitPlaybackState()
+        harness.flush()
+        harness.advanceSeconds(2)
+        active.value = false
+        harness.flush()
+        val before = samples
+        harness.advanceSeconds(60)
+        assertEquals("inactive surface polled traffic", before, samples)
+        active.value = true
+        harness.flush()
+        harness.advanceSeconds(2)
+        assertEquals(emptyList<Long>(), timeouts)
+        harness.advanceSecond()
+        assertEquals(listOf(100_000L), timeouts)
+        assertEquals(1, player.addCount)
     }
 
     @Test
@@ -366,10 +455,13 @@ class NativeBufferingLifecycleTest {
         assertEquals(listOf(100_000L), refreshed)
     }
 
-    private fun mount(timeouts: MutableList<Long>, receivedBytes: () -> Long = { 0L }) {
+    private fun mountBeforeFirstFrame(timeouts: MutableList<Long>, receivedBytes: () -> Long = { 0L }) {
         harness.setContent { NativePlayerLifecycle(binding(timeouts, receivedBytes = receivedBytes)) }
         harness.flush()
-        // A real start cancels the startup watchdog; these tests only cover buffering behavior.
+    }
+
+    private fun mount(timeouts: MutableList<Long>, receivedBytes: () -> Long = { 0L }) {
+        mountBeforeFirstFrame(timeouts, receivedBytes)
         player.emitIsPlaying(true)
         harness.flush()
     }

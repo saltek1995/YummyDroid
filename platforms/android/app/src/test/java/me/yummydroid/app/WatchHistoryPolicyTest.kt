@@ -167,18 +167,29 @@ class WatchHistoryPolicyTest {
 
     @Test
     fun refreshPlanSeparatesForcedCachedAndTimedRemoteCases() {
-        assertEquals(
-            WatchHistoryRefreshPlan(showCachedSnapshot = true),
-            watchHistoryRefreshPlan(true, true, true, true, true, false),
+        val ready = WatchHistoryRefreshRequest(
+            force = false, hasReadyHistory = true, canUseRemote = true, loadActive = false,
         )
         assertEquals(
             WatchHistoryRefreshPlan(showCachedSnapshot = true),
-            watchHistoryRefreshPlan(false, false, false, false, true, false),
+            watchHistoryRefreshPlan(
+                ready.copy(force = true, loadActive = true),
+                cacheInitialized = true,
+                remoteRefreshDue = false,
+            ),
+        )
+        assertEquals(
+            WatchHistoryRefreshPlan(showCachedSnapshot = true),
+            watchHistoryRefreshPlan(
+                ready.copy(hasReadyHistory = false, canUseRemote = false),
+                cacheInitialized = true,
+                remoteRefreshDue = false,
+            ),
         )
         assertEquals(
             WatchHistoryRefreshPlan(showCachedSnapshot = false),
-            watchHistoryRefreshPlan(false, true, true, false, true, true),
+            watchHistoryRefreshPlan(ready, cacheInitialized = true, remoteRefreshDue = true),
         )
-        assertNull(watchHistoryRefreshPlan(false, true, true, false, true, false))
+        assertNull(watchHistoryRefreshPlan(ready, cacheInitialized = true, remoteRefreshDue = false))
     }
 }

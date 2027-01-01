@@ -50,101 +50,150 @@ class AccountHistorySync(
         val savedByAnime by lazy(LazyThreadSafetyMode.NONE) { cached().groupBy { it.animeId } }
         for ((animeId, pending) in changes.groupBy { it.animeId }) {
             if (!current()) break
-            val entries = byAnime[animeId].orEmpty().toMutableList()
-            val local = mutableListOf<PlaybackProgress>()
-            var canSave = true
-            for (reset in pending.filter { it.progress == null }) {
-                if (!current()) break
-                val complete = reconcileReset(reset, entries, current, updates) { staleIds ->
-                    // The cached rewatch is local evidence only. It cannot confirm a pending upload.
-                    savedByAnime[animeId].orEmpty().filterTo(local) {
-                        it.videoId in staleIds && it.updatedAtMs / 1000 > reset.changedAtMs / 1000
-                    }
-                }
-                if (!complete) canSave = false
-            }
-            // The site omits the voice and reports timestamps and positions in whole seconds.
-            // Compare against the site snapshot, never against a different local voice.
-            val snapshot = entries.toList()
-            for (change in pending) {
-                val progress = change.progress ?: continue
-                if (!current()) break
-                val matching = snapshot.filter {
-                    if (change.targetedVideoIds.isEmpty()) it.matchesHistoryEpisode(progress)
-                    else it.videoId in change.targetedVideoIds
-                }
-                if (matching.any { it.updatedAtMs / 1000 > progress.updatedAtMs / 1000 }) {
-                    updates[change] = null
-                    continue
-                }
-                val reflected = matching.filter {
-                    it.updatedAtMs / 1000 == progress.updatedAtMs / 1000 &&
-                        it.positionMs / 1000 == progress.positionMs / 1000
-                }
-                if (reflected.isEmpty()) {
-                    entries.removeAll(matching.toSet())
-                    local += progress
-                }
-                // A response for one player does not acknowledge failed writes to its mirrors.
-                // Manual episode edits are explicit. The send switch applies to automatic positions.
-                val explicit = change.targetedVideoIds.isNotEmpty()
-                val remaining = if (change.sent) emptyList() else change.videoIds.filter { id ->
-                    reflected.none { it.videoId == id } &&
-                        (!canSave || !current() || !(if (explicit) mode(profileId).receive else mode(profileId).send) ||
-                            !attempt { save(profileId, progress.copy(videoId = id)) })
-                }
-                if (current() && remaining.isEmpty() && reflected.isNotEmpty()) {
-                    updates[change] = null
-                } else if (current() && !change.sent && remaining != change.videoIds) {
-                    updates[change] = change.copy(videoIds = remaining, sent = remaining.isEmpty())
-                }
-            }
-            byAnime[animeId] = historyEntries(entries, local).toList()
+            val title = TitleHistory(byAnime[animeId].orEmpty(), current, updates)
+            byAnime[animeId] = title.merge(pending) { savedByAnime[animeId].orEmpty() }
         }
         return byAnime.values.flatten().distinctLatestByEpisode()
     }
 
-    private suspend fun reconcileReset(
-        reset: PendingPlaybackChange,
-        entries: MutableList<PlaybackProgress>,
-        current: () -> Boolean,
-        updates: MutableMap<PendingPlaybackChange, PendingPlaybackChange?>,
-        retainRewatches: (Set<Long>) -> Unit,
-    ): Boolean {
-        val targets = reset.targetedVideoIds.toSet()
-        val stale = entries.filter { it.clearedByHistoryReset(reset.changedAtMs / 1000, targets) }
-        entries.removeAll(stale.toSet())
-        // A later watch can be followed by an older snapshot from another mirror.
-        // Its ID remains protected for this reset, independently of delete acknowledgements.
-        val newerIds = entries.mapNotNullTo(mutableSetOf()) { row ->
-            row.videoId.takeIf { it > 0L && (targets.isEmpty() || it in targets) }
+    private inner class TitleHistory(
+        remote: List<PlaybackProgress>,
+        private val current: () -> Boolean,
+        private val updates: MutableMap<PendingPlaybackChange, PendingPlaybackChange?>,
+    ) {
+        private val entries = remote.toMutableList()
+        private val local = mutableListOf<PlaybackProgress>()
+        private var canSave = true
+
+        suspend fun merge(
+            pending: List<PendingPlaybackChange>,
+            cached: () -> List<PlaybackProgress>,
+        ): List<PlaybackProgress> {
+            for (reset in pending.filter { it.progress == null }) {
+                if (!current()) break
+                if (!reconcileReset(reset, cached)) canSave = false
+            }
+            // Compare every change against the same site snapshot, never a local voice or cached rewatch.
+            val snapshot = entries.toList()
+            for (change in pending) {
+                val progress = change.progress ?: continue
+                if (!current()) break
+                reconcilePosition(change, progress, snapshot)
+            }
+            return historyEntries(entries, local).toList()
         }
-        val superseded = reset.supersededVideoIds.toMutableSet()
-        val staleIds = stale.mapTo(mutableSetOf()) { it.videoId }
-        val reverted = staleIds.intersect(superseded) - newerIds
-        if (reverted.isNotEmpty()) retainRewatches(reverted)
-        superseded += newerIds
-        val acknowledged = reset.acknowledgedResetIds
-        val known = (reset.videoIds + staleIds).filter {
+
+        private suspend fun reconcilePosition(
+            change: PendingPlaybackChange,
+            progress: PlaybackProgress,
+            snapshot: List<PlaybackProgress>,
+        ) {
+            val matching = snapshot.filter {
+                if (change.targetedVideoIds.isEmpty()) it.matchesHistoryEpisode(progress)
+                else it.videoId in change.targetedVideoIds
+            }
+            // The site omits the voice and reports timestamps and positions in whole seconds.
+            if (matching.any { it.updatedAtMs / 1000 > progress.updatedAtMs / 1000 }) {
+                updates[change] = null
+                return
+            }
+            val reflected = matching.filter {
+                it.updatedAtMs / 1000 == progress.updatedAtMs / 1000 &&
+                    it.positionMs / 1000 == progress.positionMs / 1000
+            }
+            if (reflected.isEmpty()) {
+                entries.removeAll(matching.toSet())
+                local += progress
+            }
+            val remaining = sendMissingMirrors(change, progress, reflected)
+            acknowledgePosition(change, remaining, reflected.isNotEmpty())
+        }
+
+        private suspend fun sendMissingMirrors(
+            change: PendingPlaybackChange,
+            progress: PlaybackProgress,
+            reflected: List<PlaybackProgress>,
+        ): List<Long> {
+            val explicit = change.targetedVideoIds.isNotEmpty()
+            if (change.sent) return emptyList()
+            // A response for one player does not acknowledge failed writes to its mirrors.
+            return change.videoIds.filter { id ->
+                if (reflected.any { it.videoId == id }) return@filter false
+                if (!canSave || !current()) return@filter true
+                // Manual episode edits are explicit. The send switch applies to automatic positions.
+                val access = mode(change.profileId)
+                val allowed = if (explicit) access.receive else access.send
+                !allowed || !attempt { save(change.profileId, progress.copy(videoId = id)) }
+            }
+        }
+
+        private fun acknowledgePosition(change: PendingPlaybackChange, remaining: List<Long>, reflected: Boolean) {
+            if (current() && remaining.isEmpty() && reflected) {
+                updates[change] = null
+            } else if (current() && !change.sent && remaining != change.videoIds) {
+                updates[change] = change.copy(videoIds = remaining, sent = remaining.isEmpty())
+            }
+        }
+
+        private suspend fun reconcileReset(reset: PendingPlaybackChange, cached: () -> List<PlaybackProgress>): Boolean {
+            val targets = reset.targetedVideoIds.toSet()
+            val stale = entries.filter { it.clearedByHistoryReset(reset.changedAtMs / 1000, targets) }
+            entries.removeAll(stale.toSet())
+            val staleIds = stale.mapTo(mutableSetOf()) { it.videoId }
+            val superseded = reset.protectRewatches(targets, staleIds, cached)
+            val acknowledged = reset.acknowledgedResetIds
+            val known = reset.resetTargets(targets, staleIds, superseded, acknowledged)
+            val ids = known.filterNot { it in acknowledged }
+            if (stale.isEmpty() && ids.isEmpty()) {
+                updates[reset] = null
+                return true
+            }
+            val success = deleteTargets(reset.profileId, ids)
+            if (current()) {
+                // Persist newly discovered IDs on failure too. A retry may see a different page.
+                val next = reset.copy(
+                    videoIds = known, sent = false, acknowledgedVideoIds = known.filter { it in acknowledged },
+                    supersededVideoIds = superseded.toList(),
+                )
+                val replacement = if (success) next.markHistorySent() else next
+                if (replacement != reset) updates[reset] = replacement
+            }
+            return success
+        }
+
+        private suspend fun deleteTargets(profileId: Long, ids: List<Long>): Boolean {
+            if (ids.isEmpty()) return true
+            if (!current() || !mode(profileId).receive) return false
+            return attempt { delete(profileId, ids) }
+        }
+
+        private fun PendingPlaybackChange.protectRewatches(
+            targets: Set<Long>,
+            staleIds: Set<Long>,
+            cached: () -> List<PlaybackProgress>,
+        ): Set<Long> {
+            // A later watch can be followed by an older snapshot from another mirror.
+            // Its ID remains protected for this reset, independently of delete acknowledgements.
+            val newerIds = entries.mapNotNullTo(mutableSetOf()) { row ->
+                row.videoId.takeIf { it > 0L && (targets.isEmpty() || it in targets) }
+            }
+            val superseded = supersededVideoIds.toMutableSet()
+            val reverted = staleIds.intersect(superseded) - newerIds
+            if (reverted.isNotEmpty()) cached().filterTo(local) {
+                it.videoId in reverted && it.updatedAtMs / 1000 > changedAtMs / 1000
+            }
+            superseded += newerIds
+            return superseded
+        }
+
+        private fun PendingPlaybackChange.resetTargets(
+            targets: Set<Long>,
+            staleIds: Set<Long>,
+            superseded: Set<Long>,
+            acknowledged: Set<Long>,
+        ): List<Long> = (videoIds + staleIds).filter {
             it > 0L && (it !in superseded || it in acknowledged) && (targets.isEmpty() || it in targets)
         }.distinct()
-        val ids = known.filterNot { it in acknowledged }
-        if (stale.isEmpty() && ids.isEmpty()) {
-            updates[reset] = null
-            return true
-        }
-        val success = ids.isEmpty() ||
-            (current() && mode(reset.profileId).receive && attempt { delete(reset.profileId, ids) })
-        if (current()) {
-            // Persist newly discovered IDs on failure too. A retry may see a different page.
-            val next = reset.copy(
-                videoIds = known, sent = false, acknowledgedVideoIds = known.filter { it in acknowledged },
-                supersededVideoIds = superseded.toList(),
-            )
-            val replacement = if (success) next.markHistorySent() else next
-            if (replacement != reset) updates[reset] = replacement
-        }
-        return success
     }
 
     private suspend fun attempt(request: suspend () -> Boolean): Boolean = try {
@@ -169,16 +218,16 @@ fun List<PlaybackProgress>.withLocalPrecision(local: () -> List<PlaybackProgress
     return map { entry ->
         if (!entry.needsPrecision()) return@map entry
         val saved = byVideo[entry.animeId to entry.videoId] ?: return@map entry
-        if (entry.updatedAtMs != saved.updatedAtMs / 1000 * 1000 ||
-            entry.positionMs != saved.positionMs / 1000 * 1000
-        ) return@map entry
-        val crossedThreshold = entry.durationMs == saved.durationMs / 1000 * 1000 &&
-            watchedThresholdsDiffer(entry.positionMs, entry.durationMs, saved.positionMs, saved.durationMs)
-        val restoreProgress = saved.durationMs > 0L && (entry.durationMs == 0L || crossedThreshold)
-        entry.copy(
-            updatedAtMs = if (entry.updatedAtMs in tiedTimes) saved.updatedAtMs else entry.updatedAtMs,
-            positionMs = if (restoreProgress) saved.positionMs else entry.positionMs,
-            durationMs = if (restoreProgress) saved.durationMs else entry.durationMs,
-        )
+        entry.restorePrecision(saved, entry.updatedAtMs in tiedTimes)
     }
+}
+
+private fun PlaybackProgress.restorePrecision(saved: PlaybackProgress, tied: Boolean): PlaybackProgress {
+    if (updatedAtMs != saved.updatedAtMs / 1000 * 1000 || positionMs != saved.positionMs / 1000 * 1000) return this
+    val crossedThreshold = durationMs == saved.durationMs / 1000 * 1000 &&
+        watchedThresholdsDiffer(positionMs, durationMs, saved.positionMs, saved.durationMs)
+    val restoreProgress = saved.durationMs > 0L && (durationMs == 0L || crossedThreshold)
+    val time = if (tied) saved.updatedAtMs else updatedAtMs
+    return if (restoreProgress) copy(updatedAtMs = time, positionMs = saved.positionMs, durationMs = saved.durationMs)
+    else copy(updatedAtMs = time)
 }

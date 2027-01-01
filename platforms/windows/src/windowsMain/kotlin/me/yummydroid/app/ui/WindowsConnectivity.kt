@@ -4,6 +4,7 @@ import com.sun.jna.Memory
 import com.sun.jna.NativeLibrary
 import java.net.NetworkInterface
 import java.net.SocketException
+import java.util.Enumeration
 
 internal object WindowsConnectivity {
     private val hint by lazy {
@@ -21,15 +22,17 @@ internal object WindowsConnectivity {
                 if (read.invokeInt(arrayOf(buffer)) == 0) buffer.getInt(0) else null
             }
         }
-        return hasInternet(level) {
-            try {
-                NetworkInterface.getNetworkInterfaces()?.asSequence()?.any {
-                    it.isUp && !it.isLoopback && it.inetAddresses.hasMoreElements()
-                } == true
-            } catch (_: SocketException) {
-                false
-            }
-        }
+        return hasInternet(level) { interfaceAvailable() }
+    }
+
+    internal fun interfaceAvailable(
+        interfaces: () -> Enumeration<NetworkInterface>? = NetworkInterface::getNetworkInterfaces,
+    ): Boolean = try {
+        interfaces()?.asSequence()?.any {
+            it.isUp && !it.isLoopback && it.inetAddresses.hasMoreElements()
+        } == true
+    } catch (_: SocketException) {
+        false
     }
 
     internal fun hasInternet(level: Int?, interfaceAvailable: () -> Boolean): Boolean = when (level) {

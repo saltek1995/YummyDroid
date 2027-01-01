@@ -72,7 +72,8 @@ internal class ProviderPlaybackMetrics(
     }
 
     fun sampleDecoderCounters(current: DecoderCounters?) {
-        if (owner == null || owner !== session() || current == null || !firstFrame) return
+        if (owner == null || owner !== session()) return
+        if (current == null || !firstFrame) return
         current.ensureUpdated()
         val count = current.droppedBufferCount.toLong().coerceAtLeast(0)
         if (baselineAfterFirstFrame && decoderCounters === current) previousDropped = count
@@ -99,9 +100,9 @@ internal class ProviderPlaybackMetrics(
     }
 
     override fun onLoadStarted(eventTime: EventTime, loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData, retryCount: Int) {
-        if (accepts(eventTime) && mediaLoadData.trackType != C.TRACK_TYPE_TEXT &&
-            (mediaLoadData.dataType == C.DATA_TYPE_MEDIA || mediaLoadData.dataType == C.DATA_TYPE_MEDIA_INITIALIZATION)) {
-            mediaLoads.started(loadEventInfo.loadTaskId, session())
+        if (!accepts(eventTime) || mediaLoadData.trackType == C.TRACK_TYPE_TEXT) return
+        when (mediaLoadData.dataType) {
+            C.DATA_TYPE_MEDIA, C.DATA_TYPE_MEDIA_INITIALIZATION -> mediaLoads.started(loadEventInfo.loadTaskId, session())
         }
     }
 

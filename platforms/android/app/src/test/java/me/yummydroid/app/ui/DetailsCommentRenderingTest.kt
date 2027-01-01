@@ -2,20 +2,11 @@ package me.yummydroid.app.ui
 
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.test.junit4.v2.createComposeRule
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import org.junit.Rule
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = ComposeTestApplication::class)
-class DetailsCommentRenderingTest {
-    @get:Rule val compose = createComposeRule()
-
+class DetailsCommentRenderingTest : RobolectricComposeFixture() {
     @Test fun expandingStagesRowsButRestoringAnOpenCardPreservesScrollExtent() {
         val expanded = mutableStateOf(false)
         val count = mutableStateOf(80)

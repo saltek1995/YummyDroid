@@ -27,9 +27,12 @@ fun List<SourceResolveAttempt>.bestPlayback(selectableKeys: Set<String>? = null)
                 .thenBy { (index, _) -> index },
         )?.second
 
+private fun VideoVariant.matchesEpisodeAndVoice(target: VideoVariant): Boolean =
+    animeId == target.animeId && isSameEpisodeAs(target) && hasSameVoiceAs(target)
+
 /** Positive video IDs alone do not identify a title, episode, voice or provider. */
 fun VideoVariant.matchesPlaybackMetadataSource(target: VideoVariant): Boolean =
-    animeId == target.animeId && isSameEpisodeAs(target) && hasSameVoiceAs(target) &&
+    matchesEpisodeAndVoice(target) &&
         matchingPlayerKey == target.matchingPlayerKey && isOfflineAvailable == target.isOfflineAvailable &&
         (playerId <= 0 || target.playerId <= 0 || playerId == target.playerId) &&
         sourceResolveIdentity() == target.sourceResolveIdentity() &&
@@ -78,9 +81,7 @@ class PlaybackSourceResolver(
         waitForRuntimeSubtitles: Boolean,
     ): ResolvedPlayback {
         val target = candidates.firstOrNull() ?: throw IOException("No sources are available for the episode")
-        val selectable = candidates.filter {
-            it.animeId == target.animeId && it.isSameEpisodeAs(target) && it.hasSameVoiceAs(target)
-        }.distinctBy { it.sourceResolveIdentity() }
+        val selectable = candidates.filter { it.matchesEpisodeAndVoice(target) }.distinctBy { it.sourceResolveIdentity() }
         // A refreshed URL can contribute metadata but can never win selection or recover a failed source.
         val metadata = if (!waitForRuntimeSubtitles) emptyList() else metadataCandidates.filter { extra ->
             selectable.any { extra.matchesPlaybackMetadataSource(it) }

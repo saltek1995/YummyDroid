@@ -36,7 +36,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import me.yummydroid.app.AuthUiState
 import me.yummydroid.app.YummyDroidUiState
-import me.yummydroid.app.data.Anime
 import me.yummydroid.app.data.ContentLanguage
 import me.yummydroid.app.data.RepositoryContent
 import me.yummydroid.app.data.UserProfile
@@ -116,7 +115,7 @@ class LibraryGestureDeviceTest {
 
     @Test
     fun returnFromDetailsRestoresTheSamePosterAfterReorderAndResizeWithHeaders() {
-        val titles = (1L..80L).map { anime(it, "Poster $it") }
+        val titles = (1L..80L).map { focusTestAnime(it, "Poster $it") }
         val opened = mutableStateOf(false)
         val returned = mutableStateOf(false)
         compose.setContent {
@@ -187,7 +186,7 @@ class LibraryGestureDeviceTest {
                             val all = filters.userMarks.size > 1
                             val prefix = if (all) "All" else "Watching"
                             val count = if (all) allCount else 1
-                            RepositoryContent((1..count).map { anime(it.toLong(), "$prefix $it") })
+                            RepositoryContent((1..count).map { focusTestAnime(it.toLong(), "$prefix $it") })
                         },
                         onOpenAnime = { opened += it },
                         onDismiss = { error("Unexpected dismissal") },
@@ -198,21 +197,6 @@ class LibraryGestureDeviceTest {
         awaitText("All 1")
         compose.assertCatalogPage("Library")
     }
-
-    private fun anime(id: Long, title: String) = Anime(
-        id = id,
-        title = title,
-        description = "",
-        posterUrl = "",
-        animeUrl = "",
-        year = null,
-        rating = null,
-        views = 0,
-        status = "",
-        type = "",
-        genres = emptyList(),
-        blockedIn = emptyList(),
-    )
 
     private fun awaitText(text: String) {
         compose.waitUntil(5_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }

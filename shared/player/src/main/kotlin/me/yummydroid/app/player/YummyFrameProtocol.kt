@@ -1,8 +1,6 @@
 package me.yummydroid.app.player
 
 import kotlinx.serialization.json.JsonPrimitive
-import me.yummydroid.app.data.PreferredQuality
-import me.yummydroid.app.data.selectForPreferredQuality
 import me.yummydroid.app.data.yummyEpisodeFrameUrl
 import okhttp3.HttpUrl
 
@@ -12,10 +10,8 @@ object YummyFrameProtocol {
     fun seek(positionMs: Long) = command("playback.seek", "to", JsonPrimitive(positionMs / 1000.0))
     fun rate(speed: Float) = command("playback.setRate", "rate", JsonPrimitive(speed))
 
-    fun quality(preference: PreferredQuality, heights: List<Int>, screenHeightPx: Int?): String {
-        val selected = heights.selectForPreferredQuality(preference, height = { it }, screenHeightPx = screenHeightPx)
-        return command("source.setQuality", "height", selected?.let { JsonPrimitive(it) } ?: JsonPrimitive("auto"))
-    }
+    fun audio(studio: String) = command("source.setAudio", "audio", JsonPrimitive(studio))
+    fun quality(height: Int) = command("source.setQuality", "height", JsonPrimitive(height))
 
     private fun command(type: String, key: String? = null, value: JsonPrimitive? = null): String {
         val data = if (key == null) "" else ", data:{$key:$value}"
@@ -32,23 +28,52 @@ object YummyFrameProtocol {
             <iframe allow="autoplay; encrypted-media" tabindex="-1"></iframe>
             <script>
             const player = document.querySelector('iframe'), originUrl = 'https://yummyplayer.me';
-            window.sendToPlayer = message => player.contentWindow.postMessage(message, originUrl);
-            let generation = 0;
-            const snapshot = () => sendToPlayer({type:'state.get', id:String(generation)});
+            let seekId = 0, sent = 0, accepted = 0, nextPoll;
+            let pendingStudio, audioTimeout;
+            const snapshot = () => player.contentWindow.postMessage({type:'state.get', id:String(++sent)}, originUrl);
+            function poll(remaining) {
+              snapshot();
+              nextPoll = setTimeout(() => poll(Math.max(0, remaining - 1)), remaining > 0 ? 125 : 500);
+            }
+            window.sendToPlayer = message => {
+              if (message.type === 'source.setAudio') {
+                pendingStudio = message.data.audio;
+                accepted = sent;
+                clearTimeout(audioTimeout);
+                audioTimeout = setTimeout(() => {
+                  YummyEvents.postMessage(JSON.stringify({type:'audio-timeout', studio:pendingStudio}));
+                  pendingStudio = undefined;
+                }, 5000);
+              }
+              player.contentWindow.postMessage(message, originUrl);
+              if (message.type !== 'playback.seek') return;
+              seekId++;
+              accepted = sent;
+              clearTimeout(nextPoll);
+              nextPoll = setTimeout(() => poll(3), 75);
+            };
             window.addEventListener('message', event => {
               if (event.source !== player.contentWindow || event.origin !== originUrl || !event.data) return;
               const {type, data} = event.data;
               if (type === 'ready') {
-                clearInterval(window.snapshotTimer);
-                snapshot();
-                window.snapshotTimer = setInterval(snapshot, 500);
+                clearTimeout(nextPoll);
+                poll(0);
               }
-              if (type === 'ad' && data) {
-                generation++;
+              if (type === 'dub' && data && pendingStudio && !data.subtitles && String(data.studio) === pendingStudio) {
+                clearTimeout(audioTimeout);
+                accepted = sent;
+                YummyEvents.postMessage(JSON.stringify({type, studio:pendingStudio}));
+                pendingStudio = undefined;
+                snapshot();
+              } else if (type === 'ad' && data) {
+                accepted = sent;
                 YummyEvents.postMessage(JSON.stringify({type, phase:data.phase}));
-              } else if (type === 'state' && data && event.data.id === String(generation)) {
+              } else if (type === 'state' && data) {
+                const id = Number(event.data.id);
+                if (!Number.isSafeInteger(id) || id <= accepted || id > sent) return;
+                accepted = id;
                 const {ready, paused, buffering, time, duration, buffered, quality} = data;
-                YummyEvents.postMessage(JSON.stringify({type, ready, paused, buffering, time, duration,
+                YummyEvents.postMessage(JSON.stringify({type, seekId, ready, paused, buffering, time, duration,
                   buffered, segments: data.segments, audio: data.audio && data.audio.label, height: quality && quality.height,
                   heights: quality && quality.available}));
               } else if (['ready','error','ended'].includes(type)) {

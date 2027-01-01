@@ -82,20 +82,24 @@ class PlayerSubtitleBindingTest {
                 url = "file:///episode-$number.mp4", index = number, durationSeconds = 100, views = 0)
         }
         val current = episodes[1]
-        return PlayerControllerBinding(
+        val state = PlayerControllerState(
             player = player, playbackPlayer = player, castSession = cast, isRemotePlayback = false,
             stream = ResolvedVideoStream(current.url, null, emptyMap()), animeTitle = "Night Train",
             currentVideo = current, isLocalPlayback = true, groups = episodes.groupBy { it.matchingVoiceKey },
             voiceOptions = emptyList(), selectedKey = null, sourceOptions = emptyList(), selectedSourceKey = null,
             previousVideo = episodes.first(), nextVideo = episodes.last(), allowSubscription = true,
-            subscriptionActive = false, onToggleSubscription = {},
+            subscriptionActive = false,
             qualityOptions = listOf(SourceQuality(height = 1080), SourceQuality(height = 720)).sourceQualityOptions(),
-            selectedQualityKey = "height:1080", onSelectedQualityKeyChange = {},
-            subtitleOptions = emptyList(), subtitlesLoading = subtitlesLoading, retrySubtitles = retrySubtitles,
+            selectedQualityKey = "height:1080",
+            subtitleOptions = emptyList(), subtitlesLoading = subtitlesLoading,
             selectedSubtitleKey = SUBTITLE_OFF_KEY,
+            canUsePictureInPicture = false, settings = AppSettings(), texts = defaultPlayerControlTexts,
+        )
+        return PlayerControllerBinding(
+            state = state, onToggleSubscription = {}, onSelectedQualityKeyChange = {},
+            retrySubtitles = retrySubtitles,
             onSelectedSubtitleKeyChange = {}, onCastSelection = { _, _ -> },
-            canUsePictureInPicture = false, onEnterPictureInPicture = {}, settings = AppSettings(),
-            texts = defaultPlayerControlTexts, onSettingsChange = {},
+            onEnterPictureInPicture = {}, onSettingsChange = {},
             onBack = {}, onRequestPlay = player::play, onPausePlayback = player::pause,
             onPlayerControlSeek = {},
         )

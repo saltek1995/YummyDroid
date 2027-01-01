@@ -14,6 +14,34 @@ class ClientDownloadQueueTest {
     private val row = DownloadTaskUi(id = 1, animeId = 42, videoId = 7, title = "Title", episodeTitle = "1")
 
     @Test
+    fun newAndResumedTasksShareRequestMetadataWithoutReplacingTransferState() {
+        val request = DownloadTaskRequest(
+            42, 7, "Title", "1", qualityTitle = "720p", preferredQualityName = PreferredQuality.P720.name,
+            groupKey = "group", planId = "plan", batchKey = "batch", batchTotal = 6, batchCompleted = 2,
+            isBatchSummary = true, episodeKey = "episode", voiceKey = "voice", playerId = 11, sourceKey = "source",
+        )
+        val created = request.createTask(1)
+        assertEquals(request.identity, created.identity)
+        assertEquals("720p", created.qualityTitle)
+        assertEquals("batch", created.batchKey)
+        assertEquals(6, created.batchTotal)
+        assertEquals(2, created.batchCompleted)
+        assertTrue(created.isBatchSummary)
+        val partial = row.copy(progress = 0.5f, downloadedBytes = 17, state = DownloadTaskState.Paused)
+        val resumed = partial.applyUpdate(request.metadataUpdate(), updatedAtMs = 99L)
+        assertEquals(
+            created.copy(
+                progress = 0.5f, downloadedBytes = 17, state = DownloadTaskState.Paused,
+                createdAtMs = partial.createdAtMs, updatedAtMs = 99L,
+            ),
+            resumed,
+        )
+        val legacy = request.copy(episodeKey = "", voiceKey = " ", playerId = null, sourceKey = "")
+        assertEquals(created.identity, resumed.applyUpdate(legacy.metadataUpdate()).identity)
+        assertEquals(legacy.identity, legacy.createTask(2).identity)
+    }
+
+    @Test
     fun retriesRequireTheOriginalVideoAndQualityEvenWithinOnePlanPosition() {
         val old = row.copy(planId = "plan", episodeKey = "index:1", voiceKey = "a", state = DownloadTaskState.Paused)
         val other = old.copy(id = 2, voiceKey = "b", state = DownloadTaskState.Running)
@@ -52,6 +80,7 @@ class ClientDownloadQueueTest {
             row.copy(animeId = 43, videoId = 12),
         )
         val snapshot = DownloadQueueSnapshot(entries, profileId = 5)
+        assertEquals(setOf(7L, 8L, 9L), entries.queuedVideoIds(42))
         assertEquals(setOf(7L, 8L, 9L), snapshot.queuedVideoIds(42, 5))
         assertEquals(emptySet(), snapshot.queuedVideoIds(42, null))
         assertEquals(emptySet(), snapshot.queuedVideoIds(42, 6))

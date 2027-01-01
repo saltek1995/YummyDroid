@@ -3,6 +3,10 @@ package me.yummydroid.app.ui
 import androidx.compose.runtime.*
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import me.yummydroid.app.ContentContext
 import me.yummydroid.app.data.*
 import me.yummydroid.app.offlinePlaybackCandidates
@@ -41,7 +45,16 @@ internal class DesktopPlayback(
 
     override suspend fun playRecordings(
         queue: DesktopRecordingQueue, resumeMs: Long, onProgress: (Recording, Long, Long) -> Unit,
-    ) = present(DesktopPlaybackSession(queue, resumeMs, options().normalized(), onProgress))
+    ) {
+        val settings = options().normalized()
+        // The constructor revalidates the selected file after the queue scan.
+        val next = withContext(Dispatchers.IO) {
+            DesktopPlaybackSession(queue, resumeMs, settings, onProgress)
+        }
+        // A viewer change cancels the caller while the filesystem may still be busy.
+        currentCoroutineContext().ensureActive()
+        present(next)
+    }
 }
 
 internal class DesktopPlaybackSession(
@@ -108,8 +121,11 @@ internal class DesktopPlaybackSession(
     }
 
     fun record(video: VideoVariant, time: Long, duration: Long) {
-        if (!finished.isActive || time < 0 || duration < 0 || (duration > 0 && time > duration) || video !in videos) return
-        positions[video] = if (duration > 0 && time >= duration) 0 else time
+        if (!finished.isActive || time < 0 || duration < 0) return
+        // A zero duration means the engine has not reported the length yet.
+        if (duration > 0 && time > duration) return
+        if (video !in videos) return
+        positions[video] = if (time == duration) 0 else time
         onProgress(video, time, duration)
     }
 }

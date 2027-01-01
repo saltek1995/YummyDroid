@@ -52,48 +52,63 @@ class PlayerVideoPresentationTest {
         instrumentation.context.assets.open("media/realtime-buffer/av-180s.mp4").use { input ->
             file.outputStream().use { input.copyTo(it) }
         }
-        val url = Uri.fromFile(file).toString()
-        val video = VideoVariant(
+        try {
+            val playback = VideoPresentation(Uri.fromFile(file).toString())
+            playback.show(match, decoder)
+            playback.awaitPicture("video:1")
+            if (exerciseReload) playback.verifyResizeAndReload()
+        } finally {
+            file.delete()
+        }
+    }
+
+    private inner class VideoPresentation(private val url: String) {
+        private val video = VideoVariant(
             id = 1, animeId = 1, player = "Local", dubbing = "Fixture", episode = "1",
             url = url, index = 1, durationSeconds = 180, views = 0, localPlaybackUrl = url,
         )
-        val selected = mutableStateOf(video)
-        val compact = mutableStateOf(false)
-        val stream = mutableStateOf<LoadState<ResolvedVideoStream>>(LoadState.Loading)
-        var failure: String? = null
-        lateinit var root: View
-        compose.setContent {
-            root = LocalView.current.rootView
-            CompositionLocalProvider(LocalAppNavigationController provides remember { AppNavigationController() }) {
-                YummyDroidTheme {
-                    Box(Modifier.fillMaxWidth().fillMaxHeight(if (compact.value) .62f else 1f)) {
-                        AppLayerContainer(zIndex = 2f, visible = true, active = true, scaleFrom = 1f) {
-                            PlayerScreen(
-                                PlayerScreenState(
-                                    animeTitle = "Test pattern", video = selected.value, interactive = true,
-                                    settings = AppSettings(matchDisplayModeToVideo = match, decoderMode = decoder), startPositionMs = 0,
-                                    preferredQuality = PreferredQuality.Auto, allVideos = listOf(selected.value),
-                                    selectedGroup = video.groupKey, streamState = stream.value,
-                                    playbackMetadataLoading = false, resumeChoicePositionMs = null, playWhenReady = true,
-                                    isInPictureInPicture = false, forcedOfflineMode = true, allowSubscriptions = false,
-                                    canUsePictureInPicture = false,
-                                ),
-                                PlayerScreenActions(
-                                    onSelectGroup = {}, onSelection = {}, onChooseResumePosition = {},
-                                    onToggleVideoSubscription = {}, onRetry = {},
-                                    onPlaybackFailed = { _, _, error -> failure = error.toString() },
-                                    onPlaybackStarted = {}, onPlaybackEnded = {}, onPlaybackProgress = { _, _, _ -> },
-                                    onEnterPictureInPicture = {}, onSettingsChange = {}, onBack = {},
-                                    onRegisterModalInputActionHandler = {},
-                                ),
-                            )
+        private val selected = mutableStateOf(video)
+        private val compact = mutableStateOf(false)
+        private val stream = mutableStateOf<LoadState<ResolvedVideoStream>>(LoadState.Loading)
+        private var failure: String? = null
+        private lateinit var root: View
+
+        fun show(match: Boolean, decoder: PlayerDecoderMode) {
+            compose.setContent {
+                root = LocalView.current.rootView
+                CompositionLocalProvider(LocalAppNavigationController provides remember { AppNavigationController() }) {
+                    YummyDroidTheme {
+                        Box(Modifier.fillMaxWidth().fillMaxHeight(if (compact.value) .62f else 1f)) {
+                            AppLayerContainer(zIndex = 2f, visible = true, active = true, scaleFrom = 1f) {
+                                PlayerScreen(
+                                    PlayerScreenState(
+                                        animeTitle = "Test pattern", video = selected.value, interactive = true,
+                                        settings = AppSettings(matchDisplayModeToVideo = match, decoderMode = decoder), startPositionMs = 0,
+                                        preferredQuality = PreferredQuality.Auto, allVideos = listOf(selected.value),
+                                        selectedGroup = video.groupKey, streamState = stream.value,
+                                        playbackMetadataLoading = false, resumeChoicePositionMs = null, playWhenReady = true,
+                                        isInPictureInPicture = false, forcedOfflineMode = true, allowSubscriptions = false,
+                                        canUsePictureInPicture = false,
+                                    ),
+                                    PlayerScreenActions(
+                                        onSelectGroup = {}, onSelection = {}, onChooseResumePosition = {},
+                                        onToggleVideoSubscription = {}, onRetry = {},
+                                        onPlaybackFailed = { _, _, error -> failure = error.toString() },
+                                        onPlaybackStarted = {}, onPlaybackEnded = {}, onPlaybackProgress = { _, _, _ -> },
+                                        onEnterPictureInPicture = {}, onSettingsChange = {}, onBack = {},
+                                        onRegisterModalInputActionHandler = {},
+                                    ),
+                                )
+                            }
                         }
                     }
                 }
             }
+            compose.runOnIdle { stream.value = LoadState.Ready(ResolvedVideoStream(url, "video/mp4", emptyMap())) }
         }
-        compose.runOnIdle { stream.value = LoadState.Ready(ResolvedVideoStream(url, "video/mp4", emptyMap())) }
-        fun playerView() = (root as android.view.ViewGroup).descendants.filterIsInstance<YummyPlayerView>().firstOrNull()
+
+        private fun playerView() = (root as android.view.ViewGroup).descendants.filterIsInstance<YummyPlayerView>().firstOrNull()
+
         fun awaitPicture(mediaId: String, fromMs: Long = 0L) {
             compose.waitUntil(20_000) {
                 compose.runOnIdle {
@@ -109,7 +124,7 @@ class PlayerVideoPresentationTest {
                 surface.getLocationOnScreen(location)
                 location[1] + surface.height / 2
             }
-            val screenshot = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+            val screenshot = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
             val colors = try {
                 (1..9).count { column ->
                     val pixel = screenshot.getPixel(screenshot.width * column / 10, centerY)
@@ -123,37 +138,33 @@ class PlayerVideoPresentationTest {
             }
             assertTrue("Playback advanced, but only $colors of 9 test-pattern samples were visible", colors >= 5)
         }
-        try {
-            awaitPicture("video:1")
-            if (exerciseReload) {
-                val player = compose.runOnIdle { checkNotNull(playerView()?.player) }
-                for (narrow in listOf(true, false)) {
-                    val before = compose.runOnIdle {
-                        compact.value = narrow
-                        player.currentPosition
-                    }
-                    awaitPicture("video:1", before)
-                    compose.runOnIdle { assertTrue(playerView()?.player === player) }
+
+        fun verifyResizeAndReload() {
+            val player = compose.runOnIdle { checkNotNull(playerView()?.player) }
+            for (narrow in listOf(true, false)) {
+                val before = compose.runOnIdle {
+                    compact.value = narrow
+                    player.currentPosition
                 }
-                compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
-                compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-                // Measure playback on the resumed surface. The old player may keep advancing
-                // while Android is moving the activity into the background.
-                compose.waitUntil(5_000) {
-                    compose.runOnIdle {
-                        val surface = playerView()?.videoSurfaceView as? TextureView
-                        surface?.isAvailable == true && surface.isShown && surface.hasWindowFocus()
-                    }
-                }
-                val resumedPosition = compose.runOnIdle { checkNotNull(playerView()?.player).currentPosition }
-                awaitPicture("video:1", resumedPosition)
-                compose.runOnIdle {
-                    selected.value = video.copy(id = 2, episode = "2", index = 2)
-                }
-                awaitPicture("video:2")
+                awaitPicture("video:1", before)
+                compose.runOnIdle { assertTrue(playerView()?.player === player) }
             }
-        } finally {
-            file.delete()
+            compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            // Measure playback on the resumed surface. The old player may keep advancing
+            // while Android is moving the activity into the background.
+            compose.waitUntil(5_000) {
+                compose.runOnIdle {
+                    val surface = playerView()?.videoSurfaceView as? TextureView
+                    surface?.isAvailable == true && surface.isShown && surface.hasWindowFocus()
+                }
+            }
+            val resumedPosition = compose.runOnIdle { checkNotNull(playerView()?.player).currentPosition }
+            awaitPicture("video:1", resumedPosition)
+            compose.runOnIdle {
+                selected.value = video.copy(id = 2, episode = "2", index = 2)
+            }
+            awaitPicture("video:2")
         }
     }
 }

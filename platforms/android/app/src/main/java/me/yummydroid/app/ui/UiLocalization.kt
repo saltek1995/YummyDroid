@@ -8,12 +8,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import java.util.Locale
 import me.yummydroid.app.R
-import me.yummydroid.app.data.AnimeSort
 import me.yummydroid.app.data.ContentLanguage
 import me.yummydroid.app.data.FilterOption
 import me.yummydroid.app.data.PlayerBufferPreset
 import me.yummydroid.app.data.PlayerDecoderMode
-import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.localizedConfigurationContext
 
 // UiLocalization
@@ -48,12 +46,6 @@ internal fun uiText(@StringRes resId: Int, vararg formatArgs: Any): String {
 
 // UiOptionLocalization
 @Composable
-internal fun PreferredQuality.localizedTitle(): String = when (this) {
-    PreferredQuality.Auto -> uiText(UiStringKey.Auto)
-    else -> title
-}
-
-@Composable
 internal fun PlayerDecoderMode.localizedTitle(): String = when (this) {
     PlayerDecoderMode.Auto -> uiText(UiStringKey.Auto)
     PlayerDecoderMode.Hardware -> uiText(UiStringKey.Hardware)
@@ -67,13 +59,6 @@ internal fun PlayerBufferPreset.localizedTitle(): String = when (this) {
     PlayerBufferPreset.Large -> uiText(UiStringKey.Large)
     PlayerBufferPreset.Maximum -> uiText(UiStringKey.Maximum)
 }
-
-@Composable
-internal fun AnimeSort.localizedTitle(): String = uiText(catalogSortLabel())
-
-@Composable
-internal fun FilterOption.localizedTitle(group: String): String =
-    catalogOptionLabel(group)?.let { uiText(it) } ?: title
 
 internal fun FilterOption.localizedTitleKey(group: String): UiStringKey? =
     catalogOptionLabel(group)?.let { label -> UiStringKey.entries.firstOrNull { it.resId == label } }

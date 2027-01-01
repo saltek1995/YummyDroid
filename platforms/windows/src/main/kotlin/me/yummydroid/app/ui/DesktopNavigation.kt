@@ -64,6 +64,15 @@ internal fun Modifier.secondaryClickBack(onBack: () -> Unit): Modifier = compose
     }
 }
 
+private val DesktopState.acceptsNavigation: Boolean
+    get() = !initializing && !hasBlockingDialog
+
+private fun DesktopState.hasHomeItems(): Boolean = when (section) {
+    BrowseSection.Downloads -> downloads.tasks.isNotEmpty() || !downloads.recordings.isNullOrEmpty()
+    BrowseSection.Schedule -> !scheduleDay?.items.isNullOrEmpty()
+    else -> items.isNotEmpty()
+}
+
 // Key, mouse and toolbar Back all use the same mounted viewport. Route changes cancel
 // the animation, and moving focus outside the scroller prevents bring-into-view from undoing it.
 @Composable
@@ -75,7 +84,7 @@ internal fun rememberDesktopBack(
     remember(scope, navigation, detailsScroll, grid, pager) {
         var returning: Job? = null
         val back: () -> Unit = {
-            if (!state.initializing && !state.hasBlockingDialog && returning?.isActive != true) {
+            if (state.acceptsNavigation && returning?.isActive != true) {
                 state.back(
                     viewport = pager.backState,
                     scrollTitle = {
@@ -89,11 +98,7 @@ internal fun rememberDesktopBack(
                     },
                     scrollHome = rootHomeScroll(
                         state.section, grid,
-                        populated = when (state.section) {
-                            BrowseSection.Downloads -> state.downloads.tasks.isNotEmpty() || !state.downloads.recordings.isNullOrEmpty()
-                            BrowseSection.Schedule -> !state.scheduleDay?.items.isNullOrEmpty()
-                            else -> state.items.isNotEmpty()
-                        },
+                        populated = state.hasHomeItems(),
                     ) {
                         navigation.toolbarEntry(state).requestFocus()
                         returning = scope.launch { grid.animateScrollToItem(0) }
@@ -114,37 +119,50 @@ internal val DesktopState.shelfPage: ClientShelfPage
 
 internal fun Modifier.desktopShortcuts(state: DesktopState, back: () -> Unit): Modifier = onKeyEvent { event ->
     when {
-        state.initializing || state.hasBlockingDialog -> false
+        !state.acceptsNavigation -> false
         event.isDesktopBack() -> {
             if (event.type == KeyEventType.KeyUp) back()
             true
         }
         event.type != KeyEventType.KeyDown -> false
-        event.isCtrlPressed && event.key == Key.F && state.shelfPage.searchable -> {
-            state.panel = DesktopPanel.Search
-            true
-        }
-        event.key == Key.F5 -> { state.reload(); true }
-        else -> false
+        else -> state.handleShelfShortcut(event)
     }
+}
+
+private fun DesktopState.handleShelfShortcut(event: KeyEvent): Boolean {
+    when (event.key) {
+        Key.F -> {
+            if (!event.isCtrlPressed || !shelfPage.searchable) return false
+            panel = DesktopPanel.Search
+        }
+        Key.F5 -> reload()
+        else -> return false
+    }
+    return true
 }
 
 // Changing the layout can remove the focused control while leaving the route intact.
 // Only recover after this route had focus, so initial focus and dialogs keep their own targets.
 internal fun Modifier.recoverDesktopFocus(state: DesktopState, navigation: DesktopNavigation): Modifier = composed {
     var focused by remember(navigation, state.selected, state.mainPage) { mutableStateOf<Boolean?>(null) }
-    if (focused == false && !state.initializing && !state.hasBlockingDialog) {
+    if (focused == false && state.acceptsNavigation) {
         LaunchedEffect(navigation, state.selected) {
             withFrameNanos { }
-            if (focused != false || navigation.gridTabs.hasPending || navigation.selectionFor(state).opened != null) return@LaunchedEffect
-            if (state.visibleTitle != null) {
-                if (state.detailsScroll.value == 0) navigation.titleHeading.requestFocusSafely()
-            } else if (state.mainPage != null || !navigation.focusCard(state)) navigation.toolbarEntry(state).requestFocusSafely()
+            if (focused == false) navigation.recoverRouteFocus(state)
         }
     }
     onFocusEvent {
         if (it.hasFocus || focused != null) focused = it.hasFocus
     }.focusGroup()
+}
+
+private fun DesktopNavigation.recoverRouteFocus(state: DesktopState) {
+    if (gridTabs.hasPending || selectionFor(state).opened != null) return
+    if (state.visibleTitle != null) {
+        if (state.detailsScroll.value == 0) titleHeading.requestFocusSafely()
+    } else if (state.mainPage != null || !focusCard(state)) {
+        toolbarEntry(state).requestFocusSafely()
+    }
 }
 
 // Survives details and dialogs, resets when the viewer changes or a new list is selected.
@@ -204,39 +222,47 @@ internal fun DesktopNavigationEffect(navigation: DesktopNavigation, state: Deskt
     LaunchedEffect(navigation, state.initializing, state.selected, state.mainPage, state.visibleTitle != null && !state.loading) {
         if (state.initializing) return@LaunchedEffect
         input.requestInputMode(InputMode.Keyboard)
-        // An explicit return belongs to the mounted grid. A remembered selection alone
-        // does not imply a return when the user selected a tab on the toolbar.
-        if (state.selected == null && (navigation.gridTabs.hasPending ||
-            navigation.selectionFor(state).opened != null && state.items.isNotEmpty())) return@LaunchedEffect
-        if (state.mainPage != null) {
-            // Lists restore the selected card after layout. Give loading and error states a safe target now.
-            navigation.toolbarEntry(state).requestFocusSafely()
-            return@LaunchedEffect
-        }
-        if (state.selected == null && state.recommendations?.focus != null) return@LaunchedEffect
-        if (state.selected == null && state.list == CatalogTarget.Feed) return@LaunchedEffect
-        if (state.selected != null && state.detailsScroll.value > 0) {
-            // A restored row can claim focus without pulling the heading back into view.
-            return@LaunchedEffect
-        }
+        if (!navigation.prepareRouteFocus(state)) return@LaunchedEffect
         withFrameNanos { }
         if (state.selected != null) {
             // Loaded details give their primary action focus themselves.
             if (state.details?.videos.isNullOrEmpty()) navigation.titleHeading.requestFocusSafely()
         } else {
-            if (navigation.returningDownload != null) {
-                val restored = state.section == BrowseSection.Downloads &&
-                    restoreBrowseFocusAfterLayout(attempts = 4) { navigation.savedDownload.requestFocusSafely() }
-                navigation.returningDownload = null
-                if (restored) return@LaunchedEffect
-            }
-            if (navigation.fromResume) {
-                if (restoreBrowseFocusAfterLayout(attempts = 4) { navigation.focusCard(state) }) return@LaunchedEffect
-            }
-            if (state.list == CatalogTarget.Library && state.panel == null && navigation.enter(state)) return@LaunchedEffect
-            navigation.toolbarEntry(state).requestFocusSafely()
+            navigation.restoreListFocus(state)
         }
     }
+}
+
+private fun DesktopNavigation.prepareRouteFocus(state: DesktopState): Boolean {
+    // An explicit return belongs to the mounted grid. A remembered selection alone
+    // does not imply a return when the user selected a tab on the toolbar.
+    if (state.selected == null) {
+        if (gridTabs.hasPending) return false
+        if (selectionFor(state).opened != null && state.items.isNotEmpty()) return false
+    }
+    if (state.mainPage != null) {
+        // Lists restore the selected card after layout. Give loading and error states a safe target now.
+        toolbarEntry(state).requestFocusSafely()
+        return false
+    }
+    // A restored row can claim focus without pulling the heading back into view.
+    if (state.selected != null) return state.detailsScroll.value <= 0
+    return state.recommendations?.focus == null && state.list != CatalogTarget.Feed
+}
+
+private suspend fun DesktopNavigation.restoreDownloadFocus(state: DesktopState): Boolean {
+    if (returningDownload == null) return false
+    val restored = state.section == BrowseSection.Downloads &&
+        restoreBrowseFocusAfterLayout(attempts = 4) { savedDownload.requestFocusSafely() }
+    returningDownload = null
+    return restored
+}
+
+private suspend fun DesktopNavigation.restoreListFocus(state: DesktopState) {
+    if (restoreDownloadFocus(state)) return
+    if (fromResume && restoreBrowseFocusAfterLayout(attempts = 4) { focusCard(state) }) return
+    if (state.list == CatalogTarget.Library && state.panel == null && enter(state)) return
+    toolbarEntry(state).requestFocusSafely()
 }
 
 // Compose Desktop registers the focus target of the control itself.

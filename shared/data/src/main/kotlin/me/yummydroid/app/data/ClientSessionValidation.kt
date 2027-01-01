@@ -10,6 +10,9 @@ class SessionIdentityChangedException : IOException("Account identity changed.")
 fun Throwable.isSessionRejected(): Boolean =
     this is ApiHttpException && statusCode == 401 || this is SessionIdentityChangedException
 
+private fun Exception.sessionRejection(): SessionValidation.Rejected? =
+    if (this is ApiHttpException && isSessionRejected()) SessionValidation.Rejected(this) else null
+
 /** Only Invalid permits discarding the exact credential that was checked. */
 sealed interface SessionValidation {
     class Valid(val profile: UserProfile) : SessionValidation
@@ -34,8 +37,7 @@ suspend fun YummyAnimeApi.validateSession(token: String, expectedProfileId: Long
         getProfile(token).validateSessionOwner(expectedProfileId)
     } catch (failure: Exception) {
         failure.throwIfCancellation()
-        if (failure is ApiHttpException && failure.isSessionRejected()) SessionValidation.Rejected(failure)
-        else SessionValidation.Uncertain(failure)
+        failure.sessionRejection() ?: SessionValidation.Uncertain(failure)
     }
     operation.ensureActive()
     return result
@@ -106,9 +108,7 @@ suspend fun YummyAnimeApi.resolveClientSession(
     commitRotation: (suspend (String, String) -> Boolean)? = null,
 ): ClientSessionResolution? {
     currentCoroutineContext().ensureActive()
-    val cached = activeViewer?.takeIf {
-        it.id == expectedOwner && it.id > 0 && it.nickname.isNotBlank() && token.isNotBlank()
-    }
+    val cached = activeViewer?.takeIf { it.canRestoreSession(expectedOwner, token) }
     fun offline(credential: String) = ClientSessionResolution(
         credential, SessionValidation.Uncertain(IOException("Network unavailable.")), cached, expectedOwner, token,
     )
@@ -119,9 +119,8 @@ suspend fun YummyAnimeApi.resolveClientSession(
         } catch (failure: Exception) {
             currentCoroutineContext().ensureActive()
             failure.throwIfCancellation()
-            if (failure is ApiHttpException && failure.isSessionRejected()) {
-                return ClientSessionResolution(token, SessionValidation.Rejected(failure), null, expectedOwner, token)
-            }
+            val rejection = failure.sessionRejection()
+            if (rejection != null) return ClientSessionResolution(token, rejection, null, expectedOwner, token)
             token
         }
         currentCoroutineContext().ensureActive()
@@ -132,3 +131,6 @@ suspend fun YummyAnimeApi.resolveClientSession(
     } else token
     return ClientSessionResolution(credential, validateSession(credential, expectedOwner), cached, expectedOwner, token)
 }
+
+private fun UserProfile.canRestoreSession(expectedOwner: Long?, token: String): Boolean =
+    id == expectedOwner && id > 0 && nickname.isNotBlank() && token.isNotBlank()

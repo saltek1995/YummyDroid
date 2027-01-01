@@ -31,8 +31,12 @@ private fun desktopWorkAreas(): List<Rectangle> {
 
 internal fun java.awt.Window.expandToMonitor(): () -> Unit {
     val previous = bounds
-    bounds = graphicsConfiguration.bounds
-    return { bounds = previous }
+    fun resize(target: Rectangle) {
+        bounds = target
+        desktopPlatform.clearTopmost(this)
+    }
+    resize(graphicsConfiguration.bounds)
+    return { resize(previous) }
 }
 
 @Serializable

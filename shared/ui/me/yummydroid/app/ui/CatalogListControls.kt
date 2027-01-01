@@ -86,21 +86,27 @@ internal fun CatalogListTab(
             alpha = if (motion == null) { if (selected) 1f else 0f }
                 else (1f - abs(motion.position - index)).coerceIn(0f, 1f)
         }.background(colors.primary, shape))
-        Box(
-            Modifier.heightIn(min = SectionButtonSize).padding(
-                horizontal = if (compact) 8.dp else 14.dp,
-                vertical = if (wrapLabel) YummySpacing.xs else 0.dp,
-            ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text, color = if (highlighted) colors.onPrimary else colors.onSurface,
-                style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
-                textAlign = if (wrapLabel) TextAlign.Center else null,
-                maxLines = if (wrapLabel) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis,
-                autoSize = if (wrapLabel) null else TextAutoSize.StepBased(11.sp, 14.sp),
-            )
-        }
+        CatalogTabLabel(text, highlighted, compact, wrapLabel)
+    }
+}
+
+@Composable
+private fun CatalogTabLabel(text: String, highlighted: Boolean, compact: Boolean, wrapLabel: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        Modifier.heightIn(min = SectionButtonSize).padding(
+            horizontal = if (compact) 8.dp else 14.dp,
+            vertical = if (wrapLabel) YummySpacing.xs else 0.dp,
+        ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text, color = if (highlighted) colors.onPrimary else colors.onSurface,
+            style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+            textAlign = if (wrapLabel) TextAlign.Center else null,
+            maxLines = if (wrapLabel) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis,
+            autoSize = if (wrapLabel) null else TextAutoSize.StepBased(11.sp, 14.sp),
+        )
     }
 }
 

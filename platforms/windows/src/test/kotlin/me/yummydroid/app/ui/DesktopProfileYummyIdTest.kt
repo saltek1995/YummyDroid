@@ -6,8 +6,6 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEvent
-import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -66,7 +64,7 @@ class DesktopProfileYummyIdTest {
                 scene.render(time).close()
                 time += 200_000_000L
             }
-            fun nodes(label: String) = scene.semanticsOwners.flatMap { it.rootSemanticsNode.descendants() }
+            fun nodes(label: String) = scene.testNodes()
                 .filter { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label } }
             suspend fun await(condition: () -> Boolean) = withTimeout(5_000) {
                 do {
@@ -75,33 +73,15 @@ class DesktopProfileYummyIdTest {
                 } while (!condition())
             }
             fun press(key: Key) {
-                scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyDown))
-                scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyUp))
+                scene.sendTestKey(key)
                 repeat(5) { render() }
             }
             repeat(5) { render() }
-            assertTrue(nodes("Войти с телефона").isNotEmpty())
-            val removed = listOf("Избранное на компьютере", "Сохранённые профили", "Сохранённые обсуждения")
-            for (label in removed + listOf("Библиотека", "Подписки", "Уведомления", "Любимые", "Выйти")) {
-                assertTrue(nodes(label).isEmpty(), label)
-            }
-            assertTrue(nodes("YummyID").isEmpty())
+            assertGuestProfile(::nodes)
             viewer.value = UserProfile(42, "Юки", "")
             repeat(5) { render() }
-            for (label in removed) assertTrue(nodes(label).isEmpty(), label)
-            assertEquals(1, nodes("Библиотека").size)
-            assertTrue(nodes("Войти с телефона").isEmpty())
-            val row = nodes("YummyID").single()
-            assertEquals(row.id, nodes("Профили и сеансы на сайте").single().id)
-            assertTrue(row.boundsInWindow.width > nodes("Изменить пароль").single().boundsInWindow.width)
-            assertTrue(nodes("Редактировать профиль").single().boundsInWindow.bottom <= row.boundsInWindow.top)
-            assertTrue(row.boundsInWindow.bottom <= nodes("Аккаунты").single().boundsInWindow.top)
-            val directory = java.io.File("build/reports/gui-audit").apply { mkdirs() }
-            scene.render(time).use { image ->
-                checkNotNull(image.encodeToData(org.jetbrains.skia.EncodedImageFormat.PNG)).use { png ->
-                    java.io.File(directory, "desktop-1280x900-profile-yummyid.png").writeBytes(png.bytes)
-                }
-            }
+            val row = assertAccountRow(::nodes)
+            scene.saveAuditImage(time, "desktop-1280x900-profile-yummyid.png")
             time += 200_000_000L
             val point = row.boundsInWindow.center
             scene.sendPointerEvent(PointerEventType.Press, point)
@@ -121,6 +101,28 @@ class DesktopProfileYummyIdTest {
         } finally {
             scene.close()
         }
+    }
+
+    private val removed = listOf("Избранное на компьютере", "Сохранённые профили", "Сохранённые обсуждения")
+
+    private fun assertGuestProfile(nodes: (String) -> List<SemanticsNode>) {
+        assertTrue(nodes("Войти с телефона").isNotEmpty())
+        for (label in removed + listOf("Библиотека", "Подписки", "Уведомления", "Любимые", "Выйти")) {
+            assertTrue(nodes(label).isEmpty(), label)
+        }
+        assertTrue(nodes("YummyID").isEmpty())
+    }
+
+    private fun assertAccountRow(nodes: (String) -> List<SemanticsNode>): SemanticsNode {
+        for (label in removed) assertTrue(nodes(label).isEmpty(), label)
+        assertEquals(1, nodes("Библиотека").size)
+        assertTrue(nodes("Войти с телефона").isEmpty())
+        val row = nodes("YummyID").single()
+        assertEquals(row.id, nodes("Профили и сеансы на сайте").single().id)
+        assertTrue(row.boundsInWindow.width > nodes("Изменить пароль").single().boundsInWindow.width)
+        assertTrue(nodes("Редактировать профиль").single().boundsInWindow.bottom <= row.boundsInWindow.top)
+        assertTrue(row.boundsInWindow.bottom <= nodes("Аккаунты").single().boundsInWindow.top)
+        return row
     }
 
     @Test
@@ -145,10 +147,5 @@ class DesktopProfileYummyIdTest {
             release.countDown()
             visit.join()
         }
-    }
-
-    private fun SemanticsNode.descendants(): Sequence<SemanticsNode> = sequence {
-        yield(this@descendants)
-        for (child in children) yieldAll(child.descendants())
     }
 }

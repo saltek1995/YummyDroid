@@ -47,6 +47,45 @@ class PlaybackSessionBindingTest {
     }
 
     @Test
+    fun failedReplacementKeepsTheOriginalLeaseUntilTheSameDescriptorCanOpen() {
+        val first = FakeDescriptor()
+        val replacement = FakeDescriptor()
+        val original = stream(first)
+        val next = stream(replacement)
+        val factory = StreamHttpDataSourceFactory(OkHttpClient(), original)
+        try {
+            assertNull(factory.update(original))
+            val inFlight = factory.requestHeadersResolver()
+            val failure = IOException("Session unavailable")
+            replacement.openFailure = failure
+
+            assertSame(failure, assertFailsWith<IOException> { factory.update(next) })
+            assertSame(first.session, factory.runtimeSession)
+            assertEquals(0, first.session.closes)
+            first.session.token = "refreshed"
+            assertEquals("refreshed", inFlight(original.url, emptyMap())["Accepts-Controls"])
+            assertEquals("refreshed", factory.requestHeadersResolver()(original.url, emptyMap())["Accepts-Controls"])
+
+            replacement.openFailure = null
+            replacement.session.token = "replacement"
+            factory.update(next).use { retired ->
+                assertSame(first.session, retired)
+                assertEquals(0, first.session.closes)
+                assertSame(replacement.session, factory.runtimeSession)
+                assertEquals("replacement", factory.requestHeadersResolver()(next.url, emptyMap())["Accepts-Controls"])
+            }
+            assertFailsWith<IOException> { inFlight(original.url, emptyMap()) }
+            assertEquals(1, first.opens)
+            assertEquals(2, replacement.opens)
+            assertEquals(0, replacement.session.closes)
+        } finally {
+            factory.close()
+        }
+        assertEquals(1, first.session.closes)
+        assertEquals(1, replacement.session.closes)
+    }
+
+    @Test
     fun unrelatedHostDoesNotReceiveCapturedSessionCredentials() {
         val descriptor = FakeDescriptor()
         val factory = StreamHttpDataSourceFactory(OkHttpClient(), stream(descriptor))
@@ -64,7 +103,12 @@ class PlaybackSessionBindingTest {
     private class FakeDescriptor : PlaybackSessionDescriptor {
         val session = FakeSession()
         var opens = 0
-        override fun open(client: OkHttpClient): PlaybackRuntimeSession { opens++; return session }
+        var openFailure: IOException? = null
+        override fun open(client: OkHttpClient): PlaybackRuntimeSession {
+            opens++
+            openFailure?.let { throw it }
+            return session
+        }
     }
     private class FakeSession : PlaybackRuntimeSession {
         var token = "one"

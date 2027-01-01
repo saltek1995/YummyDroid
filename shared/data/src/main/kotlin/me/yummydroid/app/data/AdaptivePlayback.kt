@@ -20,17 +20,25 @@ suspend fun PlaybackRoute.resolveAdaptively(
         return primary()
     } catch (failure: Exception) {
         failure.throwIfResolutionStopped()
-        val compatible = when (this) {
-            PlaybackRoute.Alloha -> failure is UnsupportedAllohaBootstrap
-            PlaybackRoute.Cvh, PlaybackRoute.Kodik, PlaybackRoute.Aksor, PlaybackRoute.Sibnet, PlaybackRoute.Page ->
-                failure is PlayerLayoutChanged || failure is SerializationException
-            else -> false
-        }
-        if (!compatible || !browserAvailable) throw failure
+        if (!browserAvailable || !allowsDiscoveryAfter(failure)) throw failure
         failure
     }
 
     currentCoroutineContext()[HttpRequestPolicy]?.beforeRequest()
+    return discoverAfterFailure(failure, discover)
+}
+
+private fun PlaybackRoute.allowsDiscoveryAfter(failure: Exception): Boolean = when (this) {
+    PlaybackRoute.Alloha -> failure is UnsupportedAllohaBootstrap
+    PlaybackRoute.Cvh, PlaybackRoute.Kodik, PlaybackRoute.Aksor, PlaybackRoute.Sibnet, PlaybackRoute.Page ->
+        failure is PlayerLayoutChanged || failure is SerializationException
+    else -> false
+}
+
+private suspend fun PlaybackRoute.discoverAfterFailure(
+    failure: Exception,
+    discover: suspend () -> ResolvedVideoStream,
+): ResolvedVideoStream {
     return try {
         // Alloha and CVH retain the existing provider timeout and session handoff.
         if (this == PlaybackRoute.Alloha || this == PlaybackRoute.Cvh) discover()

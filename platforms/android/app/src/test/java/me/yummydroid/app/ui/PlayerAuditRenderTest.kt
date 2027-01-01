@@ -70,7 +70,7 @@ class PlayerAuditRenderTest : ClientPlayerFixture() {
                         PlayerItem(
                             title, selected, variants, input, playWhenReady = false, autoSkip = true,
                             skipSegments = segments, error = errorMessage, offlineOnly = offline,
-                            preferredQuality = PreferredQuality.P1080,
+                            preferredQuality = PreferredQuality.P1080, resolvedHeight = 1080,
                             qualities = listOf(SourceQuality(height = 720), SourceQuality(height = 1080)),
                         ),
                         PlayerEvents(
@@ -196,6 +196,15 @@ class PlayerAuditRenderTest : ClientPlayerFixture() {
 
     private fun checkControls(width: Int, height: Int, inline: List<String>) {
         val frame = capture("${width}x$height-opening", button(play), width, height)
+        val bar = checkControlBar(width, height, inline)
+        val (header, metadata) = checkPlayerHeader(width)
+        val timeline = checkTimeline(frame, header, metadata, bar)
+        checkPrompts(width, metadata, timeline)
+        if ("Качество" in inline) visibleLabel("1080p")
+        assertEquals(1, engineCount)
+    }
+
+    private fun checkControlBar(width: Int, height: Int, inline: List<String>): List<Rect> {
         val bar = (transport + inline).map { label ->
             button(label).assertIsDisplayed().assertIsEnabled().assertHasClickAction()
                 .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).fetchSemanticsNode().boundsInRoot
@@ -204,6 +213,10 @@ class PlayerAuditRenderTest : ClientPlayerFixture() {
         assertTrue(bar.zipWithNext().all { (left, right) -> left.right <= right.left && left.top == right.top }, "$bar")
         if (inline == tools) button("Ещё").assertDoesNotExist()
         else tools.forEach { button(it).assertDoesNotExist() }
+        return bar
+    }
+
+    private fun checkPlayerHeader(width: Int): Pair<Rect, Rect> {
         val header = compose.onNodeWithText(title).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val metadata = compose.onNodeWithText("$studio • Primary • Серия 2 из 3")
             .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
@@ -215,6 +228,10 @@ class PlayerAuditRenderTest : ClientPlayerFixture() {
         }
         button("Назад").assertDoesNotExist()
         assertTrue(header.bottom <= metadata.top)
+        return header to metadata
+    }
+
+    private fun checkTimeline(frame: Bitmap, header: Rect, metadata: Rect, bar: List<Rect>): Rect {
         val timeline = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
             .assertIsDisplayed().assertIsEnabled().fetchSemanticsNode().boundsInRoot
         val elapsed = visibleLabel("00:32")
@@ -230,6 +247,13 @@ class PlayerAuditRenderTest : ClientPlayerFixture() {
         }
         assertTrue(painted.isNotEmpty() && painted.first() >= elapsed.right + 4 && painted.last() <= duration.left - 4,
             "Timeline $timeline between $elapsed and $duration, painted ${painted.firstOrNull()}..${painted.lastOrNull()}")
+        // Two separate green spans must survive drawing as well as Compose measurement.
+        val green = painted.filter { x -> frame.getPixel(x, y) == 0xff59d98e.toInt() }
+        assertTrue(green.any { it < timeline.center.x } && green.any { it > timeline.center.x }, "$timeline $green")
+        return timeline
+    }
+
+    private fun checkPrompts(width: Int, metadata: Rect, timeline: Rect) {
         val skip = compose.onNodeWithText("Пропустить 8").assertIsDisplayed().assertHasClickAction()
             .assertHeightIsAtLeast(48.dp).fetchSemanticsNode().boundsInRoot
         val watch = compose.onNodeWithText("Смотреть").assertIsDisplayed().assertHasClickAction()
@@ -238,11 +262,6 @@ class PlayerAuditRenderTest : ClientPlayerFixture() {
         assertEquals(skip.height, watch.height)
         assertTrue(listOf(skip, watch).all { it.top >= metadata.bottom && it.bottom <= timeline.top })
         for (label in listOf("Пропустить 8", "Смотреть")) visibleLabel(label)
-        if ("Качество" in inline) visibleLabel("1080p")
-        // Two separate green spans must survive drawing as well as Compose measurement.
-        val green = painted.filter { x -> frame.getPixel(x, y) == 0xff59d98e.toInt() }
-        assertTrue(green.any { it < timeline.center.x } && green.any { it > timeline.center.x }, "$timeline $green")
-        assertEquals(1, engineCount)
     }
 
     private fun visibleLabel(label: String): Rect {

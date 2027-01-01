@@ -2,19 +2,19 @@ package me.yummydroid.app.ui
 
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.isAltPressed
-import androidx.compose.ui.input.key.isCtrlPressed
-import androidx.compose.ui.input.key.isMetaPressed
-import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
@@ -45,46 +45,72 @@ internal fun Modifier.tabDrag(
 ): Modifier {
     if (!enabled) return this
     return composed {
-        val currentIndex by rememberUpdatedState(index)
-        val onDrag by rememberUpdatedState(drag)
-        val onRelease by rememberUpdatedState(release)
-        val step by rememberUpdatedState(onStep)
+        val callbacks = rememberUpdatedState(TabDragCallbacks(index, drag, release, onStep))
         val forward = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
         pointerInput(forward, owner, mouseOnly) {
             awaitEachGesture {
                 val start = awaitFirstDown(requireUnconsumed = false)
                 if (mouseOnly && start.type != PointerType.Mouse) return@awaitEachGesture
                 if (start.type == PointerType.Mouse && !currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
-                val distance = (size.width * 0.16f).coerceIn(40.dp.toPx(), 88.dp.toPx())
-                var dragging = false
-                var accepted = false
-                val initial = currentIndex()
-                try {
-                    while (currentIndex() == initial) {
-                        val change = awaitPointerEvent().changes.singleOrNull() ?: break
-                        if (change.id != start.id || change.isConsumed || currentIndex() != initial) break
-                        val delta = change.position - start.position
-                        val dx = abs(delta.x)
-                        val dy = abs(delta.y)
-                        if (!change.pressed) {
-                            if (dragging && dx >= distance && dx > dy) {
-                                accepted = step(if (delta.x < 0f) forward else -forward)
-                            }
-                            break
-                        }
-                        if (!dragging) {
-                            if (maxOf(dx, dy) < viewConfiguration.touchSlop) continue
-                            if (dx <= dy * 1.25f) break
-                            dragging = true
-                        }
-                        onDrag(-forward * delta.x / size.width.coerceAtLeast(1))
-                        change.consume()
-                    }
-                } finally {
-                    if (dragging) onRelease(accepted)
-                }
+                trackTabDrag(start, forward, callbacks)
             }
         }
+    }
+}
+
+private class TabDragCallbacks(
+    val index: () -> Int,
+    val drag: (Float) -> Unit,
+    val release: (Boolean) -> Unit,
+    val step: (Int) -> Boolean,
+)
+
+private suspend fun AwaitPointerEventScope.trackTabDrag(
+    start: PointerInputChange,
+    forward: Int,
+    callbacks: State<TabDragCallbacks>,
+) {
+    val distance = (size.width * 0.16f).coerceIn(40.dp.toPx(), 88.dp.toPx())
+    val gesture = TabDragGesture(start.position, forward, distance)
+    val initial = callbacks.value.index()
+    try {
+        while (callbacks.value.index() == initial) {
+            val change = awaitPointerEvent().changes.singleOrNull() ?: break
+            if (change.id != start.id || change.isConsumed || callbacks.value.index() != initial) break
+            if (!gesture.update(change, size.width, viewConfiguration.touchSlop, callbacks.value)) break
+        }
+    } finally {
+        if (gesture.dragging) callbacks.value.release(gesture.accepted)
+    }
+}
+
+private class TabDragGesture(private val start: Offset, private val forward: Int, private val distance: Float) {
+    var dragging = false
+        private set
+    var accepted = false
+        private set
+
+    fun update(change: PointerInputChange, width: Int, touchSlop: Float, callbacks: TabDragCallbacks): Boolean {
+        val delta = change.position - start
+        if (!change.pressed) {
+            if (dragging) accepted = commit(delta, callbacks)
+            return false
+        }
+        if (!dragging) {
+            val dx = abs(delta.x)
+            val dy = abs(delta.y)
+            if (maxOf(dx, dy) < touchSlop) return true
+            if (dx <= dy * 1.25f) return false
+            dragging = true
+        }
+        callbacks.drag(-forward * delta.x / width.coerceAtLeast(1))
+        change.consume()
+        return true
+    }
+
+    private fun commit(delta: Offset, callbacks: TabDragCallbacks): Boolean {
+        val dx = abs(delta.x)
+        return dx >= distance && dx > abs(delta.y) && callbacks.step(if (delta.x < 0f) forward else -forward)
     }
 }
 
@@ -98,14 +124,17 @@ internal fun Modifier.tabEdge(
     return composed {
         val forward = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
         onKeyEvent { event ->
-            if (event.type != KeyEventType.KeyDown || event.isAltPressed || event.isCtrlPressed ||
-                event.isMetaPressed || event.isShiftPressed
-            ) return@onKeyEvent false
-            when (event.key) {
-                Key.DirectionLeft -> left && onStep(-forward)
-                Key.DirectionRight -> right && onStep(forward)
-                else -> false
-            }
+            val step = event.tabEdgeStep(left, right, forward) ?: return@onKeyEvent false
+            onStep(step)
         }
+    }
+}
+
+private fun KeyEvent.tabEdgeStep(left: Boolean, right: Boolean, forward: Int): Int? {
+    if (type != KeyEventType.KeyDown || !unmodified()) return null
+    return when (key) {
+        Key.DirectionLeft -> if (left) -forward else null
+        Key.DirectionRight -> if (right) forward else null
+        else -> null
     }
 }

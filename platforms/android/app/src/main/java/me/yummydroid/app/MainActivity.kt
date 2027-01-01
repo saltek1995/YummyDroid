@@ -15,6 +15,7 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.View
 import android.view.Window
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -132,7 +133,7 @@ abstract class MainActivityRuntime : FragmentActivity() {
 
     @androidx.annotation.RequiresApi(37)
     internal fun requestLocalCastPermission(onGranted: () -> Unit) {
-        if (pendingLocalCast != null || isFinishing || isDestroyed) return
+        if (pendingLocalCast != null || !canLaunchSystemUi()) return
         pendingLocalCast = onGranted
         localCastPermission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
     }
@@ -284,8 +285,10 @@ abstract class MainActivityRuntime : FragmentActivity() {
         }
     }
 
+    private fun canLaunchSystemUi() = !isFinishing && !isDestroyed
+
     private fun showSearchShortcutIfReady() {
-        if (!pendingSearchShortcut || !hasWindowFocus() || isFinishing || isDestroyed) return
+        if (!pendingSearchShortcut || !hasWindowFocus() || !canLaunchSystemUi()) return
         pendingSearchShortcut = false
         // Android TV omits the local search dialog and exposes suggestions through global search.
         startSearch(null, false, null, isTelevisionDevice())
@@ -424,15 +427,16 @@ internal class MainActivityWindowController(
     }
 }
 
+internal data class PhoneLayout(val smallestWidthDp: Int, val television: Boolean)
+
 // A side swipe can reveal *both* transient bars when navigation is hidden. Android
 // still reports hidden insets during that overlay, so a hide after Back is too late.
 internal fun keepPhoneGestureBar(
-    smallestWidthDp: Int,
-    television: Boolean,
+    layout: PhoneLayout,
     player: Boolean,
     gestures: Insets,
     tappable: Insets,
-): Boolean = !television && !player && smallestWidthDp in 1 until 600 &&
+): Boolean = !layout.television && !player && layout.smallestWidthDp in 1 until 600 &&
     tappable.bottom == 0 && (gestures.left > tappable.left || gestures.right > tappable.right)
 
 internal fun Activity.usesPhoneGestureBar(player: Boolean): Boolean {
@@ -444,8 +448,10 @@ internal fun Activity.usesPhoneGestureBar(player: Boolean): Boolean {
             WindowInsetsCompat.toWindowInsetsCompat(windowManager.currentWindowMetrics.windowInsets)
         } else return false
     return keepPhoneGestureBar(
-        smallestWidthDp = applicationContext.resources.configuration.smallestScreenWidthDp,
-        television = isTelevisionDevice(),
+        layout = PhoneLayout(
+            smallestWidthDp = applicationContext.resources.configuration.smallestScreenWidthDp,
+            television = isTelevisionDevice(),
+        ),
         player = player,
         gestures = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.systemGestures()),
         tappable = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.tappableElement()),
@@ -475,13 +481,13 @@ internal fun Window.restoreFullscreenAfterBack(host: Activity) {
     val root = decorView
     if (!root.isAttachedToWindow || host.isTelevisionDevice()) return
     root.postOnAnimation {
-        if (!root.isAttachedToWindow || !root.hasWindowFocus() || host.isFinishing ||
-            host.isDestroyed || host.isInPictureInPictureMode
-        ) return@postOnAnimation
-        if (ViewCompat.getRootWindowInsets(root)?.isVisible(WindowInsetsCompat.Type.ime()) == true) return@postOnAnimation
-        hideAppSystemBars(host)
+        if (root.canRestoreFullscreen(host)) hideAppSystemBars(host)
     }
 }
+
+private fun View.canRestoreFullscreen(host: Activity): Boolean =
+    isAttachedToWindow && hasWindowFocus() && !host.isFinishing && !host.isDestroyed && !host.isInPictureInPictureMode &&
+        ViewCompat.getRootWindowInsets(this)?.isVisible(WindowInsetsCompat.Type.ime()) != true
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -491,7 +497,8 @@ internal fun FullscreenBackHandler(window: Window?, enabled: Boolean = true, onB
         onBack()
         if (host != null) window?.restoreFullscreenAfterBack(host)
     }
-    if (!enabled || window == null || host == null || host.isTelevisionDevice()) return
+    if (!enabled || window == null || host == null) return
+    if (host.isTelevisionDevice()) return
     // The IME consumes the first Back itself. Observe its dismissal without intercepting it.
     if (WindowInsets.isImeVisible) {
         DisposableEffect(window) {
@@ -645,6 +652,7 @@ private fun createMainActivityAppActions(
         onPlayVideo = viewModel::playVideo,
         onPlayVideoAt = viewModel::playVideoAt,
         onSelection = viewModel::selectPlayerVideo,
+        onFrameSelection = viewModel::selectFrameSelection,
         onChoosePlayerResumePosition = viewModel::choosePlayerResumePosition,
         onRetryVideo = viewModel::retryVideo,
         onRetryMetadata = viewModel::retryMetadata,
@@ -723,10 +731,10 @@ private fun createMainActivityAppActions(
 // MainActivityInputRouter
 internal class MainActivityInputRouter(
     private val onKeyBackHandled: () -> Unit = {},
-    private val uptimeMillis: () -> Long = SystemClock::uptimeMillis,
+    uptimeMillis: () -> Long = SystemClock::uptimeMillis,
 ) {
     private var handler: ((InputActionEvent) -> Boolean)? = null
-    private var lastMotionNavigationAt = 0L
+    private val motion = MotionNavigation(uptimeMillis)
     private var hadPointerInputSinceNavigation = false
     private val keys = NavigationKeys()
 
@@ -767,15 +775,8 @@ internal class MainActivityInputRouter(
         }
     }
 
-    fun consumeGenericMotionEvent(event: MotionEvent, dispatchKey: (KeyEvent) -> Boolean): Boolean {
-        val action = motionAction(event) ?: return false
-        val keyCode = action.directionalKeyCode ?: return false
-        val now = uptimeMillis()
-        val down = KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0)
-        val handled = dispatchKey(down)
-        dispatchKey(KeyEvent.changeAction(down, KeyEvent.ACTION_UP))
-        return handled
-    }
+    fun consumeGenericMotionEvent(event: MotionEvent, dispatchKey: (KeyEvent) -> Boolean): Boolean =
+        motion.dispatch(event, dispatchKey)
 
     fun handleBackPressed() {
         cancelPendingKeys()
@@ -790,6 +791,20 @@ internal class MainActivityInputRouter(
                 followsPointerInput = hadPointerInputSinceNavigation,
             ),
         ) == true
+    }
+}
+
+private class MotionNavigation(private val uptimeMillis: () -> Long) {
+    private var lastMotionNavigationAt = 0L
+
+    fun dispatch(event: MotionEvent, dispatchKey: (KeyEvent) -> Boolean): Boolean {
+        val action = motionAction(event) ?: return false
+        val keyCode = action.directionalKeyCode ?: return false
+        val now = uptimeMillis()
+        val down = KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0)
+        val handled = dispatchKey(down)
+        dispatchKey(KeyEvent.changeAction(down, KeyEvent.ACTION_UP))
+        return handled
     }
 
     private fun motionAction(event: MotionEvent): InputAction? {
@@ -876,11 +891,7 @@ internal fun Intent.toMainActivityRequest(): MainActivityRequest {
     if (action == Intent.ACTION_VIEW) {
         return requestForAppLink(dataString)
     }
-    // The exported activity must never turn arbitrary extras into a stream. The debug-only
-    // Cast receiver smoke test uses one fixed fixture and does not send an ACTION_VIEW.
-    val smokeVideo = if (BuildConfig.DEBUG && data == null && (action == null || action == Intent.ACTION_MAIN)) {
-        extras.castSmokeVideo()
-    } else null
+    val smokeVideo = castSmokeVideo()
     return MainActivityRequest(
         openProfileNotifications = requestsProfileNotifications(),
         animeTarget = extras.animeTargetExtra(),
@@ -893,9 +904,13 @@ private fun Bundle?.animeTargetExtra(): AnimeOpenTarget? {
     return this?.getLong(EXTRA_ANIME_ID, 0L)?.takeIf { it > 0L }?.let { AnimeOpenTarget(animeId = it) }
 }
 
-private fun Bundle?.castSmokeVideo(): VideoVariant? {
+// The exported activity must never turn arbitrary extras into a stream. The debug-only
+// Cast receiver smoke test uses one fixed fixture and does not send an ACTION_VIEW.
+private fun Intent.castSmokeVideo(): VideoVariant? {
+    if (!BuildConfig.DEBUG || data != null) return null
+    if (action != null && action != Intent.ACTION_MAIN) return null
     val fixture = "https://storage.googleapis.com/shaka-demo-assets/angel-one-hls/hls.m3u8"
-    if (this?.getString(EXTRA_VIDEO_URL) != fixture) return null
+    if (extras?.getString(EXTRA_VIDEO_URL) != fixture) return null
     return VideoVariant(
         id = 90001L,
         animeId = 90000L,

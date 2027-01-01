@@ -5,7 +5,11 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -208,6 +212,15 @@ private fun ScheduleScopeSelector(
         return
     }
 
+    ScheduleScopeTabs(filter, layout, compact, enabled, options, group, selectedModifier)
+}
+
+@Composable
+private fun ScheduleScopeTabs(
+    filter: ScheduleFilter, layout: ScheduleLayout, compact: Boolean, enabled: Boolean,
+    options: List<ScheduleScope>, modifier: Modifier, selectedModifier: Modifier,
+) {
+    val scope = filter.selected
     val current = options.indexOf(scope).coerceAtLeast(0)
     val motion = rememberTabMotion(current, options.size)
     val focus = remember { ScheduleScope.entries.associateWith { FocusRequester() } }
@@ -217,7 +230,7 @@ private fun ScheduleScopeSelector(
         return true
     }
     Row(
-        group.selectableGroup().tabSwipe(motion, enabled) { direction ->
+        modifier.selectableGroup().tabSwipe(motion, enabled) { direction ->
             val target = options.getOrNull(current + direction) ?: return@tabSwipe false
             filter.onSelect(target)
             // A first library request can fail. Only move the indicator on confirmation.
@@ -231,22 +244,8 @@ private fun ScheduleScopeSelector(
         options.forEachIndexed { index, option ->
             key(option) {
                 val selected = option == scope
-                val slot = when (option) {
-                    ScheduleScope.All -> 0.60f
-                    ScheduleScope.Library -> 1.34f
-                    ScheduleScope.MyWeek -> 1.06f
-                }
-                val sizing = if (layout is ScheduleLayout.Strip) Modifier.weight(slot, fill = false) else Modifier
-                val input = when (layout) {
-                    is ScheduleLayout.Strip -> Modifier.focusProperties { canFocus = layout.focusEnabled }
-                        .scheduleDayTileKeyNavigation(
-                            onMovePrevious = { step(index - 1) || layout.onSide(VisualGridDirection.Left) },
-                            onMoveNext = { step(index + 1) || layout.onSide(VisualGridDirection.Right) },
-                            onExitUp = layout.onUp,
-                            onExitDown = { filter.groups.isNotEmpty() && layout.requestCalendar() },
-                        )
-                    is ScheduleLayout.Inline -> Modifier.tabEdge { direction -> step(index + direction) }
-                }
+                val sizing = if (layout is ScheduleLayout.Strip) Modifier.weight(option.tabWeight, fill = false) else Modifier
+                val input = Modifier.scopeTabInput(layout, filter, index) { target -> step(target) }
                 CatalogListTab(
                     text = uiText(option.label),
                     selected = selected, onClick = { filter.onSelect(option) },
@@ -257,6 +256,29 @@ private fun ScheduleScopeSelector(
             }
         }
     }
+}
+
+private val ScheduleScope.tabWeight
+    get() = when (this) {
+        ScheduleScope.All -> 0.60f
+        ScheduleScope.Library -> 1.34f
+        ScheduleScope.MyWeek -> 1.06f
+    }
+
+private fun Modifier.scopeTabInput(
+    layout: ScheduleLayout,
+    filter: ScheduleFilter,
+    index: Int,
+    step: (Int) -> Boolean,
+): Modifier = when (layout) {
+    is ScheduleLayout.Strip -> focusProperties { canFocus = layout.focusEnabled }
+        .scheduleDayTileKeyNavigation(
+            onMovePrevious = { step(index - 1) || layout.onSide(VisualGridDirection.Left) },
+            onMoveNext = { step(index + 1) || layout.onSide(VisualGridDirection.Right) },
+            onExitUp = layout.onUp,
+            onExitDown = { filter.groups.isNotEmpty() && layout.requestCalendar() },
+        )
+    is ScheduleLayout.Inline -> tabEdge { direction -> step(index + direction) }
 }
 
 @Composable

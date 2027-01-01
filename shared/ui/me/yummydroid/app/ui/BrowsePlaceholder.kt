@@ -125,6 +125,20 @@ internal data class BrowseEmptyState(
     val failureTitle: String,
 )
 
+private fun BrowseResults.emptyMessage(deviceOnly: Boolean): Int = when {
+    emptySearch -> R.string.ui_nothing_found
+    emptyFilters -> R.string.ui_no_items_match_the_selected_filters
+    deviceOnly -> R.string.browse_history_device_empty
+    section == BrowseSection.History -> R.string.ui_history_is_empty
+    else -> R.string.ui_catalog_is_empty
+}
+
+private fun BrowseResults.failureMessage(historyFilterFailed: Boolean): Int = when {
+    section != BrowseSection.History -> R.string.browse_catalog_failed
+    historyFilterFailed -> R.string.browse_history_filter_failed
+    else -> R.string.browse_history_failed
+}
+
 @Composable
 internal fun browseEmptyState(
     results: BrowseResults,
@@ -137,34 +151,21 @@ internal fun browseEmptyState(
     historyFilterFailed: Boolean = false,
 ): BrowseEmptyState {
     val history = results.section == BrowseSection.History
-    val searching = results.emptySearch
-    val filtered = results.emptyFilters
-    val deviceOnly = history && !searching && !filtered && siteHistoryDisabled && !offline
-    val message = uiText(when {
-        searching -> R.string.ui_nothing_found
-        filtered -> R.string.ui_no_items_match_the_selected_filters
-        deviceOnly -> R.string.browse_history_device_empty
-        history -> R.string.ui_history_is_empty
-        else -> R.string.ui_catalog_is_empty
-    })
+    val deviceOnly = history && siteHistoryDisabled && !offline
+    val message = uiText(results.emptyMessage(deviceOnly))
     val action = when {
         offline -> null
-        searching -> BrowseEmptyAction(
+        results.emptySearch -> BrowseEmptyAction(
             BrowsePlaceholderKind.Search, uiText(R.string.ux_edit_query), uiText(R.string.browse_search_hint), editQuery,
         )
-        filtered -> BrowseEmptyAction(BrowsePlaceholderKind.Filters, uiText(R.string.browse_edit_filters), onClick = editFilters)
+        results.emptyFilters -> BrowseEmptyAction(BrowsePlaceholderKind.Filters, uiText(R.string.browse_edit_filters), onClick = editFilters)
         history -> BrowseEmptyAction(
             BrowsePlaceholderKind.History, uiText(R.string.ux_open_catalog),
             uiText(if (deviceOnly) R.string.browse_history_device_hint else R.string.browse_history_hint), openCatalog,
         )
         else -> BrowseEmptyAction(BrowsePlaceholderKind.Catalog, uiText(R.string.ui_refresh), onClick = refresh)
     }
-    val failure = when {
-        history && historyFilterFailed -> R.string.browse_history_filter_failed
-        history -> R.string.browse_history_failed
-        else -> R.string.browse_catalog_failed
-    }
-    return BrowseEmptyState(message, action, uiText(failure))
+    return BrowseEmptyState(message, action, uiText(results.failureMessage(historyFilterFailed)))
 }
 
 @Composable

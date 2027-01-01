@@ -36,7 +36,9 @@ import me.yummydroid.app.data.toAnimeSummary
 import me.yummydroid.app.ui.planPlaybackChange
 import me.yummydroid.app.ui.confirmEpisode
 import me.yummydroid.app.ui.rememberPlaybackChange
+import me.yummydroid.app.player.PlaybackChangeKind
 import me.yummydroid.app.player.PlayerSelection
+import me.yummydroid.app.player.yummyVoiceSwitch
 
 /** Use the active physical mode even when the app is in a split window or picture-in-picture. */
 @Suppress("DEPRECATION")
@@ -64,6 +66,17 @@ internal data class PlaybackSessionRequest(
     val preferredQuality: PreferredQuality,
     val resumeChoicePositionMs: Long? = null,
     val playWhenReady: Boolean = true,
+    val episodeResumeChoice: PlayerEpisodeResumeChoice? = null,
+)
+
+private fun AppRoute.Player.playbackRequest(positionMs: Long = startPositionMs) = PlaybackSessionRequest(
+    video = video,
+    title = animeTitle,
+    startPositionMs = positionMs,
+    preferredQuality = preferredQuality,
+    resumeChoicePositionMs = resumeChoicePositionMs,
+    playWhenReady = playWhenReady,
+    episodeResumeChoice = episodeResumeChoice,
 )
 
 private data class PlaybackRouteTarget(
@@ -156,14 +169,7 @@ internal class PlaybackSessionCoordinator(
         val state = currentState()
         val route = state.route as? AppRoute.Player ?: return
         if (state.playerStream != LoadState.Loading) return
-        play(PlaybackSessionRequest(
-            video = route.video,
-            title = route.animeTitle,
-            startPositionMs = route.startPositionMs,
-            preferredQuality = route.preferredQuality,
-            resumeChoicePositionMs = route.resumeChoicePositionMs,
-            playWhenReady = route.playWhenReady,
-        ))
+        play(route.playbackRequest())
     }
 
     fun rememberManualSource(video: VideoVariant) {
@@ -205,6 +211,8 @@ internal class PlaybackSessionCoordinator(
         val stream = state.playerStream.readyDataOrNull() ?: return null
         if (!route.video.matchesPlaybackMetadataSource(failedVideo) ||
             (failure.playbackGeneration != null && failure.playbackGeneration != stream.playbackGeneration)) return null
+        // A temporary pause for the episode dialog is not a change of playback intent.
+        if (route.episodeResumeChoice != null) return route
         return route.copy(playWhenReady = failure.playWhenReady ?: route.playWhenReady)
     }
 
@@ -214,14 +222,7 @@ internal class PlaybackSessionCoordinator(
         step: RecoveryStep.Retry,
     ) {
         cancelMetadataLoad()
-        val request = PlaybackSessionRequest(
-            video = route.video,
-            title = route.animeTitle,
-            startPositionMs = resumePositionMs,
-            preferredQuality = route.preferredQuality,
-            playWhenReady = route.playWhenReady,
-            resumeChoicePositionMs = route.resumeChoicePositionMs,
-        )
+        val request = route.playbackRequest(resumePositionMs)
         updateState { it.withStartedPlayback(request) }
         pendingRecoveryTarget = request.routeTarget(request.video)
         loadOperations.launchLatest(scope) { lease ->
@@ -246,10 +247,9 @@ internal class PlaybackSessionCoordinator(
             val route = state.route as? AppRoute.Player ?: return@updateState state
             val stream = state.playerStream.readyDataOrNull() ?: return@updateState state
             // A late disposal can even belong to an earlier load of the same episode and URL.
-            if (stream.playbackGeneration != checkpoint.playbackGeneration ||
-                !route.video.matchesPlaybackMetadataSource(checkpoint.video) ||
-                route.episodeResumeChoice != null || route.resumeChoicePositionMs != null
-            ) return@updateState state
+            if (stream.playbackGeneration != checkpoint.playbackGeneration) return@updateState state
+            if (!route.video.matchesPlaybackMetadataSource(checkpoint.video)) return@updateState state
+            if (route.episodeResumeChoice != null || route.resumeChoicePositionMs != null) return@updateState state
             val position = checkpoint.positionMs.coerceAtLeast(0L)
             if (route.startPositionMs == position && route.playWhenReady == checkpoint.playWhenReady) {
                 return@updateState state
@@ -273,6 +273,7 @@ internal class PlaybackSessionCoordinator(
         val target = pendingRecoveryTarget ?: return
         updateState { state ->
             val route = state.route as? AppRoute.Player ?: return@updateState state
+            if (route.episodeResumeChoice != null) return@updateState state
             if (!route.video.matchesPlaybackMetadataSource(video) ||
                 !route.video.matchesPlaybackMetadataSource(target.video) ||
                 route.preferredQuality != target.preferredQuality) return@updateState state
@@ -462,8 +463,9 @@ internal class PlaybackSessionCoordinator(
         val state = currentState()
         val route = state.route as? AppRoute.Player ?: return
         val stream = state.playerStream.readyDataOrNull() ?: return
-        if (state.offlineTitleMode || route.video.isOfflineAvailable || state.playbackMetadataLoading ||
-            (!state.playbackMetadataFailed && !stream.subtitleValidationFailed)) return
+        if (state.offlineTitleMode || route.video.isOfflineAvailable) return
+        if (state.playbackMetadataLoading) return
+        if (!state.playbackMetadataFailed && !stream.subtitleValidationFailed) return
         startMetadataLoad(
             ResolvedPlayback(route.video, stream.copy(runtimeMetadataResolved = false, subtitleValidationFailed = false)),
             route.animeTitle, route.preferredQuality, route.video.playbackMetadataCandidates(candidatePool(route.video)),
@@ -542,6 +544,7 @@ private fun YummyDroidUiState.withStartedPlayback(request: PlaybackSessionReques
             preferredQuality = request.preferredQuality,
             resumeChoicePositionMs = request.resumeChoicePositionMs,
             playWhenReady = request.playWhenReady,
+            episodeResumeChoice = request.episodeResumeChoice,
         ),
     )
     return copy(
@@ -676,7 +679,7 @@ private fun AppRoute.Player.matches(
     activeStream: ResolvedVideoStream,
 ): Boolean {
     return animeTitle == target.title &&
-        preferredQuality == target.preferredQuality &&
+        (preferredQuality == target.preferredQuality || activeStream.isYummyFrame) &&
         video.isSameEpisodeAs(target.video) &&
         video.hasSameVoiceAs(target.video) &&
         video.matchesPlaybackMetadataSource(target.video) &&
@@ -831,21 +834,57 @@ internal class PlaybackActionRuntime(
         )
     }
 
+    // The embedded player keeps the same input and generation for both of these changes.
+    fun selectFrameSelection(change: PlayerSelection, generation: Long): Boolean {
+        val state = currentState()
+        val route = state.route as? AppRoute.Player ?: return false
+        val stream = state.playerStream.readyDataOrNull() ?: return false
+        if (!stream.isYummyFrame || stream.playbackGeneration != generation) return false
+        if (route.episodeResumeChoice != null || route.resumeChoicePositionMs != null) return false
+        if (change.kind == PlaybackChangeKind.Quality) {
+            if (!route.video.matchesPlaybackMetadataSource(change.video)) return false
+            playbackQualityPreferences.select(route.video.animeId, change.quality)
+            updateState { it.copy(route = route.copy(preferredQuality = change.quality)) }
+            return true
+        }
+        if (generation <= 0 || state.offlineTitleMode || yummyVoiceSwitch(route.video, stream.url, change) == null) return false
+        val plan = state.planSelection(route, change) ?: return false
+        if (plan.offer != null || plan.change != change) return false
+        change.rememberPlaybackChange(playbackQualityPreferences, playbackSessionCoordinator::rememberManualSource)
+        // The old URL's metadata result can no longer clear its loading flag.
+        if (state.playbackMetadataLoading) playbackSessionCoordinator.cancelMetadataLoad()
+        updateState {
+            it.copy(
+                route = route.copy(
+                    video = change.video, startPositionMs = change.positionMs,
+                    preferredQuality = change.quality, playWhenReady = change.playWhenReady,
+                ),
+                selectedVideoGroup = change.video.groupKey,
+                playerStream = LoadState.Ready(stream.copy(url = change.video.url)),
+            )
+        }
+        return true
+    }
+
+    private fun YummyDroidUiState.planSelection(route: AppRoute.Player, request: PlayerSelection) =
+        route.video.planPlaybackChange(
+            request, videos.readyListOrEmpty(),
+            route.episodeResumeChoice != null || route.resumeChoicePositionMs != null,
+            playbackSessionCoordinator.screenHeightPx(), playbackProgressStorage::readAnimeHistory,
+        )
+
     fun selectPlayerVideo(request: PlayerSelection) {
         val state = currentState()
         val route = state.route as? AppRoute.Player ?: return
-        val plan = route.video.planPlaybackChange(
-            request, state.videos.readyListOrEmpty(),
-            route.episodeResumeChoice != null || route.resumeChoicePositionMs != null,
-            playbackSessionCoordinator.screenHeightPx(), playbackProgressStorage::readAnimeHistory,
-        ) ?: return
+        val plan = state.planSelection(route, request) ?: return
         if (plan.offer != null) {
             updateState { it.copy(route = route.copy(
                 episodeResumeChoice = plan.offer, playWhenReady = plan.change.previousPlayWhenReady,
             )) }
             return
         }
-        applySelection(plan.change, state.details.readyDataOrNull()?.title ?: route.animeTitle)
+        val title = state.details.readyDataOrNull()?.takeIf { it.id == route.video.animeId }?.title
+        applySelection(plan.change, title ?: route.animeTitle)
     }
 
     private fun applySelection(change: PlayerSelection, title: String) {
@@ -876,15 +915,12 @@ internal class PlaybackActionRuntime(
         }
     }
 
+    fun restorePlayer(route: AppRoute.Player) {
+        startPlayback(route.playbackRequest())
+    }
+
     fun retryVideo() {
-        val route = currentState().route as? AppRoute.Player ?: return
-        playVideoAt(
-            video = route.video,
-            startPositionMs = route.startPositionMs,
-            titleOverride = route.animeTitle,
-            preferredQuality = route.preferredQuality,
-            playWhenReady = route.playWhenReady,
-        )
+        restorePlayer(currentState().route as? AppRoute.Player ?: return)
     }
 
     fun fallbackPlaybackSource(failedVideo: VideoVariant, playbackPositionMs: Long, failure: PlaybackFailure) {
@@ -1047,19 +1083,21 @@ internal class PlaybackActionRuntime(
         resumeChoicePositionMs: Long? = null,
         playWhenReady: Boolean = true,
     ) {
+        startPlayback(PlaybackSessionRequest(
+            video = video,
+            title = titleOverride,
+            startPositionMs = startPositionMs,
+            preferredQuality = preferredQuality,
+            resumeChoicePositionMs = resumeChoicePositionMs,
+            playWhenReady = playWhenReady,
+        ))
+    }
+
+    private fun startPlayback(request: PlaybackSessionRequest) {
         playbackSessionCoordinator.resetRuntime()
         nextTitlePlayback?.cancel()
         playbackViewer = playbackProgressStorage.viewer
-        playbackSessionCoordinator.play(
-            PlaybackSessionRequest(
-                video = video,
-                title = titleOverride,
-                startPositionMs = startPositionMs,
-                preferredQuality = preferredQuality,
-                resumeChoicePositionMs = resumeChoicePositionMs,
-                playWhenReady = playWhenReady,
-            ),
-        )
+        playbackSessionCoordinator.play(request)
     }
 
     private suspend fun deleteAnimeWatchProgressFromSite(

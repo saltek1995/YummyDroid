@@ -63,20 +63,19 @@ internal fun Modifier.sectionBackdrop(
         // Reading the offset here keeps the drawing cache alive across pager frames.
         val liquid = sectionLiquid(position(), count)
         val curve = (corner + (radius - corner) * liquid.roundness) / radius
-        val a = center(liquid.left)
-        val b = center(liquid.right)
-        val r1 = radius * liquid.leftRadius
-        val r2 = radius * liquid.rightRadius
+        val left = SectionDrop(center(liquid.left), radius * liquid.leftRadius)
+        val right = SectionDrop(center(liquid.right), radius * liquid.rightRadius)
         val tangent = 1f - curve * (1f - 0.7071f)
-        val connected = b - a > (r1 + r2) * tangent
-        if (connected) bridge.liquidBridge(a, b, y, r1, r2, tangent)
-        fun DrawScope.drop(x: Float, r: Float, color: Color, mode: BlendMode) {
-            drawRoundRect(color, Offset(x - r, y - r), Size(r * 2, r * 2), CornerRadius(r * curve), blendMode = mode)
+        val connected = right.x - left.x > (left.radius + right.radius) * tangent
+        if (connected) bridge.liquidBridge(left, right, y, tangent)
+        fun DrawScope.drop(drop: SectionDrop, color: Color, mode: BlendMode) {
+            val r = drop.radius
+            drawRoundRect(color, Offset(drop.x - r, y - r), Size(r * 2, r * 2), CornerRadius(r * curve), blendMode = mode)
         }
         fun DrawScope.drawLiquid(color: Color, mode: BlendMode) {
             scale(direction, 1f) {
-                drop(a, r1, color, mode)
-                if (r2 > 0f) drop(b, r2, color, mode)
+                drop(left, color, mode)
+                if (right.radius > 0f) drop(right, color, mode)
                 if (connected) drawPath(bridge, color, blendMode = mode)
             }
         }
@@ -103,13 +102,15 @@ internal fun Modifier.sectionBackdrop(
     }
 }
 
+private class SectionDrop(val x: Float, val radius: Float)
+
 // The 45-degree tangent moves with the corner radius during the transition.
-private fun Path.liquidBridge(a: Float, b: Float, y: Float, r1: Float, r2: Float, tangent: Float) {
-    val start = r1 * tangent
-    val end = r2 * tangent
-    val x1 = a + start
-    val x2 = b - end
-    val neck = minOf(r1, r2) * 0.32f
+private fun Path.liquidBridge(left: SectionDrop, right: SectionDrop, y: Float, tangent: Float) {
+    val start = left.radius * tangent
+    val end = right.radius * tangent
+    val x1 = left.x + start
+    val x2 = right.x - end
+    val neck = minOf(left.radius, right.radius) * 0.32f
     val mid = (x1 + x2) * 0.5f
     val reach = (x2 - x1) * 0.35f
     val c1 = minOf(start - neck, reach)

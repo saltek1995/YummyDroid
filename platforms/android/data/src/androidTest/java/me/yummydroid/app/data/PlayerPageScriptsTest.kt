@@ -6,6 +6,13 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.OkHttpClient
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -14,6 +21,21 @@ import org.junit.runner.RunWith
 /** Execute the production scripts in WebView on a blank document. No remote frames or media. */
 @RunWith(AndroidJUnit4::class)
 class PlayerPageScriptsTest {
+    // Collect the script supplied to the platform, without ever loading the frame.
+    private fun documentScript(quality: PreferredQuality): String = runBlocking {
+        val page = ScriptPage()
+        val client = OkHttpClient.Builder().addInterceptor { error("Unexpected network request") }.build()
+        val runtime = BrowserStreamRuntime(page, client)
+        withTimeout(5_000) {
+            val discovery = launch {
+                runtime.discover("https://alloha.example/embed/1", "https://site.example/", quality, false)
+            }
+            val script = page.script.await()
+            discovery.cancelAndJoin()
+            script
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun evaluate(body: String): JSONObject {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -45,17 +67,19 @@ class PlayerPageScriptsTest {
     }
 
     @Test fun changingQualityHandlesDelayedPlayerAndBothPlayerApis() {
+        val script = documentScript(PreferredQuality.P720)
         for (api in listOf("{}", "{setQuality: function(value) { this.quality = value; }}")) {
             val result = evaluate("""
-                ${allohaPreferredQualityScript(720)}
-                callbacks[0]();
+                $script
+                callbacks.forEach(function (tick) { tick(); });
                 window.player = $api;
-                callbacks[0]();
-                ${allohaPreferredQualityScript(720)}
+                callbacks.forEach(function (tick) { tick(); });
+                $script
                 return {height: player.quality, timers: callbacks.length, stops: stopped.length};
             """)
             assertEquals(720, result.getInt("height"))
-            assertEquals(1, result.getInt("timers"))
+            // Discovery and quality use separate timers. Reinjection must not duplicate either.
+            assertEquals(2, result.getInt("timers"))
             assertEquals(1, result.getInt("stops"))
         }
     }
@@ -73,7 +97,7 @@ class PlayerPageScriptsTest {
                 getTracks: function () { throw Error('not ready'); },
                 click: function () { actions++; }, play: function () { actions++; }
             };
-            ${STREAM_PLAYER_DISCOVERY_BRIDGE_SCRIPT}
+            ${documentScript(PreferredQuality.Auto)}
             callbacks[0]();
             callbacks[0]();
             player.captions = [{label:'Test', src:'https://media.invalid/sub.vtt'}];
@@ -93,4 +117,19 @@ class PlayerPageScriptsTest {
         assertEquals(0, result.getInt("actions"))
         assertEquals(1, result.getInt("stops"))
     }
+}
+
+private class ScriptPage : PlaybackBrowserHost, PlaybackPage {
+    val script = CompletableDeferred<String>()
+    override val dispatcher = Dispatchers.Default.limitedParallelism(1)
+    override val userAgent = "Test WebView"
+    override val version = "1"
+    override fun newPage() = this
+    override fun load(config: PageConfig) {
+        script.complete(requireNotNull(config.documentScript))
+    }
+    override fun cookie(url: String): String? = null
+    override suspend fun setCookie(url: String, value: String) = Unit
+    override fun evaluate(script: String) = Unit
+    override fun close() = Unit
 }

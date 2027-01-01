@@ -85,20 +85,7 @@ private fun CommentAuthor(comment: AnimeComment, onAuthor: (() -> Unit)?, enable
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val avatar = Modifier.size(36.dp).clip(CircleShape)
-        if (comment.avatarUrl.isNotBlank()) {
-            PosterImage(url = comment.avatarUrl, contentDescription = null, modifier = avatar)
-        } else {
-            val tint = MaterialTheme.colorScheme.primary
-            Box(avatar.background(tint.copy(alpha = 0.14f)).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
-                val name = author.trimStart()
-                Text(
-                    name.take(if (name.firstOrNull()?.isHighSurrogate() == true) 2 else 1).uppercase(),
-                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = tint,
-                    maxLines = 1,
-                )
-            }
-        }
+        CommentAvatar(comment.avatarUrl, author)
         Column(Modifier.weight(1f, fill = false)) {
             Text(
                 author, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall,
@@ -107,6 +94,24 @@ private fun CommentAuthor(comment: AnimeComment, onAuthor: (() -> Unit)?, enable
             )
             if (date.isNotBlank()) Text(
                 date, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CommentAvatar(avatarUrl: String, author: String) {
+    val avatar = Modifier.size(36.dp).clip(CircleShape)
+    if (avatarUrl.isNotBlank()) {
+        PosterImage(url = avatarUrl, contentDescription = null, modifier = avatar)
+    } else {
+        val tint = MaterialTheme.colorScheme.primary
+        Box(avatar.background(tint.copy(alpha = 0.14f)).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+            val name = author.trimStart()
+            Text(
+                name.take(if (name.firstOrNull()?.isHighSurrogate() == true) 2 else 1).uppercase(),
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = tint,
+                maxLines = 1,
             )
         }
     }
@@ -129,40 +134,50 @@ internal fun CommentPreview(
             }
             menu()
         }
-        if (footer || comment.deleted || !comment.spoiler || reveal) {
-            Text(
-                text = when {
-                    comment.deleted -> uiText(R.string.social_removed)
-                    comment.spoiler && !reveal -> uiText(R.string.saved_threads_spoiler)
-                    else -> comment.text
-                },
-                modifier = if (onAuthor != null) Modifier.padding(horizontal = 4.dp) else Modifier,
-                style = MaterialTheme.typography.bodyMedium,
+        CommentPreviewText(comment, reveal, footer, onAuthor != null)
+        if (footer && !comment.deleted) CommentPreviewFooter(comment)
+    }
+}
+
+@Composable
+private fun CommentPreviewText(comment: AnimeComment, reveal: Boolean, footer: Boolean, clickableAuthor: Boolean) {
+    val text = when {
+        comment.deleted -> uiText(R.string.social_removed)
+        !comment.spoiler || reveal -> comment.text
+        footer -> uiText(R.string.saved_threads_spoiler)
+        else -> return
+    }
+    Text(
+        text = text,
+        modifier = if (clickableAuthor) Modifier.padding(horizontal = 4.dp) else Modifier,
+        style = MaterialTheme.typography.bodyMedium,
+    )
+}
+
+@Composable
+private fun CommentPreviewFooter(comment: AnimeComment) {
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        for (vote in listOf(1, -1)) {
+            val color = if (vote == comment.vote) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurfaceVariant
+            Icon(
+                if (vote == 1) Icons.Default.ThumbUp else Icons.Default.ThumbDown,
+                uiText(if (vote == 1) R.string.social_like else R.string.social_dislike),
+                modifier = Modifier.size(15.dp), tint = color,
             )
+            Text(if (vote == 1) comment.likes.toString() else comment.dislikes.toString(),
+                style = MaterialTheme.typography.labelMedium, color = color)
         }
-        if (footer && !comment.deleted) Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            for (vote in listOf(1, -1)) {
-                val color = if (vote == comment.vote) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant
-                Icon(
-                    if (vote == 1) Icons.Default.ThumbUp else Icons.Default.ThumbDown,
-                    uiText(if (vote == 1) R.string.social_like else R.string.social_dislike),
-                    modifier = Modifier.size(15.dp), tint = color,
-                )
-                Text(if (vote == 1) comment.likes.toString() else comment.dislikes.toString(),
-                    style = MaterialTheme.typography.labelMedium, color = color)
-            }
-            Text(
-                if (comment.childrenCount > 0) uiText(R.string.social_replies, comment.childrenCount)
-                else uiText(R.string.social_thread),
-                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
-                textAlign = TextAlign.End, modifier = Modifier.weight(1f),
-            )
-        }
+        Text(
+            if (comment.childrenCount > 0) uiText(R.string.social_replies, comment.childrenCount)
+            else uiText(R.string.social_thread),
+            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
+            textAlign = TextAlign.End, modifier = Modifier.weight(1f),
+        )
     }
 }
 

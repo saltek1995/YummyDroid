@@ -159,8 +159,10 @@ internal class AllohaHttpTelemetry(
     }
 
     fun update(next: PlaybackRuntimeState) = synchronized(lock) {
-        if (finished && !stopped && !closing && restriction == null && next.playWhenReady &&
-            (next.isPlaying || next.positionMs < state.positionMs)) resetViewLocked()
+        if (finished && canReport()) {
+            val replaying = next.isPlaying || next.positionMs < state.positionMs
+            if (next.playWhenReady && replaying) resetViewLocked()
+        }
         if (!accepting()) return@synchronized
         val previous = state
         val hadState = initializedState
@@ -182,10 +184,10 @@ internal class AllohaHttpTelemetry(
 
     private fun updateProgressAndState(previous: PlaybackRuntimeState, next: PlaybackRuntimeState) {
         val oldPosition = previousPositionMs
-        if (!skipNextDelta && oldPosition != null && previous.isPlaying && !previous.isSeeking &&
-            !next.isSeeking && !seeking) {
-            val delta = (next.positionMs - oldPosition) / 1_000.0
-            if (delta > 0 && delta < 2) playedSeconds += delta
+        val continuous = previous.isPlaying && !previous.isSeeking && !next.isSeeking && !seeking
+        if (!skipNextDelta && oldPosition != null && continuous) {
+            val deltaMs = next.positionMs - oldPosition
+            if (deltaMs in 1L..1_999L) playedSeconds += deltaMs / 1_000.0
         }
         skipNextDelta = false
         previousPositionMs = next.positionMs
@@ -209,14 +211,13 @@ internal class AllohaHttpTelemetry(
     ) {
         val previousIntent = if (hadState) previous.playWhenReady else
             if (hasCapturedBaseline) (lastEvent?.get("paused") as? JsonPrimitive)?.booleanOrNull?.not() else null
-        if (previousIntent != null && previousIntent != next.playWhenReady || previousIntent == null && next.playWhenReady) {
-            if (next.playWhenReady) {
-                emit("play", obj("pauseDurationMs" to pauseStartedAt?.let { elapsed(timestamp, it) }))
-                pauseStartedAt = null
-            } else if (viewStarted) {
-                pauseStartedAt = timestamp
-                emit("pause")
-            }
+        if ((previousIntent ?: false) == next.playWhenReady) return
+        if (next.playWhenReady) {
+            emit("play", obj("pauseDurationMs" to pauseStartedAt?.let { elapsed(timestamp, it) }))
+            pauseStartedAt = null
+        } else if (viewStarted) {
+            pauseStartedAt = timestamp
+            emit("pause")
         }
     }
 
@@ -276,12 +277,13 @@ internal class AllohaHttpTelemetry(
     }
 
     private fun publishRebuffering(previous: PlaybackRuntimeState, next: PlaybackRuntimeState, timestamp: Long) {
-        if (next.isBuffering && !previous.isBuffering && firstFrame && !seeking) {
+        if (next.isBuffering) {
+            if (previous.isBuffering || !firstFrame || seeking) return
             rebufferStartedAt = timestamp
             emit("rebuffer_start", obj("bandwidthEstimate" to next.bandwidthEstimate,
                 "bufferLengthAtStart" to seconds(next.bufferedDurationMs)))
-        } else if (!next.isBuffering && rebufferStartedAt != null) {
-            val duration = elapsed(timestamp, requireNotNull(rebufferStartedAt))
+        } else {
+            val duration = elapsed(timestamp, rebufferStartedAt ?: return)
             rebufferStartedAt = null
             rebufferCount++
             rebufferTotalMs += duration
@@ -291,11 +293,11 @@ internal class AllohaHttpTelemetry(
     }
 
     private fun publishPlaybackReady(next: PlaybackRuntimeState, timestamp: Long) {
-        if (viewStarted && !ready && next.durationMs > 0 && next.bufferedDurationMs > 0) {
-            ready = true
-            emit("playback_ready", obj("timeToPlaybackReadyMs" to playAttemptAt?.let { elapsed(timestamp, it) },
-                "bandwidthEstimate" to next.bandwidthEstimate))
-        }
+        if (!viewStarted || ready) return
+        if (next.durationMs <= 0 || next.bufferedDurationMs <= 0) return
+        ready = true
+        emit("playback_ready", obj("timeToPlaybackReadyMs" to playAttemptAt?.let { elapsed(timestamp, it) },
+            "bandwidthEstimate" to next.bandwidthEstimate))
     }
 
     private fun publishFirstFrame(next: PlaybackRuntimeState, timestamp: Long): Boolean {
@@ -316,15 +318,16 @@ internal class AllohaHttpTelemetry(
     }
 
     private fun publishSwitchCompletion(previous: PlaybackRuntimeState, next: PlaybackRuntimeState, timestamp: Long) {
-        if (switchType != null && switchStartedAt != timestamp && next.isPlaying && !next.isBuffering &&
-            next.renderedFirstFrame && (next.positionMs > previous.positionMs || !previous.isPlaying)) {
-            emit("switch_complete", obj("switchType" to switchType,
-                "switchToFirstFrameMs" to switchStartedAt?.let { elapsed(timestamp, it) },
-                "manifestLoadMs" to null, "segmentLoadMs" to null,
-                "bandwidthEstimate" to next.bandwidthEstimate))
-            switchType = null
-            switchStartedAt = null
-        }
+        val type = switchType ?: return
+        if (switchStartedAt == timestamp) return
+        if (!next.isPlaying || next.isBuffering || !next.renderedFirstFrame) return
+        if (previous.isPlaying && next.positionMs <= previous.positionMs) return
+        emit("switch_complete", obj("switchType" to type,
+            "switchToFirstFrameMs" to switchStartedAt?.let { elapsed(timestamp, it) },
+            "manifestLoadMs" to null, "segmentLoadMs" to null,
+            "bandwidthEstimate" to next.bandwidthEstimate))
+        switchType = null
+        switchStartedAt = null
     }
 
     private fun publishMilestones(next: PlaybackRuntimeState) {
@@ -343,7 +346,7 @@ internal class AllohaHttpTelemetry(
         viewStarted && next.durationMs > 0 && (next.isPlaying || next.positionMs > 0)
 
     fun seek(positionMs: Long) = synchronized(lock) {
-        if (finished && !stopped && !closing && restriction == null) resetViewLocked()
+        if (finished && canReport()) resetViewLocked()
         if (!accepting()) return@synchronized
         if (!seeking) beginSeek(state.positionMs)
         state = state.copy(positionMs = positionMs, isSeeking = true)
@@ -394,9 +397,9 @@ internal class AllohaHttpTelemetry(
     internal fun flush() = synchronized(lock) { if (accepting()) flushLocked(false) }
 
     private fun startTimerLocked() {
-        if (autoSchedule && timer == null && !stopped && !closing) {
-            timer = scheduler.scheduleWithFixedDelay({ runCatching { tick() } }, 250, 250, TimeUnit.MILLISECONDS)
-        }
+        if (!autoSchedule || timer != null) return
+        if (stopped || closing) return
+        timer = scheduler.scheduleWithFixedDelay({ runCatching { tick() } }, 250, 250, TimeUnit.MILLISECONDS)
     }
 
     private fun resetViewLocked() {
@@ -627,7 +630,8 @@ internal class AllohaHttpTelemetry(
         scheduler.shutdownNow()
     }
 
-    private fun accepting() = !stopped && !closing && !finished && restriction == null
+    private fun canReport() = !stopped && !closing && restriction == null
+    private fun accepting() = canReport() && !finished
     private fun nextBoundary(timestamp: Long, interval: Long): Long =
         timestamp + interval - ((timestamp - playerInitAt).coerceAtLeast(0) % interval)
 

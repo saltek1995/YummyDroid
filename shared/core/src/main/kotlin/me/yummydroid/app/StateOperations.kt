@@ -33,13 +33,26 @@ class LatestStateOperationCoordinator(
     val isActive: Boolean
         get() = job?.let { !it.isCancelled && !it.isCompleted } == true
 
+    // Unlike awaitIdle, also wait for a job scheduled but not yet inside the mutex.
+    // The returned lease expires if another operation supersedes it, even while we wait.
+    suspend fun awaitCurrentOperation(): StateOperationLease {
+        val (pending, lease) = synchronized(this) { job to currentLease() }
+        pending?.join()
+        return lease
+    }
+
+    private fun currentLease(): StateOperationLease {
+        val snapshot = generation
+        return StateOperationLease { synchronized(this) { generation == snapshot } }
+    }
+
     @Synchronized
     fun launchLatest(
         scope: CoroutineScope,
         block: suspend (StateOperationLease) -> Unit,
     ): Job {
-        val operationGeneration = ++generation
-        val lease = StateOperationLease { synchronized(this) { generation == operationGeneration } }
+        generation++
+        val lease = currentLease()
         val previous = job
         val launched = scope.launch(start = CoroutineStart.LAZY) {
             if (executionMutex != null) executionMutex.withLock {

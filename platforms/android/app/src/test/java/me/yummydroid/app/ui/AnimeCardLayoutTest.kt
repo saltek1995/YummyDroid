@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import me.yummydroid.app.data.AppAppearance
+import me.yummydroid.app.data.ContentLanguage
 import me.yummydroid.app.data.UserAnimeListMark
 import me.yummydroid.app.data.UserAnimeMark
 import me.yummydroid.app.watchHistoryAnime
@@ -98,6 +99,43 @@ class AnimeCardLayoutTest {
     }
 
     @Test
+    fun compactFilmCaptionFollowsTheInterfaceLanguageWhenTheCatalogTypeIsTranslated() {
+        val language = mutableStateOf(ContentLanguage.English)
+        val film = anime.copy(year = 2025, type = "Повнометражний фільм", status = "released", posterUrl = "")
+        compose.setContent {
+            AppAppearanceTheme(AppAppearance.Classic) {
+                CompositionLocalProvider(LocalUiLanguage provides language.value) {
+                    Box(Modifier.width(168.dp)) {
+                        AdaptiveAnimeCard(film, null, null, focused = false, expanded = false)
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("2025 • Film").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Overall rating: 9.2. Your rating: 8").assertIsDisplayed()
+        compose.runOnIdle { language.value = ContentLanguage.Ukrainian }
+        compose.onNodeWithContentDescription("Загальна оцінка: 9.2. Ваша оцінка: 8").assertIsDisplayed()
+        compose.runOnIdle { language.value = ContentLanguage.Russian }
+        compose.onNodeWithContentDescription("Общая оценка: 9.2. Ваша оценка: 8").assertIsDisplayed()
+        compose.onNodeWithText("2025 • Фильм").assertIsDisplayed()
+        compose.onNodeWithText("2025 • Film").assertDoesNotExist()
+    }
+
+    @Test
+    fun viewsAloneDoNotAnnounceAMissingPersonalRating() {
+        val noScore = anime.copy(rating = null, userRating = null, posterUrl = "")
+        compose.setContent {
+            AppAppearanceTheme(AppAppearance.Classic) {
+                Box(Modifier.width(168.dp)) {
+                    AdaptiveAnimeCard(noScore, null, null, focused = false, expanded = false)
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("Просмотры").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Вы ещё не оценили").assertDoesNotExist()
+    }
+
+    @Test
     fun compactPosterExpandsTheTitleInsideTheCardAndKeepsBothMarksClearOfStatistics() {
         val expanded = mutableStateOf(false)
         lateinit var watching: String
@@ -118,7 +156,7 @@ class AnimeCardLayoutTest {
         fun title() = compose.onNodeWithText(anime.title).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         fun badge(label: String) = compose.onNodeWithContentDescription(label).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val card = compose.onNodeWithTag("card").fetchSemanticsNode().boundsInRoot
-        val stats = badge(ratingAccessibilityDescription("9.2", 8))
+        val stats = badge("Общая оценка: 9.2. Ваша оценка: 8")
         val mark = badge(watching)
         val favorite = badge(favorites)
         assertTrue(stats.right < mark.left && mark.bottom <= favorite.top)

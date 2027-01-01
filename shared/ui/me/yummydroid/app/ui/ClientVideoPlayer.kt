@@ -5,8 +5,40 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.unit.DpRect
 import me.yummydroid.app.data.*
+import me.yummydroid.app.PlaybackQualityChoice
 import me.yummydroid.app.playbackQualityChoices
 import me.yummydroid.app.player.*
+
+internal class PlayerQualityMenu(choices: List<PlaybackQualityChoice>, active: PreferredQuality?, local: Boolean) {
+    // Stable keys keep focus on the same mode if a provider refreshes the list. Never use a media URL.
+    val options = choices.associateBy { choice ->
+        when {
+            choice.quality == PreferredQuality.Auto -> "auto"
+            choice.video.isOfflineAvailable -> "local:height:${choice.quality.height}"
+            else -> "height:${choice.quality.height}"
+        }
+    }
+    val selected = options.entries.firstOrNull { (_, choice) ->
+        choice.quality == active && choice.video.isOfflineAvailable == local
+    }?.key
+    val title get() = selected?.let { options.getValue(it).quality.title }
+}
+
+internal fun VideoVariant.playerQualityMenu(
+    videos: List<VideoVariant>, qualities: List<SourceQuality>, offlineOnly: Boolean,
+    preference: PreferredQuality, resolvedHeight: Int?, resolving: Boolean,
+): PlayerQualityMenu {
+    // A saved preference may belong to another episode. Never infer a stream from a download or a screen limit.
+    val height = if (isOfflineAvailable) primaryOfflineFile()?.qualityHeight() else resolvedHeight
+    val active = when {
+        preference == PreferredQuality.Auto -> PreferredQuality.Auto
+        resolving || height == null -> null
+        else -> PreferredQuality.fromHeight(height)
+    }
+    val choices = playbackQualityChoices(videos, qualities, offlineOnly, active)
+    val options = listOf(PlaybackQualityChoice(PreferredQuality.Auto, this)) + choices
+    return PlayerQualityMenu(options, active, isOfflineAvailable)
+}
 
 /** One presentation model for ready, resolving and failed playback. */
 internal class PlayerItem(
@@ -29,12 +61,22 @@ internal class PlayerItem(
     val retained: Boolean = false,
     val skipSegments: List<VideoSkipSegment> = video.skipSegments,
     val adjacent: Pair<VideoVariant?, VideoVariant?>? = null,
+    val resolvedHeight: Int? = null,
 ) {
     val seekMs get() = seekSeconds * 1_000L
 
     @Composable
-    fun qualityChoices() = remember(video, videos, qualities, offlineOnly) {
-        video.playbackQualityChoices(videos, qualities, offlineOnly)
+    fun qualityMenu(state: VideoSnapshot) = remember(
+        video, videos, qualities, offlineOnly, preferredQuality, resolvedHeight, retained, loading,
+        state.videoHeight, state.videoQualities,
+    ) {
+        val master = state.videoQualities.takeUnless { retained }.orEmpty()
+        val observed = state.videoHeight?.takeIf { height -> master.any { it.height == height } }
+        val height = observed ?: resolvedHeight ?: state.videoHeight
+        video.playerQualityMenu(
+            videos, master.ifEmpty { qualities }, offlineOnly, preferredQuality, height,
+            resolving = retained || loading,
+        )
     }
 
     fun selection(
@@ -71,9 +113,13 @@ internal fun VideoVariant.playerBrowserTarget(offline: Boolean): PlayerBrowserTa
     else -> null
 }
 
+internal val VideoPhase.pinsPlayerControls: Boolean
+    get() = this == VideoPhase.Ended || this == VideoPhase.Failed
+
 internal interface PlayerRemote {
     val engine: VideoEngine? get() = null
     val intentPlaying: Boolean
+    val promptFocused: Boolean get() = false
     val visible: Boolean
     fun hide()
     fun show()

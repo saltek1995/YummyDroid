@@ -114,10 +114,7 @@ private class HlsSingleFilePlanBuilder(
             line.startsWith("#EXT-X-MEDIA-SEQUENCE", ignoreCase = true) -> updateMediaSequence(line)
             line.startsWith("#EXT-X-KEY", ignoreCase = true) -> encryption = line.toHlsEncryption(baseUrl)
             line.startsWith("#EXT-X-MAP", ignoreCase = true) -> updateInitUrl(line)
-            line.startsWith("#EXT-X-BYTERANGE", ignoreCase = true) -> {
-                if (pendingRange != null) throw IOException("Duplicate HLS byte range")
-                pendingRange = line.substringAfter(':', "").trim()
-            }
+            line.startsWith("#EXT-X-BYTERANGE", ignoreCase = true) -> updatePendingRange(line)
             line.startsWith("#EXTINF", ignoreCase = true) -> updateSegmentDuration(line)
             line.isBlank() || line.startsWith("#") -> Unit
             else -> appendSegment(line)
@@ -138,6 +135,11 @@ private class HlsSingleFilePlanBuilder(
 
     private fun updateMediaSequence(line: String) {
         mediaSequence = line.substringAfter(':', "").trim().toLongOrNull() ?: 0L
+    }
+
+    private fun updatePendingRange(line: String) {
+        if (pendingRange != null) throw IOException("Duplicate HLS byte range")
+        pendingRange = line.substringAfter(':', "").trim()
     }
 
     private fun updateInitUrl(line: String) {

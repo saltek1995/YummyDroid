@@ -36,10 +36,14 @@ private fun String.checkResource(absolute: Boolean = true): URI {
     } catch (_: URISyntaxException) {
         throw IOException("Invalid HLS resource")
     }
-    validHls(uri.rawUserInfo == null && uri.rawFragment == null && uri.port != 0 && uri.port <= 65535)
-    if (absolute || uri.isAbsolute) validHls(uri.scheme.equals("https", true) && uri.host != null)
-    if (uri.rawAuthority != null) validHls(uri.host != null)
+    uri.checkHlsAuthority(absolute)
     return uri
+}
+
+private fun URI.checkHlsAuthority(requireAbsolute: Boolean) {
+    validHls(rawUserInfo == null && rawFragment == null && port != 0 && port <= 65535)
+    if (requireAbsolute || isAbsolute) validHls(scheme.equals("https", true) && host != null)
+    if (rawAuthority != null) validHls(host != null)
 }
 
 private fun playlistLines(text: String, baseUrl: String): Sequence<String> {
@@ -71,6 +75,25 @@ private fun Map<String, String>.supportedCodecs(): Boolean {
         (codecs.size == 1 || (codecs.size == 2 && codecs.any { it == "mp4a.40.2" || it == "mp4a" }))
 }
 
+private fun String.isMasterPlaylistTag(): Boolean =
+    startsWith("#EXT-X-STREAM-INF") || startsWith("#EXT-X-MEDIA:") ||
+        startsWith("#EXT-X-SESSION-KEY") || startsWith("#EXT-X-I-FRAME-STREAM-INF")
+
+private fun HlsRenditions.offlineVariant(stream: Map<String, String>, line: String, baseUrl: String): HlsVariant? {
+    validHls(!line.startsWith('#'))
+    line.checkResource(absolute = false)
+    val audio = choose(stream)
+    if (!stream.supportedCodecs() || audio == null) return null
+    val bandwidth = stream["BANDWIDTH"]?.toIntOrNull() ?: 0
+    val resolution = stream["RESOLUTION"]
+    validHls(bandwidth > 0 && (resolution == null || resolutionSyntax.matches(resolution)))
+    val metadata = "#EXT-X-STREAM-INF:BANDWIDTH=$bandwidth" + resolution?.let { ",RESOLUTION=$it" }.orEmpty()
+    val variant = "$metadata\n$line".hlsVariants(baseUrl).single()
+    variant.url.checkResource()
+    validHls(resolution == null || variant.height.validVideoQualityHeight() != null)
+    return variant.copy(audioPlaylistUrl = audio.url)
+}
+
 /** Returns the supported variants in quality order, or an empty list for a media playlist. */
 fun offlineHlsVariants(
     text: String,
@@ -79,11 +102,7 @@ fun offlineHlsVariants(
     audioId: String? = null,
 ): List<HlsVariant> {
     val lines = playlistLines(text, baseUrl)
-    if (lines.none {
-            it.startsWith("#EXT-X-STREAM-INF") || it.startsWith("#EXT-X-MEDIA:") ||
-                it.startsWith("#EXT-X-SESSION-KEY") || it.startsWith("#EXT-X-I-FRAME-STREAM-INF")
-        }
-    ) return emptyList()
+    if (lines.none(String::isMasterPlaylistTag)) return emptyList()
 
     val renditions = HlsRenditions(text, baseUrl, audioId, allowSeparate)
     val variants = mutableListOf<HlsVariant>()
@@ -93,28 +112,15 @@ fun offlineHlsVariants(
         val stream = pending
         when {
             stream != null -> {
-                validHls(!line.startsWith('#'))
-                line.checkResource(absolute = false)
-                val audio = renditions.choose(stream)
-                if (stream.supportedCodecs() && audio != null) {
-                    val bandwidth = stream["BANDWIDTH"]?.toIntOrNull() ?: 0
-                    val resolution = stream["RESOLUTION"]
-                    validHls(bandwidth > 0 && (resolution == null || resolutionSyntax.matches(resolution)))
-                    val metadata = "#EXT-X-STREAM-INF:BANDWIDTH=$bandwidth" +
-                        resolution?.let { ",RESOLUTION=$it" }.orEmpty()
-                    val variant = "$metadata\n$line".hlsVariants(baseUrl).single()
-                    variant.url.checkResource()
-                    validHls(resolution == null || variant.height.validVideoQualityHeight() != null)
-                    variants += variant.copy(audioPlaylistUrl = audio.url)
-                }
+                renditions.offlineVariant(stream, line, baseUrl)?.let(variants::add)
                 pending = null
             }
             line.startsWith("#EXT-X-STREAM-INF:") -> {
                 validHls(++count <= 256)
                 pending = line.hlsAttributes()
             }
-            line.startsWith("#EXT-X-MEDIA:") || line.startsWith("#EXT-X-I-FRAME-STREAM-INF:") -> Unit
-            line.startsWith("#EXT-X-VERSION:") || line == "#EXT-X-INDEPENDENT-SEGMENTS" -> Unit
+            masterMetadataPrefixes.any { line.startsWith(it) } -> Unit
+            line == "#EXT-X-INDEPENDENT-SEGMENTS" -> Unit
             else -> throw IOException("Unsupported HLS master playlist")
         }
     }
@@ -124,6 +130,8 @@ fun offlineHlsVariants(
             .thenByDescending { it.bandwidth },
     )
 }
+
+private val masterMetadataPrefixes = listOf("#EXT-X-MEDIA:", "#EXT-X-I-FRAME-STREAM-INF:", "#EXT-X-VERSION:")
 
 /** A single complete, unencrypted timeline suitable for indexing as one local movie. */
 fun offlineHlsPlan(text: String, baseUrl: String): OfflineHlsPlan = checkedPlaylist(text, baseUrl, audio = false).second
@@ -136,65 +144,88 @@ internal fun DownloadMediaPlaylist.separateTrack(audio: Boolean): Pair<HlsSingle
     return plan to offline
 }
 
-private fun checkedPlaylist(text: String, baseUrl: String, audio: Boolean): Pair<HlsSingleFilePlan, OfflineHlsPlan> {
-    var segments = 0
-    var hasMap = false
-    var pending = false
-    var ended = false
-    val headerTags = mutableSetOf<String>()
-    var urlChars = 0
-    for (line in playlistLines(text, baseUrl)) {
+private class OfflinePlaylistValidator(private val baseUrl: String) {
+    private var segments = 0
+    private var hasMap = false
+    private var pending = false
+    private var ended = false
+    private val headerTags = mutableSetOf<String>()
+    private var urlChars = 0
+
+    fun parse(text: String): HlsSingleFilePlan {
+        for (line in playlistLines(text, baseUrl)) consume(line)
+        validHls(ended)
+        val plan = text.removePrefix("\uFEFF").toHlsSingleFilePlan(baseUrl, variantBandwidth = 0)
+        validHls(segments == plan.segments.size && hasMap == (plan.initUrl != null))
+        return plan
+    }
+
+    private fun consume(line: String) {
         validHls(!ended)
+        if (!line.startsWith('#')) {
+            validHls(pending && ++segments <= MAX_MEDIA_SEGMENTS)
+            line.checkResource(absolute = false)
+            urlChars += line.resolveUrlAgainst(baseUrl).length
+            validHls(urlChars <= MAX_RESOLVED_URL_CHARS)
+            pending = false
+            return
+        }
+        when (line) {
+            "#EXT-X-KEY:METHOD=NONE" -> Unit
+            "#EXT-X-ENDLIST" -> {
+                validHls(!pending && segments > 0)
+                ended = true
+            }
+            else -> consumeTag(line)
+        }
+    }
+
+    private fun consumeTag(line: String) {
         val tag = line.substringBefore(':')
         val value = line.substringAfter(':', "")
-        when {
-            !line.startsWith('#') -> {
-                validHls(pending && ++segments <= MAX_MEDIA_SEGMENTS)
-                line.checkResource(absolute = false)
-                urlChars += line.resolveUrlAgainst(baseUrl).length
-                validHls(urlChars <= MAX_RESOLVED_URL_CHARS)
-                pending = false
-            }
-            tag == "#EXTINF" -> {
+        when (tag) {
+            "#EXTINF" -> {
                 val duration = value.substringBefore(',')
                 validHls(!pending && duration.length <= 32 && decimalDuration.matches(duration))
                 pending = true
             }
-            tag == "#EXT-X-BYTERANGE" -> validHls(pending && rangeSyntax.matches(value))
-            tag == "#EXT-X-MAP" -> {
-                validHls(!hasMap && !pending && segments == 0)
-                val attrs = line.hlsAttributes()
-                val uri = attrs["URI"] ?: throw IOException("Missing HLS initialization resource")
-                uri.checkResource(absolute = false)
-                validHls(attrs.keys.all { it == "URI" || it == "BYTERANGE" })
-                validHls(attrs["BYTERANGE"] == line.hlsAttribute("BYTERANGE"))
-                attrs["BYTERANGE"]?.let { validHls(rangeSyntax.matches(it)) }
-                hasMap = true
-            }
-            line == "#EXT-X-KEY:METHOD=NONE" || tag == "#EXT-X-PROGRAM-DATE-TIME" -> Unit
-            line == "#EXT-X-ENDLIST" -> {
-                validHls(!pending && segments > 0)
-                ended = true
-            }
-            else -> {
-                validHls(segments == 0 && !pending && headerTags.add(tag))
-                validHls(
-                    when (tag) {
-                        "#EXT-X-PLAYLIST-TYPE" -> value == "VOD"
-                        "#EXT-X-ALLOW-CACHE" -> value == "YES" || value == "NO"
-                        "#EXT-X-MEDIA-SEQUENCE" -> (value.toLongOrNull() ?: -1L) >= 0
-                        "#EXT-X-VERSION", "#EXT-X-TARGETDURATION" -> (value.toIntOrNull() ?: 0) > 0
-                        else -> line == "#EXT-X-INDEPENDENT-SEGMENTS"
-                    },
-                )
-            }
+            "#EXT-X-BYTERANGE" -> validHls(pending && rangeSyntax.matches(value))
+            "#EXT-X-MAP" -> consumeMap(line)
+            "#EXT-X-PROGRAM-DATE-TIME" -> Unit
+            else -> validateHeader(line, tag, value)
         }
     }
-    validHls(ended)
-    val plan = text.removePrefix("\uFEFF").toHlsSingleFilePlan(baseUrl, variantBandwidth = 0)
-    validHls(segments == plan.segments.size && hasMap == (plan.initUrl != null))
+
+    private fun consumeMap(line: String) {
+        validHls(!hasMap && !pending && segments == 0)
+        val attrs = line.hlsAttributes()
+        val uri = attrs["URI"] ?: throw IOException("Missing HLS initialization resource")
+        uri.checkResource(absolute = false)
+        validHls(attrs.keys.all { it == "URI" || it == "BYTERANGE" })
+        validHls(attrs["BYTERANGE"] == line.hlsAttribute("BYTERANGE"))
+        attrs["BYTERANGE"]?.let { validHls(rangeSyntax.matches(it)) }
+        hasMap = true
+    }
+
+    private fun validateHeader(line: String, tag: String, value: String) {
+        validHls(segments == 0 && !pending && headerTags.add(tag))
+        validHls(
+            when (tag) {
+                "#EXT-X-PLAYLIST-TYPE" -> value == "VOD"
+                "#EXT-X-ALLOW-CACHE" -> value == "YES" || value == "NO"
+                "#EXT-X-MEDIA-SEQUENCE" -> (value.toLongOrNull() ?: -1L) >= 0
+                "#EXT-X-VERSION", "#EXT-X-TARGETDURATION" -> (value.toIntOrNull() ?: 0) > 0
+                else -> line == "#EXT-X-INDEPENDENT-SEGMENTS"
+            },
+        )
+    }
+}
+
+private fun checkedPlaylist(text: String, baseUrl: String, audio: Boolean): Pair<HlsSingleFilePlan, OfflineHlsPlan> {
+    val plan = OfflinePlaylistValidator(baseUrl).parse(text)
+    val hasMap = plan.initUrl != null
     val parts = buildList {
-        plan.initUrl?.let { add(offlinePart(it, plan.initRange, 0, fragmented = true, audio)) }
+        plan.initUrl?.let { add(OfflineHlsPart(it, plan.initRange, 0).checked(fragmented = true, audio)) }
         // Round boundaries, not individual durations. Per-part rounding can shift
         // the end of a two-hour 30 fps movie by several video frames.
         var elapsedMs = 0.0
@@ -203,7 +234,8 @@ private fun checkedPlaylist(text: String, baseUrl: String, audio: Boolean): Pair
             validHls(segment.encryption == null && ms in 1.0..MAX_DURATION_MS.toDouble())
             val start = elapsedMs.roundToLong()
             elapsedMs += ms
-            add(offlinePart(segment.url, segment.byteRange, elapsedMs.roundToLong() - start, hasMap, audio))
+            val part = OfflineHlsPart(segment.url, segment.byteRange, elapsedMs.roundToLong() - start)
+            add(part.checked(hasMap, audio))
         }
     }
     val durationMs = parts.sumOf { it.durationMs }
@@ -211,7 +243,7 @@ private fun checkedPlaylist(text: String, baseUrl: String, audio: Boolean): Pair
     return plan to OfflineHlsPlan(parts, hasMap, durationMs, plan.signature(), plan.renewalTimeline())
 }
 
-private fun offlinePart(url: String, range: LongRange?, ms: Long, fragmented: Boolean, audio: Boolean): OfflineHlsPart {
+private fun OfflineHlsPart.checked(fragmented: Boolean, audio: Boolean): OfflineHlsPart {
     val path = url.checkResource().path
     when (path.substringAfterLast('.', "").lowercase()) {
         "mp4", "m4s" -> validHls(fragmented)
@@ -221,5 +253,5 @@ private fun offlinePart(url: String, range: LongRange?, ms: Long, fragmented: Bo
         "m3u8", "mpd", "mkv", "webm", "vtt", "aac", "mp3" -> validHls(false)
     }
     if (range != null) validHls(range.last - range.first < MAX_PART_BYTES)
-    return OfflineHlsPart(url, range, ms)
+    return this
 }

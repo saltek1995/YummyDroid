@@ -29,11 +29,16 @@ class AnimeSummaryMappingTest {
         assertEquals(listOf(null, 8), summary.animes.map { it.userRating })
     }
 
+    private val ongoingSeries = Anime(
+        id = 42, title = "Title", status = "ongoing", type = "series",
+        episodeAired = 1, episodeCount = 12,
+        description = "", posterUrl = "", animeUrl = "",
+        year = null, rating = null, views = 0, genres = emptyList(), blockedIn = emptyList(),
+    ).offlineDetails()
+
     @Test
     fun mapsDetailsToAnimeSummaryWithoutChangingEpisodeFields() {
-        val details = AnimeDetails(
-            id = 42,
-            title = "Title",
+        val details = ongoingSeries.copy(
             otherTitles = listOf("Other"),
             description = "Description",
             posterUrl = "https://cdn.example/poster.jpg",
@@ -42,43 +47,20 @@ class AnimeSummaryMappingTest {
             rating = 9.1,
             userRating = 8,
             views = 1_200,
-            status = "ongoing",
-            type = "series",
             minAge = "16+",
-            genreTags = emptyList(),
             genres = listOf("Action"),
             episodeSummary = "1 of 12",
-            episodeAired = 1,
-            episodeCount = 12,
             nextEpisodeText = "soon",
             durationSeconds = 1440,
-            ratingDetails = RatingDetails(),
-            studios = emptyList(),
-            creators = emptyList(),
-            original = "",
-            commentsCount = 0,
-            listsCount = 0,
-            translations = emptyList(),
-            relatedAnime = emptyList(),
-            screenshots = emptyList(),
             blockedIn = listOf("AA"),
         )
 
         val summary = details.toAnimeSummary()
 
-        assertEquals(details.id, summary.id)
-        assertEquals(details.title, summary.title)
-        assertEquals(details.description, summary.description)
-        assertEquals(details.posterUrl, summary.posterUrl)
-        assertEquals("", summary.animeUrl)
-        assertEquals(details.year, summary.year)
+        assertCardMetadata(details, summary)
         assertEquals(details.rating, summary.rating)
         assertEquals(details.userRating, summary.userRating)
         assertEquals(details.views, summary.views)
-        assertEquals(details.status, summary.status)
-        assertEquals(details.type, summary.type)
-        assertEquals(details.genres, summary.genres)
-        assertEquals(details.blockedIn, summary.blockedIn)
         assertEquals(details.episodeAired, summary.episodeAired)
         assertEquals(details.episodeCount, summary.episodeCount)
 
@@ -87,39 +69,22 @@ class AnimeSummaryMappingTest {
         assertFalse(releasedDetails.canShowVideoSubscriptions())
     }
 
+    private fun assertCardMetadata(details: AnimeDetails, summary: Anime) {
+        assertEquals(details.id, summary.id)
+        assertEquals(details.title, summary.title)
+        assertEquals(details.description, summary.description)
+        assertEquals(details.posterUrl, summary.posterUrl)
+        assertEquals("", summary.animeUrl)
+        assertEquals(details.year, summary.year)
+        assertEquals(details.status, summary.status)
+        assertEquals(details.type, summary.type)
+        assertEquals(details.genres, summary.genres)
+        assertEquals(details.blockedIn, summary.blockedIn)
+    }
+
     @Test
     fun videoSubscriptionVisibilityUsesDetailsAndPlayerStatusRules() {
-        val details = AnimeDetails(
-            id = 42,
-            title = "Title",
-            otherTitles = emptyList(),
-            description = "",
-            posterUrl = "",
-            backdropUrl = null,
-            year = null,
-            rating = null,
-            views = 0,
-            status = "ongoing",
-            type = "series",
-            minAge = "",
-            genreTags = emptyList(),
-            genres = emptyList(),
-            episodeSummary = "",
-            episodeAired = 1,
-            episodeCount = 12,
-            nextEpisodeText = "",
-            durationSeconds = 0,
-            ratingDetails = RatingDetails(),
-            studios = emptyList(),
-            creators = emptyList(),
-            original = "",
-            commentsCount = 0,
-            listsCount = 0,
-            translations = emptyList(),
-            relatedAnime = emptyList(),
-            screenshots = emptyList(),
-            blockedIn = emptyList(),
-        )
+        val details = ongoingSeries
 
         assertTrue(details.canShowVideoSubscriptions())
         assertTrue(details.copy(status = "\u041e\u043d\u0433\u043e\u0438\u043d\u0433").canShowVideoSubscriptions())

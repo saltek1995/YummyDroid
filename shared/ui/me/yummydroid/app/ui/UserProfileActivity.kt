@@ -42,17 +42,22 @@ internal fun UserProfileActivity(
         DialogMenuRow(Icons.Default.Insights, uiText(R.string.people_stats), preferred = ownPage && !preferLists,
             onClick = onStats)
         lists()
-        if (!ownPage && work.collections != null) {
-            DialogMenuRow(Icons.Default.CollectionsBookmark, uiText(R.string.community_collections),
-                onClick = work.collections)
-        }
-        DialogMenuRow(Icons.Default.RateReview,
-            uiText(if (ownPage) R.string.profile_my_reviews else R.string.reading_reviews),
-            onClick = work.reviews)
-        DialogMenuRow(Icons.Default.Newspaper,
-            uiText(if (ownPage) R.string.profile_my_posts else R.string.profile_posts),
-            onClick = work.posts)
+        UserWorkRows(work, ownPage)
         additionalActions()
     }
     UserActivityCharts(user)
+}
+
+@Composable
+private fun UserWorkRows(work: UserWorkActions, ownPage: Boolean) {
+    if (!ownPage && work.collections != null) {
+        DialogMenuRow(Icons.Default.CollectionsBookmark, uiText(R.string.community_collections),
+            onClick = work.collections)
+    }
+    DialogMenuRow(Icons.Default.RateReview,
+        uiText(if (ownPage) R.string.profile_my_reviews else R.string.reading_reviews),
+        onClick = work.reviews)
+    DialogMenuRow(Icons.Default.Newspaper,
+        uiText(if (ownPage) R.string.profile_my_posts else R.string.profile_posts),
+        onClick = work.posts)
 }

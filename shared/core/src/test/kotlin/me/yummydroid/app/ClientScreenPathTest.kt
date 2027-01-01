@@ -4,7 +4,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import me.yummydroid.app.data.BrowseFilters
-import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.ui.APP_LAYER_STACK_LIMIT
 import me.yummydroid.app.ui.AppScreenKey
 
@@ -94,17 +93,8 @@ class ClientScreenPathTest {
     )
 
     private fun player(id: Long) = AppRoute.Player(
-        video = VideoVariant(
-            id = id,
-            animeId = 100,
-            player = "Player",
-            dubbing = "Voice",
-            episode = id.toString(),
-            url = "https://example.test/$id",
-            index = id.toInt(),
-            durationSeconds = 1_400,
-            views = 0,
-        ),
+        video = episodeFixture(id, animeId = 100, player = "Player", dubbing = "Voice")
+            .copy(url = "https://example.test/$id", durationSeconds = 1_400),
         animeTitle = "Fixture",
     )
 }

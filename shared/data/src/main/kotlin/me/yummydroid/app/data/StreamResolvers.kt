@@ -4,6 +4,7 @@ import java.io.IOException
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import okhttp3.FormBody
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -63,19 +64,7 @@ internal class GenericStreamResolver(
                 return@withCancellableResponse directStream(sourceUrl, siteBaseUrl).copy(mimeType = type)
             }
             val body = response.metadataBody()
-            if (body.isHlsManifestBody()) {
-                return@withCancellableResponse hlsManifestStream(sourceUrl, siteBaseUrl, body)
-            }
-            if (body.isDashManifestBody()) {
-                val tracks = subtitleMetadataParser.extractDashEmbeddedTracks(body)
-                return@withCancellableResponse directStream(sourceUrl, siteBaseUrl).copy(
-                    mimeType = "application/dash+xml",
-                    maxVideoHeight = body.detectVideoHeight(),
-                    availableQualities = body.detectSourceQualities(),
-                    embeddedSubtitles = tracks,
-                    hasEmbeddedSubtitles = tracks.isNotEmpty(),
-                )
-            }
+            manifestStream(sourceUrl, siteBaseUrl, body)?.let { return@withCancellableResponse it }
             body.selectPageMedia(pageUrl, preferredQuality, screenHeightPx) { script ->
                 subtitleMetadataParser.extractTracks(script, pageUrl).map {
                     PageSubtitle(it.uri, it.label, it.language, it.mimeType)
@@ -85,6 +74,19 @@ internal class GenericStreamResolver(
             }
             throw body.noPlayerStream("Generic: HLS/MP4/DASH stream was not found")
         }
+    }
+
+    private fun manifestStream(sourceUrl: String, siteBaseUrl: String, body: String): ResolvedVideoStream? {
+        if (body.isHlsManifestBody()) return hlsManifestStream(sourceUrl, siteBaseUrl, body)
+        if (!body.isDashManifestBody()) return null
+        val tracks = subtitleMetadataParser.extractDashEmbeddedTracks(body)
+        return directStream(sourceUrl, siteBaseUrl).copy(
+            mimeType = "application/dash+xml",
+            maxVideoHeight = body.detectVideoHeight(),
+            availableQualities = body.detectSourceQualities(),
+            embeddedSubtitles = tracks,
+            hasEmbeddedSubtitles = tracks.isNotEmpty(),
+        )
     }
 
     /** Only the ready player belonging to this episode and studio may supply a native stream. */
@@ -104,52 +106,72 @@ internal class GenericStreamResolver(
                 (it.isHlsStream() || it.isDashStream() || it.mimeType == "video/mp4") }
         }
         val studio = audio.singleOrNull()?.takeIf { it.isNotBlank() } ?: return null
-        val title = page.pathSegments[1]
-        val episode = page.pathSegments[2]
+        val selection = YummySelection(page, frame, siteBaseUrl, studio)
         val sessionClient = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
         val open = Request.Builder().url(page)
             .headers(playbackRequestHeaders.iframe(frame, siteBaseUrl).toOkHttpHeaders())
             .header("Cache-Control", "no-store")
             .build()
         val guest = sessionClient.requiredMetadata(open) { "YummyPlayer page returned HTTP $it" }.yummyGuestSession()
-        if (guest != null) {
-            val info = page.newBuilder().encodedPath("/api/media/$title/episodes/$episode").query(null).fragment(null).build()
-            val describe = Request.Builder().url(info)
-                .headers(playbackRequestHeaders.playback(info.toString(), frame, siteBaseUrl).toOkHttpHeaders())
-                .header("Accept", "application/json")
-                .header("Cache-Control", "no-store")
-                .header("X-Player-Token", guest)
-                .build()
-            val body = sessionClient.requiredMetadata(describe) { "YummyPlayer episode returned HTTP $it" }
-            val metadata = body.yummyEpisodeMetadata(title, episode, studio) ?: return interactive
-            val fallback = interactive.copy(
-                availableQualities = metadata.qualities,
-                maxVideoHeight = metadata.qualities.firstOrNull()?.height,
-            )
-            val media = metadata.manifest ?: return fallback
-            val headers = playbackRequestHeaders.playback(media, frame, siteBaseUrl)
-            val mpd = Request.Builder().url(media).headers(headers.toOkHttpHeaders()).build()
-            val xml = sessionClient.requiredMetadata(mpd) { "YummyPlayer manifest returned HTTP $it" }
-            val qualities = try {
-                parseDashDocument(xml, metadata.audioRole).yummyVideoQualities()
-            } catch (_: IOException) {
-                return fallback
-            }
-            if (qualities.isEmpty()) return fallback
-            val subtitles = subtitleMetadataParser.extractDashEmbeddedTracks(xml)
-            return directStream(media, siteBaseUrl).copy(
-                headers = headers,
-                mimeType = "application/dash+xml",
-                provider = PlaybackProvider.Yummy,
-                providerAudioId = metadata.audioRole,
-                availableQualities = qualities,
-                maxVideoHeight = qualities.first().height,
-                embeddedSubtitles = subtitles,
-                hasEmbeddedSubtitles = subtitles.isNotEmpty(),
-            )
-        }
+            ?: return selection.catalogueStream()
+        return selection.guestStream(sessionClient, guest, interactive)
+    }
 
-        val listing = page.newBuilder().encodedPath("/api/v1/media/$title/episodes").query(null).fragment(null).build()
+    private class YummySelection(
+        val page: HttpUrl,
+        val frame: String,
+        val siteBaseUrl: String,
+        val studio: String,
+    ) {
+        val title = page.pathSegments[1]
+        val episode = page.pathSegments[2]
+
+        fun endpoint(path: String): HttpUrl = page.newBuilder().encodedPath(path).query(null).fragment(null).build()
+    }
+
+    private suspend fun YummySelection.guestStream(
+        sessionClient: OkHttpClient,
+        guest: String,
+        interactive: ResolvedVideoStream,
+    ): ResolvedVideoStream {
+        val info = endpoint("/api/media/$title/episodes/$episode")
+        val describe = Request.Builder().url(info)
+            .headers(playbackRequestHeaders.playback(info.toString(), frame, siteBaseUrl).toOkHttpHeaders())
+            .header("Accept", "application/json")
+            .header("Cache-Control", "no-store")
+            .header("X-Player-Token", guest)
+            .build()
+        val body = sessionClient.requiredMetadata(describe) { "YummyPlayer episode returned HTTP $it" }
+        val metadata = body.yummyEpisodeMetadata(title, episode, studio) ?: return interactive
+        val fallback = interactive.copy(
+            availableQualities = metadata.qualities,
+            maxVideoHeight = metadata.qualities.firstOrNull()?.height,
+        )
+        val media = metadata.manifest ?: return fallback
+        val headers = playbackRequestHeaders.playback(media, frame, siteBaseUrl)
+        val mpd = Request.Builder().url(media).headers(headers.toOkHttpHeaders()).build()
+        val xml = sessionClient.requiredMetadata(mpd) { "YummyPlayer manifest returned HTTP $it" }
+        val qualities = try {
+            parseDashDocument(xml, metadata.audioRole).yummyVideoQualities()
+        } catch (_: IOException) {
+            return fallback
+        }
+        if (qualities.isEmpty()) return fallback
+        val subtitles = subtitleMetadataParser.extractDashEmbeddedTracks(xml)
+        return directStream(media, siteBaseUrl).copy(
+            headers = headers,
+            mimeType = "application/dash+xml",
+            provider = PlaybackProvider.Yummy,
+            providerAudioId = metadata.audioRole,
+            availableQualities = qualities,
+            maxVideoHeight = qualities.first().height,
+            embeddedSubtitles = subtitles,
+            hasEmbeddedSubtitles = subtitles.isNotEmpty(),
+        )
+    }
+
+    private suspend fun YummySelection.catalogueStream(): ResolvedVideoStream? {
+        val listing = endpoint("/api/v1/media/$title/episodes")
         val request = Request.Builder().url(listing)
             .headers(playbackRequestHeaders.playback(listing.toString(), frame, siteBaseUrl).toOkHttpHeaders())
             .header("Accept", "application/json")

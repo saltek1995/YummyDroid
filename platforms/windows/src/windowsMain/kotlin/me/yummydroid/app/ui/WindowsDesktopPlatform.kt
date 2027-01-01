@@ -28,6 +28,7 @@ internal class WindowsDesktopPlatform(localAppData: String?, userHome: String) :
     }
 
     override fun enableWindowSnap(window: Window): DesktopWindowSnap? = WindowsWindowSnap.attach(window)
+    override fun clearTopmost(window: Window) = clearWindowsTopmost(window)
 
     override fun createPlayer(options: () -> DesktopPlayerOptions): DesktopVideoPlayer =
         DesktopPlayback(options = options)

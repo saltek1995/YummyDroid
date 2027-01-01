@@ -91,13 +91,32 @@ class ProviderPlaybackMetricsTest {
         assertTrue(metrics.firstFrame)
     }
 
+    @Test fun initializationCountsOnlyForMediaTracksAndManifestBytesAreExcluded() {
+        val session = Session()
+        val metrics = ProviderPlaybackMetrics({ session }, {})
+        metrics.selectSession()
+        val time = event(metrics.beginMediaItem(MediaItem.fromUri("https://media.test/stream.mpd")))
+
+        fun complete(id: Long, data: MediaLoadData, bytes: Long) {
+            metrics.onLoadStarted(time, load(id), data, retryCount = 0)
+            metrics.onLoadCompleted(time, load(id, bytes), data)
+        }
+
+        complete(1, media(C.TRACK_TYPE_VIDEO, C.DATA_TYPE_MANIFEST), 10)
+        complete(2, media(C.TRACK_TYPE_TEXT, C.DATA_TYPE_MEDIA_INITIALIZATION), 20)
+        assertEquals(0L, metrics.completedMediaBytes)
+        complete(3, media(C.TRACK_TYPE_AUDIO, C.DATA_TYPE_MEDIA_INITIALIZATION), 30)
+        complete(4, media(C.TRACK_TYPE_VIDEO), 40)
+        assertEquals(70L, metrics.completedMediaBytes)
+    }
+
     private fun event(item: MediaItem): EventTime {
         val timeline = SinglePeriodTimeline(60_000_000L, true, false, false, null, item)
         val period = MediaPeriodId(timeline.getUidOfPeriod(0))
         return EventTime(0, timeline, 0, period, 0, timeline, 0, period, 0, 0)
     }
-    private fun media(type: Int = C.TRACK_TYPE_VIDEO) =
-        MediaLoadData(C.DATA_TYPE_MEDIA, type, null, C.SELECTION_REASON_UNKNOWN, null, 0, 6000)
+    private fun media(type: Int = C.TRACK_TYPE_VIDEO, dataType: Int = C.DATA_TYPE_MEDIA) =
+        MediaLoadData(dataType, type, null, C.SELECTION_REASON_UNKNOWN, null, 0, 6000)
     private fun load(id: Long, bytes: Long = 0): LoadEventInfo {
         val uri = Uri.parse("https://media.test/segment.m4s")
         return LoadEventInfo.Builder(id, DataSpec(uri), 0)

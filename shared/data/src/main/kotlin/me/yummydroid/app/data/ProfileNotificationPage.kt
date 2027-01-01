@@ -65,13 +65,16 @@ suspend fun YummyAnimeApi.deleteNotificationSelection(
         } catch (failure: Exception) {
             currentCoroutineContext().ensureActive()
             // A rejected row need not block the rest. Stop on session, captcha, transport or server errors.
-            if (failure is ApiHttpException && failure.statusCode in setOf(400, 404, 409, 422)) continue
+            if (failure.isRejectedNotification()) continue
             return ProfileNotificationDeletion(deleted, failure)
         }
     }
     currentCoroutineContext().ensureActive()
     return ProfileNotificationDeletion(deleted)
 }
+
+private fun Exception.isRejectedNotification(): Boolean =
+    this is ApiHttpException && statusCode in setOf(400, 404, 409, 422)
 
 @Serializable
 data class CachedProfileNotifications(

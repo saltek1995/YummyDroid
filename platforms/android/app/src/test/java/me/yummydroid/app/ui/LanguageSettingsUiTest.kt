@@ -1,6 +1,7 @@
 package me.yummydroid.app.ui
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.test.assertIsDisplayed
@@ -13,6 +14,8 @@ import me.yummydroid.app.LoadState
 import me.yummydroid.app.UpdateCheck
 import me.yummydroid.app.data.AppSettings
 import me.yummydroid.app.data.ContentLanguage
+import me.yummydroid.app.data.PlayerBufferPreset
+import me.yummydroid.app.data.PlayerDecoderMode
 import me.yummydroid.app.data.UiLanguagePreference
 import me.yummydroid.app.data.uiLanguage
 import org.junit.Rule
@@ -26,12 +29,7 @@ import org.robolectric.annotation.Config
 class LanguageSettingsUiTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test
-    fun contentCanChangeIndependentlyAndTheInterfaceCanFollowItAgain() {
-        val settings = mutableStateOf(
-            AppSettings(contentLanguage = ContentLanguage.Ukrainian, uiLanguagePreference = UiLanguagePreference.English),
-        )
-        val dialog = mutableStateOf<SettingsChildDialog?>(SettingsChildDialog.ContentLanguage)
+    private fun showSettings(settings: MutableState<AppSettings>, dialog: MutableState<SettingsChildDialog?>) {
         compose.setContent {
             CompositionLocalProvider(
                 LocalAppNavigationController provides remember { AppNavigationController() },
@@ -55,6 +53,43 @@ class LanguageSettingsUiTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun playbackChoicesTrackTheInterfaceWhileSpeechSearchUsesTheRequestedLanguage() {
+        val settings = mutableStateOf(
+            AppSettings(contentLanguage = ContentLanguage.English, uiLanguagePreference = UiLanguagePreference.Ukrainian),
+        )
+        val dialog = mutableStateOf<SettingsChildDialog?>(SettingsChildDialog.Decoder)
+        showSettings(settings, dialog)
+        compose.onNodeWithText("Апаратний").assertIsDisplayed()
+        compose.onNodeWithText("Програмний").performClick()
+        compose.runOnIdle {
+            assertNull(dialog.value)
+            assertEquals(PlayerDecoderMode.Software, settings.value.decoderMode)
+            assertEquals("uk-UA", settings.value.uiLanguage.voiceRecognizerTag())
+            settings.value = settings.value.copy(uiLanguagePreference = UiLanguagePreference.Russian)
+            dialog.value = SettingsChildDialog.Buffer
+        }
+        compose.onNodeWithText("Компактный").assertIsDisplayed()
+        compose.onNodeWithText("Большой").assertIsDisplayed()
+        compose.onNodeWithText("Максимальный").performClick()
+        compose.runOnIdle {
+            assertNull(dialog.value)
+            assertEquals(PlayerBufferPreset.Maximum, settings.value.playerBufferPreset)
+            assertEquals(PlayerDecoderMode.Software, settings.value.decoderMode)
+            assertEquals("ru-RU", settings.value.uiLanguage.voiceRecognizerTag())
+            assertEquals("en-US", settings.value.contentLanguage.voiceRecognizerTag())
+        }
+    }
+
+    @Test
+    fun contentCanChangeIndependentlyAndTheInterfaceCanFollowItAgain() {
+        val settings = mutableStateOf(
+            AppSettings(contentLanguage = ContentLanguage.Ukrainian, uiLanguagePreference = UiLanguagePreference.English),
+        )
+        val dialog = mutableStateOf<SettingsChildDialog?>(SettingsChildDialog.ContentLanguage)
+        showSettings(settings, dialog)
         compose.onNode(hasDialogTitle("Content language")).assertIsDisplayed()
         compose.onNodeWithText("Russian").performClick()
         compose.runOnIdle {

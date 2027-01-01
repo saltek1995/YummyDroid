@@ -9,6 +9,54 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.jsonObject
 
 class AllohaBootstrapProtocolTest {
+    private val pageUrl = "https://player.test/view"
+    private val bootstrap = """
+        <meta name="viewporti" content="seed"><script src="/build/app.test.js"></script>
+        <script>
+          const userParam = { "token": 'a\'b\\c\x21\u003F', ignored: [1, {nested: "x,y"}], domain: 'site.test' };
+          const movie = { type: "episode", number: 2, autoplay: false };
+          const fileList = JSON.parse( '{"active":{"id":"7"}}' );
+        </script>
+    """
+
+    @Test fun decodesQuotedScalarsAndKeepsReadingAfterNestedValues() {
+        val page = parseAllohaBootstrapPage(bootstrap, pageUrl)
+        assertEquals("a'b\\c!?", page.userParam["token"]?.jsonPrimitive?.content)
+        assertEquals(setOf("token", "domain"), page.userParam.keys)
+        assertEquals("false", page.movie["autoplay"]?.jsonPrimitive?.content)
+        assertEquals("7", page.fileList["active"]?.jsonObject?.get("id")?.jsonPrimitive?.content)
+    }
+
+    @Test fun skipsNestedObjectOptionsEvenAtTheEndOfAnAssignment() {
+        val html = bootstrap.replace(
+            "autoplay: false",
+            """options: {type: "ignored", list: [1, 2]}, autoplay: false, extra: {value: "}"}""",
+        )
+        val movie = parseAllohaBootstrapPage(html, pageUrl).movie
+        assertEquals(setOf("type", "number", "autoplay"), movie.keys)
+        assertEquals("episode", movie["type"]?.jsonPrimitive?.content)
+    }
+
+    @Test fun rejectsIncompleteScalarsAndNonLiteralFileLists() {
+        for ((original, invalid) in listOf(
+            """\x21""" to """\xZZ""",
+            """\x21""" to """\q""",
+            """\u003F""" to """\u03""",
+            "site.test" to " ",
+            "type:" to "type",
+            "autoplay: false }" to "autoplay: false",
+            "\"id\":\"7\"" to "\"id\":\" \"",
+            "}}' )" to "}}', transform )",
+            "}}' )" to "}} )",
+            "JSON.parse" to "readFiles",
+        )) {
+            assertTrue(original in bootstrap)
+            assertFailsWith<UnsupportedAllohaBootstrap>(invalid) {
+                parseAllohaBootstrapPage(bootstrap.replace(original, invalid), pageUrl)
+            }
+        }
+    }
+
     @Test fun lineCommentsInsidePlayerOptionsDoNotHideLaterFieldsOrBreakQuotedUrls() {
         val html = """
             <meta name="viewporti" content="example"><script src="/build/app.a.js"></script>

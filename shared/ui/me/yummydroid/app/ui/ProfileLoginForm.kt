@@ -110,14 +110,13 @@ internal fun ProfileLoginForm(
             onSubmit = ::submit,
         )
         ProfileSwitch(dialog.rememberLabel, rememberAccount, !busy) { rememberAccount = it }
-        if (error != null && showLoginError) dialog.showError(error)
-        if (dialog.onPasskey != null) {
-            DialogMenuRow(Icons.Default.Key, uiText(R.string.passkey_sign_in), enabled = !busy) {
-                showLoginError = true
-                dialog.onPasskey.invoke()
-            }
-        }
-        if (emailDialog != null || dialog.onOpenSite != null) LoginEmailRequests(!busy, ::openRequest)
+        LoginAssistance(
+            dialog = dialog,
+            enabled = !busy,
+            error = error.takeIf { showLoginError },
+            beforePasskey = { showLoginError = true },
+            onRequest = ::openRequest,
+        )
     }
     ShelfDialog(
         maxPanelWidth = 440.dp,
@@ -131,6 +130,24 @@ internal fun ProfileLoginForm(
         },
         confirmButton = actions,
     )
+}
+
+@Composable
+private fun LoginAssistance(
+    dialog: LoginDialogOptions,
+    enabled: Boolean,
+    error: String?,
+    beforePasskey: () -> Unit,
+    onRequest: (AccountEmailRequest) -> Unit,
+) {
+    if (error != null) dialog.showError(error)
+    if (dialog.onPasskey != null) {
+        DialogMenuRow(Icons.Default.Key, uiText(R.string.passkey_sign_in), enabled = enabled) {
+            beforePasskey()
+            dialog.onPasskey.invoke()
+        }
+    }
+    if (dialog.emailDialog != null || dialog.onOpenSite != null) LoginEmailRequests(enabled, onRequest)
 }
 
 @OptIn(ExperimentalLayoutApi::class)

@@ -38,6 +38,23 @@ class PersonalFeedRoutesTest {
     }
 
     @Test
+    fun backFromAFeedHeadingRestoresTheUnderlyingHomeTabAndKeepsTheFeed() {
+        val navigation = CatalogNavigation()
+        assertTrue(navigation.openMenuItem(SiteMenuAction.Home))
+        val feed = navigation.stack.single()
+        for (heading in listOf(FeedSection.History, FeedSection.Schedule)) {
+            val page = checkNotNull(heading.destination(null, null, BrowseSection.Downloads))
+            assertTrue(navigation.open(page))
+            val opened = checkNotNull(navigation.activePageFor(AppScreenKey.Home))
+            assertEquals(page, opened)
+            val selected = mutableListOf<BrowseSection>()
+            navigation.leavePrimary(opened, { error("The feed was opened from Home") }) { selected += it }
+            assertEquals(listOf(BrowseSection.Downloads), selected)
+            assertEquals(feed, navigation.activePageFor(AppScreenKey.Home))
+        }
+    }
+
+    @Test
     fun recentlyAddedMakesAnIndependentSortedRequestAndTopStillStopsAtOneHundred() = runBlocking {
         assertNull(CatalogTarget.Latest.menu)
         val calls = mutableListOf<SiteMenuQuery>()

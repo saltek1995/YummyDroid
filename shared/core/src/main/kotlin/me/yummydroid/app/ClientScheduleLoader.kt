@@ -9,17 +9,20 @@ import me.yummydroid.app.data.ScheduleAnime
 
 internal enum class ScheduleLoadPlan { Initial, Retain, Quiet }
 
+internal class ScheduleRefresh(cacheInitialized: Boolean, refreshDue: Boolean) {
+    val required = !cacheInitialized || refreshDue
+}
+
 internal fun scheduleLoadPlan(
     force: Boolean,
-    cacheInitialized: Boolean,
     hasReadySchedule: Boolean,
     loadActive: Boolean,
-    refreshDue: Boolean,
+    refresh: ScheduleRefresh,
 ): ScheduleLoadPlan? = when {
     loadActive && !force -> null
     !hasReadySchedule -> ScheduleLoadPlan.Initial
     force -> ScheduleLoadPlan.Retain
-    !cacheInitialized || refreshDue -> ScheduleLoadPlan.Quiet
+    refresh.required -> ScheduleLoadPlan.Quiet
     else -> null
 }
 
@@ -53,6 +56,20 @@ class ClientScheduleLoader(
         lastCheck = null
     }
 
+    private fun plan(viewer: ContentContext, force: Boolean, hasReadySchedule: Boolean): ScheduleLoadPlan? {
+        val changed = owner != null && viewer != owner
+        if (changed) clear()
+        owner = viewer
+        val checked = lastCheck
+        return scheduleLoadPlan(
+            force, hasReadySchedule && !changed, operations.isActive,
+            refresh = ScheduleRefresh(
+                cacheInitialized = checked != null,
+                refreshDue = checked == null || clockMs() - checked >= refreshIntervalMs,
+            ),
+        )
+    }
+
     fun load(
         force: Boolean,
         hasReadySchedule: Boolean,
@@ -60,14 +77,7 @@ class ClientScheduleLoader(
         publish: (ScheduleUpdate) -> Unit,
     ): Job? {
         val viewer = context()
-        val changed = owner != null && viewer != owner
-        if (changed) clear()
-        owner = viewer
-        val checked = lastCheck
-        val plan = scheduleLoadPlan(
-            force, checked != null, hasReadySchedule && !changed, operations.isActive,
-            refreshDue = checked == null || clockMs() - checked >= refreshIntervalMs,
-        ) ?: return null
+        val plan = plan(viewer, force, hasReadySchedule) ?: return null
         when (plan) {
             ScheduleLoadPlan.Initial -> publish(ScheduleUpdate(LoadState.Loading))
             ScheduleLoadPlan.Retain -> publish(ScheduleUpdate(refreshing = true))
@@ -78,25 +88,36 @@ class ClientScheduleLoader(
             if (!current()) return@launchLatest
             lastCheck = clockMs()
             val update = try {
-                val rows = if (viewer.offline) emptyList() else fetch()
-                currentCoroutineContext().ensureActive()
-                if (current() && plan == ScheduleLoadPlan.Retain && !viewer.offline && viewer.profileId != null) {
-                    marks?.synchronize(refresh = true)
-                    currentCoroutineContext().ensureActive()
-                }
-                ScheduleUpdate(LoadState.Ready(rows))
+                fetchUpdate(viewer, plan, ::current)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
                 currentCoroutineContext().ensureActive()
                 if (!current()) return@launchLatest
-                when (plan) {
-                    ScheduleLoadPlan.Initial -> ScheduleUpdate(LoadState.Error(errorMessage(failure)))
-                    ScheduleLoadPlan.Retain -> ScheduleUpdate(refreshError = errorMessage(failure))
-                    ScheduleLoadPlan.Quiet -> return@launchLatest
-                }
+                plan.failed { errorMessage(failure) } ?: return@launchLatest
             }
             if (current()) publish(update)
         }
+    }
+
+    private suspend fun fetchUpdate(
+        viewer: ContentContext,
+        plan: ScheduleLoadPlan,
+        current: () -> Boolean,
+    ): ScheduleUpdate {
+        val rows = if (viewer.offline) emptyList() else fetch()
+        currentCoroutineContext().ensureActive()
+        val refreshAccountMarks = plan == ScheduleLoadPlan.Retain && viewer.canUseSite() && viewer.profileId != null
+        if (current() && refreshAccountMarks) {
+            marks?.synchronize(refresh = true)
+            currentCoroutineContext().ensureActive()
+        }
+        return ScheduleUpdate(LoadState.Ready(rows))
+    }
+
+    private fun ScheduleLoadPlan.failed(message: () -> String): ScheduleUpdate? = when (this) {
+        ScheduleLoadPlan.Initial -> ScheduleUpdate(LoadState.Error(message()))
+        ScheduleLoadPlan.Retain -> ScheduleUpdate(refreshError = message())
+        ScheduleLoadPlan.Quiet -> null
     }
 }

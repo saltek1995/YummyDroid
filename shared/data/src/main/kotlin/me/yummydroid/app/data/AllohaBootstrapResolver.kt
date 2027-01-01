@@ -13,6 +13,9 @@ import kotlinx.serialization.json.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.ResponseBody
+
+private const val MAX_BOOTSTRAP_BYTES = 2_097_152L
 
 /** Explicit diagnostic sink only; payloads contain credentials and must never enter normal logs. */
 class AllohaBootstrapDiagnostics(val record: (String, String) -> Unit) : AbstractCoroutineContextElement(Key) {
@@ -80,15 +83,7 @@ private class Bootstrap(
                 baseUrl = siteBaseUrl, html = html, bridgeName = "YummyBootstrapBridge",
                 initialBridgeMethod = "environment", bridgeMethods = methods.keys, message = { name, args -> args.firstOrNull()?.let { methods[name]?.invoke(it) } },
                 intercept = ::intercept, failed = { finish(Result.failure(it)) },
-                httpError = { url, status ->
-                    continuation.context[AllohaBootstrapDiagnostics]?.record?.invoke("browserHttpError", buildJsonObject {
-                        put("url", url); put("status", status)
-                    }.toString())
-                    if (url.startsWith("$origin/bnsi/")) {
-                        try { continuation.context[HttpRequestPolicy]?.onResponse(status) }
-                        catch (failure: Exception) { finish(Result.failure(failure)) }
-                    }
-                },
+                httpError = ::onHttpError,
                 networkError = { url, code, description ->
                     continuation.context[AllohaBootstrapDiagnostics]?.record?.invoke("browserNetworkError", buildJsonObject {
                         put("url", url); put("code", code); put("description", description)
@@ -103,6 +98,16 @@ private class Bootstrap(
         } catch (failure: Exception) { finish(Result.failure(failure)) }
     }
 
+    private fun onHttpError(url: String, status: Int) {
+        continuation.context[AllohaBootstrapDiagnostics]?.record?.invoke("browserHttpError", buildJsonObject {
+            put("url", url); put("status", status)
+        }.toString())
+        if (url.startsWith("$origin/bnsi/")) {
+            try { continuation.context[HttpRequestPolicy]?.onResponse(status) }
+            catch (failure: Exception) { finish(Result.failure(failure)) }
+        }
+    }
+
     private fun intercept(request: PageRequest): PageResponse? {
         if (termination.isTerminated) return emptyResponse()
         val url = request.url
@@ -111,52 +116,71 @@ private class Bootstrap(
             put("headers", JsonObject(request.requestHeaders.mapValues { JsonPrimitive(it.value) }))
         }.toString())
         return try {
-            if (url == sourceUrl && request.method == "GET") {
-                // Do not mix an unknown browser identity with native bootstrap requests.
-                // Compatibility discovery can handle older WebViews before any metadata POST.
-                if (browserLanguage == null) throw UnsupportedAllohaBootstrap()
-                browserHeaders = request.requestHeaders.toMap() +
-                    (browserLanguage?.let { mapOf("Accept-Language" to it) } ?: emptyMap())
-                val html = termination.runRequest {
-                    val source = sourceUrl.toHttpUrl()
-                    val parent = siteBaseUrl.toHttpUrl()
-                    val site = when {
-                        sourceUrl.urlOrigin() == siteBaseUrl.urlOrigin() -> "same-origin"
-                        source.scheme == parent.scheme && source.topPrivateDomain() != null &&
-                            source.topPrivateDomain() == parent.topPrivateDomain() -> "same-site"
-                        else -> "cross-site"
-                    }
-                    val application = view.applicationId?.let { mapOf("X-Requested-With" to it) }.orEmpty()
-                    val providerHtml = fetchText(sourceUrl, browserHeaders + application + mapOf(
-                        "Sec-Fetch-Dest" to "iframe", "Sec-Fetch-Mode" to "navigate", "Sec-Fetch-Site" to site,
-                        "Sec-Fetch-Storage-Access" to "active",
-                        "Priority" to "u=0, i",
-                    ))
-                    val parsed = parseAllohaBootstrapPage(providerHtml, sourceUrl)
-                    page = parsed
-                    document(parsed)
-                }
-                response("text/html", html)
-            } else if (url == verificationUrl && request.method == "GET") {
-                // Verify the current protocol while the isolated document computes its
-                // fingerprint and local capabilities. Metadata stays gated on this result.
-                termination.runRequest {
-                    val program = fetchText(requireNotNull(page).bundleUrl, browserHeaders + mapOf(
-                        "Referer" to sourceUrl, "Sec-Fetch-Dest" to "script", "Sec-Fetch-Mode" to "no-cors",
-                        "Sec-Fetch-Site" to "same-origin", "Accept" to "*/*",
-                    ))
-                    guard = extractAllohaBootstrapGuard(program)
-                }
-                response("application/json", "{\"verified\":true}")
-            } else if (url.startsWith("$origin/bnsi/") && request.method == "POST") {
-                if (guard == null) throw UnsupportedAllohaBootstrap()
-                continuation.context[HttpRequestPolicy]?.beforeRequest()
-                null
-            } else emptyResponse()
+            when (request.method) {
+                "GET" -> getResource(request)
+                "POST" -> interceptPost(url)
+                else -> emptyResponse()
+            }
         } catch (failure: Exception) {
             handler.post { finish(Result.failure(failure)) }
             emptyResponse()
         }
+    }
+
+    private fun getResource(request: PageRequest): PageResponse = when (request.url) {
+        sourceUrl -> sourceDocument(request)
+        verificationUrl -> verifyProgram()
+        else -> emptyResponse()
+    }
+
+    private fun sourceDocument(request: PageRequest): PageResponse {
+        // Do not mix an unknown browser identity with native bootstrap requests.
+        // Compatibility discovery can handle older WebViews before any metadata POST.
+        if (browserLanguage == null) throw UnsupportedAllohaBootstrap()
+        browserHeaders = request.requestHeaders.toMap() +
+            (browserLanguage?.let { mapOf("Accept-Language" to it) } ?: emptyMap())
+        val html = termination.runRequest {
+            val site = fetchSite()
+            val application = view.applicationId?.let { mapOf("X-Requested-With" to it) }.orEmpty()
+            val providerHtml = fetchText(sourceUrl, browserHeaders + application + mapOf(
+                "Sec-Fetch-Dest" to "iframe", "Sec-Fetch-Mode" to "navigate", "Sec-Fetch-Site" to site,
+                "Sec-Fetch-Storage-Access" to "active",
+                "Priority" to "u=0, i",
+            ))
+            val parsed = parseAllohaBootstrapPage(providerHtml, sourceUrl)
+            page = parsed
+            document(parsed)
+        }
+        return response("text/html", html)
+    }
+
+    private fun fetchSite(): String {
+        if (origin == siteBaseUrl.urlOrigin()) return "same-origin"
+        val source = sourceUrl.toHttpUrl()
+        val parent = siteBaseUrl.toHttpUrl()
+        if (source.scheme != parent.scheme) return "cross-site"
+        val sourceDomain = source.topPrivateDomain() ?: return "cross-site"
+        return if (sourceDomain == parent.topPrivateDomain()) "same-site" else "cross-site"
+    }
+
+    private fun verifyProgram(): PageResponse {
+        // Verify the current protocol while the isolated document computes its
+        // fingerprint and local capabilities. Metadata stays gated on this result.
+        termination.runRequest {
+            val program = fetchText(requireNotNull(page).bundleUrl, browserHeaders + mapOf(
+                "Referer" to sourceUrl, "Sec-Fetch-Dest" to "script", "Sec-Fetch-Mode" to "no-cors",
+                "Sec-Fetch-Site" to "same-origin", "Accept" to "*/*",
+            ))
+            guard = extractAllohaBootstrapGuard(program)
+        }
+        return response("application/json", "{\"verified\":true}")
+    }
+
+    private fun interceptPost(url: String): PageResponse? {
+        if (!url.startsWith("$origin/bnsi/")) return emptyResponse()
+        if (guard == null) throw UnsupportedAllohaBootstrap()
+        continuation.context[HttpRequestPolicy]?.beforeRequest()
+        return null
     }
 
     private suspend fun fetchText(url: String, headers: Map<String, String>): String {
@@ -170,16 +194,19 @@ private class Bootstrap(
             for (cookie in response.headers.values("Set-Cookie")) {
                 withContext(host.dispatcher) { view.setCookie(url, cookie) }
             }
-            val body = response.body
-            if (body.contentLength() > 2_097_152) throw UnsupportedAllohaBootstrap()
-            val source = body.source()
-            source.request(2_097_153)
-            if (source.buffer.size > 2_097_152) throw UnsupportedAllohaBootstrap()
-            source.buffer.readString(body.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8).also {
+            response.body.readBootstrapText().also {
                 continuation.context[AllohaBootstrapDiagnostics]?.record?.invoke(
                     if (url == sourceUrl) "providerHtml" else "providerProgram", it)
             }
         }
+    }
+
+    private fun ResponseBody.readBootstrapText(): String {
+        if (contentLength() > MAX_BOOTSTRAP_BYTES) throw UnsupportedAllohaBootstrap()
+        val source = source()
+        source.request(MAX_BOOTSTRAP_BYTES + 1)
+        if (source.buffer.size > MAX_BOOTSTRAP_BYTES) throw UnsupportedAllohaBootstrap()
+        return source.buffer.readString(contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8)
     }
 
     private fun document(parsed: AllohaBootstrapPage): String {

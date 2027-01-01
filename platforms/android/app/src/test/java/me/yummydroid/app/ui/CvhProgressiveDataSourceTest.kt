@@ -3,10 +3,8 @@ package me.yummydroid.app.ui
 import android.net.Uri
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
-import androidx.media3.datasource.TransferListener
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -23,7 +21,7 @@ class CvhProgressiveDataSourceTest {
     @Test
     fun idleAfterProgressThrowsBeforeReadingOrClosingDelegate() {
         var clock = 0L
-        val delegate = FakeDataSource(byteArrayOf(1, 2, 3))
+        val delegate = ProgressiveFixtureDataSource(byteArrayOf(1, 2, 3))
         val source = CvhProgressiveDataSource(delegate, mediaUri, { clock }, idleTimeoutMs = 20_000)
         source.open(spec(mediaUri))
         assertEquals(1, source.read(ByteArray(1), 0, 1))
@@ -37,7 +35,7 @@ class CvhProgressiveDataSourceTest {
     @Test
     fun continuousReadsRefreshIdleDeadlineBeyondCumulativeTimeout() {
         var clock = 0L
-        val delegate = FakeDataSource(byteArrayOf(1, 2, 3, 4))
+        val delegate = ProgressiveFixtureDataSource(byteArrayOf(1, 2, 3, 4))
         val source = CvhProgressiveDataSource(delegate, mediaUri, { clock }, idleTimeoutMs = 20_000)
         source.open(spec(mediaUri))
 
@@ -52,7 +50,7 @@ class CvhProgressiveDataSourceTest {
     @Test
     fun otherUriDoesNotEnableIdleGuard() {
         var clock = 0L
-        val delegate = FakeDataSource(byteArrayOf(1, 2))
+        val delegate = ProgressiveFixtureDataSource(byteArrayOf(1, 2))
         val source = CvhProgressiveDataSource(delegate, mediaUri, { clock }, idleTimeoutMs = 20_000)
         source.open(spec("https://cvh.test/sibling.mp4?token=signed"))
         source.read(ByteArray(1), 0, 1)
@@ -65,7 +63,7 @@ class CvhProgressiveDataSourceTest {
     @Test
     fun knownLengthFullyReadReturnsEndOfInputWithoutIdleGuard() {
         var clock = 0L
-        val delegate = FakeDataSource(byteArrayOf(1))
+        val delegate = ProgressiveFixtureDataSource(byteArrayOf(1))
         val source = CvhProgressiveDataSource(delegate, mediaUri, { clock }, idleTimeoutMs = 20_000)
         source.open(spec(mediaUri))
         assertEquals(1, source.read(ByteArray(1), 0, 1))
@@ -77,7 +75,7 @@ class CvhProgressiveDataSourceTest {
     @Test
     fun closeAndOpenClearIdleState() {
         var clock = 0L
-        val delegate = FakeDataSource(byteArrayOf(1, 2))
+        val delegate = ProgressiveFixtureDataSource(byteArrayOf(1, 2))
         val source = CvhProgressiveDataSource(delegate, mediaUri, { clock }, idleTimeoutMs = 20_000)
         source.open(spec(mediaUri))
         source.read(ByteArray(1), 0, 1)
@@ -90,34 +88,4 @@ class CvhProgressiveDataSourceTest {
     }
 
     private fun spec(uri: String) = DataSpec(Uri.parse(uri))
-
-    private class FakeDataSource(private val bytes: ByteArray) : DataSource {
-        var readCalls = 0
-        var closeCalls = 0
-        private var position = 0
-
-        override fun addTransferListener(transferListener: TransferListener) = Unit
-
-        override fun open(dataSpec: DataSpec): Long {
-            position = dataSpec.position.toInt()
-            return (bytes.size - position).toLong()
-        }
-
-        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-            readCalls++
-            if (position == bytes.size) return C.RESULT_END_OF_INPUT
-            val count = minOf(length, bytes.size - position)
-            bytes.copyInto(buffer, offset, position, position + count)
-            position += count
-            return count
-        }
-
-        override fun getUri(): Uri? = null
-
-        override fun getResponseHeaders(): Map<String, List<String>> = emptyMap()
-
-        override fun close() {
-            closeCalls++
-        }
-    }
 }

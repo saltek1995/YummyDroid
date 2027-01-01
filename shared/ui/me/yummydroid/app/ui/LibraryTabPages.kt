@@ -10,6 +10,7 @@ import me.yummydroid.app.data.Anime
 import me.yummydroid.app.LibraryIndexUpdate
 import me.yummydroid.app.data.BrowseFilters
 import me.yummydroid.app.data.RepositoryContent
+import me.yummydroid.app.data.UserAnimeMark
 import me.yummydroid.app.LibraryPage
 import me.yummydroid.app.LibrarySection
 import me.yummydroid.app.LibrarySelection
@@ -63,16 +64,26 @@ internal class LibraryTabPages(
         )
         currentCoroutineContext().ensureActive()
         if (!isCurrent()) return previous
-        if (next.items is LoadState.Error || next.paging.error != null || next.offlineFallback) return next
+        if (!acceptPage(source, selection, next, replace, applyIndex)) return next
+        if (selection == source) return next
+        return cached(selection) ?: load(selection, LibraryPage(), false, fetch, offlineMessage, restoreThrough, isCurrent)
+    }
+
+    private fun acceptPage(
+        source: LibrarySelection, selection: LibrarySelection, next: LibraryPage,
+        replace: Boolean, applyIndex: ((Map<Long, UserAnimeMark>) -> Unit)?,
+    ): Boolean {
+        if (next.items is LoadState.Error || next.paging.error != null || next.offlineFallback) return false
         // The API includes the full index even when only one page of posters is requested.
         // Never reconstruct marks from visible cards or replay them on a cache hit.
         next.marks?.let { applyIndex?.invoke(it) }
         if (replace) clear()
         store(source.section, next)
-        if (!retryIndex || selection == source) return next
         // Discard the default-order page before restoring a different sort.
-        if (source.settings.gridKey(section) != selection.settings.gridKey(section)) clear(keepIndex = true)
-        return cached(selection) ?: load(selection, LibraryPage(), false, fetch, offlineMessage, restoreThrough, isCurrent)
+        if (source != selection && source.settings.gridKey(selection.section) != selection.settings.gridKey(selection.section)) {
+            clear(keepIndex = true)
+        }
+        return true
     }
 
     fun store(section: LibrarySection, page: LibraryPage) {

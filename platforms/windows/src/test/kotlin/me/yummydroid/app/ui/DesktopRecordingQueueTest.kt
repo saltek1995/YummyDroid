@@ -3,7 +3,17 @@ package me.yummydroid.app.ui
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertFailsWith
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import me.yummydroid.app.ContentContext
 import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.data.PreferredQuality
@@ -14,6 +24,9 @@ import me.yummydroid.app.player.playerSelection
 import me.yummydroid.app.sourceSelectionKey
 import me.yummydroid.app.ui.DesktopDownloads.Recording
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeNoException
 import org.junit.Rule
@@ -43,6 +56,63 @@ class DesktopRecordingQueueTest {
         val (previous, next) = session.adjacent(session.initial)
         assertEquals(expected.recordings.getOrNull(expected.startIndex - 1)?.ticket?.video?.id, previous?.id)
         assertEquals(expected.recordings.getOrNull(expected.startIndex + 1)?.ticket?.video?.id, next?.id)
+    }
+
+    @Test
+    fun localFileValidationRunsOffTheCallerAndCancelledPreparationNeverReplacesTheSession() = runBlocking {
+        val caller = Thread.currentThread()
+        val original = save(video(1))
+        val file = object : File(original.file.path) {
+            var onPath: () -> Unit = {}
+            override fun toPath(): Path {
+                onPath()
+                return super.toPath()
+            }
+        }
+        val queue = DesktopRecordingQueue(listOf(original.copy(file = file)), 0)
+        val player = DesktopPlayback(options = {
+            assertSame(caller, Thread.currentThread())
+            DesktopPlayerOptions(fullscreen = true)
+        })
+        val checked = CompletableDeferred<Thread>()
+        file.onPath = { checked.complete(Thread.currentThread()) }
+        fun start() = launch(start = CoroutineStart.UNDISPATCHED) {
+            player.playRecordings(queue, 123) { _, _, _ -> error("no progress") }
+        }
+        val first = start()
+        try {
+            val session = withTimeout(5_000) {
+                assertNotSame(caller, checked.await())
+                while (player.session == null) yield()
+                checkNotNull(player.session)
+            }
+            assertTrue(session.options.fullscreen)
+            assertEquals(123L, session.resume(session.initial))
+            session.finished.complete(session.initial.id)
+            first.join()
+        } finally {
+            first.cancelAndJoin()
+        }
+        val completed = checkNotNull(player.completedVideoId)
+        val checking = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        file.onPath = {
+            assertNotSame(caller, Thread.currentThread())
+            checking.complete(Unit)
+            check(release.await(5, TimeUnit.SECONDS))
+        }
+        val cancelled = start()
+        try {
+            withTimeout(5_000) { checking.await() }
+            assertNull(player.session)
+            cancelled.cancel()
+        } finally {
+            release.countDown()
+            cancelled.cancelAndJoin()
+        }
+        assertNull(player.session)
+        // Even a transient publication would have cleared the previous completion.
+        assertEquals(completed, player.completedVideoId)
     }
 
     @Test
@@ -228,6 +298,27 @@ class DesktopRecordingQueueTest {
         assertEquals(175L, session.resume(session.initial))
         session.record(session.initial, 1000, 1000)
         assertEquals(0L, session.resume(session.initial))
+    }
+
+    @Test
+    fun onlyActiveSessionSamplesWithValidTimesUpdatePlaybackHistory() {
+        val selected = video(1)
+        val samples = mutableListOf<Pair<Long, Long>>()
+        val session = DesktopPlaybackSession(
+            "Title", listOf(selected), 0, 120, DesktopPlayerOptions(),
+            onProgress = { _, time, duration -> samples += time to duration },
+        )
+        session.record(selected, 125, 0)
+        session.record(selected, -1, 200)
+        session.record(selected, 130, -1)
+        session.record(selected, 201, 200)
+        session.record(video(2), 140, 200)
+        session.finished.complete(null)
+        session.record(selected, 150, 200)
+
+        assertEquals(125L, session.resume(selected))
+        assertEquals(0L, session.resume(video(2)))
+        assertEquals(listOf(125L to 0L), samples)
     }
 
     @Test

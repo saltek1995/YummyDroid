@@ -1,14 +1,16 @@
 package me.yummydroid.app.ui
 
-import java.nio.charset.StandardCharsets
+import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import me.yummydroid.app.data.Anime
 import me.yummydroid.app.data.ScheduleAnime
+import me.yummydroid.app.hostAnime
 
 class UiTextEncodingTest {
     @Test
@@ -32,16 +34,25 @@ class UiTextEncodingTest {
         ).map(project::resolve)
         roots.forEach { assertTrue(Files.isDirectory(it), "Missing source root $it") }
 
-        val badFiles = roots.flatMap { root ->
-            Files.walk(root).use { stream ->
-                stream
-                    .filter { Files.isRegularFile(it) }
-                    .filter { it.toString().endsWith(".kt") || it.toString().endsWith(".xml") }
-                    .filter { containsCp1251Mojibake(String(Files.readAllBytes(it), StandardCharsets.UTF_8)) }
-                    .map { root.relativize(it).toString() }
-                    .toList()
+        val badFiles = mutableListOf<String>()
+        Files.walkFileTree(project, object : SimpleFileVisitor<Path>() {
+            override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+                val onSourcePath = roots.any { dir.startsWith(it) || it.startsWith(dir) }
+                return if (onSourcePath) FileVisitResult.CONTINUE else FileVisitResult.SKIP_SUBTREE
             }
-        }
+
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                val root = roots.firstOrNull { file.startsWith(it) } ?: return FileVisitResult.CONTINUE
+                val source = file.toFile()
+                if (source.extension !in sourceExtensions) return FileVisitResult.CONTINUE
+                // Match regular files reached through a link without following linked directories.
+                if (attrs.isRegularFile || (attrs.isSymbolicLink && Files.isRegularFile(file))) {
+                    val broken = source.useLines(Charsets.UTF_8) { lines -> lines.any(::containsCp1251Mojibake) }
+                    if (broken) badFiles += root.relativize(file).toString()
+                }
+                return FileVisitResult.CONTINUE
+            }
+        })
 
         assertFalse(
             badFiles.isNotEmpty(),
@@ -49,28 +60,17 @@ class UiTextEncodingTest {
         )
     }
 
+    private val sourceExtensions = setOf("kt", "xml")
+    private val suspiciousPairRegex = Regex("""[\u0413\u0420\u0421][\u00a0-\u00ff\u0400-\u040f\u2010-\u202f\u20ac]""")
+    private val brokenUtf8PunctuationPrefix = "\u0432\u0402"
+
     private fun containsCp1251Mojibake(text: String): Boolean {
-        val suspiciousPairRegex = Regex("""[\u0413\u0420\u0421][\u00a0-\u00ff\u0400-\u040f\u2010-\u202f\u20ac]""")
-        val brokenUtf8PunctuationPrefix = "\u0432\u0402"
         return suspiciousPairRegex.containsMatchIn(text) || brokenUtf8PunctuationPrefix in text
     }
 
     private fun scheduleItem(id: Long, nextEpisodeAtSeconds: Long): ScheduleAnime {
         return ScheduleAnime(
-            anime = Anime(
-                id = id,
-                title = "Anime $id",
-                description = "",
-                posterUrl = "",
-                animeUrl = "",
-                year = null,
-                rating = null,
-                views = 0L,
-                status = "",
-                type = "",
-                genres = emptyList(),
-                blockedIn = emptyList(),
-            ),
+            anime = hostAnime(id).copy(year = null),
             airedEpisodes = 0,
             totalEpisodes = 0,
             previousEpisodeAtSeconds = 0L,

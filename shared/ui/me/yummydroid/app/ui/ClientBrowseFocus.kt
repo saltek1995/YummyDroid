@@ -24,10 +24,13 @@ internal fun <T : Any> requestBrowseFocus(
         BrowseSection.Schedule -> schedule
         BrowseSection.Downloads -> return downloadsRefresh?.let(request) == true || content()
     }
-    return header?.let(request) == true ||
-        (!fromResume && savedCard?.let(request) == true) ||
-        (section == BrowseSection.Catalog && resume?.let(request) == true) ||
-        firstCard?.let(request) == true || content()
+    val targets = listOfNotNull(
+        header,
+        savedCard.takeUnless { fromResume },
+        resume.takeIf { section == BrowseSection.Catalog },
+        firstCard,
+    )
+    return targets.any(request) || content()
 }
 
 // A LazyGrid attaches posters during layout, after the surrounding toolbar.
@@ -54,21 +57,20 @@ internal fun preferredBrowseGridRestoreIndex(
 }
 
 internal suspend fun LazyGridState.restoreBrowseCard(
-    retainedIndexOnOpen: Int,
-    currentFocusedIndex: Int,
+    preferred: Int?,
     leadingItems: Int,
-    itemCount: Int,
+    indices: IntRange,
     focus: suspend (Int) -> Boolean,
 ): Boolean {
-    if (itemCount <= 0) return false
+    if (indices.isEmpty()) return false
     // Capture the selection before layout can send focus events from the outgoing layer.
-    val retained = preferredBrowseGridRestoreIndex(retainedIndexOnOpen, currentFocusedIndex, itemCount)
+    val retained = preferred?.takeIf { it in indices }
     return restoreBrowseFocusAfterLayout {
         val target = retained ?: layoutInfo.visibleItemsInfo.asSequence()
             .map { it.index - leadingItems }
-            .filter { it in 0 until itemCount }
+            .filter { it in indices }
             .minOrNull()
-            ?: (firstVisibleItemIndex - leadingItems).coerceIn(0, itemCount - 1)
+            ?: (firstVisibleItemIndex - leadingItems).coerceIn(indices)
         focus(target)
     }
 }

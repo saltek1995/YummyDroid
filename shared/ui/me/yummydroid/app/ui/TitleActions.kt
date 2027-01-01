@@ -8,7 +8,14 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -69,17 +76,42 @@ internal enum class TitleToolId(val focus: Int) {
 }
 
 internal fun titleTools(
-    signedIn: Boolean, downloadable: Boolean, subscriptions: Boolean, materials: Boolean, progress: Boolean,
+    account: TitleAccountActions?, downloadable: Boolean, materials: Boolean, progress: Boolean,
 ) = buildList {
-    if (signedIn) {
+    if (account != null) {
         add(TitleToolId.Status)
         add(TitleToolId.Favorite)
     }
     if (downloadable) add(TitleToolId.Download)
-    if (signedIn && subscriptions) add(TitleToolId.Subscribe)
+    if (account?.onSubscriptions != null) add(TitleToolId.Subscribe)
     if (materials) add(TitleToolId.Materials)
     add(TitleToolId.Share)
     if (progress) add(TitleToolId.Reset)
+}
+
+@Composable
+private fun TitleAccountActions.statusAction(modifier: Modifier): TitleAction {
+    val list = mark?.list
+    val status = list?.localizedTitle()
+    val description = status ?: uiText(R.string.ux_no_status)
+    return TitleAction(
+        list?.visual(isLightAppearance())?.icon ?: Icons.Default.BookmarkBorder,
+        status ?: uiText(R.string.ui_status), uiText(R.string.ux_choose_status),
+        modifier.semantics { stateDescription = description },
+        selected = list != null, onClick = onStatus,
+    )
+}
+
+@Composable
+private fun TitleAccountActions.favoriteAction(modifier: Modifier): TitleAction {
+    val favorite = mark?.isFavorite == true
+    return TitleAction(
+        if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+        uiText(R.string.ui_favorites),
+        uiText(if (favorite) R.string.title_remove_favorite else R.string.title_add_favorite),
+        modifier.semantics { selected = favorite },
+        selected = favorite, enabled = favoriteEnabled, onClick = onFavorite,
+    )
 }
 
 @Composable
@@ -99,35 +131,13 @@ internal fun TitleControls(
     notice: @Composable ColumnScope.() -> Unit = {},
 ) {
     val tools = titleTools(
-        signedIn = account != null, downloadable = onDownload != null,
-        subscriptions = account?.onSubscriptions != null, materials = onMaterials != null, progress = onReset != null,
+        account = account, downloadable = onDownload != null, materials = onMaterials != null, progress = onReset != null,
     )
     val actions = tools.map { tool ->
         val modifier = target(tool.focus)
         when (tool) {
-            TitleToolId.Status -> {
-                val site = checkNotNull(account)
-                val list = site.mark?.list
-                val status = list?.localizedTitle()
-                val description = status ?: uiText(R.string.ux_no_status)
-                TitleAction(
-                    list?.visual(isLightAppearance())?.icon ?: Icons.Default.BookmarkBorder,
-                    status ?: uiText(R.string.ui_status), uiText(R.string.ux_choose_status),
-                    modifier.semantics { stateDescription = description },
-                    selected = list != null, onClick = site.onStatus,
-                )
-            }
-            TitleToolId.Favorite -> {
-                val site = checkNotNull(account)
-                val favorite = site.mark?.isFavorite == true
-                TitleAction(
-                    if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                    uiText(R.string.ui_favorites),
-                    uiText(if (favorite) R.string.title_remove_favorite else R.string.title_add_favorite),
-                    modifier.semantics { selected = favorite },
-                    selected = favorite, enabled = site.favoriteEnabled, onClick = site.onFavorite,
-                )
-            }
+            TitleToolId.Status -> checkNotNull(account).statusAction(modifier)
+            TitleToolId.Favorite -> checkNotNull(account).favoriteAction(modifier)
             TitleToolId.Download -> TitleAction(
                 Icons.Default.Download, uiText(R.string.ui_download), modifier = modifier, onClick = checkNotNull(onDownload),
             )

@@ -16,7 +16,7 @@ suspend fun YummyAnimeRepository.getMyCollections(
     profileId: Long,
     offset: Int,
     limit: Int,
-): List<AnimeCollectionSummary> = ownerPage(profileId, profileId, offset, limit, requireOwner = true).value
+): List<AnimeCollectionSummary> = ownerPage(profileId, profileId, PageWindow(offset, limit), requireOwner = true).value
 
 suspend fun YummyAnimeRepository.getUserCollections(
     ownerId: Long,
@@ -29,18 +29,18 @@ suspend fun YummyAnimeRepository.getOwnerCollectionsPage(
     viewerId: Long?,
     offset: Int,
     limit: Int,
-): RepositoryContent<List<AnimeCollectionSummary>> = ownerPage(ownerId, viewerId, offset, limit, requireOwner = false)
+): RepositoryContent<List<AnimeCollectionSummary>> =
+    ownerPage(ownerId, viewerId, PageWindow(offset, limit), requireOwner = false)
 
 private suspend fun YummyAnimeRepository.ownerPage(
     ownerId: Long,
     viewerId: Long?,
-    offset: Int,
-    limit: Int,
+    window: PageWindow,
     requireOwner: Boolean,
 ): RepositoryContent<List<AnimeCollectionSummary>> = withContext(Dispatchers.IO) {
     val access = collectionAccess(viewerId?.takeIf { it == ownerId })
     if (requireOwner) check(access.viewerId == ownerId) { "No active session for this profile" }
-    val page = api.ownerCollections(ownerId, access.viewerId, access.token, offset, limit)
+    val page = api.ownerCollections(ownerId, access.viewerId, access.token, window)
     if (access.token != null) check(collectionToken(ownerId) == access.token)
     page
 }

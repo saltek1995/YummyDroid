@@ -51,6 +51,22 @@ class ClientViewerTest {
     }
 
     @Test
+    fun restoringWhilePlayingDefersContentLoadingUntilTheViewerReturnsHome() {
+        val player = AppRoute.Player(episodeFixture(1, 7, "Player", "Voice"), "Title")
+        val sections = mutableListOf<BrowseSection>()
+        fun restore(route: AppRoute) = route.restoreVisibleContent(
+            BrowseSection.Downloads, contextChanged = true,
+            loadSection = { sections += it },
+            loadTitle = { error("No details page is visible") },
+        )
+
+        restore(player)
+        assertTrue(sections.isEmpty())
+        restore(player.afterViewerChange())
+        assertEquals(listOf(BrowseSection.Downloads), sections)
+    }
+
+    @Test
     fun localHistoryModeNeverCollectsGuestDataForUpload() = runBlocking {
         activateClientViewer(
             previous = null, profile = viewer, activation = ViewerActivation.Interactive,

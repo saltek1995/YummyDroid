@@ -82,6 +82,21 @@ class ClientTitleMarkControllerTest {
     }
 
     @Test
+    fun failedAutomaticEditsNeverDeferOrOfferManualRetry() = runBlocking {
+        val failure = IOException()
+        val marks = controller(queueOffline = true) { _, _ -> throw failure }
+        marks.load(8)
+        marks.automatic(8, MarkIntent.ListMark(UserAnimeListMark.Watched))
+        val update = updates.last()
+        assertTrue(update.automatic)
+        assertEquals(ClientTitleMarkPhase.Settled, update.phase)
+        assertEquals(failure, update.failure)
+        assertNull(update.retry)
+        assertTrue(deferred.isEmpty())
+        assertEquals(initial, update.projected.readyDataOrNull())
+    }
+
+    @Test
     fun cancellingAWriteRestoresBothTheTitleAndTheList() = runBlocking {
         val release = CompletableDeferred<Unit>()
         val marks = controller { _, _ -> release.await(); UserAnimeMark() }

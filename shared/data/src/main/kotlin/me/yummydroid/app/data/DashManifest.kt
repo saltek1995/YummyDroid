@@ -5,6 +5,7 @@ import java.io.StringReader
 import java.time.Duration
 import javax.xml.parsers.DocumentBuilderFactory
 import okhttp3.HttpUrl
+import org.w3c.dom.Document
 import org.w3c.dom.Element
 import org.xml.sax.InputSource
 
@@ -53,8 +54,7 @@ private fun HttpUrl.resolveResource(reference: String): HttpUrl {
     return result
 }
 
-/** Validated static presentation shared by offline planning and native playback adapters. */
-fun parseDashDocument(xml: String, audioRole: String? = null): Element {
+private fun readDashXml(xml: String): Document {
     // Parse characters (never a system ID). Some Android XML implementations lack factory security flags.
     supported(xml.length <= MAX_DASH_MANIFEST_BYTES && "<!DOCTYPE" !in xml && "<!ENTITY" !in xml)
     val builder = DocumentBuilderFactory.newInstance().apply {
@@ -62,11 +62,16 @@ fun parseDashDocument(xml: String, audioRole: String? = null): Element {
         isExpandEntityReferences = false
     }.newDocumentBuilder()
     builder.setEntityResolver { _, _ -> throw IOException("External DASH entity") }
-    val document = try {
+    return try {
         builder.parse(InputSource(StringReader(xml.removePrefix("\uFEFF"))))
     } catch (failure: org.xml.sax.SAXException) {
         throw IOException("Invalid DASH document", failure)
     }
+}
+
+/** Validated static presentation shared by offline planning and native playback adapters. */
+fun parseDashDocument(xml: String, audioRole: String? = null): Element {
+    val document = readDashXml(xml)
     val root = document.documentElement
     supported(root.localName == "MPD" && (root.attr("type") ?: "static") == "static")
     val all = document.getElementsByTagName("*")
@@ -77,20 +82,22 @@ fun parseDashDocument(xml: String, audioRole: String? = null): Element {
         }
         supported(!element.hasAttributeNS("http://www.w3.org/1999/xlink", "href"))
     }
-    if (audioRole != null) {
-        val period = root.child("Period") ?: throw IOException("Missing DASH period")
-        val audio = period.children("AdaptationSet").filter { group ->
-            val kind = group.children("Representation").map { DashRepresentation(group, it).kind }.distinct().singleOrNull()
-            supported(kind in setOf("video", "audio", "text", "subtitle"))
-            kind == "audio"
-        }
-        val selected = audio.singleOrNull { group ->
-            group.children("Role").mapNotNull { it.attr("value") }.filter { it.startsWith("alias:") }
-                .singleOrNull() == audioRole
-        } ?: throw IOException("Missing or ambiguous DASH audio role")
-        audio.filterNot { it === selected }.forEach { period.removeChild(it) }
-    }
+    if (audioRole != null) root.retainDashAudioRole(audioRole)
     return root
+}
+
+private fun Element.retainDashAudioRole(audioRole: String) {
+    val period = child("Period") ?: throw IOException("Missing DASH period")
+    val audio = period.children("AdaptationSet").filter { group ->
+        val kind = group.children("Representation").map { DashRepresentation(group, it).kind }.distinct().singleOrNull()
+        supported(kind in setOf("video", "audio", "text", "subtitle"))
+        kind == "audio"
+    }
+    val selected = audio.singleOrNull { group ->
+        group.children("Role").mapNotNull { it.attr("value") }.filter { it.startsWith("alias:") }
+            .singleOrNull() == audioRole
+    } ?: throw IOException("Missing or ambiguous DASH audio role")
+    audio.filterNot { it === selected }.forEach { period.removeChild(it) }
 }
 
 private fun Element.dashRepresentations(): List<DashRepresentation> = buildList {
@@ -148,19 +155,8 @@ fun Element.dashSegmentPlan(
         }
         throw failure ?: IOException("DASH source does not contain selected tracks")
     }
-    val video = select(representations.filter {
-        it.kind == "video" && it.height in 1..8192 && (quality.height == null || quality.height == it.height || quality.height == it.formatHeight)
-    })
-    val audioTracks = representations.filter { it.kind == "audio" }
-    val requestedAudio = audioId?.takeIf { it.isNotBlank() }
-    val audio = if (audioTracks.isEmpty() && requestedAudio == null) null else {
-        val groups = audioTracks.groupBy { it.set }
-        val selected = if (requestedAudio != null) {
-            groups.entries.singleOrNull { it.key.attr("id") == requestedAudio }?.value
-                ?: audioTracks.singleOrNull { it.id == requestedAudio }?.let(::listOf)
-        } else groups.values.singleOrNull()
-        select(selected ?: throw IOException("Missing or ambiguous DASH audio selection"))
-    }
+    val video = select(representations.filter { it.matchesVideoQuality(quality) })
+    val audio = representations.audioCandidates(audioId)?.let(::select)
     // The local muxer subtracts one common timestamp from both tracks, never independent offsets.
     supported(audio == null || audio.offsetUs == video.offsetUs)
     SegmentedMp4Plan(
@@ -176,6 +172,18 @@ fun Element.dashSegmentPlan(
 }
 
 private data class DashTrack(val files: HlsSingleFilePlan, val height: Int, val offsetUs: Long)
+
+private fun List<DashRepresentation>.audioCandidates(audioId: String?): List<DashRepresentation>? {
+    val audio = filter { it.kind == "audio" }
+    val requested = audioId?.takeIf { it.isNotBlank() }
+    if (audio.isEmpty() && requested == null) return null
+    val groups = audio.groupBy { it.set }
+    val selected = if (requested != null) {
+        groups.entries.singleOrNull { it.key.attr("id") == requested }?.value
+            ?: audio.singleOrNull { it.id == requested }?.let(::listOf)
+    } else groups.values.singleOrNull()
+    return selected ?: throw IOException("Missing or ambiguous DASH audio selection")
+}
 
 private class DashRepresentation(val set: Element, private val representation: Element) {
     private fun attr(name: String) = (representation.attr(name) ?: set.attr(name))?.also { supported(it.length <= 1024) }
@@ -197,6 +205,10 @@ private class DashRepresentation(val set: Element, private val representation: E
         "video" -> codecs.isEmpty() || (codecs.any { it in videoCodecs } && codecs.all { it in videoCodecs || it == "mp4a" })
         else -> false
     }
+
+    fun matchesVideoQuality(quality: PreferredQuality): Boolean =
+        kind == "video" && height in 1..8192 &&
+            (quality.height == null || quality.height == height || quality.height == formatHeight)
 
     // Limit expansion before materializing long repeated URLs and their checkpoint signature.
     private var remainingUrlChars = MAX_TRACK_URL_CHARS

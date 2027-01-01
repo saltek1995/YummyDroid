@@ -208,7 +208,7 @@ internal fun YummyDroidUiState.withLoadedAnimeDetailsExtras(
     animeId: Long,
     loaded: AnimeDetailsExtras,
 ): YummyDroidUiState {
-    if ((route as? AppRoute.Details)?.animeId != animeId) return this
+    if (!isShowingDetailsAnime(animeId)) return this
     return copy(detailsExtras = LoadState.Ready(loaded))
 }
 
@@ -329,17 +329,16 @@ internal class AnimeMarkCoordinator(
         if (update.updatesCards) onMarkChanged(profileId, animeId, update.projected, update.confirmed)
         var accepted = false
         updateState { state ->
-            val matchingRoute = when (val route = state.route) {
-                is AppRoute.Details -> route.animeId == animeId
-                is AppRoute.Player -> route.video.animeId == animeId && state.details.readyDataOrNull()?.id == animeId
-                else -> false
-            }
-            if (!state.offlineTitleMode && state.auth.profile?.id == profileId && matchingRoute) {
+            if (state.acceptsAnimeMarkUpdate(animeId, profileId)) {
                 accepted = true
                 state.copy(animeMark = update.projected)
             } else state
         }
         if (accepted) cacheDetailsRouteState(animeId)
+        handleMarkFailure(update, accepted)
+    }
+
+    private fun handleMarkFailure(update: ClientTitleMarkUpdate<Long>, accepted: Boolean) {
         val failure = update.failure ?: return
         when {
             update.phase == ClientTitleMarkPhase.Loaded -> return
@@ -356,6 +355,18 @@ internal class AnimeMarkCoordinator(
 
 private fun YummyDroidUiState.acceptsAnimeMarkLoad(animeId: Long, profileId: Long) =
     (route as? AppRoute.Details)?.animeId == animeId && auth.profile?.id == profileId
+
+private fun YummyDroidUiState.acceptsAnimeMarkUpdate(animeId: Long, profileId: Long): Boolean {
+    return !offlineTitleMode && auth.profile?.id == profileId && isShowingDetailsAnime(animeId)
+}
+
+private fun YummyDroidUiState.isShowingDetailsAnime(animeId: Long): Boolean {
+    return when (val active = route) {
+        is AppRoute.Details -> active.animeId == animeId
+        is AppRoute.Player -> active.video.animeId == animeId && details.readyDataOrNull()?.id == animeId
+        else -> false
+    }
+}
 
 // AnimeRatingState
 internal fun YummyDroidUiState.withOptimisticAnimeRating(
@@ -588,10 +599,8 @@ internal class AnimeDetailsStateRuntime(
                 animeMark = LoadState.Loading,
                 playbackProgress = retainedProgress,
                 playbackHistory = retainedHistory,
-                playbackHistoryLoading = shouldAwaitPlaybackHistoryForDetails(
+                playbackHistoryLoading = !saved && state.shouldAwaitPlaybackHistoryForDetails(
                     animeId = animeId,
-                    isAuthenticated = state.auth.profile != null,
-                    forcedOfflineMode = saved || state.forcedOfflineMode,
                     playbackProgress = retainedProgress,
                     playbackHistory = retainedHistory,
                 ),
@@ -611,64 +620,86 @@ internal class AnimeDetailsStateRuntime(
         isCurrent && currentState().contentContext() == context
 
     private fun StateOperationLease.acceptsDetailsResult(context: ContentContext, animeId: Long) =
-        acceptsContext(context) && isCurrentDetailsAnime(animeId)
+        acceptsContext(context) && currentState().isShowingDetailsAnime(animeId)
 
     private fun loadAnimeDetails(animeId: Long, animeAlias: String?) {
         val context = currentState().contentContext()
         val pendingTarget = pendingOpenTarget.current
         val current = currentState()
         if (current.savedTitleId == animeId) {
-            val entry = current.offlineEntries.readyDataOrNull()?.firstOrNull { it.anime.id == animeId }
-            pendingOpenTarget.complete(pendingTarget)
-            if (entry == null || entry.downloadedVariants.isEmpty()) {
-                applyAnimeDetailsLoadFailure(animeId, IllegalStateException(offlineUnavailableMessage()))
-                return
-            }
-            val local = entry.savedTitle.prepareSavedTitle(entry.details)
-            updateState { state ->
-                state.withLoadedAnimeDetails(animeId, local).copy(playbackHistoryLoading = false)
-            }
-            reconcileOnlineDetails(animeId)
-            refreshLocalPlaybackProgressSnapshot(animeId)
+            loadSavedDetails(current, animeId, pendingTarget)
             return
         }
         detailsLoadOperations.launchLatest(scope) { lease ->
-            val subscriptionRevision = videoSubscriptionStateCoordinator.revision
             try {
-                val loaded = animeDetailsLoadCoordinator.load(animeId, animeAlias, context.offline) {
-                    context.profileId != null && currentState().contentContext() == context
-                }
-                if (!lease.acceptsContext(context)) return@launchLatest
-                val canonicalAnimeId = loaded.details.id
-                playbackSnapshotLoader.publish(
-                    canonicalAnimeId,
-                    isCurrent = { lease.acceptsContext(context) &&
-                        subscriptionRevision == videoSubscriptionStateCoordinator.revision &&
-                        currentState().route == AppRoute.Details(animeId) },
-                ) { snapshot ->
-                    updateState { state ->
-                        state.copy(playbackProgress = snapshot.progress, playbackHistory = snapshot.history)
-                            .withLoadedAnimeDetails(animeId, loaded)
-                            .copy(playbackHistoryLoading = false)
-                    }
-                }
-                if (subscriptionRevision != videoSubscriptionStateCoordinator.revision && lease.acceptsDetailsResult(context, animeId)) {
-                    // A subscription changed while this response or its history snapshot was in flight.
-                    loadAnimeDetails(animeId, animeAlias)
-                    return@launchLatest
-                }
-                if ((currentState().route as? AppRoute.Details)?.animeId != canonicalAnimeId) {
-                    return@launchLatest
-                }
-                cacheMaintenanceOperations.launch(scope) {
-                    animeDetailsLoadCoordinator.cache(loaded)
-                }
-                pendingOpenTarget.complete(pendingTarget)
-                cacheDetailsRouteState(canonicalAnimeId)
-                reconcileOnlineDetails(canonicalAnimeId)
+                loadDetailsAndHistory(animeId, animeAlias, pendingTarget, context, lease)
             } catch (throwable: Throwable) {
                 if (throwable is CancellationException) throw throwable
                 if (lease.acceptsContext(context)) applyAnimeDetailsLoadFailure(animeId, throwable)
+            }
+        }
+    }
+
+    private suspend fun loadDetailsAndHistory(
+        animeId: Long,
+        animeAlias: String?,
+        pendingTarget: PendingAnimeOpenTarget.Entry?,
+        context: ContentContext,
+        lease: StateOperationLease,
+    ) {
+        val subscriptionRevision = videoSubscriptionStateCoordinator.revision
+        val loaded = animeDetailsLoadCoordinator.load(animeId, animeAlias, context.offline) {
+            context.profileId != null && currentState().contentContext() == context
+        }
+        if (!lease.acceptsContext(context)) return
+        val canonicalAnimeId = loaded.details.id
+        publishDetailsSnapshot(animeId, loaded, lease, context, subscriptionRevision)
+        if (subscriptionRevision != videoSubscriptionStateCoordinator.revision && lease.acceptsDetailsResult(context, animeId)) {
+            // A subscription changed while this response or its history snapshot was in flight.
+            loadAnimeDetails(animeId, animeAlias)
+            return
+        }
+        if ((currentState().route as? AppRoute.Details)?.animeId != canonicalAnimeId) return
+        cacheMaintenanceOperations.launch(scope) { animeDetailsLoadCoordinator.cache(loaded) }
+        pendingOpenTarget.complete(pendingTarget)
+        cacheDetailsRouteState(canonicalAnimeId)
+        reconcileOnlineDetails(canonicalAnimeId)
+    }
+
+    private fun loadSavedDetails(current: YummyDroidUiState, animeId: Long, pendingTarget: PendingAnimeOpenTarget.Entry?) {
+        val entry = current.offlineEntries.readyDataOrNull()?.firstOrNull { it.anime.id == animeId }
+        pendingOpenTarget.complete(pendingTarget)
+        if (entry == null || entry.downloadedVariants.isEmpty()) {
+            applyAnimeDetailsLoadFailure(animeId, IllegalStateException(offlineUnavailableMessage()))
+            return
+        }
+        val local = entry.savedTitle.prepareSavedTitle(entry.details)
+        updateState { state ->
+            state.withLoadedAnimeDetails(animeId, local).copy(playbackHistoryLoading = false)
+        }
+        reconcileOnlineDetails(animeId)
+        refreshLocalPlaybackProgressSnapshot(animeId)
+    }
+
+    private suspend fun publishDetailsSnapshot(
+        animeId: Long,
+        loaded: LoadedAnimeDetails,
+        lease: StateOperationLease,
+        context: ContentContext,
+        subscriptionRevision: Long,
+    ) {
+        playbackSnapshotLoader.publish(
+            loaded.details.id,
+            isCurrent = {
+                lease.acceptsContext(context) &&
+                    subscriptionRevision == videoSubscriptionStateCoordinator.revision &&
+                    currentState().route == AppRoute.Details(animeId)
+            },
+        ) { snapshot ->
+            updateState { state ->
+                state.copy(playbackProgress = snapshot.progress, playbackHistory = snapshot.history)
+                    .withLoadedAnimeDetails(animeId, loaded)
+                    .copy(playbackHistoryLoading = false)
             }
         }
     }
@@ -802,17 +833,6 @@ internal class AnimeDetailsStateRuntime(
         }
     }
 
-    private fun isCurrentDetailsAnime(animeId: Long): Boolean {
-        return currentState().isShowingDetailsAnime(animeId)
-    }
-
-    private fun YummyDroidUiState.isShowingDetailsAnime(animeId: Long): Boolean {
-        return when (val currentRoute = route) {
-            is AppRoute.Details -> currentRoute.animeId == animeId
-            is AppRoute.Player -> currentRoute.video.animeId == animeId
-            AppRoute.Home -> false
-        }
-    }
 }
 
 internal class AnimeRatingStateRuntime(

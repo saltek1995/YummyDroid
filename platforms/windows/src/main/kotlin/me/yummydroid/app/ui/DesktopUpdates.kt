@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import java.io.Closeable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -42,6 +43,11 @@ internal class DesktopUpdates(
     fun closeManual() = checks.closeManual()
 }
 
+/** The dialog owns the prepared files until it hands them to the updater or is disposed. */
+internal interface PendingDesktopUpdate : Closeable {
+    fun installOnExit()
+}
+
 @Composable
 internal fun DesktopUpdateDialog(
     updates: DesktopUpdates,
@@ -50,6 +56,7 @@ internal fun DesktopUpdateDialog(
     modeless: Boolean = false,
     visible: Boolean = true,
     onRetry: (() -> Unit)? = null,
+    prepare: suspend (AppUpdateInfo, (Int) -> Unit) -> PendingDesktopUpdate = ::prepareWindowsUpdate,
 ) {
     val language = LocalUiLanguage.current
     val scope = rememberCoroutineScope()
@@ -59,7 +66,7 @@ internal fun DesktopUpdateDialog(
         installation = UpdateInstallation.Downloading(0)
         scope.launch {
             try {
-                val prepared = prepareWindowsUpdate(info) { percent ->
+                val prepared = prepare(info) { percent ->
                     launch {
                         if (installation is UpdateInstallation.Downloading) {
                             installation = UpdateInstallation.Downloading(percent)

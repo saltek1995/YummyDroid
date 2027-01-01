@@ -96,17 +96,7 @@ internal class WindowsPlaybackPage(
     private suspend fun receive(config: PageConfig, event: String) {
         when {
             event == """{"type":"host-error"}""" -> config.failed(IOException("Playback browser stopped"))
-            event.startsWith("@agent\n") -> {
-                val parts = event.split('\n', limit = 3)
-                if (parts.size != 3) return
-                version = parts[1].ifBlank { null }
-                userAgent = parts[2]
-            }
-            event.startsWith("@error\n") -> {
-                val parts = event.split('\n', limit = 3)
-                if (parts.size != 3) return
-                config.httpError(parts[2], parts[1].toIntOrNull() ?: return)
-            }
+            event.startsWith("@agent\n") || event.startsWith("@error\n") -> receiveBrowserInfo(config, event)
             event.startsWith("@message\n") -> withContext(messages) {
                 val method = config.deliver(event.substringAfter('\n'))
                 if (method != null && method == config.initialBridgeMethod) initialized.complete(Unit)
@@ -115,30 +105,40 @@ internal class WindowsPlaybackPage(
         }
     }
 
-    private suspend fun respond(config: PageConfig, event: String) {
+    private fun receiveBrowserInfo(config: PageConfig, event: String) {
+        val parts = event.split('\n', limit = 3)
+        if (parts.size != 3) return
+        when (parts[0]) {
+            "@agent" -> {
+                version = parts[1].ifBlank { null }
+                userAgent = parts[2]
+            }
+            "@error" -> config.httpError(parts[2], parts[1].toIntOrNull() ?: return)
+        }
+    }
+
+    private fun parseRequest(event: String): Pair<Long, PageRequest>? {
         val fields = event.split('\n', limit = 5)
-        if (fields.size != 5) return
-        if (fields[1].any { it !in '0'..'9' }) return
-        val id = fields[1].toLongOrNull()?.takeIf { it > 0 } ?: return
+        if (fields.size != 5) return null
+        if (fields[1].any { it !in '0'..'9' }) return null
+        val id = fields[1].toLongOrNull()?.takeIf { it > 0 } ?: return null
         val headers = mutableMapOf<String, String>()
         for (line in fields[4].lineSequence()) {
             val colon = line.indexOf(':')
             if (colon > 0) headers[line.substring(0, colon)] = line.substring(colon + 1).trim()
         }
-        val request = PageRequest(fields[3], fields[2], headers)
+        return id to PageRequest(fields[3], fields[2], headers)
+    }
+
+    private suspend fun respond(config: PageConfig, event: String) {
+        val (id, request) = parseRequest(event) ?: return
         val url = request.url.toHttpUrlOrNull()
-        val observed = headers.entries.firstOrNull { it.key.equals("Cookie", true) }?.value
+        val observed = request.requestHeaders.entries.firstOrNull { it.key.equals("Cookie", true) }?.value
         if (url != null) cookies.observe(url, observed)
 
         // WebView2 can deliver a frame request ahead of a message posted by its parent.
         initialized.await()
-        val response = withContext(Dispatchers.IO) {
-            if (!config.loadImages && headers.any { it.key.equals("Sec-Fetch-Dest", true) && it.value == "image" }) {
-                PageResponse("text/plain", ByteArray(0))
-            } else {
-                config.intercept(request)
-            }
-        }
+        val response = withContext(Dispatchers.IO) { config.interceptBrowserRequest(request) }
         val current = handle ?: return
         if (response == null) {
             val cookie = url?.let { cookies.header(it, observed) }
@@ -166,6 +166,13 @@ internal class WindowsPlaybackPage(
         listener = null
         cookies.clear()
     }
+}
+
+private fun PageConfig.interceptBrowserRequest(request: PageRequest): PageResponse? {
+    if (!loadImages && request.requestHeaders.any { it.key.equals("Sec-Fetch-Dest", true) && it.value == "image" }) {
+        return PageResponse("text/plain", ByteArray(0))
+    }
+    return intercept(request)
 }
 
 private fun PageConfig.initScript() = buildString {

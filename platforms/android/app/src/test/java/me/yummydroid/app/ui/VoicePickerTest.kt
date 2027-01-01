@@ -1,35 +1,24 @@
 package me.yummydroid.app.ui
 
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.remember
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import kotlin.test.assertEquals
-import me.yummydroid.app.data.ContentLanguage
 import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.data.downloadPlanVoiceKey
-import me.yummydroid.app.ui.theme.YummyDroidTheme
-import org.junit.Rule
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowViewRootImpl
 
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = ComposeTestApplication::class, qualifiers = "w960dp-h540dp-land-television-mdpi")
-class VoicePickerTest {
-    @get:Rule val compose = createComposeRule()
-
+@Config(qualifiers = "w960dp-h540dp-land-television-mdpi")
+class VoicePickerTest : RobolectricComposeFixture() {
     @Test
     fun movingFocusKeepsTheCurrentVoiceUntilASelectionClosesThePicker() {
         val north = VideoVariant(
@@ -44,20 +33,12 @@ class VoicePickerTest {
             south.copy(id = 6, player = "Kodik", episode = "1110"),
         )).voices
         val events = mutableListOf<String>()
-        compose.setContent {
-            CompositionLocalProvider(
-                LocalAppNavigationController provides remember { AppNavigationController() },
-                LocalUiLanguage provides ContentLanguage.English,
-                LocalViewerId provides 7L,
-            ) {
-                YummyDroidTheme {
-                    VoicePickerDialog(
-                        voices, north.downloadPlanVoiceKey,
-                        onSelected = { events += it },
-                        onDismiss = { events += "dismiss" },
-                    )
-                }
-            }
+        setEnglishContent(LocalViewerId provides 7L) {
+            VoicePickerDialog(
+                voices, north.downloadPlanVoiceKey,
+                onSelected = { events += it },
+                onDismiss = { events += "dismiss" },
+            )
         }
 
         // The picker owns a separate window. Give it the focus and input mode of a remote user.

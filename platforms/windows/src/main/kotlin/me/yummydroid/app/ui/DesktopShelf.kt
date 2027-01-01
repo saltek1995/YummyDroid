@@ -123,11 +123,33 @@ internal fun desktopHistorySnapshot(
     return DesktopHistorySnapshot(titles, rows.groupBy { it.animeId })
 }
 
+internal class DesktopTitleReset(val animeId: Long, val recordingKeys: Set<String>, val videoIds: List<Long>)
+
+private fun ReconciledHistory.validAcknowledgements(viewer: Long): Boolean =
+    acknowledgements.all { (before, after) ->
+        before.profileId == viewer && (after == null || before.sameSlot(after))
+    }
+
 @Serializable
 internal data class ShelfHistory(
     val rows: List<DesktopProgress>,
     val pending: List<PendingPlaybackChange> = emptyList(),
 ) {
+    fun reconcile(snapshot: ReconciledHistory): ShelfHistory {
+        val changes = snapshot.acknowledgements
+        val remaining = pending.mapNotNull { if (it in changes) changes[it] else it }
+        val known = rows.associateBy { it.anime.id }
+        val local = buildSet {
+            for (row in rows) if (!row.reflectedOnSite) add(row.asProgress().normalizedForHistory())
+            for (change in remaining) change.progress?.let { add(it.normalizedForHistory()) }
+            for ((before, after) in changes) if (after == null) before.progress?.let { remove(it.normalizedForHistory()) }
+        }
+        val entries = snapshot.rows.normalizedHistoryByTitle().values.flatten().map { row ->
+            row.shelfEntry(known[row.animeId]?.anime, reflected = row !in local)
+        }
+        return ShelfHistory(entries, remaining)
+    }
+
     // Keep the original file intact for concurrent-write checks and exact journal acknowledgements.
     fun effectiveRows(viewer: Long, animeId: Long? = null): List<DesktopProgress> {
         val saved = buildMap {
@@ -248,27 +270,14 @@ internal class DesktopShelf(
         snapshot: ReconciledHistory,
         current: () -> Boolean,
     ): List<DesktopProgress>? = update {
+        if (viewer <= 0L || !current() || !historyMode(viewer).receive) return@update null
         // Another window may have recorded, reset or cleared a title while the network was busy.
-        if (viewer <= 0L || !current() || !historyMode(viewer).receive || historyStore(viewer).read() != expected) {
-            return@update null
-        }
-        val changes = snapshot.acknowledgements
-        if (changes.any { (before, after) ->
-                before.profileId != viewer || after != null && !before.sameSlot(after)
-            }) return@update null
-        val pending = expected.pending.mapNotNull { if (it in changes) changes[it] else it }
-        val known = expected.rows.associateBy { it.anime.id }
-        val local = buildSet {
-            for (row in expected.rows) if (!row.reflectedOnSite) add(row.asProgress().normalizedForHistory())
-            for (change in pending) change.progress?.let { add(it.normalizedForHistory()) }
-            for ((before, after) in changes) if (after == null) before.progress?.let { remove(it.normalizedForHistory()) }
-        }
-        val entries = snapshot.rows.normalizedHistoryByTitle().values.flatten().map { row ->
-            row.shelfEntry(known[row.animeId]?.anime, reflected = row !in local)
-        }
+        val store = historyStore(viewer)
+        if (store.read() != expected) return@update null
+        if (!snapshot.validAcknowledgements(viewer)) return@update null
+        val next = expected.reconcile(snapshot)
         if (!current()) return@update null
-        val next = ShelfHistory(entries, pending)
-        if (expected != next) historyStore(viewer).replace(next)
+        if (expected != next) store.replace(next)
         next.effectiveRows(viewer)
     }
 
@@ -311,17 +320,16 @@ internal class DesktopShelf(
         edit
     }
 
-    fun resetTitleProgress(
-        viewer: Long, animeId: Long, recordingKeys: Set<String>, videoIds: List<Long>, send: Boolean,
-    ): PendingPlaybackChange? = update {
+    fun resetTitleProgress(viewer: Long, title: DesktopTitleReset, send: Boolean): PendingPlaybackChange? = update {
+        val animeId = title.animeId
         require(viewer >= 0 && animeId > 0)
         val before = historyStore(viewer).read()
         val (removed, retained) = before.rows.partition { it.anime.id == animeId }
         val reset = if (send && viewer > 0) {
-            historyReset(viewer, animeId, videoIds + removed.map { it.videoId }, before.pending)
+            historyReset(viewer, animeId, title.videoIds + removed.map { it.videoId }, before.pending)
         } else null
         val changes = before.pending.filterNot { it.animeId == animeId } + listOfNotNull(reset)
-        localResume.removeLocked(viewer, recordingKeys)
+        localResume.removeLocked(viewer, title.recordingKeys)
         val after = ShelfHistory(retained, changes)
         if (after != before) historyStore(viewer).replace(after)
         reset

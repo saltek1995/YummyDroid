@@ -30,10 +30,14 @@ suspend fun CatalogPageRequest.loadCatalogPage(
     } catch (failure: Exception) {
         failure.throwIfCancellation()
         operation.ensureActive()
-        if (offset > 0 || failure is CaptchaRequiredException ||
-            failure is ApiHttpException && failure.statusCode in 400..499) throw failure
+        if (!canFallBackToSaved(failure)) throw failure
         val fallback = local(true)
         if (fallback.value.isEmpty() && connected()) throw failure
         fallback
     }
 }
+
+// A local copy cannot answer an access challenge or correct a bad request.
+private fun CatalogPageRequest.canFallBackToSaved(failure: Exception): Boolean =
+    offset == 0 && failure !is CaptchaRequiredException &&
+        (failure !is ApiHttpException || failure.statusCode !in 400..499)

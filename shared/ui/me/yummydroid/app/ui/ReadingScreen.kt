@@ -282,14 +282,16 @@ private fun ReadingArticleView(
                 if (failed) ReadingRetry(true) { failed = false } else ReadingProgress()
             }
         } else {
-            val title = route.entryTitle(entry).ifBlank { animeTitle }
-            val date = remember(entry.createdAtSeconds) { formatCommentTimestamp(entry.createdAtSeconds) }
-            val status = entry.statusCaption()
-            val empty = uiText(if (!route.news) R.string.reading_review_no_text else R.string.reading_no_text)
-            val moderation = uiText(R.string.reading_moderation_note)
+            val labels = ReadingArticleLabels(
+                title = route.entryTitle(entry).ifBlank { animeTitle },
+                date = remember(entry.createdAtSeconds) { formatCommentTimestamp(entry.createdAtSeconds) },
+                status = entry.statusCaption(),
+                emptyText = uiText(if (!route.news) R.string.reading_review_no_text else R.string.reading_no_text),
+                moderationLabel = uiText(R.string.reading_moderation_note),
+            )
             ReadingScroll(scroll, Modifier.weight(1f), article = true) {
                 readingArticleContent(
-                    entry, article, !route.news, title, date, status, empty, moderation,
+                    entry, article, !route.news, labels,
                     onAuthor = onAuthor, onAnime = onAnime, currentAnimeId = route.animeId,
                 )
             }

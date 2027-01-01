@@ -62,25 +62,35 @@ internal fun ReadingListEntry(
             if (entry.imageUrl.isNotBlank() && largeText) PosterImage(
                 entry.imageUrl, null, modifier = Modifier.fillMaxWidth().height(100.dp), cornerRadius = YummyRadii.small,
             )
-            val heading = title.ifBlank { entry.author }
-            val category = if (review) status else entry.category
-            if (category.isNotBlank() || review && entry.rating.validScore()) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (review) ReadingScore(entry.rating)
-                    if (category.isNotBlank()) ReadingCategory(category, Modifier.weight(1f))
-                }
-            }
-            if (heading.isNotBlank()) Text(
-                heading, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-                maxLines = if (largeText) 4 else 3, overflow = TextOverflow.Ellipsis,
-            )
-            if (entry.preview.isNotBlank() && entry.preview != heading) Text(
-                entry.preview, style = MaterialTheme.typography.bodyMedium, maxLines = 2,
-                overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            ReadingListByline(entry.author.takeUnless { it == heading }.orEmpty(), date)
+            ReadingListLabels(entry, review, status)
+            ReadingListText(entry, title, date, largeText)
         }
     }
+}
+
+@Composable
+private fun ReadingListLabels(entry: ReadingSummary, review: Boolean, status: String) {
+    val category = if (review) status else entry.category
+    if (category.isNotBlank() || review && entry.rating.validScore()) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (review) ReadingScore(entry.rating)
+            if (category.isNotBlank()) ReadingCategory(category, Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun ReadingListText(entry: ReadingSummary, title: String, date: String, largeText: Boolean) {
+    val heading = title.ifBlank { entry.author }
+    if (heading.isNotBlank()) Text(
+        heading, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+        maxLines = if (largeText) 4 else 3, overflow = TextOverflow.Ellipsis,
+    )
+    if (entry.preview.isNotBlank() && entry.preview != heading) Text(
+        entry.preview, style = MaterialTheme.typography.bodyMedium, maxLines = 2,
+        overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    ReadingListByline(entry.author.takeUnless { it == heading }.orEmpty(), date)
 }
 
 @Composable
@@ -130,35 +140,48 @@ private fun ReadingCategory(text: String, modifier: Modifier = Modifier) {
     )
 }
 
+internal class ReadingArticleLabels(
+    val title: String,
+    val date: String,
+    val status: String,
+    val emptyText: String,
+    val moderationLabel: String,
+)
+
 // Scope the title link to a single review. A news article can reference several different titles.
-internal fun LazyListScope.readingArticleContent(
-    entry: ReadingSummary,
-    article: ReadingArticle,
-    review: Boolean,
-    title: String,
-    date: String,
-    status: String,
-    emptyText: String,
-    moderationLabel: String,
-    onAuthor: ((Long) -> Unit)?,
-    onAnime: ((Long) -> Unit)?,
-    currentAnimeId: Long? = null,
+private class ArticleByline(
+    entry: ReadingSummary, article: ReadingArticle, review: Boolean, labels: ReadingArticleLabels,
+    onAuthor: ((Long) -> Unit)?, onAnime: ((Long) -> Unit)?, currentAnimeId: Long?,
 ) {
     val authorId = (article.authorId ?: entry.authorId)?.takeIf { it > 0 }
     val author = article.author.ifBlank { entry.author }.ifBlank { authorId?.let { "ID $it" }.orEmpty() }
     val animeId = if (review) entry.animeId ?: article.linkedAnime.singleOrNull()?.id else null
-    val animeTitle = article.linkedAnime.firstOrNull { it.id == animeId }?.title.orEmpty()
-    val heading = animeTitle.ifBlank { title }.ifBlank { author }
-    val authorLink = if (onAuthor != null && authorId != null) ({ onAuthor(authorId) }) else null
-    val animeLink = if (onAnime != null && animeId != null && animeId != currentAnimeId) ({ onAnime(animeId) }) else null
+    private val animeTitle = article.linkedAnime.firstOrNull { it.id == animeId }?.title.orEmpty()
+    val heading = animeTitle.ifBlank { labels.title }.ifBlank { author }
     val authorHeading = heading == author && author.isNotBlank()
+    val category = if (review) labels.status else entry.category
+    val rating = if (review) article.rating ?: entry.rating else null
+    val authorLink = if (onAuthor != null && authorId != null) ({ onAuthor(authorId) }) else null
+    private val animeLink =
+        if (onAnime != null && animeId != null && animeId != currentAnimeId) ({ onAnime(animeId) }) else null
+    val titleLink = if (authorHeading) authorLink else animeLink
+}
+
+internal fun LazyListScope.readingArticleContent(
+    entry: ReadingSummary,
+    article: ReadingArticle,
+    review: Boolean,
+    labels: ReadingArticleLabels,
+    onAuthor: ((Long) -> Unit)?,
+    onAnime: ((Long) -> Unit)?,
+    currentAnimeId: Long? = null,
+) {
+    val byline = ArticleByline(entry, article, review, labels, onAuthor, onAnime, currentAnimeId)
     item(key = "byline", contentType = "header") {
         ReadingArticleHeader(
-            heading, author.takeUnless { authorHeading }.orEmpty(), date,
-            category = if (review) status else entry.category,
-            rating = if (review) article.rating ?: entry.rating else null,
-            titleLink = if (authorHeading) authorLink else animeLink,
-            authorLink = authorLink,
+            byline.heading, byline.author.takeUnless { byline.authorHeading }.orEmpty(), labels.date,
+            category = byline.category, rating = byline.rating,
+            titleLink = byline.titleLink, authorLink = byline.authorLink,
         )
     }
     if (article.moderationNote.isNotBlank()) item(key = "moderation", contentType = "moderation") {
@@ -167,10 +190,17 @@ internal fun LazyListScope.readingArticleContent(
                 .padding(YummySpacing.md),
             verticalArrangement = Arrangement.spacedBy(YummySpacing.xs),
         ) {
-            ReadingCategory(moderationLabel)
+            ReadingCategory(labels.moderationLabel)
             Text(article.moderationNote, style = MaterialTheme.typography.bodyMedium)
         }
     }
+    articleBody(entry, article, review, labels.emptyText)
+    if (onAnime != null) articleLinks(entry, article, byline, review, currentAnimeId, onAnime)
+}
+
+private fun LazyListScope.articleBody(
+    entry: ReadingSummary, article: ReadingArticle, review: Boolean, emptyText: String,
+) {
     val blocks = article.blocks.ifEmpty {
         article.text.ifBlank { entry.preview }.lineSequence().filter(String::isNotBlank)
             .map { ReadingBlock.Paragraph(it.trim()) }.toList()
@@ -180,33 +210,40 @@ internal fun LazyListScope.readingArticleContent(
     }
     if (cover != null) item(key = "cover", contentType = "illustration") { ReadingIllustration(cover, null) }
     if (blocks.isEmpty() && cover == null) item { Text(emptyText, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-    items(blocks, contentType = { it::class }) { block ->
-        when (block) {
-            is ReadingBlock.Heading -> Text(
-                block.text, Modifier.fillMaxWidth().padding(top = YummySpacing.xs).semantics { heading() },
-                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-            )
-            is ReadingBlock.Paragraph -> Text(
-                block.text, Modifier.fillMaxWidth(),
-                style = MaterialTheme.typography.bodyLarge, lineHeight = 1.5.em,
-            )
-            is ReadingBlock.Image -> ReadingIllustration(block.url, block.alt.takeIf { it.isNotBlank() })
-        }
+    items(blocks, contentType = { it::class }) { block -> ArticleBlock(block) }
+}
+
+@Composable
+private fun ArticleBlock(block: ReadingBlock) {
+    when (block) {
+        is ReadingBlock.Heading -> Text(
+            block.text, Modifier.fillMaxWidth().padding(top = YummySpacing.xs).semantics { heading() },
+            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+        )
+        is ReadingBlock.Paragraph -> Text(
+            block.text, Modifier.fillMaxWidth(),
+            style = MaterialTheme.typography.bodyLarge, lineHeight = 1.5.em,
+        )
+        is ReadingBlock.Image -> ReadingIllustration(block.url, block.alt.takeIf { it.isNotBlank() })
     }
-    if (onAnime != null) {
-        val links = article.linkedAnime.ifEmpty {
-            listOfNotNull(entry.animeId?.takeIf { review }?.let { ReadingAnime(it, entry.title) })
-        }.filter { it.id > 0 && it.id != currentAnimeId && (it.id != animeId || authorHeading) }.distinctBy { it.id }
-        items(links, key = { "anime-${it.id}" }, contentType = { "link" }) { linked ->
-            DialogContentRow(Modifier, { onAnime(linked.id) }) {
-                Icon(Icons.Default.Movie, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
-                Text(
-                    linked.title.ifBlank { "№${linked.id}" }, Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
-                )
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(20.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+}
+
+private fun LazyListScope.articleLinks(
+    entry: ReadingSummary, article: ReadingArticle, byline: ArticleByline, review: Boolean,
+    currentAnimeId: Long?, onAnime: (Long) -> Unit,
+) {
+    val links = article.linkedAnime.ifEmpty {
+        listOfNotNull(entry.animeId?.takeIf { review }?.let { ReadingAnime(it, entry.title) })
+    }.filter { it.id > 0 && it.id != currentAnimeId && (it.id != byline.animeId || byline.authorHeading) }.distinctBy { it.id }
+    items(links, key = { "anime-${it.id}" }, contentType = { "link" }) { linked ->
+        DialogContentRow(Modifier, { onAnime(linked.id) }) {
+            Icon(Icons.Default.Movie, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+            Text(
+                linked.title.ifBlank { "№${linked.id}" }, Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+            )
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -227,7 +264,6 @@ private fun ReadingArticleHeader(
     titleLink: (() -> Unit)?, authorLink: (() -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
-    val type = MaterialTheme.typography
     Column(
         Modifier.fillMaxWidth().padding(top = YummySpacing.xs),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -241,43 +277,57 @@ private fun ReadingArticleHeader(
                 if (category.isNotBlank()) ReadingCategory(category, Modifier.weight(1f))
             }
         }
-        if (title.isNotBlank()) Row(
-            Modifier.fillMaxWidth().readingLink(titleLink),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(
-                title, Modifier.weight(1f).semantics { heading() },
-                style = type.titleLarge.copy(
-                    fontSize = if (LocalDensity.current.fontScale > 1.3f) 18.sp else type.titleLarge.fontSize,
-                    lineBreak = LineBreak.Heading,
-                    hyphens = if (LocalDensity.current.fontScale > 1.3f) Hyphens.Auto else Hyphens.None,
-                ),
-                fontWeight = FontWeight.Bold, lineHeight = 1.22.em,
-            )
-            if (titleLink != null) Icon(
-                Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(22.dp), tint = colors.primary,
-            )
-        }
-        if (author.isNotBlank() || date.isNotBlank()) {
-            FlowRow(
-                Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(YummySpacing.md),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (author.isNotBlank()) Row(
-                    Modifier.readingLink(authorLink), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(YummySpacing.xs),
-                ) {
-                    val tint = if (authorLink != null) colors.primary else colors.onSurfaceVariant
-                    Icon(Icons.Default.Person, null, Modifier.size(17.dp), tint = tint)
-                    Text(author, style = type.labelLarge, color = tint)
-                }
-                if (date.isNotBlank()) Text(
-                    date, style = type.bodySmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(vertical = 4.dp),
-                )
-            }
-        }
+        if (title.isNotBlank()) ArticleTitle(title, titleLink)
+        ArticleAttribution(author, date, authorLink)
         HorizontalDivider(color = colors.onSurface.copy(alpha = 0.1f))
+    }
+}
+
+@Composable
+private fun ArticleAttribution(author: String, date: String, authorLink: (() -> Unit)?) {
+    val type = MaterialTheme.typography
+    val colors = MaterialTheme.colorScheme
+    if (author.isNotBlank() || date.isNotBlank()) {
+        FlowRow(
+            Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(YummySpacing.md),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (author.isNotBlank()) Row(
+                Modifier.readingLink(authorLink), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(YummySpacing.xs),
+            ) {
+                val tint = if (authorLink != null) colors.primary else colors.onSurfaceVariant
+                Icon(Icons.Default.Person, null, Modifier.size(17.dp), tint = tint)
+                Text(author, style = type.labelLarge, color = tint)
+            }
+            if (date.isNotBlank()) Text(
+                date, style = type.bodySmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(vertical = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ArticleTitle(title: String, titleLink: (() -> Unit)?) {
+    val type = MaterialTheme.typography
+    val largeText = LocalDensity.current.fontScale > 1.3f
+    Row(
+        Modifier.fillMaxWidth().readingLink(titleLink),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            title, Modifier.weight(1f).semantics { heading() },
+            style = type.titleLarge.copy(
+                fontSize = if (largeText) 18.sp else type.titleLarge.fontSize,
+                lineBreak = LineBreak.Heading,
+                hyphens = if (largeText) Hyphens.Auto else Hyphens.None,
+            ),
+            fontWeight = FontWeight.Bold, lineHeight = 1.22.em,
+        )
+        if (titleLink != null) Icon(
+            Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary,
+        )
     }
 }
 

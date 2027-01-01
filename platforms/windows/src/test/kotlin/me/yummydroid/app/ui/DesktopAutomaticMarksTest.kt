@@ -16,6 +16,7 @@ import me.yummydroid.app.data.AppSettings
 import me.yummydroid.app.data.UserAnimeListMark
 import me.yummydroid.app.data.UserProfile
 import me.yummydroid.app.data.VideoVariant
+import okhttp3.Request
 import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -53,6 +54,26 @@ class DesktopAutomaticMarksTest {
         assertTrue(play(enabled, member = false, ended = true).isEmpty())
     }
 
+    private fun markResponse(
+        request: Request,
+        member: Boolean,
+        initial: UserAnimeListMark,
+        writes: MutableList<UserAnimeListMark>,
+    ): String {
+        assertTrue(member)
+        assertEquals("Bearer member-token", request.header("Authorization"))
+        return when (request.method) {
+            "GET" -> """{"list":${(writes.lastOrNull() ?: initial).id}}"""
+            "PUT" -> {
+                val buffer = Buffer().also { checkNotNull(request.body).writeTo(it) }
+                val id = Json.parseToJsonElement(buffer.readUtf8()).jsonObject.getValue("list").jsonPrimitive.int
+                writes += checkNotNull(UserAnimeListMark.fromId(id))
+                "{}"
+            }
+            else -> throw AssertionError(request.method)
+        }
+    }
+
     private suspend fun play(
         settings: AppSettings,
         member: Boolean = true,
@@ -69,20 +90,7 @@ class DesktopAutomaticMarksTest {
                     {"video_id":101,"number":"1","duration":100,"iframe_url":"https://media.invalid/101.mp4","data":{"player":"Player","dubbing":"Voice"}},
                     {"video_id":102,"number":"2","duration":100,"iframe_url":"https://media.invalid/102.mp4","data":{"player":"Player","dubbing":"Voice"}}
                 ]}"""
-                "/anime/1/list" -> {
-                    assertTrue(member)
-                    assertEquals("Bearer member-token", request.header("Authorization"))
-                    when (request.method) {
-                        "GET" -> """{"list":${(writes.lastOrNull() ?: initial).id}}"""
-                        "PUT" -> {
-                            val buffer = Buffer().also { checkNotNull(request.body).writeTo(it) }
-                            val id = Json.parseToJsonElement(buffer.readUtf8()).jsonObject.getValue("list").jsonPrimitive.int
-                            writes += checkNotNull(UserAnimeListMark.fromId(id))
-                            "{}"
-                        }
-                        else -> throw AssertionError(request.method)
-                    }
-                }
+                "/anime/1/list" -> markResponse(request, member, initial, writes)
                 else -> throw AssertionError(request.url)
             }
         }

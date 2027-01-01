@@ -86,6 +86,21 @@ private class HomeMouseDrag {
     var accepted = false
 }
 
+private class HomePageFocus(val enabled: Boolean, val nonce: Long)
+
+@Composable
+private fun BrowsePagerBinding.pageFocus(section: BrowseSection, page: Int): HomePageFocus {
+    val transition = BrowseFocusTransition(
+        pagerPage, pagerSettledAtTarget, runtime.programmaticScrollTarget, runtime.transitionFocusSourcePage,
+    )
+    val suppressed = section == runtime.suppressedContentFocusSection
+    val enabled = transition.canReceiveFocus(
+        page, active && dpadFocusEnabled, suppressed && !LocalClientInput.current.mouse,
+    )
+    val nonce = if (enabled && section == effectiveSection && !suppressed) focusRequestNonce else 0L
+    return HomePageFocus(enabled, nonce)
+}
+
 @Composable
 private fun HomePage(
     binding: BrowsePagerBinding,
@@ -96,14 +111,7 @@ private fun HomePage(
     val section = if (binding.usePager) binding.pagerSections[page] else binding.effectiveSection
     val current = section == binding.effectiveSection
     val active = binding.active && current && binding.pagerSettledAtTarget
-    val transition = BrowseFocusTransition(
-        binding.pagerPage, binding.pagerSettledAtTarget, runtime.programmaticScrollTarget, runtime.transitionFocusSourcePage,
-    )
-    val suppressed = section == runtime.suppressedContentFocusSection
-    val enabled = transition.canReceiveFocus(
-        page, binding.active && binding.dpadFocusEnabled, suppressed && !LocalClientInput.current.mouse,
-    )
-    val nonce = if (enabled && current && !suppressed) binding.focusRequestNonce else 0L
+    val focus = binding.pageFocus(section, page)
     runtime.pageStateHolder.SaveableStateProvider(section) {
         CompositionLocalProvider(
             LocalBrowsePageActive provides active,
@@ -111,7 +119,7 @@ private fun HomePage(
             LocalShelfPrefetchEnabled provides (LocalShelfPrefetchEnabled.current && active),
         ) {
             Box(if (current) Modifier.fillMaxSize() else Modifier.fillMaxSize().clearAndSetSemantics { }) {
-                content(section, page, enabled, nonce)
+                content(section, page, focus.enabled, focus.nonce)
             }
         }
     }

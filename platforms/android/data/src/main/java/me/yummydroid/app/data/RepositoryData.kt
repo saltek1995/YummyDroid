@@ -252,16 +252,6 @@ internal suspend fun YummyAnimeRepository.repositoryGetVideos(
         } ?: cached
         return@withContext applyCachedSourceQualities(merged)
     }
-    contentCache?.readAnimeWithVideos(
-        language = request.language,
-        userId = request.userId,
-        animeId = animeId,
-    )?.let { cached ->
-        return@withContext applyCachedSourceQualities(
-            cached.videos.withOfflineDownloads(offline?.videos.orEmpty()),
-        )
-    }
-
     try {
         val videos = api.getVideos(animeId, request.token)
         val mergedVideos = offline?.let { entry ->
@@ -391,11 +381,10 @@ private fun YummyAnimeRepository.readCachedAnimePage(
     page: CatalogPageRequest,
 ): List<Anime>? {
     val cache = contentCache ?: return null
-    val query = page.query
-    return if (query == null) {
+    return if (page.query == null) {
         cache.readFeatured(request.language, request.userId, page.filters, page.offset, page.limit, page.includedIds)
     } else {
-        cache.readSearch(request.language, request.userId, query, page.filters, page.offset, page.limit, page.includedIds)
+        cache.readSearch(request.language, request.userId, page)
     }
 }
 
@@ -405,11 +394,10 @@ private fun YummyAnimeRepository.saveCachedAnimePage(
     animes: List<Anime>,
 ) {
     val cache = contentCache ?: return
-    val query = page.query
-    if (query == null) {
+    if (page.query == null) {
         cache.saveFeatured(request.language, request.userId, page.filters, page.offset, page.limit, animes, page.includedIds)
     } else {
-        cache.saveSearch(request.language, request.userId, query, page.filters, page.offset, page.limit, animes, page.includedIds)
+        cache.saveSearch(request.language, request.userId, page, animes)
     }
 }
 
@@ -600,12 +588,28 @@ private suspend fun YummyAnimeRepository.repositoryResolveNetworkStream(
     }
 }
 
-private suspend fun YummyAnimeRepository.probeDownloadSource(
-    video: VideoVariant,
-    quality: PreferredQuality,
-): ResolvedVideoStream = withDownloadSource(video) {
-    repositoryResolveVideoStream(video, quality, waitForRuntimeSubtitles = false)
-        .withDownloadFileHeight(video, downloadClient)
+private fun YummyAnimeRepository.applyCachedSourceQualities(videos: List<VideoVariant>): List<VideoVariant> =
+    sourceQualityCache?.applyTo(videos) ?: videos
+
+/** Both quality pickers use the same cached metadata, cooldowns and file probe. */
+private class DownloadQualityQuery(
+    private val repository: YummyAnimeRepository,
+    videos: List<VideoVariant>,
+) {
+    private val candidates = repository.applyCachedSourceQualities(videos)
+
+    suspend fun available(requested: VideoVariant, allEpisodes: Boolean) =
+        resolveAvailableDownloadQualities(requested, candidates, allEpisodes, ::waitingFor, ::probe)
+
+    suspend fun sampled(voiceKeys: Set<String>) =
+        resolveSampledDownloadQualities(voiceKeys, candidates, ::waitingFor, ::probe)
+
+    private fun waitingFor(videos: List<VideoVariant>) = repository.downloadSourceCooldowns?.waitingFor(videos)
+
+    private suspend fun probe(video: VideoVariant, quality: PreferredQuality) = repository.withDownloadSource(video) {
+        repository.repositoryResolveVideoStream(video, quality, waitForRuntimeSubtitles = false)
+            .withDownloadFileHeight(video, repository.downloadClient)
+    }
 }
 
 internal suspend fun YummyAnimeRepository.repositoryResolveBestPlaybackSource(
@@ -735,7 +739,8 @@ class YummyAnimeRepository(
     suspend fun filterHistory(ids: Set<Long>, query: String, filters: BrowseFilters): List<Anime> =
         withContext(Dispatchers.IO) {
             val request = contentRequest()
-            api.filterViewerHistory(ids, query, filters, request.token, request.userId, isNetworkAvailable()) {
+            val filter = ViewerHistoryFilter(ids, query, filters, isNetworkAvailable())
+            api.filterViewerHistory(filter, request.token, request.userId) {
                 offlineStorage?.readAll().orEmpty()
             }
         }
@@ -879,25 +884,14 @@ class YummyAnimeRepository(
         videos: List<VideoVariant>,
         allEpisodes: Boolean,
     ): List<PreferredQuality> = withContext(Dispatchers.IO) {
-        resolveAvailableDownloadQualities(
-            requested = requested,
-            videos = applyCachedSourceQualities(videos),
-            allEpisodes = allEpisodes,
-            waitingFor = { downloadSourceCooldowns?.waitingFor(it) },
-            resolve = this@YummyAnimeRepository::probeDownloadSource,
-        )
+        DownloadQualityQuery(this@YummyAnimeRepository, videos).available(requested, allEpisodes)
     }
 
     suspend fun resolveSampledDownloadQualities(
         voiceKeys: Set<String>,
         videos: List<VideoVariant>,
     ): Map<String, List<PreferredQuality>> = withContext(Dispatchers.IO) {
-        resolveSampledDownloadQualities(
-            voiceKeys = voiceKeys,
-            videos = applyCachedSourceQualities(videos),
-            waitingFor = { downloadSourceCooldowns?.waitingFor(it) },
-            resolve = this@YummyAnimeRepository::probeDownloadSource,
-        )
+        DownloadQualityQuery(this@YummyAnimeRepository, videos).sampled(voiceKeys)
     }
 
     val offlineContentChanges: StateFlow<Long> = offlineStorage?.changes ?: MutableStateFlow(0L)
@@ -1056,10 +1050,6 @@ class YummyAnimeRepository(
 
     internal fun requireToken(): String {
         return authStorage?.readToken() ?: error("Sign in is required")
-    }
-
-    internal fun applyCachedSourceQualities(videos: List<VideoVariant>): List<VideoVariant> {
-        return sourceQualityCache?.applyTo(videos) ?: videos
     }
 
 }

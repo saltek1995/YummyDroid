@@ -162,33 +162,40 @@ internal class AllohaPlaybackSession(
 
     override fun update(state: PlaybackRuntimeState): Unit = lock.withLock {
         if (!active()) return@withLock
+        httpTelemetry?.update(state.withProviderAudioLabel())
+        val previous = this.state
+        this.state = state
+        if (finished) {
+            if (!state.playWhenReady) return@withLock
+            finished = false
+            queueConnectionIfNeeded()
+            send("playback_start")
+        } else if (providerSelectionChanged(previous, state)) {
+            send("playback_start")
+        }
+        if (previous.playWhenReady != state.playWhenReady || !connected) {
+            publishPlaybackIntent(state.playWhenReady)
+        }
+    }
+
+    private fun publishPlaybackIntent(playWhenReady: Boolean) {
+        val sent = send(if (playWhenReady) "resumed" else "paused")
+        pendingPlaybackIntent = if (sent) null else playWhenReady
+    }
+
+    private fun PlaybackRuntimeState.withProviderAudioLabel(): PlaybackRuntimeState {
         // Media3 often exposes only a language such as "rus". The provider's HTTP
         // audio label names the selected translation, and remains authoritative only
         // while the provider track ID still identifies the captured translation.
-        val effectiveAudioId = state.providerAudioId ?: capturedAudioId
-        val telemetryState = if (capturedAudioId != null && effectiveAudioId == capturedAudioId &&
-            capturedAudioLabel != null) state.copy(audioTrackLabel = capturedAudioLabel) else state
-        httpTelemetry?.update(telemetryState)
-        val restarting = finished && state.playWhenReady
-        if (finished && !restarting) {
-            this.state = state
-            return@withLock
-        }
-        val changed = this.state.playWhenReady != state.playWhenReady
-        val providerChanged = (state.providerResolution ?: capturedResolution) !=
-            (this.state.providerResolution ?: capturedResolution) ||
-            (state.providerAudioId ?: capturedAudioId) != (this.state.providerAudioId ?: capturedAudioId)
-        this.state = state
-        if (restarting) {
-            finished = false
-            queueConnectionIfNeeded()
-        }
-        if (providerChanged || restarting) send("playback_start")
-        if (changed || !connected) {
-            pendingPlaybackIntent = if (send(if (state.playWhenReady) "resumed" else "paused")) null
-                else state.playWhenReady
-        }
+        val effectiveAudioId = providerAudioId ?: capturedAudioId
+        return if (capturedAudioId != null && effectiveAudioId == capturedAudioId && capturedAudioLabel != null) {
+            copy(audioTrackLabel = capturedAudioLabel)
+        } else this
     }
+
+    private fun providerSelectionChanged(previous: PlaybackRuntimeState, next: PlaybackRuntimeState): Boolean =
+        (next.providerResolution ?: capturedResolution) != (previous.providerResolution ?: capturedResolution) ||
+            (next.providerAudioId ?: capturedAudioId) != (previous.providerAudioId ?: capturedAudioId)
 
     override fun seek(positionMs: Long): Unit = lock.withLock {
         if (!active()) return@withLock
@@ -345,28 +352,38 @@ internal class AllohaPlaybackSession(
         if (isDownload) token = null
         val disconnectedAt = now()
         val retryAt = response?.let { httpRetryAfterEpochMs(it.headers.toMultimap(), disconnectedAt) }
-        // The download queue owns retries. Only interactive playback can keep an existing
-        // media token while reconnecting after a bare handshake refusal.
-        if (response?.code == 429 || (response?.code == 403 && (isDownload || retryAt != null && retryAt > disconnectedAt))) {
+        if (response != null && isHandshakeRestriction(response.code, retryAt, disconnectedAt)) {
             stop(PlaybackSessionRestrictedException(response.code, retryAt))
             return@withLock
         }
-        if (finished) return@withLock
+        if (!finished) scheduleReconnect(response?.code, retryAt, disconnectedAt)
+    }
+
+    private fun scheduleReconnect(code: Int?, retryAt: Long?, disconnectedAt: Long) {
         if (attempts >= 30) {
             // Interactive playback may still have usable buffered media and a current token.
             reconnectExhausted = true
             if (token == null) stop(IOException("Playback session reconnection limit reached"))
-            return@withLock
+            return
         }
+        val delay = reconnectDelay(code, retryAt, disconnectedAt)
+        attempts++
+        reconnect = scheduler.schedule({ connect() }, delay, TimeUnit.MILLISECONDS)
+    }
+
+    // The download queue owns retries. Only interactive playback can keep an existing
+    // media token while reconnecting after a bare handshake refusal.
+    private fun isHandshakeRestriction(code: Int, retryAt: Long?, disconnectedAt: Long): Boolean =
+        code == 429 || (code == 403 && (isDownload || retryAt != null && retryAt > disconnectedAt))
+
+    private fun reconnectDelay(code: Int?, retryAt: Long?, disconnectedAt: Long): Long {
         val backoff = (reconnectBaseMs * (1L shl attempts.coerceAtMost(20))).coerceAtMost(15_000)
-        val retryDelay = if (response?.code == 503 && retryAt != null && retryAt > disconnectedAt) {
+        val retryDelay = if (code == 503 && retryAt != null && retryAt > disconnectedAt) {
             // Saturate untrusted deadlines rather than overflowing into an immediate retry.
             if (disconnectedAt < 0 && retryAt > Long.MAX_VALUE + disconnectedAt) Long.MAX_VALUE
             else retryAt - disconnectedAt
         } else 0L
-        val delay = maxOf(backoff, retryDelay)
-        attempts++
-        reconnect = scheduler.schedule({ connect() }, delay, TimeUnit.MILLISECONDS)
+        return maxOf(backoff, retryDelay)
     }
 
     private fun send(type: String): Boolean {

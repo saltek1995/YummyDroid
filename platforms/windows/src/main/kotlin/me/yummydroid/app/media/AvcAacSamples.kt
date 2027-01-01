@@ -21,47 +21,59 @@ internal class AvcAacSamples(private val sink: Mp4SampleSink) {
         tsCheck(payload.size in 5..(32 * 1024 * 1024), "Invalid AVC PES size")
         // A three-byte Annex B prefix grows by one byte when replaced with a four-byte length.
         val sample = ByteBuffer.allocate(payload.size + minOf(MAX_NALS, payload.size / 5))
-        var hasSlice = false
-        var idr = false
+        var idr: Boolean? = null // Unknown until the first slice of this picture.
         payload.forEachNal { start, end ->
             val header = payload[start].toInt()
             tsCheck(header >= 0, "Invalid AVC NAL header")
-            val type = header and 31
-            when (type) {
+            when (header and 31) {
                 7, 8 -> {
-                    tsCheck(!hasSlice && header and 0x60 != 0 && end - start in 4..65535, "Invalid AVC parameter set")
-                    val nal = payload.copyOfRange(start, end)
-                    if (type == 7) {
-                        tsCheck(sps == null || nal.contentEquals(sps), "Changed AVC SPS")
-                        sps = nal
-                    } else {
-                        tsCheck(pps == null || nal.contentEquals(pps), "Changed AVC PPS")
-                        pps = nal
-                    }
+                    tsCheck(idr == null, "Invalid AVC parameter set")
+                    readParameterSet(payload, start, end)
                 }
                 1, 5 -> {
-                    val slice = AvcBits(payload, start, end)
-                    val firstMb = slice.ue(1_048_575)
-                    tsCheck((firstMb == 0) == !hasSlice, "Expected one AVC picture per PES")
-                    tsCheck(!hasSlice || idr == (type == 5), "Mixed AVC slice types")
-                    idr = type == 5
-                    tsCheck(idr || pictureSetId != null, "Missing initial AVC key frame")
-                    val sliceType = slice.ue(9) % 5
-                    tsCheck(!idr || (header and 0x60 != 0 && sliceType == 2), "Invalid AVC IDR slice")
-                    val id = slice.ue(255)
-                    if (pictureSetId == null) configureVideo()
-                    tsCheck(id == pictureSetId, "Unknown AVC PPS")
-                    hasSlice = true
+                    idr = readSlice(AvcBits(payload, start, end), header, idr)
                     sample.putInt(end - start).put(payload, start, end - start)
                 }
                 6 -> sample.putInt(end - start).put(payload, start, end - start) // SEI
-                9 -> tsCheck(!hasSlice, "Multiple AVC access units")
+                9 -> tsCheck(idr == null, "Multiple AVC access units")
                 10, 11, 12 -> Unit // End markers and filler are not needed in MP4.
                 else -> throw MalformedTransportStream("Unsupported AVC NAL type")
             }
         }
-        tsCheck(hasSlice, "Missing AVC picture")
-        sink.sample(TrackKind.VIDEO, sample.flip(), dts90k, pts90k, duration = 0, sync = idr)
+        val sync = idr ?: throw MalformedTransportStream("Missing AVC picture")
+        sink.sample(TrackKind.VIDEO, sample.flip(), dts90k, pts90k, duration = 0, sync = sync)
+    }
+
+    private fun readParameterSet(payload: ByteArray, start: Int, end: Int) {
+        val header = payload.tsByte(start)
+        tsCheck(header and 0x60 != 0, "Invalid AVC parameter set")
+        tsCheck(end - start in 4..65535, "Invalid AVC parameter set")
+        val nal = payload.copyOfRange(start, end)
+        if (header and 31 == 7) {
+            tsCheck(sps == null || nal.contentEquals(sps), "Changed AVC SPS")
+            sps = nal
+        } else {
+            tsCheck(pps == null || nal.contentEquals(pps), "Changed AVC PPS")
+            pps = nal
+        }
+    }
+
+    private fun readSlice(slice: AvcBits, header: Int, previousIdr: Boolean?): Boolean {
+        val firstMb = slice.ue(1_048_575)
+        tsCheck((firstMb == 0) == (previousIdr == null), "Expected one AVC picture per PES")
+        val idr = header and 31 == 5
+        tsCheck(previousIdr == null || idr == previousIdr, "Mixed AVC slice types")
+        tsCheck(idr || pictureSetId != null, "Missing initial AVC key frame")
+        val id = slice.readPictureSetId(header, idr)
+        if (pictureSetId == null) configureVideo()
+        tsCheck(id == pictureSetId, "Unknown AVC PPS")
+        return idr
+    }
+
+    private fun AvcBits.readPictureSetId(header: Int, idr: Boolean): Int {
+        val sliceType = ue(9) % 5
+        if (idr) tsCheck(header and 0x60 != 0 && sliceType == 2, "Invalid AVC IDR slice")
+        return ue(255)
     }
 
     private fun configureVideo() {
@@ -81,31 +93,13 @@ internal class AvcAacSamples(private val sink: Mp4SampleSink) {
         var time = 0L
         while (offset < payload.size) {
             fun byte(i: Int) = payload.tsByte(offset + i)
-            tsCheck(payload.size - offset >= 7 && byte(0) == 0xff && byte(1) and 0xf6 == 0xf0, "Invalid ADTS header")
-            val headerSize = if (byte(1) and 1 == 1) 7 else 9
-            val length = ((byte(3) and 3) shl 11) or (byte(4) shl 3) or (byte(5) ushr 5)
-            tsCheck(length > headerSize && length <= payload.size - offset, "Truncated ADTS frame")
-            tsCheck(byte(2) ushr 6 == 1 && byte(6) and 3 == 0, "Expected one AAC-LC block")
-            val frequencyIndex = (byte(2) ushr 2) and 15
-            val channelConfig = ((byte(2) and 1) shl 2) or (byte(3) ushr 6)
-            // Version zero mp4a stores the sample rate as an unsigned 16.16 fixed-point number.
-            tsCheck(frequencyIndex in 2..12 && channelConfig != 0, "Unsupported AAC parameters")
-            val rate = aacRates[frequencyIndex]
-            val config = (2 shl 11) or (frequencyIndex shl 7) or (channelConfig shl 3)
-            if (audioConfig == null) {
-                audioConfig = config
-                val channels = if (channelConfig == 7) 8 else channelConfig
-                sink.configure(TrackFormat(TrackKind.AUDIO, rate, aacEntry(rate, channels, config)))
-            }
-            tsCheck(audioConfig == config, "Changed AAC configuration")
-            if (offset == 0) {
-                // Round a PES time once. Adjacent PES boundaries can differ by one sample
-                // after quantization to 90 kHz, especially for 44.1 kHz AAC.
-                val scaled = Math.floorDiv(pts90k, TS_CLOCK) * rate +
-                    (Math.floorMod(pts90k, TS_CLOCK).toLong() * rate + TS_CLOCK / 2) / TS_CLOCK
-                time = nextAudioTime ?: scaled
-                tsCheck(scaled in (time - 1)..(time + 1), "Discontinuous AAC timestamps")
-            }
+            val headerSize = payload.adtsHeaderSize(offset)
+            val length = payload.adtsFrameLength(offset, headerSize)
+            val rate = configureAudio(
+                frequencyIndex = (byte(2) ushr 2) and 15,
+                channelConfig = ((byte(2) and 1) shl 2) or (byte(3) ushr 6),
+            )
+            if (offset == 0) time = audioStartTime(pts90k, rate)
             val raw = ByteBuffer.wrap(payload, offset + headerSize, length - headerSize).slice()
             sink.sample(TrackKind.AUDIO, raw, time, time, AAC_FRAME_SAMPLES, sync = true)
             time += AAC_FRAME_SAMPLES
@@ -114,35 +108,75 @@ internal class AvcAacSamples(private val sink: Mp4SampleSink) {
         nextAudioTime = time
     }
 
+    private fun configureAudio(frequencyIndex: Int, channelConfig: Int): Int {
+        // Version zero mp4a stores the sample rate as an unsigned 16.16 fixed-point number.
+        tsCheck(frequencyIndex in 2..12 && channelConfig != 0, "Unsupported AAC parameters")
+        val rate = aacRates[frequencyIndex]
+        val config = (2 shl 11) or (frequencyIndex shl 7) or (channelConfig shl 3)
+        if (audioConfig == null) {
+            audioConfig = config
+            val channels = if (channelConfig == 7) 8 else channelConfig
+            sink.configure(TrackFormat(TrackKind.AUDIO, rate, aacEntry(rate, channels, config)))
+        }
+        tsCheck(audioConfig == config, "Changed AAC configuration")
+        return rate
+    }
+
+    // Round a PES time once. Adjacent PES boundaries can differ by one sample
+    // after quantization to 90 kHz, especially for 44.1 kHz AAC.
+    private fun audioStartTime(pts90k: Long, rate: Int): Long {
+        val scaled = Math.floorDiv(pts90k, TS_CLOCK) * rate +
+            (Math.floorMod(pts90k, TS_CLOCK).toLong() * rate + TS_CLOCK / 2) / TS_CLOCK
+        val time = nextAudioTime ?: scaled
+        tsCheck(scaled in (time - 1)..(time + 1), "Discontinuous AAC timestamps")
+        return time
+    }
+
     fun finish() {
         tsCheck(pictureSetId != null, "Missing AVC video")
     }
 }
 
+private fun ByteArray.adtsHeaderSize(offset: Int): Int {
+    tsCheck(size - offset >= 7 && tsWord(offset) and 0xfff6 == 0xfff0, "Invalid ADTS header")
+    return if (tsByte(offset + 1) and 1 == 1) 7 else 9 // Optional 16-bit CRC.
+}
+
+private fun ByteArray.adtsFrameLength(offset: Int, headerSize: Int): Int {
+    val length = ((tsWord(offset + 3) and 0x3ff) shl 3) or (tsByte(offset + 5) ushr 5)
+    tsCheck(length > headerSize && length <= size - offset, "Truncated ADTS frame")
+    tsCheck(tsByte(offset + 2) ushr 6 == 1 && tsByte(offset + 6) and 3 == 0, "Expected one AAC-LC block")
+    return length
+}
+
+// Each prefix terminates the preceding NAL. The final NAL ends before any trailing zero bytes.
+private inline fun ByteArray.scanAnnexB(prefix: (Int, Int) -> Unit): Int {
+    var end = 0
+    for (i in indices) {
+        when (this[i].toInt()) {
+            0 -> continue
+            1 -> if (i - end >= 2) prefix(end, i + 1)
+        }
+        end = i + 1
+    }
+    return end
+}
+
 private inline fun ByteArray.forEachNal(consume: (Int, Int) -> Unit) {
     var start = -1
-    var zeros = 0
     var count = 0
-    for (i in indices) {
-        if (this[i].toInt() == 0) {
-            zeros++
-            continue
+    val end = scanAnnexB { prefixStart, next ->
+        if (start < 0) {
+            tsCheck(prefixStart == 0, "Invalid AVC prefix")
+        } else {
+            tsCheck(prefixStart - start >= 2, "Empty AVC NAL")
+            consume(start, prefixStart)
         }
-        if (this[i].toInt() == 1 && zeros >= 2) {
-            val end = i - zeros
-            if (start < 0) {
-                tsCheck(end == 0, "Invalid AVC prefix")
-            } else {
-                tsCheck(end - start >= 2, "Empty AVC NAL")
-                consume(start, end)
-            }
-            tsCheck(++count <= MAX_NALS, "Excessive AVC NAL count")
-            start = i + 1
-        }
-        zeros = 0
+        tsCheck(++count <= MAX_NALS, "Excessive AVC NAL count")
+        start = next
     }
-    tsCheck(start >= 0 && size - zeros - start >= 2, "Truncated AVC NAL")
-    consume(start, size - zeros)
+    tsCheck(start >= 0 && end - start >= 2, "Truncated AVC NAL")
+    consume(start, end)
 }
 
 private fun sampleBox(type: String, body: DataOutputStream.() -> Unit): ByteArray {

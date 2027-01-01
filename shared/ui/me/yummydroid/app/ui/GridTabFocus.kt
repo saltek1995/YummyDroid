@@ -46,7 +46,14 @@ internal class GridTabPage(val focus: GridTabFocus, val index: Int) {
     val entry get() = focus.entry(index)
 
     fun step(grid: LazyGridState, gridIndex: Int, direction: VisualGridDirection, select: (Int) -> Boolean) =
-        focus.step(index, if (direction == VisualGridDirection.Left) -1 else 1, grid, gridIndex, select)
+        step(grid, gridIndex, if (direction == VisualGridDirection.Left) -1 else 1, select)
+
+    fun step(grid: LazyGridState, gridIndex: Int, delta: Int, select: (Int) -> Boolean): Boolean {
+        val layout = grid.layoutInfo
+        val source = layout.visibleItemsInfo.firstOrNull { it.index == gridIndex }
+        val center = source?.let { it.offset.y + layout.beforeContentPadding + it.size.height / 2 }
+        return focus.step(index, delta, center, select)
+    }
 }
 
 // One pending move per tab strip. Only the destination can claim it. Retained
@@ -65,13 +72,6 @@ internal class GridTabFocus {
         if (select(delta)) return true
         cancel()
         return false
-    }
-
-    fun step(page: Int, delta: Int, grid: LazyGridState, gridIndex: Int, select: (Int) -> Boolean): Boolean {
-        val layout = grid.layoutInfo
-        val source = layout.visibleItemsInfo.firstOrNull { it.index == gridIndex }
-        val center = source?.let { it.offset.y + layout.beforeContentPadding + it.size.height / 2 }
-        return step(page, delta, center, select)
     }
 
     fun acknowledge(entry: GridTabEntry, index: Int, request: (Int) -> Boolean): Boolean {

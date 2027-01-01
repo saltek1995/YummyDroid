@@ -79,36 +79,6 @@ internal fun ClientAccountDialog(
             }
         }
     }
-    val announcement = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-    val body: @Composable () -> Unit = {
-        if (completed != null) {
-            val sentTo = form.sentTo
-            Text(if (sentTo == null) uiText(completed) else uiText(completed, sentTo), announcement)
-        } else {
-            val input = inputModifiers(enabled)
-            if (password) {
-                ChangePasswordFields(
-                    form.fields, enabled, input,
-                    onSubmit = { submit() },
-                )
-            } else {
-                EmailRequestFields(
-                    form.fields, form.mode == AccountFormMode.Register, enabled, input,
-                    allowReveal = true,
-                    onEdit = form::emailEdited, onSubmit = { submit() },
-                )
-            }
-            val error = if (browserError) R.string.ui_could_not_open_the_site
-                else form.validationError ?: form.errorResource
-            if (error != null) Text(uiText(error), announcement, color = MaterialTheme.colorScheme.error)
-            if (!password || form.browserChallenge) {
-                TextButton(
-                    onClick = ::openSite, enabled = enabled, shape = YummyRadii.actionShape,
-                    modifier = Modifier.focusRing(YummyRadii.actionShape),
-                ) { Text(uiText(R.string.registration_open_site)) }
-            }
-        }
-    }
     val actions: @Composable () -> Unit = {
         DialogActionGroup {
             if (completed != null) {
@@ -136,9 +106,50 @@ internal fun ClientAccountDialog(
                 modifier = Modifier.navigationEntryFocus(form.editing),
                 verticalArrangement = Arrangement.spacedBy(if (password) YummySpacing.sm else 10.dp),
             ) {
-                body()
+                AccountFormContent(form, completed, enabled, browserError, inputModifiers, ::openSite) { submit() }
             }
         },
         confirmButton = actions,
     )
+}
+
+@Composable
+private fun AccountFormContent(
+    form: ClientAccountForm,
+    completed: Int?,
+    enabled: Boolean,
+    browserError: Boolean,
+    inputModifiers: (Boolean) -> AccountInputModifiers,
+    openSite: () -> Unit,
+    submit: () -> Unit,
+) {
+    val announcement = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+    if (completed != null) {
+        val sentTo = form.sentTo
+        Text(if (sentTo == null) uiText(completed) else uiText(completed, sentTo), announcement)
+        return
+    }
+    val password = form.mode == AccountFormMode.Password
+    val input = inputModifiers(enabled)
+    if (password) {
+        ChangePasswordFields(
+            form.fields, enabled, input,
+            onSubmit = submit,
+        )
+    } else {
+        EmailRequestFields(
+            form.fields, form.mode == AccountFormMode.Register, enabled, input,
+            allowReveal = true,
+            onEdit = form::emailEdited, onSubmit = submit,
+        )
+    }
+    val error = if (browserError) R.string.ui_could_not_open_the_site
+        else form.validationError ?: form.errorResource
+    if (error != null) Text(uiText(error), announcement, color = MaterialTheme.colorScheme.error)
+    if (!password || form.browserChallenge) {
+        TextButton(
+            onClick = openSite, enabled = enabled, shape = YummyRadii.actionShape,
+            modifier = Modifier.focusRing(YummyRadii.actionShape),
+        ) { Text(uiText(R.string.registration_open_site)) }
+    }
 }

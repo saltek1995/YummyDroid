@@ -26,26 +26,19 @@ internal class NavigationKeys {
         presses.values.forEach { it.cancelled = true }
     }
 
+    private fun KeyEvent.navigationAction(target: BackTarget?): InputAction? {
+        val playbackShortcut = keyCode == KeyEvent.KEYCODE_SPACE || keyCode == KeyEvent.KEYCODE_K
+        if (target == BackTarget.Player && playbackShortcut && hasNoModifiers()) return InputAction.PlayPause
+        return inputActionForKeyCode(keyCode)
+    }
+
     /** True consumes the event. Null leaves it to Android or the focused Compose control. */
     fun intercept(event: KeyEvent, backTarget: BackTarget?, dispatch: (InputAction) -> Boolean): Boolean? {
-        val action = inputActionForKeyCode(event.keyCode) ?: return null
+        val action = event.navigationAction(backTarget) ?: return null
         val key = Key(event.deviceId, event.keyCode)
-        if (event.action == KeyEvent.ACTION_UP) {
-            val press = presses.remove(key) ?: return null
-            if (press.cancelled) return true
-            if (press.back == null) return true.takeIf { press.handled }
-            if (!event.isCanceled && press.back == backTarget) dispatch(InputAction.Back)
-            return true
-        }
+        if (event.action == KeyEvent.ACTION_UP) return release(key, event, backTarget, dispatch)
         if (event.action != KeyEvent.ACTION_DOWN) return null
-        if (event.repeatCount > 0) {
-            // A new window can receive repeats without ever seeing the original down.
-            if (event.keyCode == KeyEvent.KEYCODE_BACK && backTarget == null && key !in presses) return null
-            val press = presses[key] ?: return true
-            if (!press.cancelled && !press.handled && event.keyCode == KeyEvent.KEYCODE_SPACE) return null
-            if (press.cancelled || !action.allowsInputRepeat) return true
-            return true.takeIf { dispatch(action) }
-        }
+        if (event.repeatCount > 0) return repeatPress(key, backTarget, action, dispatch)
 
         // A missing up after a window change must never swallow the next press.
         presses.remove(key)
@@ -62,5 +55,33 @@ internal class NavigationKeys {
         presses[key] = press
         press.handled = dispatch(action)
         return true.takeIf { press.handled }
+    }
+
+    private fun release(
+        key: Key,
+        event: KeyEvent,
+        backTarget: BackTarget?,
+        dispatch: (InputAction) -> Boolean,
+    ): Boolean? {
+        val press = presses.remove(key) ?: return null
+        if (press.cancelled) return true
+        if (press.back == null) return true.takeIf { press.handled }
+        if (!event.isCanceled && press.back == backTarget) dispatch(InputAction.Back)
+        return true
+    }
+
+    private fun repeatPress(
+        key: Key,
+        backTarget: BackTarget?,
+        action: InputAction,
+        dispatch: (InputAction) -> Boolean,
+    ): Boolean? {
+        // A new window can receive repeats without ever seeing the original down.
+        val press = presses[key]
+        if (press == null) return if (key.code == KeyEvent.KEYCODE_BACK && backTarget == null) null else true
+        if (press.cancelled) return true
+        if (!press.handled && key.code == KeyEvent.KEYCODE_SPACE) return null
+        if (!action.allowsInputRepeat) return true
+        return true.takeIf { dispatch(action) }
     }
 }

@@ -5,6 +5,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import me.yummydroid.app.data.PlaybackHttpException
 import me.yummydroid.app.data.PlaybackSessionExpiredException
 import me.yummydroid.app.data.PlaybackSessionRestrictedException
@@ -151,6 +154,21 @@ class PlaybackRecoveryTest {
     }
 
     @Test
+    fun leavingThePlayerCancelsThePendingRetryBeforeItCanReload() = kotlinx.coroutines.runBlocking {
+        val recovery = PlaybackRecovery { 0L }
+        var checks = 0
+        var reload = false
+        val pending = launch(start = CoroutineStart.UNDISPATCHED) {
+            reload = recovery.awaitRetry(video(), RecoveryStep.Retry(30_000), isCurrent = { checks++; true })
+        }
+        assertTrue(pending.isActive)
+        pending.cancelAndJoin()
+        assertTrue(pending.isCancelled)
+        assertEquals(1, checks)
+        assertEquals(false, reload)
+    }
+
+    @Test
     fun retriesRespectAnExtendedDeadlineAndDiscardAReplacedRequest() = kotlinx.coroutines.runBlocking {
         var now = 0L
         val recovery = PlaybackRecovery { now }
@@ -180,6 +198,17 @@ class PlaybackRecoveryTest {
         recovery.resetAttempts()
         assertEquals(RecoveryStep.Retry(2_000L), recovery.afterFailure(selected, failure, false))
         assertEquals(RecoveryStep.Stop(null), recovery.afterFailure(selected, PlaybackFailure(PlaybackFailureKind.PlayerError), false))
+    }
+
+    @Test
+    fun unnamedSourcesUseTheFrameAddressThenTheIndexWhenNoVideoIdIsAvailable() {
+        val first = video("").copy(id = 0, playerId = 0, url = "/embed/one#start", index = 1)
+        assertTrue(first.matchesSourceSelectionKey("/embed/one"))
+        assertTrue(first.hasSamePlaybackSourceAs(first.copy(url = "/embed/one#later")))
+        val unavailable = first.copy(url = "")
+        assertTrue(unavailable.matchesSourceSelectionKey("index:1"))
+        assertTrue(!unavailable.hasSamePlaybackSourceAs(unavailable.copy(index = 2)))
+        assertTrue(!unavailable.copy(index = 0).matchesSourceSelectionKey("index:1"))
     }
 
     private fun video(player: String = "Alloha") = VideoVariant(

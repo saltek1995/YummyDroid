@@ -183,53 +183,36 @@ class PlaybackSessionCoordinatorTest {
         val slowSource = video(2, 10, "Kodik")
         val slowVoice = video(3, 10, "Alloha").copy(dubbing = "Another voice")
         val latest = video(4, 10, "CVH").copy(dubbing = "Latest voice")
-        val releases = List(3) { CompletableDeferred<Unit>() }
-        val finished = List(3) { CompletableDeferred<Unit>() }
-        val resolveJobs = mutableMapOf<VideoVariant, Job>()
-        var originalMetadataJob: Job? = null
+        val metadata = PendingPlaybackCheck()
+        val source = PendingPlaybackCheck()
+        val voice = PendingPlaybackCheck()
+        val pending = listOf(metadata, source, voice)
         val harness = harness(
             initialState = YummyDroidUiState(videos = LoadState.Ready(listOf(original, slowSource, slowVoice, latest))),
             resolveBestPlayback = { candidates, _, _, _ ->
                 val selected = candidates.single()
-                resolveJobs[selected] = currentCoroutineContext().job
-                val pendingIndex = when (selected) {
-                    slowSource -> 1
-                    slowVoice -> 2
-                    else -> null
-                }
-                if (pendingIndex != null) {
-                    try {
-                        withContext(NonCancellable) { releases[pendingIndex].await() }
-                        if (selected == slowVoice) error("Superseded voice check failed")
-                    } finally {
-                        finished[pendingIndex].complete(Unit)
-                    }
+                when (selected) {
+                    slowSource -> source.awaitRelease()
+                    slowVoice -> voice.awaitRelease { error("Superseded voice check failed") }
                 }
                 ResolvedPlayback(selected, stream("https://stream.test/${selected.id}.m3u8"))
             },
             resolvePlaybackMetadata = { playback, _, _ ->
-                if (playback.video == original) {
-                    originalMetadataJob = currentCoroutineContext().job
-                    try {
-                        withContext(NonCancellable) { releases[0].await() }
-                    } finally {
-                        finished[0].complete(Unit)
-                    }
-                }
+                if (playback.video == original) metadata.awaitRelease()
                 playback.copy(stream = playback.stream.copy(maxVideoHeight = 1080))
             },
         )
         try {
             harness.coordinator.play(request(original))
-            assertTrue(originalMetadataJob?.isActive == true)
+            assertTrue(metadata.job?.isActive == true)
             harness.coordinator.play(request(slowSource))
-            assertTrue(originalMetadataJob.isCancelled)
+            assertTrue(metadata.job?.isCancelled == true)
             harness.coordinator.play(request(slowVoice))
-            assertTrue(resolveJobs[slowSource]?.isCancelled == true)
+            assertTrue(source.job?.isCancelled == true)
             harness.coordinator.play(request(latest, startPositionMs = 56_000L))
-            assertTrue(resolveJobs[slowVoice]?.isCancelled == true)
+            assertTrue(voice.job?.isCancelled == true)
 
-            assertTrue(finished.none { it.isCompleted }, "The latest choice must not wait for old work to finish")
+            assertTrue(pending.none { it.finished.isCompleted }, "The latest choice must not wait for old work to finish")
             val accepted = harness.state
             assertEquals(latest, assertIs<AppRoute.Player>(accepted.route).video)
             assertEquals(56_000L, assertIs<AppRoute.Player>(accepted.route).startPositionMs)
@@ -237,14 +220,12 @@ class PlaybackSessionCoordinatorTest {
             assertEquals(1080, accepted.playerStream.readyDataOrNull()?.maxVideoHeight)
             assertFalse(accepted.playbackMetadataLoading)
             // Complete old work in reverse order, including both success and failure.
-            for (index in releases.indices.reversed()) {
-                releases[index].complete(Unit)
-                finished[index].await()
-                yield()
+            for (check in pending.asReversed()) {
+                check.releaseAndAwait()
                 assertEquals(accepted, harness.state)
             }
         } finally {
-            releases.forEach { it.complete(Unit) }
+            pending.forEach { it.release() }
             harness.close()
         }
     }
@@ -252,50 +233,76 @@ class PlaybackSessionCoordinatorTest {
     @Test
     fun canReturnToWorkingSourceWhileCancelledSourceOrVoiceCheckIsStillPending() = runBlocking {
         for (changeVoice in listOf(false, true)) {
-            for (lateFailure in listOf(false, true)) {
-                val working = video(1, 10, "CVH")
-                val broken = video(2, 10, "Kodik").let {
-                    if (changeVoice) it.copy(dubbing = "AnimeVost") else it
-                }
-                val release = CompletableDeferred<Unit>()
-                val finished = CompletableDeferred<Unit>()
-                val harness = harness(
-                    initialState = YummyDroidUiState(videos = LoadState.Ready(listOf(working, broken))),
-                    resolveBestPlayback = { candidates, _, _, _ ->
-                        val selected = candidates.single()
-                        if (selected == broken) {
-                            try {
-                                withContext(NonCancellable) { release.await() }
-                                if (lateFailure) error("Late provider failure")
-                                ResolvedPlayback(selected, stream("https://broken.test/old.m3u8"))
-                            } finally {
-                                finished.complete(Unit)
-                            }
-                        } else {
-                            ResolvedPlayback(selected, stream("https://working.test/master.m3u8"))
-                        }
-                    },
-                )
-                try {
-                    harness.coordinator.play(request(working))
-                    harness.coordinator.play(request(broken))
-                    assertIs<LoadState.Loading>(harness.state.playerStream)
-                    harness.coordinator.play(request(working, startPositionMs = 42_000L))
+            assertReturnToWorkingSource(changeVoice, lateFailure = false)
+            assertReturnToWorkingSource(changeVoice, lateFailure = true)
+        }
+    }
 
-                    assertFalse(finished.isCompleted)
-                    val accepted = harness.state
-                    assertEquals(working, assertIs<AppRoute.Player>(accepted.route).video)
-                    assertEquals(42_000L, assertIs<AppRoute.Player>(accepted.route).startPositionMs)
-                    assertEquals("https://working.test/master.m3u8", accepted.playerStream.readyDataOrNull()?.url)
-                    release.complete(Unit)
-                    finished.await()
-                    yield()
-                    assertEquals(accepted, harness.state)
-                } finally {
-                    release.complete(Unit)
-                    harness.close()
+    private suspend fun assertReturnToWorkingSource(changeVoice: Boolean, lateFailure: Boolean) {
+        val working = video(1, 10, "CVH")
+        val broken = video(2, 10, "Kodik").let {
+            if (changeVoice) it.copy(dubbing = "AnimeVost") else it
+        }
+        val pending = PendingPlaybackCheck()
+        val harness = harness(
+            initialState = YummyDroidUiState(videos = LoadState.Ready(listOf(working, broken))),
+            resolveBestPlayback = { candidates, _, _, _ ->
+                val selected = candidates.single()
+                if (selected == broken) {
+                    pending.awaitRelease {
+                        if (lateFailure) error("Late provider failure")
+                        ResolvedPlayback(selected, stream("https://broken.test/old.m3u8"))
+                    }
+                } else {
+                    ResolvedPlayback(selected, stream("https://working.test/master.m3u8"))
                 }
+            },
+        )
+        try {
+            harness.coordinator.play(request(working))
+            harness.coordinator.play(request(broken))
+            assertIs<LoadState.Loading>(harness.state.playerStream)
+            harness.coordinator.play(request(working, startPositionMs = 42_000L))
+
+            assertFalse(pending.finished.isCompleted)
+            val accepted = harness.state
+            assertEquals(working, assertIs<AppRoute.Player>(accepted.route).video)
+            assertEquals(42_000L, assertIs<AppRoute.Player>(accepted.route).startPositionMs)
+            assertEquals("https://working.test/master.m3u8", accepted.playerStream.readyDataOrNull()?.url)
+            pending.releaseAndAwait()
+            assertEquals(accepted, harness.state)
+        } finally {
+            pending.release()
+            harness.close()
+        }
+    }
+
+    private class PendingPlaybackCheck {
+        private val released = CompletableDeferred<Unit>()
+        val finished = CompletableDeferred<Unit>()
+        var job: Job? = null
+            private set
+
+        suspend fun awaitRelease() = awaitRelease { Unit }
+
+        suspend fun <T> awaitRelease(result: () -> T): T {
+            job = currentCoroutineContext().job
+            try {
+                withContext(NonCancellable) { released.await() }
+                return result()
+            } finally {
+                finished.complete(Unit)
             }
+        }
+
+        fun release() {
+            released.complete(Unit)
+        }
+
+        suspend fun releaseAndAwait() {
+            release()
+            finished.await()
+            yield()
         }
     }
 
@@ -1309,6 +1316,39 @@ class PlaybackSessionCoordinatorTest {
             assertEquals(1L, actual.playbackGeneration)
             assertEquals(1080, actual.maxVideoHeight)
         } finally { harness.close() }
+    }
+
+    @Test
+    fun recoveringWhileChoosingAnotherEpisodeKeepsIntentAfterBack() = runBlocking {
+        for (playing in listOf(true, false)) {
+            val current = video(1, 10, "Alloha")
+            val next = video(2, 10, "Alloha").copy(episode = "2", index = 2)
+            val release = CompletableDeferred<Unit>()
+            val harness = harness(YummyDroidUiState(videos = LoadState.Ready(listOf(current, next))),
+                recoveryDelay = { release.await() })
+            try {
+                val choice = PlayerEpisodeResumeChoice(next, 25_000L, PreferredQuality.P720)
+                harness.coordinator.play(request(current, playWhenReady = playing))
+                harness.update { it.copy(route = (it.route as AppRoute.Player).copy(episodeResumeChoice = choice)) }
+                val failure = PlaybackFailure(PlaybackFailureKind.SourceUnavailable,
+                    playbackGeneration = harness.state.playerStream.readyDataOrNull()!!.playbackGeneration,
+                    playWhenReady = false)
+                assertEquals(PlaybackFailureOutcome.Recovering,
+                    harness.coordinator.handlePlaybackFailure(current, 7_000L, failure, "Unavailable"))
+                assertEquals(playing, assertIs<AppRoute.Player>(harness.state.route).playWhenReady)
+                harness.coordinator.updatePendingRecoveryIntent(current, !playing)
+                release.complete(Unit)
+                harness.awaitPlayerStreamSettled()
+                assertIs<LoadState.Ready<ResolvedVideoStream>>(harness.state.playerStream)
+                assertEquals(choice, assertIs<AppRoute.Player>(harness.state.route).episodeResumeChoice)
+                val returned = backNavigationTransition(harness.state, { null }, { null }).state
+                val route = assertIs<AppRoute.Player>(returned.route)
+                assertNull(route.episodeResumeChoice)
+                assertEquals(current, route.video)
+                assertEquals(7_000L, route.startPositionMs)
+                assertEquals(playing, route.playWhenReady)
+            } finally { harness.close() }
+        }
     }
 
     @Test

@@ -1,6 +1,7 @@
 package me.yummydroid.app
 
 import android.app.Application
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -12,12 +13,31 @@ import me.yummydroid.app.data.downloadEpisodeKey
 import me.yummydroid.app.data.downloadPlanVoiceKey
 import me.yummydroid.app.data.downloadSourceKey
 import me.yummydroid.app.data.matchingEpisodeKey
+import me.yummydroid.app.data.OfflineTitleUnavailableException
 import me.yummydroid.app.data.PlaybackProgressStorage
 import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.data.withOfflineDownloads
 import me.yummydroid.app.data.supportsDownload
 import me.yummydroid.app.data.YummyAnimeRepository
+
+internal suspend fun downloadRemovalTarget(
+    animeId: Long,
+    videoId: Long?,
+    savedVideos: suspend (Long) -> List<VideoVariant>,
+): DownloadRemoval {
+    if (videoId == null) return DownloadRemoval(animeId)
+    val videos = try {
+        savedVideos(animeId)
+    } catch (_: OfflineTitleUnavailableException) {
+        // A queued episode may not have a completed file yet.
+        emptyList()
+    }
+    val key = videos.firstOrNull { it.id == videoId }?.matchingEpisodeKey
+        ?: return DownloadRemoval(animeId, setOf(videoId))
+    val ids = videos.filter { it.matchingEpisodeKey == key }.mapTo(mutableSetOf()) { it.id }
+    return DownloadRemoval(animeId, ids, setOf(key))
+}
 
 internal class OfflineContentRuntime(
     private val application: Application,
@@ -150,14 +170,8 @@ internal class OfflineContentRuntime(
         val queue = currentQueue() ?: return
         cacheMaintenanceOperations.launch(scope) {
             try {
-                val target = if (videoId == null) {
-                    DownloadRemoval(animeId)
-                } else {
-                    val videos = repository.offlineAnime().firstOrNull { it.anime.id == animeId }?.videos.orEmpty()
-                    val episodeKey = videos.firstOrNull { it.id == videoId }?.matchingEpisodeKey
-                    val videoIds = videos.filter { episodeKey != null && it.matchingEpisodeKey == episodeKey }
-                        .mapTo(mutableSetOf(videoId)) { it.id }
-                    DownloadRemoval(animeId, videoIds, setOfNotNull(episodeKey))
+                val target = downloadRemovalTarget(animeId, videoId) { id ->
+                    repository.getOfflineAnimeWithVideos(id).value.second
                 }
                 DownloadService.withCacheMaintenance(queue, target) {
                     val removedPlans = withContext(Dispatchers.IO) { DownloadPlanStorage(application, queue.profileId).removeTargets(target) }
@@ -168,7 +182,7 @@ internal class OfflineContentRuntime(
                 refreshAppContentCacheSize()
             } catch (throwable: Throwable) {
                 if (throwable is CancellationException) throw throwable
-                showNotice(throwable.userMessage())
+                showNotice(if (throwable is IOException) stringResource(R.string.ui_download_delete_failed) else throwable.userMessage())
             }
         }
     }
@@ -221,7 +235,7 @@ internal class OfflineContentRuntime(
                 }
             } catch (throwable: Throwable) {
                 if (throwable is CancellationException) throw throwable
-                showNotice(throwable.userMessage())
+                showNotice(if (throwable is IOException) stringResource(R.string.ui_cache_clear_failed) else throwable.userMessage())
             }
         }
     }
@@ -307,23 +321,23 @@ internal fun YummyDroidUiState.withCurrentOfflineVideos(previous: YummyDroidUiSt
 
 internal fun YummyDroidUiState.withOfflineDetailsState(previous: YummyDroidUiState? = null): YummyDroidUiState {
     if (!offlineTitleMode) return this
-    // Queue progress can change many times without affecting any episode or selection.
-    val group = if (previous?.offlineTitleMode == true && videos === previous.videos &&
-        selectedVideoGroup == previous.selectedVideoGroup
-    ) {
-        selectedVideoGroup
-    } else {
-        val variants = videos.readyListOrEmpty()
-        selectedVideoGroup?.takeIf { key -> variants.any { it.isOfflineAvailable && it.groupKey == key } }
-            ?: selectInitialVideoGroup(variants, offlineMode = true)
-    }
-    if (group == selectedVideoGroup && detailsExtras is LoadState.Ready &&
-        animeMark is LoadState.Ready && !playbackHistoryLoading
-    ) return this
+    val group = offlineVideoGroup(previous)
+    val detailsReady = detailsExtras is LoadState.Ready && animeMark is LoadState.Ready
+    if (group == selectedVideoGroup && detailsReady && !playbackHistoryLoading) return this
     return copy(
         selectedVideoGroup = group,
         detailsExtras = LoadState.Ready(detailsExtras.readyDataOrNull() ?: AnimeDetailsExtras()),
         animeMark = LoadState.Ready(animeMark.readyDataOrNull()),
         playbackHistoryLoading = false,
     )
+}
+
+private fun YummyDroidUiState.offlineVideoGroup(previous: YummyDroidUiState?): String? {
+    // Queue progress can change many times without affecting any episode or selection.
+    if (previous?.offlineTitleMode == true && videos === previous.videos &&
+        selectedVideoGroup == previous.selectedVideoGroup
+    ) return selectedVideoGroup
+    val variants = videos.readyListOrEmpty()
+    return selectedVideoGroup?.takeIf { key -> variants.any { it.isOfflineAvailable && it.groupKey == key } }
+        ?: selectInitialVideoGroup(variants, offlineMode = true)
 }

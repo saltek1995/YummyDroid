@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -28,6 +30,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -146,195 +149,247 @@ internal sealed interface CollectionEditorSource {
     data class Existing(val collection: ViewedCollection) : CollectionEditorSource
 }
 
+private class CollectionEditorState(
+    val list: LazyListState,
+    searchingState: MutableState<Boolean>,
+) {
+    val cancelFocus = FocusRequester()
+    var searching by searchingState
+    var saving by mutableStateOf(false)
+    var failed by mutableStateOf(false)
+    var reviewing by mutableStateOf(false)
+    var discarding by mutableStateOf(false)
+
+    fun change(edit: CollectionEdit, value: CollectionDraft) {
+        if (saving) return
+        edit.draft = value
+        failed = false
+    }
+
+    fun move(edit: CollectionEdit, id: Long, step: Int) {
+        val entries = edit.draft.entries.toMutableList()
+        val from = entries.indexOfFirst { it.id == id }
+        if (from < 0 || from + step !in entries.indices) return
+        entries.add(from + step, entries.removeAt(from))
+        change(edit, edit.draft.copy(entries = entries))
+    }
+
+    fun dismiss(form: CollectionPageEdit) {
+        if (saving) return
+        if (form.edit.hasEdits()) discarding = true else form.dismiss()
+    }
+
+    fun submit(canSave: Boolean) {
+        if (saving || !canSave) return
+        failed = false
+        saving = true
+    }
+}
+
+private fun CollectionPageEdit.editorSource(): CollectionEditorSource =
+    when (val value = original) {
+        null -> CollectionEditorSource.New
+        is LoadState.Ready -> CollectionEditorSource.Existing(value.data)
+        is LoadState.Error -> CollectionEditorSource.Failed
+        LoadState.Loading -> CollectionEditorSource.Loading
+    }
+
 @Composable
 internal fun CollectionEditor(client: ClientCollectionSource, form: CollectionPageEdit) {
     val viewerId = checkNotNull(client.viewer)
     val edit = form.edit
-    val source = when (val original = form.original) {
-        null -> CollectionEditorSource.New
-        is LoadState.Ready -> CollectionEditorSource.Existing(original.data)
-        is LoadState.Error -> CollectionEditorSource.Failed
-        LoadState.Loading -> CollectionEditorSource.Loading
-    }
+    val source = form.editorSource()
     LaunchedEffect(edit, form.animeId) {
         edit.resolveEntryTitle(form.animeId, client.loadTitle)
     }
     val creating = source == CollectionEditorSource.New
     val current = (source as? CollectionEditorSource.Existing)?.collection?.takeIf { it.canEdit(viewerId) }
     val latest = current?.editable
-    val conflict = latest != null && latest != edit.baseline
+    val conflict = latest?.takeIf { it != edit.baseline }
     val unavailable = !creating && latest == null
-    var saving by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
-    var reviewing by remember { mutableStateOf(false) }
-    var discarding by remember { mutableStateOf(false) }
-    var searching by rememberSaveable { mutableStateOf(false) }
+    val searching = rememberSaveable { mutableStateOf(false) }
     val list = rememberLazyListState()
-    val cancelFocus = remember { FocusRequester() }
+    val state = remember(list, searching) { CollectionEditorState(list, searching) }
     val dialogTitle = uiText(if (creating) R.string.collection_create else R.string.collection_edit)
     val draft = edit.draft
-    val canSave = !conflict && !unavailable && remember(draft, latest) { draft.canSaveOver(latest) }
+    val canSave = conflict == null && !unavailable && remember(draft, latest) { draft.canSaveOver(latest) }
+    SaveCollection(form, draft, state)
+
+    val keyboard = LocalClientInput.current.mouse
+    val remote = LocalClientInput.current.remote
+    ShelfDialog(
+        maxPanelWidth = DefaultShelfDialogWidth,
+        onDismissRequest = { state.dismiss(form) },
+        paneTitle = dialogTitle,
+        text = {
+            CollectionEditorList(edit, draft, state, keyboard, remote) { state.submit(canSave) }
+        },
+        confirmButton = {
+            CollectionEditorFooter(form, state, source, conflict != null, unavailable, canSave)
+        },
+    )
+    CollectionEditorDialogs(client, form, state, dialogTitle, keyboard, conflict)
+}
+
+@Composable
+private fun SaveCollection(form: CollectionPageEdit, draft: CollectionDraft, state: CollectionEditorState) {
     val publish by rememberUpdatedState(form.saved)
     val reportConflict by rememberUpdatedState(form.conflict)
 
-    fun change(value: CollectionDraft) {
-        if (saving) return
-        edit.draft = value
-        failed = false
-    }
-
-    fun dismiss() {
-        if (saving) return
-        if (edit.hasEdits()) discarding = true else form.dismiss()
-    }
-
-    fun submit() {
-        if (saving || !canSave) return
-        failed = false
-        saving = true
-    }
-
-    LaunchedEffect(saving) {
-        if (!saving) return@LaunchedEffect
+    LaunchedEffect(state.saving) {
+        if (!state.saving) return@LaunchedEffect
         val id = try {
             form.save(draft)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (changed: CollectionConflictException) {
             coroutineContext.ensureActive()
-            saving = false
+            state.saving = false
             reportConflict(changed.latest)
             return@LaunchedEffect
         } catch (_: Exception) {
             coroutineContext.ensureActive()
-            saving = false
-            failed = true
+            state.saving = false
+            state.failed = true
             return@LaunchedEffect
         }
         coroutineContext.ensureActive()
         publish(id)
     }
+}
 
-    val keyboard = LocalClientInput.current.mouse
-    val remote = LocalClientInput.current.remote
+@Composable
+private fun CollectionEditorList(
+    edit: CollectionEdit, draft: CollectionDraft, state: CollectionEditorState,
+    keyboard: Boolean, remote: Boolean, submit: () -> Unit,
+) {
     val field = Modifier.navigationFocusTarget(textInput = true).fillMaxWidth().padding(1.dp)
-    ShelfDialog(
-        maxPanelWidth = DefaultShelfDialogWidth,
-        onDismissRequest = ::dismiss,
-        paneTitle = dialogTitle,
-        text = {
-            ClientList(
-                scroll = list,
-                indicateOverflow = true,
-                modifier = Modifier.heightIn(max = 520.dp)
-                    .onPreviewKeyEvent {
-                        if (!it.isCtrlPressed || it.key != Key.Enter && it.key != Key.NumPadEnter) false
-                        else {
-                            if (it.type == KeyEventType.KeyUp) submit()
-                            true
-                        }
-                    },
-            ) {
-                item {
-                    OutlinedTextField(
-                        value = draft.title,
-                        colors = shelfFieldColors(),
-                        onValueChange = { change(edit.draft.copy(title = it.replace('\n', ' ').replace('\r', ' '))) },
-                        enabled = !saving,
-                        singleLine = keyboard,
-                        maxLines = if (keyboard) 1 else 4,
-                        textStyle = MaterialTheme.typography.bodyMedium,
-                        isError = draft.title.isBlank() &&
-                            (draft.title.isNotEmpty() || edit.baseline.title.isNotBlank()),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                        label = { Text(uiText(R.string.collection_title)) },
-                        modifier = field.navigationEntryFocus(keyboard),
-                        shape = YummyRadii.actionShape,
-                    )
+    ClientList(
+        scroll = state.list,
+        indicateOverflow = true,
+        modifier = Modifier.heightIn(max = 520.dp)
+            .onPreviewKeyEvent {
+                if (!it.isCtrlPressed || it.key != Key.Enter && it.key != Key.NumPadEnter) false
+                else {
+                    if (it.type == KeyEventType.KeyUp) submit()
+                    true
                 }
-                item {
-                    OutlinedTextField(
-                        value = draft.description,
-                        textStyle = MaterialTheme.typography.bodyMedium,
-                        colors = shelfFieldColors(),
-                        onValueChange = { change(edit.draft.copy(description = it)) },
-                        enabled = !saving,
-                        label = { Text(uiText(R.string.collection_description)) },
-                        minLines = 2,
-                        maxLines = 5,
-                        modifier = field,
-                        shape = YummyRadii.actionShape,
-                    )
-                }
-                item { CollectionSettings(edit.baseline, draft, !saving, ::change) }
-                item { CollectionEntriesHeader(draft.entries.size, !saving) { searching = true } }
-                itemsIndexed(draft.entries, key = { _, entry -> entry.id }) { index, entry ->
-                    CollectionEntryRow(
-                        entry, index, draft.entries.lastIndex, !saving,
-                        onMove = { step ->
-                            val entries = edit.draft.entries.toMutableList()
-                            val from = entries.indexOfFirst { it.id == entry.id }
-                            if (from >= 0 && from + step in entries.indices) {
-                                entries.add(from + step, entries.removeAt(from))
-                                change(edit.draft.copy(entries = entries))
-                            }
-                        },
-                        onRemove = {
-                            // A row can disappear together with the last focus target in the viewport.
-                            if (keyboard || (remote && draft.entries.size == 1)) cancelFocus.requestFocusSafely()
-                            change(edit.draft.withoutEntry(entry.id))
-                        },
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            val warning = when {
-                conflict -> R.string.collection_conflict
-                source == CollectionEditorSource.Failed -> R.string.collection_load_error
-                source is CollectionEditorSource.Existing && unavailable ->
-                    if (source.collection.editable == null) R.string.collection_incomplete else R.string.collection_edit_unavailable
-                failed -> R.string.collection_write_error
-                else -> null
-            }
-            val cancel = uiText(R.string.ui_cancel)
-            val primary = uiText(when {
-                conflict -> R.string.collection_review
-                unavailable -> R.string.ui_refresh
-                else -> R.string.collection_save
-            })
-            CollectionEditorActions(warning?.let { uiText(it) }, conflict) {
-                DialogActionButton(cancel, ::dismiss, Modifier.focusRequester(cancelFocus), enabled = !saving)
-                when {
-                    conflict -> DialogActionButton(primary, { reviewing = true }, primary = true)
-                    unavailable -> DialogActionButton(
-                        primary, form.refresh, loading = source == CollectionEditorSource.Loading, primary = true,
-                    )
-                    else -> DialogActionButton(primary, ::submit, enabled = canSave, loading = saving, primary = true)
-                }
-            }
-        },
-    )
-    if (discarding) {
-        CollectionDiscardDialog(dialogTitle, keyboard, dismiss = { discarding = false }, confirm = form.dismiss)
+            },
+    ) {
+        collectionTextFields(edit, draft, state, keyboard, field)
+        item { CollectionSettings(edit.baseline, draft, !state.saving) { state.change(edit, it) } }
+        item { CollectionEntriesHeader(draft.entries.size, !state.saving) { state.searching = true } }
+        itemsIndexed(draft.entries, key = { _, entry -> entry.id }) { index, entry ->
+            CollectionEntryRow(
+                entry, index, draft.entries.lastIndex, !state.saving,
+                onMove = { step -> state.move(edit, entry.id, step) },
+                onRemove = {
+                    // A row can disappear together with the last focus target in the viewport.
+                    if (keyboard || (remote && draft.entries.size == 1)) state.cancelFocus.requestFocusSafely()
+                    state.change(edit, edit.draft.withoutEntry(entry.id))
+                },
+            )
+        }
     }
-    if (reviewing && conflict) {
+}
+
+private fun LazyListScope.collectionTextFields(
+    edit: CollectionEdit, draft: CollectionDraft, state: CollectionEditorState, keyboard: Boolean, field: Modifier,
+) {
+    item {
+        OutlinedTextField(
+            value = draft.title,
+            colors = shelfFieldColors(),
+            onValueChange = { state.change(edit, edit.draft.copy(title = it.replace('\n', ' ').replace('\r', ' '))) },
+            enabled = !state.saving,
+            singleLine = keyboard,
+            maxLines = if (keyboard) 1 else 4,
+            textStyle = MaterialTheme.typography.bodyMedium,
+            isError = draft.title.isBlank() &&
+                (draft.title.isNotEmpty() || edit.baseline.title.isNotBlank()),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+            label = { Text(uiText(R.string.collection_title)) },
+            modifier = field.navigationEntryFocus(keyboard),
+            shape = YummyRadii.actionShape,
+        )
+    }
+    item {
+        OutlinedTextField(
+            value = draft.description,
+            textStyle = MaterialTheme.typography.bodyMedium,
+            colors = shelfFieldColors(),
+            onValueChange = { state.change(edit, edit.draft.copy(description = it)) },
+            enabled = !state.saving,
+            label = { Text(uiText(R.string.collection_description)) },
+            minLines = 2,
+            maxLines = 5,
+            modifier = field,
+            shape = YummyRadii.actionShape,
+        )
+    }
+}
+
+private fun CollectionEditorSource.warning(conflict: Boolean, unavailable: Boolean, failed: Boolean) =
+    when {
+        conflict -> R.string.collection_conflict
+        this == CollectionEditorSource.Failed -> R.string.collection_load_error
+        this is CollectionEditorSource.Existing && unavailable ->
+            if (collection.editable == null) R.string.collection_incomplete else R.string.collection_edit_unavailable
+        failed -> R.string.collection_write_error
+        else -> null
+    }
+
+@Composable
+private fun CollectionEditorFooter(
+    form: CollectionPageEdit, state: CollectionEditorState, source: CollectionEditorSource,
+    conflict: Boolean, unavailable: Boolean, canSave: Boolean,
+) {
+    val warning = source.warning(conflict, unavailable, state.failed)
+    val cancel = uiText(R.string.ui_cancel)
+    val primary = uiText(when {
+        conflict -> R.string.collection_review
+        unavailable -> R.string.ui_refresh
+        else -> R.string.collection_save
+    })
+    CollectionEditorActions(warning?.let { uiText(it) }, conflict) {
+        DialogActionButton(cancel, { state.dismiss(form) }, Modifier.focusRequester(state.cancelFocus), enabled = !state.saving)
+        when {
+            conflict -> DialogActionButton(primary, { state.reviewing = true }, primary = true)
+            unavailable -> DialogActionButton(
+                primary, form.refresh, loading = source == CollectionEditorSource.Loading, primary = true,
+            )
+            else -> DialogActionButton(primary, { state.submit(canSave) }, enabled = canSave, loading = state.saving, primary = true)
+        }
+    }
+}
+
+@Composable
+private fun CollectionEditorDialogs(
+    client: ClientCollectionSource, form: CollectionPageEdit, state: CollectionEditorState,
+    dialogTitle: String, keyboard: Boolean, conflict: CollectionDraft?,
+) {
+    val edit = form.edit
+    val draft = edit.draft
+    if (state.discarding) {
+        CollectionDiscardDialog(dialogTitle, keyboard, dismiss = { state.discarding = false }, confirm = form.dismiss)
+    }
+    if (state.reviewing && conflict != null) {
         CollectionConflictReview(
-            edit, latest, onDismiss = { reviewing = false },
+            edit, conflict, onDismiss = { state.reviewing = false },
             onResolve = {
-                edit.resolve(latest, it)
-                reviewing = false
-                failed = false
-                list.requestScrollToItem(0)
+                edit.resolve(conflict, it)
+                state.reviewing = false
+                state.failed = false
+                state.list.requestScrollToItem(0)
             },
         )
     }
-    if (searching) {
+    if (state.searching) {
         val selected = remember(draft.entries) { draft.entries.mapTo(mutableSetOf(), CollectionEntry::id) }
         CollectionLookupDialog(
-            client.lookup, selected, onDismiss = { searching = false },
-            onPick = { change(edit.draft.withEntry(CollectionEntry(it.id, it.title))) },
-            onRemove = { change(edit.draft.withoutEntry(it)) },
+            client.lookup, selected, onDismiss = { state.searching = false },
+            onPick = { state.change(edit, edit.draft.withEntry(CollectionEntry(it.id, it.title))) },
+            onRemove = { state.change(edit, edit.draft.withoutEntry(it)) },
         )
     }
 }

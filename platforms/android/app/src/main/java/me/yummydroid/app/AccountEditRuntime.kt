@@ -30,13 +30,12 @@ internal fun YummyDroidUiState.withAccountEdits(
     cards: EditedCards = EditedCards(accountEdits.pending, cardAnimeMarks, cardAnimeRatings),
 ): YummyDroidUiState {
     if (auth.profile == null) return this
-    val edits = accountEdits.pending
-    if (edits.isEmpty() && !forcedOfflineMode) return this
-    val id = details.readyDataOrNull()?.id
-    val showMark = id != null && (forcedOfflineMode || edits.any { it.animeId == id && it !is OfflineAccountAction.Rating })
-    if (!showMark && edits.isEmpty()) return this
+    val id = details.readyDataOrNull()?.id?.takeIf { id ->
+        forcedOfflineMode || accountEdits.pending.any { it.animeId == id && it !is OfflineAccountAction.Rating }
+    }
+    if (id == null && accountEdits.pending.isEmpty()) return this
     return copy(
-        animeMark = if (id != null && showMark) LoadState.Ready(accountMark(id)) else animeMark,
+        animeMark = if (id != null) LoadState.Ready(accountMark(id)) else animeMark,
         cardAnimeMarks = cards.marks,
         cardAnimeRatings = cards.ratings,
     )

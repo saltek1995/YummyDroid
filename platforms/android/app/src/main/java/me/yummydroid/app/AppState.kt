@@ -37,32 +37,49 @@ internal fun YummyDroidUiState.contentContext() = ContentContext(
 
 internal fun YummyDroidUiState.withContentContextTransition(previous: YummyDroidUiState): YummyDroidUiState {
     if (contentContext() == previous.contentContext()) return this
-    val accountChanged = auth.profile?.id != previous.auth.profile?.id ||
-        contentSessionRevision != previous.contentSessionRevision
     val changedViewer = auth.profile?.id != previous.auth.profile?.id
+    val accountChanged = changedViewer || contentSessionRevision != previous.contentSessionRevision
+    val languageChanged = settings.contentLanguage != previous.settings.contentLanguage
+    val accountState = if (accountChanged) resetAccountState(changedViewer) else this
+    val resetBrowse = languageChanged || accountChanged
+    val local = if (resetBrowse) null else retainedLocalDetails(previous)
+    val invalidated = accountState.invalidateDetails(local)
+    return if (resetBrowse) invalidated.copy(
+        featured = LoadState.Loading, featuredPaging = PagingUiState(),
+        searchResults = LoadState.Loading, searchPaging = PagingUiState(),
+        schedule = LoadState.Loading, scheduleRefreshing = false, scheduleRefreshError = null,
+        filterCatalog = if (languageChanged) LoadState.Loading else filterCatalog,
+    ) else invalidated.invalidateOfflineBrowse(previous)
+}
+
+private fun YummyDroidUiState.resetAccountState(changedViewer: Boolean): YummyDroidUiState {
     val clean = if (changedViewer) withoutViewerData() else this
-    val accountState = if (accountChanged) clean.copy(
+    return clean.copy(
         savedTitleId = null,
         cardAnimeMarks = emptyMap(), cardAnimeMarksReady = false, cardAnimeMarksComplete = false,
         cardAnimeRatings = emptyMap(),
         shelfResume = null,
         historyAnime = clean.historyAnime.withoutCardUserRatings(), historyBrowseResult = null,
-    ) else this
-    val languageChanged = settings.contentLanguage != previous.settings.contentLanguage
-    val local = if (!accountChanged && !languageChanged && detailsContentContext == previous.contentContext() &&
-        route == previous.route && offlineTitleMode
-    ) details.readyDataOrNull()?.takeIf { route.showsTitle(it.id) }?.let { info ->
-        val saved = offlineEntries.readyDataOrNull()?.firstOrNull { it.anime.id == info.id }?.savedTitle
-        LoadedAnimeDetails(info, videos.readyListOrEmpty()).localView(saved)
-    } else null
-    val invalidated = if (detailsContentContext == contentContext()) accountState else if (local != null) {
-        accountState.copy(
+    )
+}
+
+private fun YummyDroidUiState.retainedLocalDetails(previous: YummyDroidUiState): LoadedAnimeDetails? {
+    if (detailsContentContext != previous.contentContext() || route != previous.route || !offlineTitleMode) return null
+    val info = details.readyDataOrNull()?.takeIf { route.showsTitle(it.id) } ?: return null
+    val saved = offlineEntries.readyDataOrNull()?.firstOrNull { it.anime.id == info.id }?.savedTitle
+    return LoadedAnimeDetails(info, videos.readyListOrEmpty()).localView(saved)
+}
+
+private fun YummyDroidUiState.invalidateDetails(local: LoadedAnimeDetails?): YummyDroidUiState {
+    if (detailsContentContext == contentContext()) return this
+    return if (local != null) {
+        copy(
             detailsContentContext = contentContext(),
             details = LoadState.Ready(local.details),
             videos = LoadState.Ready(local.videos),
             commentSubmission = null,
         )
-    } else accountState.copy(
+    } else copy(
         detailsContentContext = null,
         details = LoadState.Loading,
         videos = LoadState.Loading,
@@ -71,12 +88,6 @@ internal fun YummyDroidUiState.withContentContextTransition(previous: YummyDroid
         selectedVideoGroup = null,
         commentSubmission = null,
     )
-    return if (languageChanged || accountChanged) invalidated.copy(
-        featured = LoadState.Loading, featuredPaging = PagingUiState(),
-        searchResults = LoadState.Loading, searchPaging = PagingUiState(),
-        schedule = LoadState.Loading, scheduleRefreshing = false, scheduleRefreshError = null,
-        filterCatalog = if (languageChanged) LoadState.Loading else filterCatalog,
-    ) else invalidated.invalidateOfflineBrowse(previous)
 }
 
 private fun YummyDroidUiState.withoutViewerData() = copy(
@@ -110,19 +121,23 @@ private fun YummyDroidUiState.invalidateOfflineBrowse(previous: YummyDroidUiStat
 internal fun YummyDroidUiState.forManualBrowseRefresh(): YummyDroidUiState {
     val active = homeSection.takeIf { route == AppRoute.Home && !forcedOfflineMode }
     val catalog = active == BrowseSection.Catalog
-    val keepFeatured = catalog && searchQuery.isEmpty() && featured is LoadState.Ready
-    val keepSearch = catalog && searchQuery.isNotEmpty() && searchResults is LoadState.Ready
-    fun PagingUiState.settled() = copy(isLoadingMore = false, error = null, retainedRefresh = false)
+    val frontPage = AnimePageState(featured, featuredPaging).forRefresh(catalog && searchQuery.isEmpty())
+    val search = AnimePageState(searchResults, searchPaging).forRefresh(catalog && searchQuery.isNotEmpty())
     return copy(
-        featured = if (keepFeatured) featured else LoadState.Loading,
-        featuredPaging = if (keepFeatured) featuredPaging.settled() else PagingUiState(),
-        searchResults = if (keepSearch) searchResults else LoadState.Loading,
-        searchPaging = if (keepSearch) searchPaging.settled() else PagingUiState(),
+        featured = frontPage.items,
+        featuredPaging = frontPage.paging,
+        searchResults = search.items,
+        searchPaging = search.paging,
         schedule = if (active == BrowseSection.Schedule && schedule is LoadState.Ready) schedule else LoadState.Loading,
         scheduleRefreshing = false,
         scheduleRefreshError = null,
     )
 }
+
+private fun AnimePageState.forRefresh(visible: Boolean): AnimePageState =
+    if (visible && items is LoadState.Ready) {
+        copy(paging = paging.copy(isLoadingMore = false, error = null, retainedRefresh = false))
+    } else AnimePageState(LoadState.Loading, PagingUiState())
 
 internal data class DetailsRouteCache(
     val details: LoadState.Ready<AnimeDetails>,
@@ -206,50 +221,36 @@ internal fun resolveBaseUiDensityDpi(
     return max(stableDensityDpi, (DensityDefaultDpi * referenceScale).roundToInt())
 }
 
+internal data class AppDisplayMetrics(
+    val widthPixels: Int,
+    val heightPixels: Int,
+    val currentDensityDpi: Int,
+    val stableDensityDpi: Int,
+    val currentFontScale: Float,
+)
+
 internal fun resolveAppUiConfiguration(
     isTelevision: Boolean,
-    widthPixels: Int,
-    heightPixels: Int,
-    currentDensityDpi: Int,
-    stableDensityDpi: Int,
-    currentFontScale: Float,
+    display: AppDisplayMetrics,
     interfaceScale: InterfaceScale = InterfaceScale.Default,
 ): AppUiConfiguration? {
-    if (!hasValidAppUiConfigurationInput(
-            widthPixels = widthPixels,
-            heightPixels = heightPixels,
-            currentDensityDpi = currentDensityDpi,
-            stableDensityDpi = stableDensityDpi,
-        )
-    ) return null
+    if (display.currentDensityDpi <= 0) return null
 
     val standardDensityDpi = resolveBaseUiDensityDpi(
         isTelevision = isTelevision,
-        widthPixels = widthPixels,
-        heightPixels = heightPixels,
-        stableDensityDpi = stableDensityDpi,
+        widthPixels = display.widthPixels,
+        heightPixels = display.heightPixels,
+        stableDensityDpi = display.stableDensityDpi,
     ) ?: return null
     val normalizedDensityDpi = (standardDensityDpi * interfaceScale.multiplier).roundToInt()
-    if (normalizedDensityDpi == currentDensityDpi && currentFontScale == AppFontScale) return null
+    if (normalizedDensityDpi == display.currentDensityDpi && display.currentFontScale == AppFontScale) return null
 
     return AppUiConfiguration(
         densityDpi = normalizedDensityDpi,
-        screenWidthDp = (widthPixels * DensityDefaultDpi.toFloat() / normalizedDensityDpi).roundToInt(),
-        screenHeightDp = (heightPixels * DensityDefaultDpi.toFloat() / normalizedDensityDpi).roundToInt(),
+        screenWidthDp = (display.widthPixels * DensityDefaultDpi.toFloat() / normalizedDensityDpi).roundToInt(),
+        screenHeightDp = (display.heightPixels * DensityDefaultDpi.toFloat() / normalizedDensityDpi).roundToInt(),
         fontScale = AppFontScale,
     )
-}
-
-private fun hasValidAppUiConfigurationInput(
-    widthPixels: Int,
-    heightPixels: Int,
-    currentDensityDpi: Int,
-    stableDensityDpi: Int,
-): Boolean {
-    if (widthPixels <= 0) return false
-    if (heightPixels <= 0) return false
-    if (currentDensityDpi <= 0) return false
-    return stableDensityDpi > 0
 }
 
 // Only the Activity has an interface override. TV provider and hardware checks use the application.
@@ -282,11 +283,13 @@ internal fun Context.withAppUiConfiguration(
             InterfaceMode.Phone -> false
             InterfaceMode.Television -> true
         },
-        widthPixels = metrics.widthPixels,
-        heightPixels = metrics.heightPixels,
-        currentDensityDpi = configuration.densityDpi,
-        stableDensityDpi = DisplayMetrics.DENSITY_DEVICE_STABLE,
-        currentFontScale = configuration.fontScale,
+        display = AppDisplayMetrics(
+            widthPixels = metrics.widthPixels,
+            heightPixels = metrics.heightPixels,
+            currentDensityDpi = configuration.densityDpi,
+            stableDensityDpi = DisplayMetrics.DENSITY_DEVICE_STABLE,
+            currentFontScale = configuration.fontScale,
+        ),
         interfaceScale = interfaceScale,
     )
     // Override only app preferences. Rotation and window dimensions must keep following Android.
@@ -329,14 +332,12 @@ internal fun DetailsRouteCache.validSelectedVideoGroup(): String? {
     }
 }
 
-internal fun shouldAwaitPlaybackHistoryForDetails(
+internal fun YummyDroidUiState.shouldAwaitPlaybackHistoryForDetails(
     animeId: Long,
-    isAuthenticated: Boolean,
-    forcedOfflineMode: Boolean,
     playbackProgress: PlaybackProgress?,
     playbackHistory: List<PlaybackProgress>,
 ): Boolean {
-    return isAuthenticated &&
+    return auth.profile != null &&
         !forcedOfflineMode &&
         playbackProgress?.animeId != animeId &&
         playbackHistory.none { progress -> progress.animeId == animeId }
@@ -372,8 +373,6 @@ internal fun YummyDroidUiState.withDetailsRouteCache(
         playbackHistory = cachedHistory,
         playbackHistoryLoading = shouldAwaitPlaybackHistoryForDetails(
             animeId = route.animeId,
-            isAuthenticated = auth.profile != null,
-            forcedOfflineMode = forcedOfflineMode,
             playbackProgress = cachedProgress,
             playbackHistory = cachedHistory,
         ),

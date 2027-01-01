@@ -12,9 +12,12 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import me.yummydroid.app.data.ClientStreamResolver
+import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.ResolvedSubtitleTrack
 import me.yummydroid.app.player.VideoPhase
 import okhttp3.Protocol
@@ -36,6 +39,206 @@ import okhttp3.tls.HeldCertificate
 
 class WindowsVlcDataSourceTest {
     private val local = OkHttpClient.Builder().proxy(Proxy.NO_PROXY).build()
+
+    @Test fun hlsReportsDecodedHeightAndAllVariantsBelowTheRequestedCap() = withServer { server, client, url ->
+        val vlc = windowsVlcDirectory(System.getProperty("jpackage.app-path"), System.getenv("ProgramFiles"))
+        assumeTrue("Requires native VLC", vlc.resolve("libvlc.dll").isFile)
+        val master = """
+            #EXTM3U
+            #EXT-X-VERSION:3
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="dub",NAME="Studio",DEFAULT=YES,AUTOSELECT=YES,URI="dub-660.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=854x480,CODECS="avc1.640016,mp4a.40.2",AUDIO="dub"
+            track-480.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=1600000,RESOLUTION=1280x720,CODECS="avc1.64001f,mp4a.40.2",AUDIO="dub"
+            track-720.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=400000,RESOLUTION=640x360,CODECS="avc1.640016,mp4a.40.2",AUDIO="dub"
+            track-360.m3u8
+        """.trimIndent() + "\n"
+        val clips = listOf("track-720", "track-480", "track-360", "dub-660").associate { name ->
+            "/$name.ts" to requireNotNull(javaClass.getResource("/media/native-quality/$name.mpegts")).readBytes()
+        }
+        val playlists = clips.keys.associate { path ->
+            path.removeSuffix(".ts") + ".m3u8" to
+                "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:6\n#EXTINF:6.0,\n$path\n#EXT-X-ENDLIST\n"
+        } + ("/start" to master)
+        val requested = CopyOnWriteArrayList<String>()
+        server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                val path = request.requestUrl?.encodedPath ?: return MockResponse().setResponseCode(400)
+                requested.add(path)
+                playlists[path]?.let {
+                    return MockResponse().setHeader("Content-Type", "application/vnd.apple.mpegurl").setBody(it)
+                }
+                val clip = clips[path] ?: return MockResponse().setResponseCode(404)
+                return MockResponse().setHeader("Content-Type", "video/mp2t").setBody(okio.Buffer().write(clip))
+            }
+        }
+        val input = VideoInput(url, mimeType = "application/x-mpegURL", targetHeight = 1080)
+        WindowsVlcEngine(input, mediaClient = client).use { engine ->
+            engine.setVolume(0)
+            engine.play()
+            runBlocking {
+                pictureAfter(engine, 0)
+                pictureAfter(engine, engine.state.value.positionMs + 500)
+            }
+            val playing = engine.state.value
+            assertEquals(720, playing.videoHeight)
+            assertEquals(setOf(720, 480, 360), playing.videoQualities.map { it.height }.toSet())
+            engine.pause()
+            runBlocking { withTimeout(5_000) { engine.state.first { it.phase == VideoPhase.Paused } } }
+            engine.seekTo(3_000)
+            engine.play()
+            val pixels = runBlocking { pictureAfter(engine, 3_300) }
+            assertEquals(720, engine.state.value.videoHeight)
+            assertTrue(pixels.all { (it and 0xff) > 200 && (it shr 8) < 0x3232 }, "Expected the blue 720p track")
+        }
+        assertTrue(requested.containsAll(listOf("/track-720.ts", "/dub-660.ts")), requested.toString())
+        assertEquals(1, requested.count { it == "/start" }, requested.toString())
+    }
+
+    // Two local fMP4 HLS tracks: a moving 320x180 test pattern and silent AAC, at least six seconds.
+    @Test fun cvhAutoDrawsMovingVideoWithSeparateAudioFromTheMaster() = withServer { server, client, url ->
+        val path = System.getenv("YUMMYDROID_TEST_VLC_CVH")
+        assumeTrue("Set YUMMYDROID_TEST_VLC_CVH to the split HLS fixture directory", !path.isNullOrBlank())
+        val files = requireNotNull(File(requireNotNull(path)).listFiles()).filter { it.isFile }
+            .associateBy { "/${it.name}" }
+        val requested = CopyOnWriteArrayList<String>()
+        val master = """
+            #EXTM3U
+            #EXT-X-VERSION:7
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="dub",NAME="Studio",DEFAULT=YES,AUTOSELECT=YES,URI="audio.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=800000,CODECS="mp4a.40.2"
+            standalone-audio.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=600000,RESOLUTION=320x180,CODECS="avc1.64000C,mp4a.40.2",AUDIO="dub"
+            video.m3u8
+        """.trimIndent() + "\n"
+        server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                val route = request.requestUrl?.encodedPath ?: return MockResponse().setResponseCode(400)
+                requested.add(route)
+                if (request.getHeader("Origin") != "https://player.cdnvideohub.com") return MockResponse().setResponseCode(403)
+                val hls = "application/vnd.apple.mpegurl"
+                if (route == "/start") return MockResponse().setHeader("Content-Type", hls).setBody(master)
+                val file = files[route] ?: return MockResponse().setResponseCode(404)
+                val type = when {
+                    route.endsWith(".m3u8") -> hls
+                    route.startsWith("/audio-") -> "audio/mp4"
+                    else -> "video/mp4"
+                }
+                return MockResponse().setHeader("Content-Type", type).setBody(okio.Buffer().write(file.readBytes()))
+            }
+        }
+        runBlocking { checkCvhVideo(client, url, "hlsUrl", 180, 0) }
+        assertFalse("/standalone-audio.m3u8" in requested)
+        for (track in listOf("video", "audio")) {
+            assertTrue("/$track.m3u8" in requested && "/$track-init.mp4" in requested, requested.toString())
+            assertTrue(requested.any { it.startsWith("/$track-") && it.endsWith(".m4s") }, requested.toString())
+        }
+    }
+
+    @Test fun cvhProgressiveHasMovingPictureBothOnStartAndOnResume() = withServer { server, client, url ->
+        val path = System.getenv("YUMMYDROID_TEST_VLC_CVH")
+        assumeTrue("Set YUMMYDROID_TEST_VLC_CVH to the local CVH fixtures directory", !path.isNullOrBlank())
+        val movie = File(path, "movie.mp4").readBytes()
+        server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                if (request.getHeader("Origin") != "https://player.cdnvideohub.com") return MockResponse().setResponseCode(403)
+                return mp4Range(request, movie)
+            }
+        }
+        runBlocking {
+            checkCvhVideo(client, url, "mpegHighUrl", 720, 0)
+            checkCvhVideo(client, url, "mpegHighUrl", 720, 1_250L, mixed = true)
+        }
+    }
+
+    private fun mp4Range(request: okhttp3.mockwebserver.RecordedRequest, bytes: ByteArray): MockResponse {
+        val response = MockResponse().setHeader("Content-Type", "video/mp4").setHeader("Accept-Ranges", "bytes")
+        val range = request.getHeader("Range")?.removePrefix("bytes=")
+        val start = range?.substringBefore('-')?.toIntOrNull() ?: 0
+        val end = minOf(range?.substringAfter('-')?.toIntOrNull() ?: bytes.lastIndex, bytes.lastIndex)
+        if (start !in 0..end) return response.setResponseCode(416).setHeader("Content-Range", "bytes */${bytes.size}")
+        if (range != null) response.setResponseCode(206).setHeader("Content-Range", "bytes $start-$end/${bytes.size}")
+        val length = end - start + 1
+        if (request.method == "HEAD") return response.setHeader("Content-Length", length)
+        return response.setBody(okio.Buffer().write(bytes, start, length))
+    }
+
+    private suspend fun checkCvhVideo(
+        client: OkHttpClient, url: String, field: String, height: Int, start: Long, mixed: Boolean = false,
+    ) {
+        val sources = if (mixed) {
+            """{"mpegHighUrl":"$url","mpegFullHdUrl":"$url-1080.mp4","hlsUrl":"$url-master.m3u8"}"""
+        } else """{"$field":"$url"}"""
+        val resolver = client.newBuilder().addInterceptor { chain ->
+            val request = chain.request()
+            val json = when (request.url.encodedPath) {
+                "/api/v1/player/sv/playlist" -> """{"items":[{"episode":1,"voiceStudio":"Studio","vkId":"sample"}]}"""
+                "/api/v1/player/sv/video/sample" -> """{"sources":$sources}"""
+                "/start" -> return@addInterceptor chain.proceed(request)
+                else -> error("Unexpected CVH request")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .header("Content-Type", "application/json").body(json.toResponseBody()).build()
+        }.build()
+        val video = me.yummydroid.app.data.VideoVariant(
+            id = 1, animeId = 1, player = "CVH", dubbing = "Studio", episode = "1",
+            url = "/iframeCVH?anime_id=1&episode=1", index = 1, durationSeconds = 6, views = 0,
+        )
+        val stream = ClientStreamResolver(resolver, screenHeightPx = 720).resolve(video)
+        if (mixed) {
+            for (native in listOf(false, true)) {
+                val platform = ClientStreamResolver(resolver, nativeTrackSelection = native, screenHeightPx = 720)
+                val auto = platform.resolve(video)
+                assertEquals(PlaybackProvider.Cvh, auto.provider)
+                assertEquals(url, auto.url)
+                assertEquals(720, auto.selectedVideoHeight)
+                assertEquals("video/mp4", auto.mimeType)
+                assertEquals("$url-1080.mp4", platform.resolve(video, PreferredQuality.P1080).url)
+            }
+        }
+        assertEquals(PlaybackProvider.Cvh, stream.provider)
+        assertEquals(url, stream.url)
+        assertEquals(height, stream.selectedVideoHeight)
+        val input = VideoInput(stream.url, stream.headers, startMs = start, mimeType = stream.mimeType,
+            provider = stream.provider, targetHeight = stream.selectedVideoHeight)
+        WindowsVlcEngine(input, mediaClient = client).use { engine ->
+            engine.setVolume(0)
+            engine.play()
+            val first = pictureAfter(engine, start)
+            val next = pictureAfter(engine, engine.state.value.positionMs + 500)
+            assertTrue(first != next, "CVH picture froze while the clock advanced")
+            val delivered = engine.frames.presentedFrames
+            engine.seekTo(3_000)
+            val afterSeek = pictureAfter(engine, 3_300)
+            val later = pictureAfter(engine, engine.state.value.positionMs + 450)
+            assertTrue(engine.frames.presentedFrames > delivered + 1 && afterSeek != later,
+                "CVH did not deliver moving video after the active player sought to 3 s")
+        }
+    }
+
+    private suspend fun pictureAfter(engine: WindowsVlcEngine, position: Long): List<Int> {
+        val ready = withTimeout(12_000) {
+            engine.state.first { state ->
+                when (state.phase) {
+                    VideoPhase.Failed, VideoPhase.Ended -> true
+                    VideoPhase.Playing -> state.positionMs > position && engine.frames.displayed
+                    else -> false
+                }
+            }
+        }
+        assertEquals(VideoPhase.Playing, ready.phase,
+            "Expected CVH video after $position ms. Got $ready, failure=${engine.failureKind}")
+        return org.jetbrains.skia.Bitmap().use { bitmap ->
+            assertTrue(bitmap.allocN32Pixels(160, 90, true))
+            org.jetbrains.skia.Canvas(bitmap).use { canvas ->
+                canvas.clear(0xff000000.toInt())
+                engine.frames.draw(canvas, 160f, 90f)
+            }
+            List(16 * 9) { bitmap.getColor(it % 16 * 10 + 5, it / 16 * 10 + 5) and 0xffffff }
+                .also { pixels -> assertTrue(pixels.any { it != 0 }, "CVH rendered a black frame") }
+        }
+    }
 
     @Test fun sessionHlsDecodesFromASecondOriginAndAttachesACapturedTrack() = withServer { server, transport, url ->
         val path = System.getenv("YUMMYDROID_TEST_VLC_HLS")
@@ -342,6 +545,17 @@ class WindowsVlcDataSourceTest {
             assertEquals("request-$index", resource.getHeader("X-Live"))
             assertNull(resource.getHeader("Cookie"))
         }
+    }
+
+    @Test
+    fun redirectLoopEndsAtTheLimitAndDoesNotPoisonTheNextManifest() = fixture { server, source, _ ->
+        repeat(6) { server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/loop")) }
+        server.enqueue(MockResponse().setBody("#EXTM3U\n# a comment\n#EXTINF:5,\npart.ts"))
+        assertEquals(502, fetch(source.location).use { it.code })
+        assertEquals(6, server.requestCount)
+        val manifest = fetch(source.location).use { it.body.string() }
+        assertFalse("a comment" in manifest)
+        assertTrue("#EXTINF:5," in manifest)
     }
 
     @Test

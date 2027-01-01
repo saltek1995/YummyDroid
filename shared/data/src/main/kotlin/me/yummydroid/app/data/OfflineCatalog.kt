@@ -48,38 +48,51 @@ fun OfflineAnimeEntry.withoutAccountPersonalization(): OfflineAnimeEntry = copy(
 data class OfflineFilterPolicy(val effectiveFilters: BrowseFilters, val unsupportedFields: Set<OfflineFilterField>)
 
 fun BrowseFilters.offlineFilterPolicy(entries: List<OfflineAnimeEntry> = emptyList()): OfflineFilterPolicy {
-    val unsupported = linkedSetOf<OfflineFilterField>()
-    fun missing(condition: Boolean, field: OfflineFilterField): Boolean {
-        if (condition) unsupported += field
-        return condition
-    }
-    val noStatuses = missing(statuses.isNotEmpty() && (statuses.any { it.offlineStatusKey() == null } || entries.any {
-        it.details.status.ifBlank { it.anime.status }.offlineStatusKey() == null
-    }), OfflineFilterField.Statuses)
-    val noTypes = missing(types.isNotEmpty() && (types.any { it.offlineTypeKey() == null } || entries.any {
-        it.details.type.ifBlank { it.anime.type }.offlineTypeKey() == null
-    }), OfflineFilterField.Types)
-    val noGenres = missing((genres.isNotEmpty() || excludedGenres.isNotEmpty()) && entries.any {
-        it.details.genreTags.none { tag -> tag.value.isNotBlank() } && (it.details.genres.isNotEmpty() || it.anime.genres.isNotEmpty())
-    }, OfflineFilterField.Genres)
-    val noAges = missing(ageRatings.isNotEmpty() && (ageRatings.any { it.offlineAgeRatingKey() == null } || entries.any {
-        it.details.minAge.offlineAgeRatingKey() == null
-    }), OfflineFilterField.AgeRatings)
-    missing(seasons.isNotEmpty(), OfflineFilterField.Seasons)
-    missing(translates.isNotEmpty(), OfflineFilterField.Translations)
-    missing(userMarks.isNotEmpty() || excludedUserMarks.isNotEmpty(), OfflineFilterField.UserMarks)
-    val noSort = missing(sort == AnimeSort.Top || sort == AnimeSort.Random, OfflineFilterField.Sort)
+    val unsupported = unsupportedOfflineFields(entries)
+    val noSort = OfflineFilterField.Sort in unsupported
+    val noGenres = OfflineFilterField.Genres in unsupported
     return OfflineFilterPolicy(copy(
         sort = if (noSort) AnimeSort.Rating else sort,
         sortForward = if (noSort) null else sortForward,
-        statuses = if (noStatuses) emptySet() else statuses,
-        types = if (noTypes) emptySet() else types,
+        statuses = if (OfflineFilterField.Statuses in unsupported) emptySet() else statuses,
+        types = if (OfflineFilterField.Types in unsupported) emptySet() else types,
         genres = if (noGenres) emptySet() else genres,
         excludedGenres = if (noGenres) emptySet() else excludedGenres,
-        ageRatings = if (noAges) emptySet() else ageRatings,
+        ageRatings = if (OfflineFilterField.AgeRatings in unsupported) emptySet() else ageRatings,
         seasons = emptySet(), translates = emptySet(), userMarks = emptySet(), excludedUserMarks = emptySet(),
     ), unsupported)
 }
+
+private fun BrowseFilters.unsupportedOfflineFields(entries: List<OfflineAnimeEntry>): Set<OfflineFilterField> =
+    buildSet {
+        fun checkMetadata(
+            field: OfflineFilterField,
+            selected: Set<String>,
+            key: (String) -> String?,
+            value: (OfflineAnimeEntry) -> String,
+        ) {
+            if (selected.isEmpty()) return
+            if (selected.any { key(it) == null } || entries.any { key(value(it)) == null }) add(field)
+        }
+
+        checkMetadata(OfflineFilterField.Statuses, statuses, String::offlineStatusKey) {
+            it.details.status.ifBlank { it.anime.status }
+        }
+        checkMetadata(OfflineFilterField.Types, types, String::offlineTypeKey) {
+            it.details.type.ifBlank { it.anime.type }
+        }
+        if (missingGenreTags(entries)) add(OfflineFilterField.Genres)
+        checkMetadata(OfflineFilterField.AgeRatings, ageRatings, String::offlineAgeRatingKey) { it.details.minAge }
+        if (seasons.isNotEmpty()) add(OfflineFilterField.Seasons)
+        if (translates.isNotEmpty()) add(OfflineFilterField.Translations)
+        if (dependsOnUserMarks) add(OfflineFilterField.UserMarks)
+        if (sort == AnimeSort.Top || sort == AnimeSort.Random) add(OfflineFilterField.Sort)
+    }
+
+private fun BrowseFilters.missingGenreTags(entries: List<OfflineAnimeEntry>): Boolean =
+    (genres.isNotEmpty() || excludedGenres.isNotEmpty()) && entries.any {
+        it.details.genreTags.none { tag -> tag.value.isNotBlank() } && (it.details.genres.isNotEmpty() || it.anime.genres.isNotEmpty())
+    }
 
 fun List<OfflineAnimeEntry>.toOfflineFilterCatalog(): FilterCatalog = FilterCatalog(
     genres = flatMap { it.details.genreTags }.toDistinctFilterOptions(),

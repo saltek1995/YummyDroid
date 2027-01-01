@@ -100,42 +100,46 @@ class DetailsDownloadsFocusTest {
                 width = size
                 cutout = camera
             }
-            val name = compose.onNodeWithText(title).assertHasClickAction().getUnclippedBoundsInRoot()
-            val cover = compose.onNodeWithContentDescription(title).getUnclippedBoundsInRoot()
-            val play = action(watch).getUnclippedBoundsInRoot()
-            assertEquals(cover.top.value, name.top.value, 0.6f)
-            assertTrue(name.left >= cover.right + 7.4.dp)
-            assertEquals(cover.left.value, play.left.value, 0.6f)
-            assertTrue(play.top >= maxOf(cover.bottom, name.bottom) + 7.4.dp)
-            if (camera != null) assertTrue(minOf(cover.top, name.top) >= camera.bottom - 0.6.dp)
-
-            action(expand).performSemanticsAction(SemanticsActions.OnClick)
-            val expanded = compose.onNodeWithText(title).getUnclippedBoundsInRoot()
-            val alternate = compose.onNodeWithText("Violet Evergarden Gaiden:", substring = true, useUnmergedTree = true)
-                .getUnclippedBoundsInRoot()
-            val lines = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
-            compose.onNode(hasText(title) and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult),
-                useUnmergedTree = true)
-                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(lines) }
-            assertTrue(!lines.single().hasVisualOverflow)
-            assertEquals(title, lines.single().layoutInput.text.text)
-            val moved = compose.onNodeWithContentDescription(title).getUnclippedBoundsInRoot()
-            assertEquals(name.top, expanded.top)
-            assertEquals(cover.left, expanded.left)
-            assertEquals(name.right, expanded.right)
-            assertEquals(expanded.left, alternate.left)
-            assertTrue(alternate.right <= expanded.right && alternate.bottom <= expanded.bottom)
-            assertEquals(cover.left, moved.left)
-            assertEquals(cover.right, moved.right)
-            assertEquals((cover.bottom - cover.top).value, (moved.bottom - moved.top).value, 0.6f)
-            assertTrue(moved.top >= expanded.bottom + 11.4.dp)
-            val expandedPlay = action(watch).getUnclippedBoundsInRoot()
-            assertTrue(expandedPlay.top >= moved.bottom + 15.4.dp && expandedPlay.top > play.top)
-            action(collapse).performSemanticsAction(SemanticsActions.OnClick)
-            assertEquals(cover, compose.onNodeWithContentDescription(title).getUnclippedBoundsInRoot())
-            assertEquals(name, compose.onNodeWithText(title).getUnclippedBoundsInRoot())
-            assertEquals(play, action(watch).getUnclippedBoundsInRoot())
+            checkTitleExpansion(title, camera, watch, expand, collapse)
         }
+    }
+
+    private fun checkTitleExpansion(title: String, camera: TopCutout?, watch: String, expand: String, collapse: String) {
+        val name = compose.onNodeWithText(title).assertHasClickAction().getUnclippedBoundsInRoot()
+        val cover = compose.onNodeWithContentDescription(title).getUnclippedBoundsInRoot()
+        val play = action(watch).getUnclippedBoundsInRoot()
+        assertEquals(cover.top.value, name.top.value, 0.6f)
+        assertTrue(name.left >= cover.right + 7.4.dp)
+        assertEquals(cover.left.value, play.left.value, 0.6f)
+        assertTrue(play.top >= maxOf(cover.bottom, name.bottom) + 7.4.dp)
+        if (camera != null) assertTrue(minOf(cover.top, name.top) >= camera.bottom - 0.6.dp)
+
+        action(expand).performSemanticsAction(SemanticsActions.OnClick)
+        val expanded = compose.onNodeWithText(title).getUnclippedBoundsInRoot()
+        val alternate = compose.onNodeWithText("Violet Evergarden Gaiden:", substring = true, useUnmergedTree = true)
+            .getUnclippedBoundsInRoot()
+        val lines = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        compose.onNode(hasText(title) and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult),
+            useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(lines) }
+        assertTrue(!lines.single().hasVisualOverflow)
+        assertEquals(title, lines.single().layoutInput.text.text)
+        val moved = compose.onNodeWithContentDescription(title).getUnclippedBoundsInRoot()
+        assertEquals(name.top, expanded.top)
+        assertEquals(cover.left, expanded.left)
+        assertEquals(name.right, expanded.right)
+        assertEquals(expanded.left, alternate.left)
+        assertTrue(alternate.right <= expanded.right && alternate.bottom <= expanded.bottom)
+        assertEquals(cover.left, moved.left)
+        assertEquals(cover.right, moved.right)
+        assertEquals((cover.bottom - cover.top).value, (moved.bottom - moved.top).value, 0.6f)
+        assertTrue(moved.top >= expanded.bottom + 11.4.dp)
+        val expandedPlay = action(watch).getUnclippedBoundsInRoot()
+        assertTrue(expandedPlay.top >= moved.bottom + 15.4.dp && expandedPlay.top > play.top)
+        action(collapse).performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(cover, compose.onNodeWithContentDescription(title).getUnclippedBoundsInRoot())
+        assertEquals(name, compose.onNodeWithText(title).getUnclippedBoundsInRoot())
+        assertEquals(play, action(watch).getUnclippedBoundsInRoot())
     }
 
     @Composable
@@ -348,6 +352,12 @@ class DetailsDownloadsFocusTest {
             }
         }
         compose.waitForIdle()
+        verifyWideOverview(watch, reset, views, description) { description = it }
+    }
+
+    private fun verifyWideOverview(
+        watch: String, reset: String, views: String, shortText: String, setDescription: (String) -> Unit,
+    ) {
         val line = listOf(views, "Вышло 3 из 12", "Доступно 80").map {
             compose.onNodeWithText(it, useUnmergedTree = true).getUnclippedBoundsInRoot()
         }
@@ -369,8 +379,8 @@ class DetailsDownloadsFocusTest {
         assertEquals(8f, (controls.top - play.bottom).value, 0.6f)
         val headerBottom = maxOf(controls.bottom, poster.bottom)
         val longText = (1..150).joinToString(" ") { "Word$it" } + "\n\nLast paragraph."
-        for (text in listOf(description, longText)) {
-            compose.runOnIdle { description = text }
+        for (text in listOf(shortText, longText)) {
+            compose.runOnIdle { setDescription(text) }
             val overview = compose.onNodeWithText("Об аниме").getUnclippedBoundsInRoot()
             val genre = action("Фэнтези").getUnclippedBoundsInRoot()
             val studio = action("Horizon").getUnclippedBoundsInRoot()
@@ -387,6 +397,10 @@ class DetailsDownloadsFocusTest {
             assertEquals(controls, action(reset).getUnclippedBoundsInRoot())
             assertEquals(poster, compose.onNodeWithContentDescription("Fixture").getUnclippedBoundsInRoot())
         }
+        verifySynopsisExpansion(longText)
+    }
+
+    private fun verifySynopsisExpansion(longText: String) {
         compose.onAllNodes(
             hasText(longText) and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult),
             useUnmergedTree = true,
@@ -529,13 +543,35 @@ class DetailsDownloadsFocusTest {
     @Test fun emptyDownloadsReleasesInterruptedPagerTransition() = checkDownloadsTabs(true)
 
     private fun checkDownloadsTabs(interruptedTransition: Boolean) {
+        val fixture = DownloadsTabs()
+        compose.setContent { fixture.Content(interruptedTransition) }
+        with(fixture) {
+            compose.runOnIdle { entries.value = LoadState.Ready(emptyList()) }
+            val empty = compose.onNode(isFocused() and hasText(emptyText))
+            empty.assertExists().performKeyInput { keyDown(Key.DirectionUp); keyUp(Key.DirectionUp) }
+            compose.onNodeWithContentDescription(downloadsText).assertIsFocused()
+            compose.onNodeWithContentDescription(downloadsText).performKeyInput { keyDown(Key.DirectionLeft); keyUp(Key.DirectionLeft) }
+            compose.onNodeWithContentDescription(scheduleText).assertIsFocused()
+            compose.onNodeWithContentDescription(scheduleText).performKeyInput { keyDown(Key.Enter); keyUp(Key.Enter) }
+            compose.runOnIdle { assertEquals(BrowseSection.Schedule, selected) }
+            compose.onNodeWithTag("settings").performSemanticsAction(SemanticsActions.RequestFocus)
+            compose.onNodeWithTag("settings").performKeyInput { keyDown(Key.DirectionDown); keyUp(Key.DirectionDown) }
+            compose.onNodeWithContentDescription(downloadsText).assertIsFocused()
+            compose.runOnIdle { nonce.longValue++ }
+            empty.assertExists()
+        }
+    }
+
+    private class DownloadsTabs {
         var emptyText = ""
         var downloadsText = ""
         var scheduleText = ""
         var selected: BrowseSection? = null
         val entries = mutableStateOf<LoadState<List<OfflineAnimeEntry>>>(LoadState.Loading)
         val nonce = mutableLongStateOf(1L)
-        compose.setContent {
+
+        @Composable
+        fun Content(interruptedTransition: Boolean) {
             val mode = LocalInputModeManager.current
             LaunchedEffect(Unit) { mode.requestInputMode(InputMode.Keyboard) }
             CompositionLocalProvider(LocalAppNavigationController provides remember { AppNavigationController() }) {
@@ -581,19 +617,6 @@ class DetailsDownloadsFocusTest {
                 }
             }
         }
-        compose.runOnIdle { entries.value = LoadState.Ready(emptyList()) }
-        val empty = compose.onNode(isFocused() and hasText(emptyText))
-        empty.assertExists().performKeyInput { keyDown(Key.DirectionUp); keyUp(Key.DirectionUp) }
-        compose.onNodeWithContentDescription(downloadsText).assertIsFocused()
-        compose.onNodeWithContentDescription(downloadsText).performKeyInput { keyDown(Key.DirectionLeft); keyUp(Key.DirectionLeft) }
-        compose.onNodeWithContentDescription(scheduleText).assertIsFocused()
-        compose.onNodeWithContentDescription(scheduleText).performKeyInput { keyDown(Key.Enter); keyUp(Key.Enter) }
-        compose.runOnIdle { assertEquals(BrowseSection.Schedule, selected) }
-        compose.onNodeWithTag("settings").performSemanticsAction(SemanticsActions.RequestFocus)
-        compose.onNodeWithTag("settings").performKeyInput { keyDown(Key.DirectionDown); keyUp(Key.DirectionDown) }
-        compose.onNodeWithContentDescription(downloadsText).assertIsFocused()
-        compose.runOnIdle { nonce.longValue++ }
-        empty.assertExists()
     }
 
     @Test fun swipeFromScheduleToDownloadsAndBack() {
@@ -761,7 +784,7 @@ class DetailsDownloadsFocusTest {
             val card = compose.onNodeWithTag("card").fetchSemanticsNode().boundsInRoot
             val mark = compose.onNodeWithContentDescription(status).fetchSemanticsNode().boundsInRoot
             val favorite = compose.onNodeWithContentDescription(favorites).fetchSemanticsNode().boundsInRoot
-            val stats = compose.onNodeWithContentDescription(ratingAccessibilityDescription(formatRating(9.2), null))
+            val stats = compose.onNodeWithContentDescription("Общая оценка: 9.2. Вы ещё не оценили")
                 .fetchSemanticsNode().boundsInRoot
             assertEquals(mark.center.x, favorite.center.x, 1f)
             assertEquals(card.right - mark.right, mark.top - card.top, 2f)
@@ -976,13 +999,8 @@ private fun actions(reset: () -> Unit) = DetailsHeroActions(
 )
 
 private fun model(hasVideo: Boolean, progress: Boolean) = DetailsHeroModel(
-    details = AnimeDetails(
-        id = 1, title = "Fixture", otherTitles = emptyList(), description = "", posterUrl = "fixture:poster",
-        backdropUrl = null, year = null, rating = null, views = 0, status = "", type = "", minAge = "",
-        genreTags = emptyList(), genres = emptyList(), episodeSummary = "", episodeAired = 1,
-        episodeCount = 1, nextEpisodeText = "", durationSeconds = 0, ratingDetails = RatingDetails(),
-        studios = emptyList(), creators = emptyList(), original = "", commentsCount = 0, listsCount = 0,
-        translations = emptyList(), relatedAnime = emptyList(), screenshots = emptyList(), blockedIn = emptyList(),
+    details = focusTestDetails(1).copy(
+        title = "Fixture", posterUrl = "fixture:poster", episodeAired = 1, episodeCount = 1,
     ),
     interactive = true, activeFocusRequestNonce = 0L,
     watchVideo = if (hasVideo) VideoVariant(

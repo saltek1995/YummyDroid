@@ -1,5 +1,6 @@
 package me.yummydroid.app.ui
 
+import java.awt.Component
 import java.awt.KeyboardFocusManager
 import java.io.File
 import java.io.IOException
@@ -75,10 +76,14 @@ internal class DesktopExportFolder(
     }
 }
 
-internal fun chooseDesktopExportDirectory(title: String, initial: File?): File? {
+internal fun chooseDesktopExportDirectory(
+    title: String,
+    initial: File?,
+    showDialog: (JFileChooser, Component?) -> Int = JFileChooser::showOpenDialog,
+): File? {
     if (!SwingUtilities.isEventDispatchThread()) {
         var result: File? = null
-        SwingUtilities.invokeAndWait { result = chooseDesktopExportDirectory(title, initial) }
+        SwingUtilities.invokeAndWait { result = chooseDesktopExportDirectory(title, initial, showDialog) }
         return result
     }
     val owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow
@@ -87,7 +92,7 @@ internal fun chooseDesktopExportDirectory(title: String, initial: File?): File? 
         fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
         isAcceptAllFileFilterUsed = false
     }
-    return when (picker.showOpenDialog(owner)) {
+    return when (showDialog(picker, owner)) {
         JFileChooser.APPROVE_OPTION -> checkNotNull(picker.selectedFile)
         JFileChooser.CANCEL_OPTION -> null
         else -> throw IOException()

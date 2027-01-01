@@ -173,6 +173,30 @@ class ClientOfflineAccountActionsTest {
     }
 
     @Test
+    fun confirmationCanReplaceTheNextEditAndRefillAnEmptyQueueFromAnotherHandle() = runBlocking {
+        val first = ListMark(10, null)
+        val replacement = Favorite(10, false)
+        val added = Rating(10, 4)
+        val sent = mutableListOf<OfflineAccountAction>()
+        val replay = ClientOfflineAccountActions(directory, { session }, api, mutate = { _, action, _ ->
+            sent += action
+            null
+        })
+        replay.enqueue(1, first)
+        replay.enqueueFavorite(1, 10, true)
+        val other = queue()
+        assertEquals(0, replay.flush(1) { edit, _ ->
+            when (edit) {
+                first -> other.enqueue(1, replacement)
+                replacement -> other.enqueue(1, added)
+                else -> Unit
+            }
+        })
+        assertEquals(listOf(first, replacement, added), sent)
+        assertTrue(other.pending(1).isEmpty())
+    }
+
+    @Test
     fun networkFailuresCanBeDeferredButCancellationRejectionAndCommittedWritesCannot() {
         for (error in listOf(UnknownHostException(), SocketException(), SocketTimeoutException(), EOFException())) {
             assertTrue(IOException(error).canDeferAccountEdit())

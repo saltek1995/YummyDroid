@@ -6,14 +6,15 @@ import kotlin.test.assertEquals
 class HlsDownloadProgressTest {
     @Test
     fun progressUsesCompletedSegmentFractionAndSessionSpeed() {
-        val progress = hlsSegmentDownloadProgress(
-            nextSegmentIndex = 2,
+        val progress = SegmentDownloadProgress(
             segmentCount = 4,
+            qualityTitle = "1080p",
+            voiceTitle = "Voice",
+        ).snapshot(
+            completedSegments = 2f,
             downloadedBytes = 8_000L,
             sessionDownloadedBytes = 3_000L,
             elapsedMs = 2_000L,
-            qualityTitle = "1080p",
-            voiceTitle = "Voice",
         )
 
         assertEquals(0.5f, progress.fraction)
@@ -26,8 +27,11 @@ class HlsDownloadProgressTest {
 
     @Test
     fun fractionAndElapsedTimeAreSafelyBounded() {
-        assertEquals(1f, hlsSegmentDownloadProgress(5, 4, 0, 10, 0, "Auto", "Voice").fraction)
-        assertEquals(10_000L, hlsSegmentDownloadProgress(1, 0, 0, 10, 0, "Auto", "Voice").bytesPerSecond)
-        assertEquals(0f, hlsSegmentDownloadProgress(1, 0, 0, 10, 0, "Auto", "Voice").fraction)
+        val progress = SegmentDownloadProgress(4, "Auto", "Voice")
+        assertEquals(1f, progress.snapshot(5f, 0, 10, 0).fraction)
+        assertEquals(0.375f, progress.snapshot(1.5f, 0, 10, 0).fraction)
+        val empty = SegmentDownloadProgress(0, "Auto", "Voice").snapshot(1f, 0, 10, 0)
+        assertEquals(10_000L, empty.bytesPerSecond)
+        assertEquals(0f, empty.fraction)
     }
 }

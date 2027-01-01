@@ -445,29 +445,21 @@ internal data class ScheduleCalendarTargetScrollRequest(
 internal fun scheduleCalendarTargetScrollAnchor(
     request: ScheduleCalendarTargetScrollRequest,
 ): ScheduleCalendarScrollAnchor? {
-    val visible = request.visibleItems.sortedBy { item -> item.index }
-    val target = visible.firstOrNull { item -> item.index == request.targetIndex }
+    val visible = request.visibleItems
+    val target = visible.firstOrNull { it.index == request.targetIndex }
     if (target != null) {
-        val targetEndPx = target.offsetPx + target.sizePx
-        if (target.offsetPx >= request.viewportStartPx && targetEndPx <= request.viewportEndPx) return null
         return when {
             target.offsetPx < request.viewportStartPx -> ScheduleCalendarScrollAnchor.Start
-            targetEndPx > request.viewportEndPx -> ScheduleCalendarScrollAnchor.End
-            request.direction > 0 -> ScheduleCalendarScrollAnchor.End
-            else -> ScheduleCalendarScrollAnchor.Start
+            target.offsetPx + target.sizePx > request.viewportEndPx -> ScheduleCalendarScrollAnchor.End
+            else -> null
         }
     }
-    val first = visible.firstOrNull() ?: return if (request.direction > 0) {
-        ScheduleCalendarScrollAnchor.End
-    } else {
-        ScheduleCalendarScrollAnchor.Start
-    }
-    val last = visible.last()
+    val direction = if (request.direction > 0) ScheduleCalendarScrollAnchor.End else ScheduleCalendarScrollAnchor.Start
+    if (visible.isEmpty()) return direction
     return when {
-        request.targetIndex <= first.index -> ScheduleCalendarScrollAnchor.Start
-        request.targetIndex >= last.index -> ScheduleCalendarScrollAnchor.End
-        request.direction > 0 -> ScheduleCalendarScrollAnchor.End
-        else -> ScheduleCalendarScrollAnchor.Start
+        request.targetIndex < visible.minOf { it.index } -> ScheduleCalendarScrollAnchor.Start
+        request.targetIndex > visible.maxOf { it.index } -> ScheduleCalendarScrollAnchor.End
+        else -> direction
     }
 }
 

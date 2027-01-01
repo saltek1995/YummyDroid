@@ -1,5 +1,6 @@
 package me.yummydroid.app.ui
 
+import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -7,17 +8,19 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import me.yummydroid.app.LibraryIndexUpdate
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableLongState
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -30,12 +33,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import me.yummydroid.app.BrowseSection
 import me.yummydroid.app.CatalogLoad
+import me.yummydroid.app.LibraryGridPosition
+import me.yummydroid.app.LibraryIndexUpdate
 import me.yummydroid.app.LibraryPreferenceStorage
-import me.yummydroid.app.LibrarySection
 import me.yummydroid.app.LibraryPreferences
+import me.yummydroid.app.LibrarySection
 import me.yummydroid.app.LibrarySelection
-import me.yummydroid.app.librarySectionCache
 import me.yummydroid.app.LoadState
+import me.yummydroid.app.PagingUiState
 import me.yummydroid.app.R
 import me.yummydroid.app.YummyDroidUiState
 import me.yummydroid.app.blocksLibraryImport
@@ -45,9 +50,13 @@ import me.yummydroid.app.data.BrowseFilters
 import me.yummydroid.app.data.OfflineAccountAction
 import me.yummydroid.app.data.RepositoryContent
 import me.yummydroid.app.data.UserAnimeMark
+import me.yummydroid.app.data.YummyAnimeRepository
+import me.yummydroid.app.librarySectionCache
 import me.yummydroid.app.readOfflineLibrary
 import me.yummydroid.app.readyListOrEmpty
 import me.yummydroid.app.unfinishedHistory
+
+private typealias LibraryPageLoader = suspend (BrowseFilters, Int, Int) -> RepositoryContent<List<Anime>>
 
 @Composable
 internal fun LibraryDialog(
@@ -60,25 +69,146 @@ internal fun LibraryDialog(
     onLibraryMarkChanged: (Long, Long, UserAnimeMark) -> Unit = { _, _, _ -> },
     initialSection: LibrarySection? = null,
 ): Unit = key(state.auth.profile?.id) {
-    val profile = state.auth.profile
-    val context = LocalContext.current
-    val storage = remember(context) { LibraryPreferenceStorage(context) }
-    var settings by remember(storage) { mutableStateOf(storage.load(profile?.id)) }
-    val order = remember(settings.order, state.forcedOfflineMode) { settings.sections(state.forcedOfflineMode) }
-    var selected by rememberSaveable(initialSection) {
-        mutableStateOf((initialSection ?: storage.initialSection(profile?.id, settings)).name)
-    }
-    val section = order.find { it.name == selected } ?: storage.initialSection(profile?.id, settings)
-    var unfinishedOnly by rememberSaveable { mutableStateOf(state.historyFilters.unfinishedOnly) }
-    val grids = rememberSaveableStateHolder()
-    val gridTabs = remember(order) { GridTabFocus() }
-    val tabs = remember { LibrarySection.entries.associateWith { FocusRequester() } }
-    var gridFocus by rememberSaveable { mutableLongStateOf(0L) }
-    var nextGridRequest by rememberSaveable { mutableLongStateOf(1L) }
-    fun enterGrid() { gridFocus = nextGridRequest++ }
+    val tabs = rememberLibraryTabs(state, initialSection)
     val retainGrids = LocalClientInput.current.keepAdjacentPages
     val repository = LocalCommunity.current?.repository
+    val source = rememberLibrarySource(state, tabs, loadPage, onLibraryIndex)
+    val transfer = source.transfer(repository, onLibraryMarkChanged)
+    CatalogPage(title = uiText(UiStringKey.Library), onBack = onDismiss) { pageWidth ->
+        val inset = Modifier.fillMaxWidth().padding(horizontal = shelfHorizontalPadding(pageWidth))
+        val touch = browseUsesTouchInput()
+        val gridRequest = if (touch) 0L else tabs.gridFocus
+        LibraryScreen(
+            modifier = inset.cancelGridTabEntryOnInput(tabs.gridTabs),
+            settings = tabs.settings, section = tabs.section, order = tabs.order,
+            tabs = tabs.requesters, focusTabs = gridRequest == 0L,
+            unfinishedOnly = tabs.unfinishedOnly,
+            onUnfinishedChange = { tabs.unfinishedOnly = it },
+            transfer = transfer,
+            onRefresh = source::reload,
+            onSelect = { tabs.change(target = it) },
+            onEnterGrid = tabs::enterGrid,
+            onApply = { tabs.change(preferences = it) },
+        ) { settled, step ->
+            LibraryPageHost(tabs.section, source.pages, retainGrids && source.online, settled) { pageSection, active ->
+                tabs.GridPage(
+                    inset, source, pageSection, active, gridRequest, step, onOpenCatalog,
+                    onOpenAnime = {
+                        if (touch) tabs.gridFocus = 0L else tabs.enterGrid()
+                        onOpenAnime(it)
+                    },
+                )
+            }
+        }
+    }
+}
+
+private class LibraryTabState(
+    val storage: LibraryPreferenceStorage,
+    val section: LibrarySection,
+    val order: List<LibrarySection>,
+    val grids: SaveableStateHolder,
+    val gridTabs: GridTabFocus,
+    val requesters: Map<LibrarySection, FocusRequester>,
+    settings: MutableState<LibraryPreferences>,
+    private val selected: MutableState<String>,
+    unfinishedOnly: MutableState<Boolean>,
+    gridFocus: MutableLongState,
+    nextGridRequest: MutableLongState,
+    private val viewer: Long?,
+    private val offline: Boolean,
+) {
+    var settings by settings
+        private set
+    var unfinishedOnly by unfinishedOnly
+    var gridFocus by gridFocus
+    private var nextGridRequest by nextGridRequest
+    private val selection = LibrarySelection(this.settings, section)
+
+    fun enterGrid() { gridFocus = nextGridRequest++ }
+
+    fun change(target: LibrarySection = section, preferences: LibraryPreferences = settings) {
+        val change = selection.change(target, preferences, offline) ?: return
+        if (section != target || change.resetGrid) gridFocus = 0L
+        if (change.saveSettings) storage.save(viewer, preferences)
+        if (change.saveSection) storage.saveSection(viewer, target)
+        selected.value = target.name
+        settings = preferences
+    }
+}
+
+@Composable
+private fun rememberLibraryTabs(state: YummyDroidUiState, initialSection: LibrarySection?): LibraryTabState {
+    val viewer = state.auth.profile?.id
+    val context = LocalContext.current
+    val storage = remember(context) { LibraryPreferenceStorage(context) }
+    val settings = remember(storage) { mutableStateOf(storage.load(viewer)) }
+    val order = remember(settings.value.order, state.forcedOfflineMode) { settings.value.sections(state.forcedOfflineMode) }
+    val selected = rememberSaveable(initialSection) {
+        mutableStateOf((initialSection ?: storage.initialSection(viewer, settings.value)).name)
+    }
+    val section = order.find { it.name == selected.value } ?: storage.initialSection(viewer, settings.value)
+    val unfinishedOnly = rememberSaveable { mutableStateOf(state.historyFilters.unfinishedOnly) }
+    val grids = rememberSaveableStateHolder()
+    val gridTabs = remember(order) { GridTabFocus() }
+    val requesters = remember { LibrarySection.entries.associateWith { FocusRequester() } }
+    val gridFocus = rememberSaveable { mutableLongStateOf(0L) }
+    val nextGridRequest = rememberSaveable { mutableLongStateOf(1L) }
+    return LibraryTabState(
+        storage, section, order, grids, gridTabs, requesters,
+        settings, selected, unfinishedOnly, gridFocus, nextGridRequest, viewer, state.forcedOfflineMode,
+    )
+}
+
+private class LibrarySource(
+    val state: YummyDroidUiState,
+    val pages: LibraryTabPages,
+    val loadPage: LibraryPageLoader?,
+    val refreshes: MutableMap<LibrarySection, Int>,
+    private val section: LibrarySection,
+    private val refresh: Int,
+    private val fallback: MutableState<Boolean>,
+) {
+    val online get() = loadPage != null && !fallback.value && !state.auth.loading
+
+    fun reload() {
+        refreshes[section] = refresh + 1
+    }
+
+    fun useOfflineCopy() {
+        // Connectivity may lag behind the repository's offline response.
+        pages.clear()
+        fallback.value = true
+    }
+
+    fun transfer(
+        repository: YummyAnimeRepository?,
+        onMarkChanged: (Long, Long, UserAnimeMark) -> Unit,
+    ): LibraryTransferAccess? {
+        val profile = state.auth.profile ?: return null
+        if (!online || repository == null) return null
+        return LibraryTransferAccess(state.contentContext(), pages) { dismiss ->
+            LibraryTransferDialog(
+                repository = repository,
+                profile = profile,
+                importBlocked = state.accountEdits.blocksLibraryImport,
+                onMarkChanged = onMarkChanged,
+                onDismiss = dismiss,
+            )
+        }
+    }
+}
+
+@Composable
+private fun rememberLibrarySource(
+    state: YummyDroidUiState,
+    tabs: LibraryTabState,
+    loadPage: LibraryPageLoader?,
+    onLibraryIndex: LibraryIndexUpdate?,
+): LibrarySource {
     val onlineLoad = loadPage?.takeUnless { state.forcedOfflineMode || state.networkUnavailable }
+    val settings = tabs.settings
+    val section = tabs.section
     // A new viewer, sort or set of edits must not inherit another visit’s results.
     val pages = remember(
         state.contentContext(), onlineLoad == null, state.auth.loading, settings.sort, settings.reverse,
@@ -86,85 +216,43 @@ internal fun LibraryDialog(
     ) { LibraryTabPages(context = state.contentContext(), onIndex = onLibraryIndex) }
     val refreshes = remember { mutableStateMapOf<LibrarySection, Int>() }
     val refresh = refreshes[section] ?: 0
-    fun reload() {
-        refreshes[section] = refresh + 1
-    }
-    var fallback by remember(state.contentContext(), settings.gridKey(section), refresh, onlineLoad == null) {
+    val fallback = remember(state.contentContext(), settings.gridKey(section), refresh, onlineLoad == null) {
         mutableStateOf(false)
     }
-    val transferAvailable = profile != null && !state.auth.loading && repository != null && onlineLoad != null && !fallback
-    val selection = LibrarySelection(settings, section)
-    fun change(target: LibrarySection = section, preferences: LibraryPreferences = settings) {
-        val change = selection.change(target, preferences, state.forcedOfflineMode) ?: return
-        if (section != target || change.resetGrid) gridFocus = 0L
-        if (change.saveSettings) storage.save(profile?.id, preferences)
-        if (change.saveSection) storage.saveSection(profile?.id, target)
-        selected = target.name
-        settings = preferences
-    }
-    CatalogPage(title = uiText(UiStringKey.Library), onBack = onDismiss) { pageWidth ->
-        val inset = Modifier.fillMaxWidth().padding(horizontal = shelfHorizontalPadding(pageWidth))
-        val touch = browseUsesTouchInput()
-        val gridRequest = if (touch) 0L else gridFocus
-        LibraryScreen(
-            modifier = inset.cancelGridTabEntryOnInput(gridTabs),
-            settings = settings, section = section, order = order,
-            tabs = tabs, focusTabs = gridRequest == 0L,
-            unfinishedOnly = unfinishedOnly,
-            onUnfinishedChange = { unfinishedOnly = it },
-            transfer = if (transferAvailable) LibraryTransferAccess(state.contentContext(), pages) { dismiss ->
-                LibraryTransferDialog(
-                    repository = checkNotNull(repository),
-                    profile = checkNotNull(profile),
-                    importBlocked = state.accountEdits.blocksLibraryImport,
-                    onMarkChanged = onLibraryMarkChanged,
-                    onDismiss = dismiss,
-                )
-            } else null,
-            onRefresh = ::reload,
-            onSelect = { change(target = it) },
-            onEnterGrid = ::enterGrid,
-            onApply = { change(preferences = it) },
-        ) { settled, step ->
-            LibraryPageHost(
-                section, pages, retainGrids && onlineLoad != null && !fallback && !state.auth.loading, settled,
-            ) { pageSection, active ->
-                val filterHistory = pageSection == LibrarySection.OfflineHistory && unfinishedOnly
-                val gridKey = if (filterHistory) "${pageSection.name}:unfinished" else settings.gridKey(pageSection)
-                grids.SaveableStateProvider(gridKey) {
-                    LibraryGrid(
-                        modifier = inset,
-                        state = state,
-                        selection = LibrarySelection(settings, pageSection),
-                        active = active,
-                        pages = pages,
-                        storage = storage,
-                        gridKey = gridKey,
-                        filters = remember(pageSection, settings.sort, settings.reverse) { settings.filters(pageSection) },
-                        refresh = refreshes[pageSection] ?: 0,
-                        gridFocus = if (active) gridRequest else 0L,
-                        gridTab = remember(gridTabs, pageSection) { GridTabPage(gridTabs, order.indexOf(pageSection)) },
-                        loadPage = onlineLoad,
-                        unfinishedOnly = filterHistory,
-                        onOfflineFallback = {
-                            // Connectivity may lag behind the repository's offline response.
-                            pages.clear()
-                            fallback = true
-                        },
-                        onRetry = ::reload,
-                        onOpenCatalog = onOpenCatalog,
-                        onExitUp = { tabs.getValue(section).requestFocusSafely() },
-                        onExitHorizontal = { direction ->
-                            step(if (direction == VisualGridDirection.Left) -1 else 1)
-                        },
-                        onOpenAnime = {
-                            if (touch) gridFocus = 0L else enterGrid()
-                            onOpenAnime(it)
-                        },
-                    )
-                }
-            }
-        }
+    return LibrarySource(state, pages, onlineLoad, refreshes, section, refresh, fallback)
+}
+
+@Composable
+private fun LibraryTabState.GridPage(
+    modifier: Modifier,
+    source: LibrarySource,
+    pageSection: LibrarySection,
+    active: Boolean,
+    gridRequest: Long,
+    step: (Int) -> Boolean,
+    onOpenCatalog: (() -> Unit)?,
+    onOpenAnime: (Long) -> Unit,
+) {
+    val filterHistory = pageSection == LibrarySection.OfflineHistory && unfinishedOnly
+    val gridKey = if (filterHistory) "${pageSection.name}:unfinished" else settings.gridKey(pageSection)
+    grids.SaveableStateProvider(gridKey) {
+        LibraryGrid(
+            modifier = modifier,
+            source = source,
+            selection = LibrarySelection(settings, pageSection),
+            active = active,
+            storage = storage,
+            gridKey = gridKey,
+            filters = remember(pageSection, settings.sort, settings.reverse) { settings.filters(pageSection) },
+            refresh = source.refreshes[pageSection] ?: 0,
+            gridFocus = if (active) gridRequest else 0L,
+            gridTab = remember(gridTabs, pageSection) { GridTabPage(gridTabs, order.indexOf(pageSection)) },
+            unfinishedOnly = filterHistory,
+            onOpenCatalog = onOpenCatalog,
+            onExitUp = { requesters.getValue(section).requestFocusSafely() },
+            onExitHorizontal = { direction -> step(if (direction == VisualGridDirection.Left) -1 else 1) },
+            onOpenAnime = onOpenAnime,
+        )
     }
 }
 
@@ -204,8 +292,7 @@ internal fun retainedLibrarySections(
 @Composable
 private fun LibraryGrid(
     modifier: Modifier,
-    state: YummyDroidUiState,
-    pages: LibraryTabPages,
+    source: LibrarySource,
     selection: LibrarySelection,
     active: Boolean,
     storage: LibraryPreferenceStorage,
@@ -214,16 +301,13 @@ private fun LibraryGrid(
     refresh: Int,
     gridFocus: Long,
     gridTab: GridTabPage,
-    loadPage: (suspend (BrowseFilters, Int, Int) -> RepositoryContent<List<Anime>>)?,
     unfinishedOnly: Boolean,
-    onOfflineFallback: () -> Unit,
     onOpenCatalog: (() -> Unit)?,
-    onRetry: () -> Unit,
     onExitUp: () -> Boolean,
     onExitHorizontal: (VisualGridDirection) -> Boolean,
     onOpenAnime: (Long) -> Unit,
 ) {
-    val section = selection.section
+    val state = source.state
     val context = state.contentContext()
     val viewer = context.profileId
     val initial = remember(storage, viewer, gridKey) { storage.position(viewer, gridKey) }
@@ -234,32 +318,71 @@ private fun LibraryGrid(
     val offlineMessage = uiText(R.string.ui_offline_mode_unavailable)
     val incompleteMessage = uiText(R.string.library_incomplete)
     val edits = state.accountEdits.pending
-    val pending = filters != null && edits.any { it !is OfflineAccountAction.Rating }
     // A changed mark invalidates other tabs, without restarting this visit for every edit in a batch.
-    val visit = remember(context, gridKey, loadPage == null, state.auth.loading) {
-        LibraryVisit(context, selection, viewport, pages, edits)
+    val visit = remember(context, gridKey, source.loadPage == null, state.auth.loading) {
+        LibraryVisit(context, selection, viewport, source.pages, edits)
     }
     val initialRefresh = remember(visit) { refresh }
-    var request by remember(visit, refresh) {
+    val request = remember(visit, refresh) {
         mutableStateOf<CatalogLoad?>(if (initialRefresh == refresh) CatalogLoad.Enter else CatalogLoad.Refresh)
     }
+    val data = LibraryGridData(source, visit, app, filters, refresh, active, request)
+    data.LoadPageEffect(offlineMessage, incompleteMessage)
+    data.EditsEffect()
+    data.OfflineLibraryEffect()
+    val content = data.gridItems(unfinishedOnly)
+    val canPage = active && LocalUiControlEffectsEnabled.current
+    val paging = visit.paging(canPage && !data.offline)
+    data.TrackViewport(viewport, content, paging, gridFocus, gridTab, canPage, onExitUp) {
+        storage.savePosition(viewer, gridKey, it)
+    }
+    data.GridContent(
+        modifier, viewport, content, paging, gridFocus, gridTab, unfinishedOnly, incompleteMessage,
+        onOpenCatalog, onExitUp, onExitHorizontal, onOpenAnime,
+    )
+}
+
+private class LibraryGridData(
+    val source: LibrarySource,
+    val visit: LibraryVisit,
+    val app: Context,
+    val filters: BrowseFilters?,
+    val refresh: Int,
+    val active: Boolean,
+    request: MutableState<CatalogLoad?>,
+) {
+    val state = source.state
+    val section = visit.selection.section
+    val loadPage = source.loadPage
+    val saved = visit.saved
+    val page = visit.page
+    val offline = loadPage == null || saved != null
+    val showEditNotice = offline || (filters != null && state.accountEdits.pending.any { it !is OfflineAccountAction.Rating })
+    val partial = if (offline) saved?.partial != false else page.incomplete || page.paging.canLoadMore
+    var request by request
+
     suspend fun readOffline() = withContext(Dispatchers.IO) { state.readOfflineLibrary(app, section, filters) }
+}
+
+@Composable
+private fun LibraryGridData.LoadPageEffect(offlineMessage: String, incompleteMessage: String) {
     LaunchedEffect(visit, active, refresh, request) {
         val action = request ?: return@LaunchedEffect
-        if (!active || loadPage == null || filters == null || state.auth.loading) return@LaunchedEffect
+        if (!active || state.auth.loading) return@LaunchedEffect
+        if (loadPage == null || filters == null) return@LaunchedEffect
         var consumed = false
         try {
             visit.load(
-                action, loadPage, offlineMessage, incompleteMessage, ::readOffline,
+                action, loadPage, offlineMessage, incompleteMessage, this@LoadPageEffect::readOffline,
                 save = { next, marks ->
                     withContext(Dispatchers.IO) {
-                        app.librarySectionCache().save(context, section, filters, next, marks ?: state.cardAnimeMarks)
+                        app.librarySectionCache().save(visit.context, section, filters, next, marks ?: state.cardAnimeMarks)
                     }
                 },
-                refreshPages = pages,
+                refreshPages = source.pages,
                 onResult = {
                     consumed = true
-                    if (visit.saved != null) onOfflineFallback()
+                    if (visit.saved != null) source.useOfflineCopy()
                 },
             )
         } finally {
@@ -267,32 +390,53 @@ private fun LibraryGrid(
             if (consumed) request = null
         }
     }
+}
+
+@Composable
+private fun LibraryGridData.EditsEffect() {
+    val edits = state.accountEdits.pending
     LaunchedEffect(visit, active, edits, visit.busy) {
-        if (!active || visit.busy || filters == null || loadPage == null) return@LaunchedEffect
+        if (!active || visit.busy) return@LaunchedEffect
+        if (filters == null || loadPage == null) return@LaunchedEffect
         when (visit.editsChanged(edits)) {
-            LibraryVisit.EditChange.Refresh -> onRetry()
-            LibraryVisit.EditChange.Project -> visit.project(read = ::readOffline)
+            LibraryVisit.EditChange.Refresh -> source.reload()
+            LibraryVisit.EditChange.Project -> visit.project(read = this@EditsEffect::readOffline)
             LibraryVisit.EditChange.None -> Unit
         }
     }
+}
+
+@Composable
+private fun LibraryGridData.OfflineLibraryEffect() {
+    val edits = state.accountEdits.pending
     LaunchedEffect(
         visit, active, refresh, state.historyAnime, state.historyProgress, state.offlineEntries,
         state.cardAnimeMarks, state.cardAnimeMarksComplete, if (loadPage == null) edits else null, state.settings,
         state.details, state.featured, state.searchResults,
     ) {
-        if (active && (loadPage == null || visit.saved != null)) visit.project(read = ::readOffline)
+        if (active && (loadPage == null || visit.saved != null)) visit.project(read = this@OfflineLibraryEffect::readOffline)
     }
-    val saved = visit.saved
-    val page = visit.page
-    val offline = loadPage == null || saved != null
-    val content = if (saved != null && unfinishedOnly) {
+}
+
+@Composable
+private fun LibraryGridData.gridItems(unfinishedOnly: Boolean): LoadState<List<Anime>> =
+    if (saved != null && unfinishedOnly) {
         remember(saved, state.settings.watchedPolicy) {
             LoadState.Ready(saved.items.unfinishedHistory(saved.progress, saved.marks, state.settings.watchedPolicy))
         }
     } else page.items
-    val canPage = active && LocalUiControlEffectsEnabled.current
-    val exitDown = LocalCatalogExitDown.current
-    val paging = visit.paging(canPage && !offline)
+
+@Composable
+private fun LibraryGridData.TrackViewport(
+    viewport: LibraryGridViewport,
+    content: LoadState<List<Anime>>,
+    paging: PagingUiState,
+    gridFocus: Long,
+    gridTab: GridTabPage,
+    canPage: Boolean,
+    onExitUp: () -> Boolean,
+    savePosition: (LibraryGridPosition) -> Unit,
+) {
     val refreshError = visit.refreshError
     val count = content.readyListOrEmpty().size
     // The tab and the grid share a focus channel. On a row-edge move only anchor
@@ -306,29 +450,50 @@ private fun LibraryGrid(
     }
     viewport.Track(
         items = content.readyListOrEmpty(),
-        active = canPage && viewer != null,
+        active = canPage && visit.context.profileId != null,
         loading = !offline && visit.busy,
         failed = paging.error != null || refreshError != null,
-        partial = if (offline) saved?.partial != false else page.incomplete || page.paging.canLoadMore,
+        partial = partial,
         enteringFromEdge = gridTab.entry != null,
-    ) { storage.savePosition(viewer, gridKey, it) }
-    val warning = refreshError ?: if (!offline && page.incomplete) incompleteMessage else null
-    ShelfOverlay(header = {
-        if (offline || pending || warning != null) {
-            Column(modifier) {
-                if (offline) {
-                    Text(
-                        uiText(if (saved?.partial == false) R.string.library_offline_copy else R.string.library_offline_partial),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 4.dp),
-                    )
-                }
-                if (offline || pending) AccountEditNotice(offline = offline)
-                if (!offline) warning?.let { InlineErrorMessage(it) }
-            }
+        save = savePosition,
+    )
+}
+
+@Composable
+private fun LibraryGridData.GridNotices(modifier: Modifier, warning: String?) {
+    if (!showEditNotice && warning == null) return
+    Column(modifier) {
+        if (offline) {
+            Text(
+                uiText(if (saved?.partial == false) R.string.library_offline_copy else R.string.library_offline_partial),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 4.dp),
+            )
         }
-    }) {
+        if (showEditNotice) AccountEditNotice(offline = offline)
+        if (!offline) warning?.let { InlineErrorMessage(it) }
+    }
+}
+
+@Composable
+private fun LibraryGridData.GridContent(
+    modifier: Modifier,
+    viewport: LibraryGridViewport,
+    content: LoadState<List<Anime>>,
+    paging: PagingUiState,
+    gridFocus: Long,
+    gridTab: GridTabPage,
+    unfinishedOnly: Boolean,
+    incompleteMessage: String,
+    onOpenCatalog: (() -> Unit)?,
+    onExitUp: () -> Boolean,
+    onExitHorizontal: (VisualGridDirection) -> Boolean,
+    onOpenAnime: (Long) -> Unit,
+) {
+    val exitDown = LocalCatalogExitDown.current
+    val warning = visit.refreshError ?: if (!offline && page.incomplete) incompleteMessage else null
+    ShelfOverlay(header = { GridNotices(modifier, warning) }) {
         CompositionLocalProvider(
             LocalBrowsePageActive provides active,
             LocalBrowseSelection provides viewport.selection,
@@ -343,7 +508,7 @@ private fun LibraryGrid(
             AnimeGridSection(
                 contentState = content,
                 pagingState = paging,
-                gridState = grid,
+                gridState = viewport.grid,
                 focusFirstRequest = FocusFirstRequest(),
                 focusCurrentRequestNonce = gridFocus,
                 contentFocusEnabled = active && (content !is LoadState.Error || gridFocus > 0L),
@@ -351,7 +516,7 @@ private fun LibraryGrid(
                 onFocusedIndexChange = { viewport.focusedIndex = it },
                 backToTopSection = BrowseSection.History,
                 empty = libraryEmptyState(section, offline, unfinishedOnly, onOpenCatalog),
-                onRetry = onRetry,
+                onRetry = source::reload,
                 onLoadMore = { if (request == null && paging.canLoadMore) request = CatalogLoad.More },
                 onExitUp = onExitUp,
                 onExitDown = exitDown ?: { false },

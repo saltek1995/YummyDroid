@@ -3,6 +3,7 @@ package me.yummydroid.app
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.media.tv.TvContract
 import android.media.tv.TvContract.Channels
 import android.media.tv.TvContract.PreviewPrograms
@@ -78,28 +79,38 @@ internal suspend fun prepareTvChannelAccess(context: Context, gateway: TvChannel
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val tv = gateway ?: AndroidTvChannelGateway(context)
         try {
-            val owned = tv.ownedChannels(context) ?: return@withContext null
-            // Persist cleanup responsibility before handing any data to the external provider.
-            if (!prefs.getBoolean(MANAGED, false) && !prefs.commitChanges { putBoolean(MANAGED, true) }) {
-                return@withContext null
-            }
-            val current = owned.firstOrNull { it.visible } ?: owned.firstOrNull()
-            val id = current?.id ?: tv.createChannel(ContentValues().apply {
-                put(Channels.COLUMN_TYPE, Channels.TYPE_PREVIEW)
-                put(Channels.COLUMN_INTERNAL_PROVIDER_ID, TV_CHANNEL_ID)
-                put(Channels.COLUMN_DISPLAY_NAME, context.tvChannelName(settings.uiLanguage))
-                put(Channels.COLUMN_APP_LINK_INTENT_URI, context.continueAnimeIntent(null).toUri(Intent.URI_INTENT_SCHEME))
-            }) ?: return@withContext null
-            if (!tv.writeLogo(id) || !AppSettingsStorage(context).read().tvChannelEnabled) return@withContext null
-            if (current?.visible == true) {
-                refreshTvChannel()
-                return@withContext null
-            }
-            Intent(TvContract.ACTION_REQUEST_CHANNEL_BROWSABLE).putExtra(TvContract.EXTRA_CHANNEL_ID, id)
+            tv.prepareChannel(context, prefs, settings.uiLanguage)
         } catch (_: RuntimeException) {
             null // Some TV launchers expose neither preview channels nor the visibility chooser.
         }
     }
+
+@RequiresApi(Build.VERSION_CODES.O)
+private fun TvChannelGateway.prepareChannel(
+    context: Context,
+    prefs: SharedPreferences,
+    language: ContentLanguage,
+): Intent? {
+    val owned = ownedChannels(context) ?: return null
+    // Persist cleanup responsibility before handing any data to the external provider.
+    if (!prefs.getBoolean(MANAGED, false) && !prefs.commitChanges { putBoolean(MANAGED, true) }) return null
+    val current = owned.firstOrNull { it.visible } ?: owned.firstOrNull()
+    val id = current?.id ?: createChannel(context.newChannelValues(language)) ?: return null
+    if (!writeLogo(id) || !AppSettingsStorage(context).read().tvChannelEnabled) return null
+    if (current?.visible == true) {
+        refreshTvChannel()
+        return null
+    }
+    return Intent(TvContract.ACTION_REQUEST_CHANNEL_BROWSABLE).putExtra(TvContract.EXTRA_CHANNEL_ID, id)
+}
+
+@RequiresApi(Build.VERSION_CODES.O)
+private fun Context.newChannelValues(language: ContentLanguage) = ContentValues().apply {
+    put(Channels.COLUMN_TYPE, Channels.TYPE_PREVIEW)
+    put(Channels.COLUMN_INTERNAL_PROVIDER_ID, TV_CHANNEL_ID)
+    put(Channels.COLUMN_DISPLAY_NAME, tvChannelName(language))
+    put(Channels.COLUMN_APP_LINK_INTENT_URI, continueAnimeIntent(null).toUri(Intent.URI_INTENT_SCHEME))
+}
 
 internal fun refreshTvChannel() = ContinueWidgetHistory.updates.update { it + 1 }
 
@@ -118,59 +129,19 @@ internal fun syncTvChannel(
     if (!prefs.getBoolean(MANAGED, false)) return
     val tv = gateway ?: AndroidTvChannelGateway(context)
     try {
-        if (!enabled || entries.isEmpty()) tv.retainPosters(emptySet())
-        val owned = tv.ownedChannels(context) ?: return
-        if (!enabled || owned.isEmpty()) {
-            // Deleting an owned channel also removes its preview programs from TvProvider.
-            if (owned.all { tv.deleteChannel(it.id) }) prefs.edit { clear() }
-            tv.retainPosters(emptySet())
-            return
-        }
-        val channel = owned.firstOrNull { it.visible } ?: owned.first()
-        val programs = tv.programs(channel.id)?.filter {
-            it.channelId == channel.id && it.packageName == context.packageName &&
-                it.providerId?.startsWith("$TV_CHANNEL_ID/") == true
-        } ?: return
+        val channel = tv.channelToSync(context, prefs, enabled, entries) ?: return
+        val programs = tv.ownedPrograms(context, channel.id) ?: return
         if (!isCurrent()) return
         val owner = profileId ?: 0L
         val sameOwner = prefs.getLong(OWNER, -1L) == owner
-        val previous = if (sameOwner) prefs.getStringSet(PUBLISHED, null).orEmpty() else emptySet()
-        val dismissed = if (sameOwner) prefs.getStringSet(DISMISSED, null).orEmpty().toMutableSet() else mutableSetOf()
-        if (channel.visible && sameOwner) {
-            // A launcher may mark a preview unbrowsable or delete it. Both indicate a dismissal.
-            dismissed += previous - programs.mapNotNull { it.contentId }.toSet()
-            programs.filterNot { it.visible }.mapNotNullTo(dismissed) { it.contentId }
-        }
-        fun PlaybackProgress.key() = "$animeId/${episode.ifBlank { videoId.toString() }}"
-        val desired = if (channel.visible) entries.filterNot { it.key() in dismissed }.take(TV_CHANNEL_SIZE) else emptyList()
-        val wanted = desired.mapTo(mutableSetOf()) { it.key() }
-        val keep = mutableMapOf<String, Long>()
-        for (row in programs) {
-            val key = row.contentId
-            if (sameOwner && row.visible && key != null && key in wanted && key !in keep) keep[key] = row.id
-            else if (!tv.deleteProgram(row.id)) return
-        }
+        val dismissed = prefs.channelDismissals(sameOwner, channel, programs)
+        val desired = if (channel.visible) entries.filterNot { it.channelKey() in dismissed }.take(TV_CHANNEL_SIZE) else emptyList()
+        val keep = tv.prunePrograms(programs, desired, sameOwner) ?: return
         val name = context.tvChannelName(language)
         if (channel.visible && channel.name != name) {
             tv.updateChannel(channel.id, ContentValues().apply { put(Channels.COLUMN_DISPLAY_NAME, name) })
         }
-        val published = mutableSetOf<String>()
-        val artwork = mutableSetOf<String>()
-        desired.forEachIndexed { index, entry ->
-            if (!isCurrent()) return
-            val key = entry.key()
-            val poster = tv.poster(entry, language)
-            val values = context.continueProgramValues(entry, key, language, "$TV_CHANNEL_ID/${entry.animeId}", poster).apply {
-                put(PreviewPrograms.COLUMN_CHANNEL_ID, channel.id)
-                put(PreviewPrograms.COLUMN_WEIGHT, TV_CHANNEL_SIZE - index)
-            }
-            if (!isCurrent()) return
-            if (tv.putProgram(keep[key], values)) {
-                published += key
-                artwork += poster
-            }
-        }
-        tv.retainPosters(artwork)
+        val published = tv.publishPrograms(context, channel.id, desired, keep, language, isCurrent) ?: return
         prefs.edit {
             putLong(OWNER, owner)
             putStringSet(PUBLISHED, published)
@@ -179,4 +150,88 @@ internal fun syncTvChannel(
     } catch (_: RuntimeException) {
         // Keep the durable cleanup marker so the next refresh can retry a partial operation.
     }
+}
+
+@RequiresApi(Build.VERSION_CODES.O)
+private fun TvChannelGateway.channelToSync(
+    context: Context,
+    prefs: SharedPreferences,
+    enabled: Boolean,
+    entries: List<PlaybackProgress>,
+): TvChannelRow? {
+    if (!enabled || entries.isEmpty()) retainPosters(emptySet())
+    val owned = ownedChannels(context) ?: return null
+    if (enabled && owned.isNotEmpty()) return owned.firstOrNull { it.visible } ?: owned.first()
+    // Deleting an owned channel also removes its preview programs from TvProvider.
+    if (owned.all { deleteChannel(it.id) }) prefs.edit { clear() }
+    retainPosters(emptySet())
+    return null
+}
+
+private fun TvChannelGateway.ownedPrograms(context: Context, channelId: Long) =
+    programs(channelId)?.filter {
+        it.channelId == channelId && it.packageName == context.packageName &&
+            it.providerId?.startsWith("$TV_CHANNEL_ID/") == true
+    }
+
+private fun SharedPreferences.channelDismissals(
+    sameOwner: Boolean,
+    channel: TvChannelRow,
+    programs: List<TvPreviewRow>,
+): Set<String> {
+    if (!sameOwner) return emptySet()
+    val previous = getStringSet(PUBLISHED, null).orEmpty()
+    val dismissed = getStringSet(DISMISSED, null).orEmpty().toMutableSet()
+    if (channel.visible) {
+        // A launcher may mark a preview unbrowsable or delete it. Both indicate a dismissal.
+        dismissed += previous - programs.mapNotNull { it.contentId }.toSet()
+        programs.filterNot { it.visible }.mapNotNullTo(dismissed) { it.contentId }
+    }
+    return dismissed
+}
+
+private fun PlaybackProgress.channelKey() = "$animeId/${episode.ifBlank { videoId.toString() }}"
+
+private fun TvChannelGateway.prunePrograms(
+    programs: List<TvPreviewRow>,
+    desired: List<PlaybackProgress>,
+    sameOwner: Boolean,
+): Map<String, Long>? {
+    val wanted = desired.mapTo(mutableSetOf()) { it.channelKey() }
+    val keep = mutableMapOf<String, Long>()
+    for (row in programs) {
+        val key = row.contentId
+        if (sameOwner && row.visible && key != null && key in wanted && key !in keep) keep[key] = row.id
+        else if (!deleteProgram(row.id)) return null
+    }
+    return keep
+}
+
+@RequiresApi(Build.VERSION_CODES.O)
+private fun TvChannelGateway.publishPrograms(
+    context: Context,
+    channelId: Long,
+    desired: List<PlaybackProgress>,
+    keep: Map<String, Long>,
+    language: ContentLanguage,
+    isCurrent: () -> Boolean,
+): Set<String>? {
+    val published = mutableSetOf<String>()
+    val artwork = mutableSetOf<String>()
+    desired.forEachIndexed { index, entry ->
+        if (!isCurrent()) return null
+        val key = entry.channelKey()
+        val poster = poster(entry, language)
+        val values = context.continueProgramValues(entry, key, language, "$TV_CHANNEL_ID/${entry.animeId}", poster).apply {
+            put(PreviewPrograms.COLUMN_CHANNEL_ID, channelId)
+            put(PreviewPrograms.COLUMN_WEIGHT, TV_CHANNEL_SIZE - index)
+        }
+        if (!isCurrent()) return null
+        if (putProgram(keep[key], values)) {
+            published += key
+            artwork += poster
+        }
+    }
+    retainPosters(artwork)
+    return published
 }

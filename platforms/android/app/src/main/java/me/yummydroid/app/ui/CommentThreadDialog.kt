@@ -108,22 +108,8 @@ private fun rememberAndroidDiscussion(
         },
     )
     val restored = rememberSaveable(repository, saver = saver) { RestoredDiscussion(create()) }
-    val discussion = restored.discussion
-    LaunchedEffect(restored) {
-        if (restored.root > 0 && discussion.thread == null) {
-            val feed = discussion.feed
-            snapshotFlow { !feed.loading || feed !== discussion.feed }.first { it }
-            if (feed !== discussion.feed) return@LaunchedEffect
-            discussion.openRoot(feed.rows.firstOrNull { it.id == restored.root } ?: return@LaunchedEffect)
-        }
-        if (restored.recipient <= 0) return@LaunchedEffect
-        val source = discussion.thread ?: discussion.feed
-        snapshotFlow { !source.loading || (discussion.thread ?: discussion.feed) !== source }.first { it }
-        if ((discussion.thread ?: discussion.feed) === source) {
-            discussion.begin(if (restored.editing) DiscussionAction.Edit else DiscussionAction.Reply, restored.recipient)
-        }
-    }
-    return discussion
+    LaunchedEffect(restored) { restored.restoreThreadAndEditor() }
+    return restored.discussion
 }
 
 private class RestoredDiscussion(
@@ -131,4 +117,22 @@ private class RestoredDiscussion(
     val root: Long = 0,
     val recipient: Long = 0,
     val editing: Boolean = false,
-)
+) {
+    suspend fun restoreThreadAndEditor() {
+        if (root > 0 && discussion.thread == null && !restoreRoot()) return
+        if (recipient <= 0) return
+        val source = discussion.thread ?: discussion.feed
+        snapshotFlow { !source.loading || (discussion.thread ?: discussion.feed) !== source }.first { it }
+        if ((discussion.thread ?: discussion.feed) === source) {
+            discussion.begin(if (editing) DiscussionAction.Edit else DiscussionAction.Reply, recipient)
+        }
+    }
+
+    private suspend fun restoreRoot(): Boolean {
+        val feed = discussion.feed
+        snapshotFlow { !feed.loading || feed !== discussion.feed }.first { it }
+        if (feed !== discussion.feed) return false
+        discussion.openRoot(feed.rows.firstOrNull { it.id == root } ?: return false)
+        return true
+    }
+}

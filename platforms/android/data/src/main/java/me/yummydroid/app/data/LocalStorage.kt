@@ -368,12 +368,13 @@ class AuthStorage internal constructor(
     }
 }
 
-// FileAnimeContentCacheStorage
+fun Context.animeContentCacheDirectory() = File(cacheDir, "anime_text_cache")
+
 class AnimeContentCacheStorage internal constructor(
     rootDir: File,
     diskWriter: CacheDiskWriter = CacheDiskWriter.Default,
 ) {
-    constructor(context: Context) : this(File(context.cacheDir, CACHE_DIR_NAME))
+    constructor(context: Context) : this(context.animeContentCacheDirectory())
 
     private class CacheState(rootDir: File, val diskWriter: CacheDiskWriter) {
         val clearLock = ReentrantReadWriteLock()
@@ -445,49 +446,31 @@ class AnimeContentCacheStorage internal constructor(
     fun readSearch(
         language: ContentLanguage,
         userId: Long?,
-        query: String,
-        filters: BrowseFilters,
-        offset: Int,
-        limit: Int,
-        includedIds: Set<Long>? = null,
+        page: CatalogPageRequest,
     ): List<Anime>? = readFresh(
-        name = animeContentCacheName(
-            "search_server_order_v2",
-            language.apiCode,
-            userId.animeContentCacheUserPart(),
-            query,
-            filters.encodeAppJson(),
-            includedIds?.sorted()?.joinToString(","),
-            offset,
-            limit,
-        ),
+        name = page.searchCacheName(language, userId),
         ttlMs = BROWSE_CACHE_TTL_MS,
     )
 
     fun saveSearch(
         language: ContentLanguage,
         userId: Long?,
-        query: String,
-        filters: BrowseFilters,
-        offset: Int,
-        limit: Int,
+        page: CatalogPageRequest,
         animes: List<Anime>,
-        includedIds: Set<Long>? = null,
     ) {
-        write(
-            name = animeContentCacheName(
-                "search_server_order_v2",
-                language.apiCode,
-                userId.animeContentCacheUserPart(),
-                query,
-                filters.encodeAppJson(),
-                includedIds?.sorted()?.joinToString(","),
-                offset,
-                limit,
-            ),
-            value = animes,
-        )
+        write(name = page.searchCacheName(language, userId), value = animes)
     }
+
+    private fun CatalogPageRequest.searchCacheName(language: ContentLanguage, userId: Long?) = animeContentCacheName(
+        "search_server_order_v2",
+        language.apiCode,
+        userId.animeContentCacheUserPart(),
+        requireNotNull(query),
+        filters.encodeAppJson(),
+        includedIds?.sorted()?.joinToString(","),
+        offset,
+        limit,
+    )
 
     fun readFilterCatalog(language: ContentLanguage): FilterCatalog? = readFresh(
         name = animeContentCacheName("filter_catalog", language.apiCode),
@@ -594,13 +577,15 @@ class AnimeContentCacheStorage internal constructor(
     }
 
     fun clear() {
-        state.clearLock.write {
-            state.generation += 1L
-            state.memoryCache.clear()
-            state.pending.clear()
-            state.suppressedDiskKeys.clear()
-            enqueueClear { rootDir.deleteRecursively() }
-        }
+        clearAsync()
+    }
+
+    internal fun clearAsync() = state.clearLock.write {
+        state.generation += 1L
+        state.memoryCache.clear()
+        state.pending.clear()
+        state.suppressedDiskKeys.clear()
+        enqueueClear { rootDir.deleteRecursively() }
     }
 
     fun invalidateAccountContent() = state.clearLock.write {
@@ -615,17 +600,19 @@ class AnimeContentCacheStorage internal constructor(
             rootDir.listFiles().orEmpty().filterNot { it.nameWithoutExtension in publicKeys }
                 .map { it.delete() || !it.exists() }.all { it }
         }
+        Unit
     }
 
-    private fun enqueueClear(delete: () -> Boolean) {
+    private fun enqueueClear(delete: () -> Boolean): kotlinx.coroutines.Deferred<Unit> {
         val generation = state.generation
         state.diskReadsEnabled = false
-        state.diskWriter.enqueue {
+        return state.diskWriter.removeAsync {
             state.diskBudget.reset()
             val deleted = delete()
             state.clearLock.write {
                 if (state.generation == generation && deleted) state.diskReadsEnabled = true
             }
+            deleted
         }
     }
 
@@ -760,7 +747,6 @@ class AnimeContentCacheStorage internal constructor(
         }
 
         val states = ConcurrentHashMap<File, CacheState>()
-        const val CACHE_DIR_NAME = "anime_text_cache"
         const val BROWSE_CACHE_TTL_MS = 20L * 60L * 1000L
         const val SCHEDULE_CACHE_TTL_MS = 15L * 60L * 1000L
         const val DETAILS_CACHE_TTL_MS = 30L * 60L * 1000L
@@ -901,18 +887,21 @@ class PlaybackProgressStorage internal constructor(
             for ((key, value) in legacy) {
                 if (value !is String) continue
                 val destination = prefix + key
-                // Older versions also copied unsynced account saves into the common cache.
-                // Their private journal is authoritative until their own next refresh.
-                val payload = if (foreign.isNotEmpty() && key.startsWith(HISTORY_KEY_PREFIX)) {
-                    value.decodeAppJsonOrNull<List<PlaybackProgress>>()?.filterNot { it in foreign }
-                        ?.takeIf { it.isNotEmpty() }?.encodeAppJson()
-                } else value
+                val payload = legacyViewerPayload(key, value, foreign)
                 if (payload != null && !prefs.contains(destination)) putString(destination, payload)
                 remove(key)
             }
             putBoolean(PROFILES_MIGRATED, true)
         }
         legacy.isNotEmpty()
+    }
+
+    private fun legacyViewerPayload(key: String, value: String, foreign: Set<PlaybackProgress>): String? {
+        // Older versions also copied unsynced account saves into the common cache.
+        // Their private journal is authoritative until their own next refresh.
+        if (foreign.isEmpty() || !key.startsWith(HISTORY_KEY_PREFIX)) return value
+        return value.decodeAppJsonOrNull<List<PlaybackProgress>>()?.filterNot { it in foreign }
+            ?.takeIf { it.isNotEmpty() }?.encodeAppJson()
     }
 
     @Synchronized
@@ -1290,13 +1279,16 @@ class SourceQualityCacheStorage internal constructor(
         enqueuePersistence { cacheFile.writeJson(snapshot) }
     }
 
-    fun clear() = synchronized(lock) {
+    fun clear() {
+        clearAsync()
+    }
+
+    internal fun clearAsync() = synchronized(lock) {
         // Keep the empty memory snapshot so reads cannot reload the file pending deletion.
         caches[fileKey] = mutableMapOf()
         pendingWrites.remove(fileKey)
         // A later save may fail: it must never cancel removal of the pre-clear snapshot.
-        writer.enqueue { check(cacheFile.delete() || !cacheFile.exists()) }
-        Unit
+        writer.removeAsync { cacheFile.delete() || !cacheFile.exists() }
     }
 
     private fun SourceQualityCacheEntry.isFreshFor(video: VideoVariant, now: Long): Boolean {

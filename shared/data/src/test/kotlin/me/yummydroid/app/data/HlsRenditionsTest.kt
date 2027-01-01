@@ -41,6 +41,28 @@ class HlsRenditionsTest {
     }
 
     @Test
+    fun invalidSplitTrackAddressesFailBeforeFetchingEitherPlaylist() = runBlocking {
+        val stream = ResolvedVideoStream(base, "application/x-mpegURL", emptyMap())
+        for (picture in listOf("first.m3u8", "https://127.0.0.1/private.m3u8")) {
+            val requests = mutableListOf<String>()
+            val playlist = master.replace("video.m3u8", picture)
+            val client = OkHttpClient.Builder().addInterceptor { chain ->
+                requests += chain.request().url.toString()
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code(200).message("OK").body(playlist.toResponseBody()).build()
+            }.build()
+            val failure = assertFailsWith<IOException> {
+                client.downloadMediaPlaylist(
+                    stream, PreferredQuality.P720,
+                    variants = { text, url -> text.downloadHlsVariants(url, null) },
+                )
+            }
+            assertEquals("Invalid HLS picture or audio address", failure.message)
+            assertEquals(listOf(base), requests)
+        }
+    }
+
+    @Test
     fun splitAudioFailureNeverFetchesTheDefaultDubOrLowerQuality() = runBlocking {
         val requests = mutableListOf<String>()
         var duration = "5.000"

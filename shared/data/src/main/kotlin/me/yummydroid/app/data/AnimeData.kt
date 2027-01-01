@@ -246,22 +246,24 @@ fun AnimeDetails.toAnimeSummary(): Anime {
     )
 }
 
-fun PlaybackProgress.toAnimeSummary(): Anime {
-    return Anime(
-        id = animeId,
-        title = animeTitle.ifBlank { "Anime #$animeId" },
-        description = "",
-        posterUrl = posterUrl,
-        animeUrl = "",
-        year = null,
-        rating = null,
-        views = 0L,
-        status = "",
-        type = "",
-        genres = emptyList(),
-        blockedIn = emptyList(),
-    )
-}
+/** A title known only from a subscription, a download or playback history. */
+fun animeReference(id: Long, title: String, posterUrl: String = ""): Anime = Anime(
+    id = id,
+    title = title,
+    description = "",
+    posterUrl = posterUrl,
+    animeUrl = "",
+    year = null,
+    rating = null,
+    views = 0L,
+    status = "",
+    type = "",
+    genres = emptyList(),
+    blockedIn = emptyList(),
+)
+
+fun PlaybackProgress.toAnimeSummary(): Anime =
+    animeReference(animeId, animeTitle.ifBlank { "Anime #$animeId" }, posterUrl)
 
 // CachedAnimeWithVideos
 @Serializable

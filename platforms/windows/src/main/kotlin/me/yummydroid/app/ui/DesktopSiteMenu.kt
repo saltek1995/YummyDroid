@@ -6,7 +6,12 @@ import java.net.URI
 import me.yummydroid.app.data.DEFAULT_SITE_BASE_URL
 
 @Composable
-internal fun DesktopSiteMenu(state: DesktopState, navigation: DesktopAccountNavigation, close: () -> Unit) = key(navigation, state.sessionRevision) {
+internal fun DesktopSiteMenu(
+    state: DesktopState,
+    navigation: DesktopAccountNavigation,
+    openExternal: (URI) -> Unit = { Desktop.getDesktop().browse(it) },
+    close: () -> Unit,
+) = key(navigation, state.sessionRevision) {
     val revision = state.sessionRevision
     var browserFailed by remember { mutableStateOf(false) }
     ClientSiteMenu(
@@ -26,7 +31,7 @@ internal fun DesktopSiteMenu(state: DesktopState, navigation: DesktopAccountNavi
             openCommunity = { navigation.show(it.accountPage()) },
             openBrowser = { path ->
                 browserFailed = runCatching {
-                    Desktop.getDesktop().browse(URI(sitePageUrl(DEFAULT_SITE_BASE_URL, path)))
+                    openExternal(URI(sitePageUrl(DEFAULT_SITE_BASE_URL, path)))
                 }.isFailure
             },
         ),

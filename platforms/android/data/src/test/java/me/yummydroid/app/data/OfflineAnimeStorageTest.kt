@@ -2,7 +2,6 @@ package me.yummydroid.app.data
 
 import java.io.File
 import java.io.RandomAccessFile
-import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -123,20 +122,8 @@ class OfflineAnimeStorageTest {
             reading.await()
             repeat(60) { index ->
                 val next = if (index % 2 == 0) second else first
-                val previous = if (index % 2 == 0) first else second
-                var attempts = 0
-                while (true) {
-                    try {
-                        file.writeJson(next)
-                        break
-                    } catch (locked: AccessDeniedException) {
-                        // Windows can transiently deny renaming an open destination. A failed
-                        // replacement must still leave the entire previous snapshot readable.
-                        if (File.separatorChar != '\\' || ++attempts > 3) throw locked
-                        assertEquals(previous, file.readJsonOrNull<String>())
-                        Thread.sleep(10L * attempts)
-                    }
-                }
+                file.writeJson(next)
+                assertEquals(next, file.readJsonOrNull<String>())
             }
         } finally {
             done.set(true)
@@ -236,47 +223,75 @@ class OfflineAnimeStorageTest {
 
     @Test
     fun unavailableRegistryNeverDeletesCompletedMediaEvenAfterAnotherRegistration() {
-        for (missing in listOf(false, true)) {
-            val video = video()
-            val registry = OfflineDownloadRegistry(rootDir)
-            val target = video.offlineTargetFile(rootDir, "mp4", "720p")
-            RandomAccessFile(target, "rw").use { it.setLength(MIN_COMPLETED_VIDEO_BYTES + 1024L) }
-            registry.upsert(video, OfflineVideoFile(target.toURI().toString(), "video/mp4", target.length(), "720p"))
-            val index = File(rootDir, "1/downloads_index.json")
-            assertTrue(index.exists())
-            if (missing) assertTrue(index.delete()) else index.writeText("{broken")
+        assertMediaSurvivesRegistryLoss { index -> index.writeText("{broken") }
+        assertMediaSurvivesRegistryLoss { index -> assertTrue(index.delete()) }
+    }
 
-            registry.completedFilesBySlot(1L)
-            assertTrue(target.exists(), "Completed media must survive an unreadable index")
+    private fun assertMediaSurvivesRegistryLoss(damage: (File) -> Unit) {
+        val video = video()
+        val registry = OfflineDownloadRegistry(rootDir)
+        val target = registry.registerCompleted(video)
+        val index = File(rootDir, "1/downloads_index.json")
+        assertTrue(index.exists())
+        damage(index)
 
-            val nextVideo = video.copy(id = 43, episode = "4", index = 4)
-            val nextTarget = nextVideo.offlineTargetFile(rootDir, "mp4", "720p")
-            RandomAccessFile(nextTarget, "rw").use { it.setLength(MIN_COMPLETED_VIDEO_BYTES + 1024L) }
-            registry.upsert(nextVideo, OfflineVideoFile(nextTarget.toURI().toString(), "video/mp4", nextTarget.length(), "720p"))
-            registry.completedFilesBySlot(1L)
-            assertTrue(target.exists(), "A subsequent registration must not authorize deleting older media")
-            assertTrue(nextTarget.exists())
-        }
+        registry.completedFilesBySlot(1L)
+        assertTrue(target.exists(), "Completed media must survive an unreadable index")
+
+        val nextTarget = registry.registerCompleted(video.copy(id = 43, episode = "4", index = 4))
+        registry.completedFilesBySlot(1L)
+        assertTrue(target.exists(), "A subsequent registration must not authorize deleting older media")
+        assertTrue(nextTarget.exists())
+    }
+
+    private fun OfflineDownloadRegistry.registerCompleted(video: VideoVariant): File {
+        val target = video.offlineTargetFile(rootDir, "mp4", "720p").createCompletedMedia()
+        upsert(video, target.record())
+        return target
+    }
+
+    private fun File.createCompletedMedia() = apply {
+        RandomAccessFile(this, "rw").use { it.setLength(MIN_COMPLETED_VIDEO_BYTES + 1024L) }
+    }
+
+    private fun File.record() = OfflineVideoFile(toURI().toString(), "video/mp4", length(), "720p")
+
+    @Test
+    fun replacingLegacyFileUriWithAndroidUriKeepsTheSameMedia() {
+        val registry = OfflineDownloadRegistry(rootDir)
+        val video = video()
+        val target = video.offlineTargetFile(rootDir, "mp4", "720p")
+        val bytes = MIN_COMPLETED_VIDEO_BYTES + 1024L
+        RandomAccessFile(target, "rw").use { it.setLength(bytes) }
+        val path = target.toURI().rawPath
+        val legacy = OfflineVideoFile("file:$path", "video/mp4", bytes, "720p")
+        val replacement = legacy.copy(playbackUrl = "file://$path")
+        assertEquals(target, legacy.playbackUrl.toOfflineLocalFile())
+        assertEquals(target, replacement.playbackUrl.toOfflineLocalFile())
+
+        registry.upsert(video, legacy)
+        registry.upsert(video, replacement)
+
+        assertTrue(target.isFile)
+        assertEquals(bytes, target.length())
+        val restored = OfflineDownloadRegistry(rootDir).completedFilesBySlot(video.animeId).values.single().single()
+        assertEquals(replacement.playbackUrl, restored.playbackUrl)
+        assertEquals(bytes, restored.bytes)
     }
 
     @Test
     fun replacementDeletesOnlyTheKnownSupersededArtifact() {
         val registry = OfflineDownloadRegistry(rootDir)
         val video = video()
-        val target = video.offlineTargetFile(rootDir, "mp4", "720p")
-        val replacement = File(target.parentFile, "replacement.mp4")
-        val orphan = File(target.parentFile, "unregistered.mp4")
-        for (file in listOf(target, replacement, orphan)) {
-            RandomAccessFile(file, "rw").use { it.setLength(MIN_COMPLETED_VIDEO_BYTES + 1024L) }
-        }
-        fun record(file: File) = OfflineVideoFile(file.toURI().toString(), "video/mp4", file.length(), "720p")
-        registry.upsert(video, record(target))
-        registry.upsert(video, record(replacement))
+        val target = registry.registerCompleted(video)
+        val replacement = File(target.parentFile, "replacement.mp4").createCompletedMedia()
+        val orphan = File(target.parentFile, "unregistered.mp4").createCompletedMedia()
+        registry.upsert(video, replacement.record())
         assertFalse(target.exists())
         assertTrue(replacement.exists())
-        registry.completedFilesBySlot(1L)
+        val registered = registry.completedFilesBySlot(1L)
         assertTrue(orphan.exists())
-        assertEquals(replacement.toURI().toString(), registry.completedFilesBySlot(1L).values.single().single().playbackUrl)
+        assertEquals(replacement.toURI().toString(), registered.values.single().single().playbackUrl)
     }
 
     private fun video(): VideoVariant {

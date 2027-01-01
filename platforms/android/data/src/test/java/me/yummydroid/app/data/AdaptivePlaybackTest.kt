@@ -6,6 +6,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.SerializationException
@@ -44,6 +45,44 @@ class AdaptivePlaybackTest {
             PlaybackRoute.Page.resolveAdaptively(true, { throw PlayerLayoutChanged("layout") }, { throw SourceHttpRestricted(429) })
         }
         Unit
+    }
+
+    @Test
+    fun routesWithoutDiscoveryFallbackPropagateLayoutFailures() = runBlocking {
+        for (route in listOf(PlaybackRoute.Direct, PlaybackRoute.YummyFrame, PlaybackRoute.Vk)) {
+            val failure = PlayerLayoutChanged("unavailable")
+            val thrown = assertFailsWith<PlayerLayoutChanged> {
+                route.resolveAdaptively(true, { throw failure }, { error("Unexpected discovery for $route") })
+            }
+            assertSame(failure, thrown)
+        }
+    }
+
+    @Test
+    fun failedDiscoveryPreservesBothCausesUnlessItReplacesAnUnsupportedBootstrap() = runBlocking {
+        val layout = PlayerLayoutChanged("missing player")
+        val discovery = IOException("page unavailable")
+        val pageFailure = assertFailsWith<PlayerLayoutChanged> {
+            PlaybackRoute.Page.resolveAdaptively(true, { throw layout }, { throw discovery })
+        }
+        assertSame(layout, pageFailure)
+        // Coroutine stack-trace recovery may wrap the exception across the timeout boundary.
+        val cause = pageFailure.suppressed.single()
+        assertTrue(generateSequence(cause) { it.cause }.any { it === discovery })
+
+        val bootstrapFailure = assertFailsWith<IOException> {
+            PlaybackRoute.Alloha.resolveAdaptively(true, { throw UnsupportedAllohaBootstrap() }, { throw discovery })
+        }
+        assertSame(discovery, bootstrapFailure)
+    }
+
+    @Test
+    fun cancelledDiscoveryStopsResolutionWithoutHidingCancellationBehindTheLayoutFailure() = runBlocking {
+        val cancelled = CancellationException("viewer changed episode")
+        val thrown = assertFailsWith<CancellationException> {
+            PlaybackRoute.Cvh.resolveAdaptively(true, { throw PlayerLayoutChanged("layout") }, { throw cancelled })
+        }
+        assertSame(cancelled, thrown)
     }
 
     @Test

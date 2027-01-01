@@ -29,17 +29,21 @@ internal class FragmentBox(val type: String, val data: ByteBuffer)
 internal fun ByteBuffer.fragmentBoxes(): List<FragmentBox> = buildList {
     while (hasRemaining()) {
         require(size < 4096 && remaining() >= 8) { "Invalid MP4 box list" }
-        val length = fragmentUInt()
-        val type = fragmentType()
-        val payload = if (length == 1L) Math.subtractExact(long, 16L) else length - 8L
-        require(payload in 0..remaining().toLong()) { "Invalid $type length" }
-        val data = slice(position(), payload.toInt())
-        if (type == "sgpd" || type == "sbgp") {
-            require(data.getInt(4) != 0x73656967) { "Encrypted sample group" } // seig
-        }
-        add(FragmentBox(type, data))
-        position(position() + payload.toInt())
+        add(readFragmentBox())
     }
+}
+
+private fun ByteBuffer.readFragmentBox(): FragmentBox {
+    val length = fragmentUInt()
+    val type = fragmentType()
+    val payload = if (length == 1L) Math.subtractExact(long, 16L) else length - 8L
+    require(payload in 0..remaining().toLong()) { "Invalid $type length" }
+    val data = slice(position(), payload.toInt())
+    if (type == "sgpd" || type == "sbgp") {
+        require(data.getInt(4) != 0x73656967) { "Encrypted sample group" } // seig
+    }
+    position(position() + payload.toInt())
+    return FragmentBox(type, data)
 }
 
 internal fun List<FragmentBox>.required(type: String): ByteBuffer =
@@ -58,27 +62,45 @@ internal fun fragmentTracks(movie: ByteBuffer, expectedKind: TrackKind?): Map<In
     val scale = boxes.required("mvhd").afterTimes(100)
     val tracks = boxes.filter { it.type == "trak" }
     val defaults = boxes.required("mvex").fragmentBoxes().filter { it.type == "trex" }
-    require(scale > 0 && tracks.size in 1..2 && tracks.size == defaults.size)
+    require(scale > 0)
+    require(tracks.size in 1..2 && tracks.size == defaults.size)
     val result = mutableMapOf<Int, FragmentTrack>()
     for (track in tracks) {
         val parts = track.data.fragmentBoxes()
         val id = parts.required("tkhd").afterTimes(84)
         require(id != 0 && id !in result)
-        val media = parts.required("mdia").fragmentBoxes()
-        val timescale = media.required("mdhd").afterTimes(24)
-        require(timescale > 0)
-        val format = media.sampleEntry(timescale)
-        val shift = parts.editShift(scale, timescale)
-        val trex = defaults.single { it.data.getInt(4) == id }.data
-        require(trex.remaining() == 24 && trex.int == 0 && trex.int == id && trex.int == 1)
-        result[id] = FragmentTrack(format, shift, trex.int, trex.int, trex.int)
+        result[id] = parts.readTrack(id, scale, defaults)
     }
-    val kinds = result.values.map { it.format.kind }.toSet()
-    require(kinds.size == result.size && when (expectedKind) {
+    result.values.validateKinds(expectedKind)
+    return result
+}
+
+private fun Collection<FragmentTrack>.validateKinds(expectedKind: TrackKind?) {
+    val kinds = map { it.format.kind }.toSet()
+    require(kinds.size == size && when (expectedKind) {
         null -> TrackKind.VIDEO in kinds
         else -> kinds.singleOrNull() == expectedKind
     }) { "Unexpected fragmented MP4 tracks" }
-    return result
+}
+
+private fun List<FragmentBox>.readTrack(id: Int, movieScale: Int, defaults: List<FragmentBox>): FragmentTrack {
+    val media = required("mdia").fragmentBoxes()
+    val timescale = media.required("mdhd").afterTimes(24)
+    require(timescale > 0)
+    val format = media.sampleEntry(timescale)
+    val shift = editShift(movieScale, timescale)
+    val trex = defaults.single { it.data.getInt(4) == id }.data
+    require(trex.remaining() == 24 && trex.int == 0 && trex.int == id && trex.int == 1)
+    return FragmentTrack(format, shift, trex.int, trex.int, trex.int)
+}
+
+private class MovieEdit(val duration: Long, val start: Long)
+
+private fun ByteBuffer.readEdit(version: Int): MovieEdit {
+    val duration = if (version == 0) fragmentUInt() else long
+    val start = if (version == 0) int.toLong() else long
+    require(int == 0x00010000 && duration >= 0) { "Unsupported MP4 edit rate" }
+    return MovieEdit(duration, start)
 }
 
 // An HLS initialization segment can delay a track with an empty edit, then
@@ -90,63 +112,78 @@ private fun List<FragmentBox>.editShift(movieScale: Int, timescale: Int): Long {
     require(version == 0 || version == 0x01000000)
     val count = edits.int
     require(count in 1..2)
-    var shift = 0L
-    repeat(count) { index ->
-        val duration = if (version == 0) edits.fragmentUInt() else edits.long
-        val start = if (version == 0) edits.int.toLong() else edits.long
-        require(edits.int == 0x00010000 && duration >= 0) { "Unsupported MP4 edit rate" }
-        if (index == count - 1) {
-            require(start >= 0 && duration == 0L && !edits.hasRemaining()) { "Unsupported MP4 edit" }
-            shift -= start
-        } else {
-            require(start == -1L)
-            val scaled = Math.multiplyExact(duration, timescale.toLong())
-            shift = Math.addExact(scaled, movieScale / 2L) / movieScale
-        }
-    }
-    return shift
+    val delay = if (count == 2) edits.readDelay(version, movieScale, timescale) else 0L
+    return delay - edits.readMediaStart(version)
 }
 
-private fun List<FragmentBox>.sampleEntry(timescale: Int): TrackFormat {
-    val hdlr = required("hdlr")
-    require(hdlr.remaining() >= 24 && hdlr.int == 0)
-    val handler = hdlr.position(8).fragmentType()
-    val minf = required("minf").fragmentBoxes()
-    if (minf.any { it.type == "dinf" }) {
-        val dref = minf.required("dinf").fragmentBoxes().required("dref")
-        require(dref.int == 0 && dref.int == 1)
-        val url = dref.fragmentBoxes().single()
-        require(url.type == "url " && url.data.int == 1) { "External media reference" }
-    }
-    val table = minf.required("stbl").fragmentBoxes()
+private fun ByteBuffer.readMediaStart(version: Int): Long {
+    val media = readEdit(version)
+    require(media.start >= 0 && media.duration == 0L) { "Unsupported MP4 edit" }
+    require(!hasRemaining()) { "Unsupported MP4 edit" }
+    return media.start
+}
+
+private fun ByteBuffer.readDelay(version: Int, movieScale: Int, timescale: Int): Long {
+    val empty = readEdit(version)
+    require(empty.start == -1L)
+    val scaled = Math.multiplyExact(empty.duration, timescale.toLong())
+    return Math.addExact(scaled, movieScale / 2L) / movieScale
+}
+
+private fun ByteBuffer.validateDataReference() {
+    val dref = fragmentBoxes().required("dref")
+    require(dref.int == 0 && dref.int == 1)
+    val url = dref.fragmentBoxes().single()
+    require(url.type == "url " && url.data.int == 1) { "External media reference" }
+}
+
+private fun List<FragmentBox>.sampleDescription(): ByteBuffer {
+    if (any { it.type == "dinf" }) required("dinf").validateDataReference()
+    val table = required("stbl").fragmentBoxes()
     for (box in table) {
         when (box.type) {
             "stsz", "stz2" -> require(box.data.getInt(8) == 0)
             "stts", "stsc", "stco", "co64" -> require(box.data.getInt(4) == 0)
         }
     }
-    val stsd = table.required("stsd")
+    return table.required("stsd")
+}
+
+private fun List<FragmentBox>.sampleEntry(timescale: Int): TrackFormat {
+    val hdlr = required("hdlr")
+    require(hdlr.remaining() >= 24 && hdlr.int == 0)
+    val handler = hdlr.position(8).fragmentType()
+    val stsd = required("minf").fragmentBoxes().sampleDescription()
     require(stsd.int == 0 && stsd.int == 1 && stsd.remaining() <= 256 * 1024)
     require(stsd.getInt(stsd.position()) == stsd.remaining())
     val entry = ByteArray(stsd.remaining()).also { stsd.duplicate().get(it) }
     val sample = stsd.fragmentBoxes().single()
-    val data = sample.data
+    return sample.trackFormat(handler, timescale, entry)
+}
+
+private fun FragmentBox.trackFormat(handler: String, timescale: Int, entry: ByteArray): TrackFormat {
     require(data.position(6).u16() == 1)
-    return when {
-        handler == "vide" && sample.type == "avc1" -> {
-            val width = data.position(24).u16()
-            val height = data.u16()
-            require(width in 1..16384 && height in 1..16384)
-            data.position(78).fragmentBoxes().required("avcC").validateAvc()
-            TrackFormat(TrackKind.VIDEO, timescale, entry, width, height)
+    return when (type) {
+        "avc1" -> {
+            check(handler == "vide") { "Unsupported MP4 sample entry" }
+            data.videoFormat(timescale, entry)
         }
-        handler == "soun" && sample.type == "mp4a" -> {
+        "mp4a" -> {
+            check(handler == "soun") { "Unsupported MP4 sample entry" }
             require(data.u16() == 0) { "Unsupported audio sample entry version" }
             data.position(28).fragmentBoxes().required("esds").validateAac()
             TrackFormat(TrackKind.AUDIO, timescale, entry)
         }
         else -> error("Unsupported MP4 sample entry")
     }
+}
+
+private fun ByteBuffer.videoFormat(timescale: Int, entry: ByteArray): TrackFormat {
+    val width = position(24).u16()
+    val height = u16()
+    require(width in 1..16384 && height in 1..16384)
+    position(78).fragmentBoxes().required("avcC").validateAvc()
+    return TrackFormat(TrackKind.VIDEO, timescale, entry, width, height)
 }
 
 private fun ByteBuffer.validateAvc() {

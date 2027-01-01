@@ -73,6 +73,26 @@ internal fun resolveDetailsHeroActionPolicy(
 private enum class TitlePrompt { Download, Reset }
 
 @Composable
+private fun rememberTitlePrompt(
+    animeId: Long,
+    viewerId: Long?,
+    interactive: Boolean,
+    policy: DetailsHeroActionPolicy,
+): MutableState<TitlePrompt?> {
+    val prompt = remember(animeId, viewerId, interactive) { mutableStateOf<TitlePrompt?>(null) }
+    LaunchedEffect(policy.showDownload) {
+        if (!policy.showDownload && prompt.value == TitlePrompt.Download) prompt.value = null
+    }
+    return prompt
+}
+
+private fun initialPlaybackFocus(play: VideoVariant?, onEpisodes: (() -> Unit)?): Int = when {
+    play != null -> DetailsHeroFocusIndex.PrimaryAction
+    onEpisodes != null -> DetailsHeroFocusIndex.EpisodesAction
+    else -> DetailsHeroFocusIndex.ShareAction
+}
+
+@Composable
 internal fun ClientTitleActions(
     animeId: Long,
     viewerId: Long?,
@@ -98,17 +118,10 @@ internal fun ClientTitleActions(
     notice: @Composable ColumnScope.() -> Unit = {},
 ) {
     var statusOpen by rememberSaveable(animeId, viewerId, interactive, signedIn) { mutableStateOf(false) }
-    var prompt by remember(animeId, viewerId, interactive) { mutableStateOf<TitlePrompt?>(null) }
-    LaunchedEffect(policy.showDownload) {
-        if (!policy.showDownload && prompt == TitlePrompt.Download) prompt = null
-    }
+    val prompt = rememberTitlePrompt(animeId, viewerId, interactive, policy)
     val resume = policy.resumeTarget
     val play = resume?.video ?: policy.primaryVideo
-    val initial = when {
-        play != null -> DetailsHeroFocusIndex.PrimaryAction
-        onEpisodes != null -> DetailsHeroFocusIndex.EpisodesAction
-        else -> DetailsHeroFocusIndex.ShareAction
-    }
+    val initial = initialPlaybackFocus(play, onEpisodes)
     TitleControls(
         fullWidth = fullWidth,
         playText = uiText(if (resume != null) R.string.ui_continue else R.string.ui_watch_5af041),
@@ -122,22 +135,36 @@ internal fun ClientTitleActions(
             onSubscriptions = onSubscriptions,
             favoriteEnabled = favoriteEnabled,
         ),
-        onDownload = if (policy.showDownload) ({ prompt = TitlePrompt.Download }) else null,
+        onDownload = if (policy.showDownload) ({ prompt.value = TitlePrompt.Download }) else null,
         onMaterials = onMaterials,
         onShare = onShare,
-        onReset = if (policy.showReset) ({ prompt = TitlePrompt.Reset }) else null,
+        onReset = if (policy.showReset) ({ prompt.value = TitlePrompt.Reset }) else null,
         target = { index -> target(index, index == initial) },
         busy = busy,
         notice = notice,
     )
-    val dismiss = {
-        val cancelledReset = prompt == TitlePrompt.Reset
-        prompt = null
-        if (cancelledReset) onCancelReset()
+    TitleActionDialogs(animeId, policy, prompt, interactive, modalInput, download, onReset, onCancelReset) {
+        if (signedIn && statusOpen) status { statusOpen = false }
     }
+}
+
+@Composable
+private fun TitleActionDialogs(
+    animeId: Long,
+    policy: DetailsHeroActionPolicy,
+    current: MutableState<TitlePrompt?>,
+    interactive: Boolean,
+    modalInput: @Composable (dismiss: (() -> Unit)?) -> Unit,
+    download: @Composable (video: VideoVariant, dismiss: () -> Unit) -> Unit,
+    onReset: () -> Unit,
+    onCancelReset: () -> Unit,
+    statusDialog: @Composable () -> Unit,
+) {
+    var prompt by current
+    val dismiss = { current.dismissPrompt(onCancelReset) }
     modalInput(if (interactive && prompt != null) dismiss else null)
     if (!interactive) return
-    if (signedIn && statusOpen) status { statusOpen = false }
+    statusDialog()
     when (prompt) {
         TitlePrompt.Download -> if (policy.showDownload) {
             policy.selectedDownloadVideo?.let { download(it, dismiss) }
@@ -152,4 +179,10 @@ internal fun ClientTitleActions(
         )
         null -> Unit
     }
+}
+
+private fun MutableState<TitlePrompt?>.dismissPrompt(onCancelReset: () -> Unit) {
+    val cancelledReset = value == TitlePrompt.Reset
+    value = null
+    if (cancelledReset) onCancelReset()
 }

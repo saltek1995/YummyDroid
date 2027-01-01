@@ -436,18 +436,13 @@ internal fun Modifier.browseTouchBounceOverscroll(
 
     fun consumeReturn(deltaY: Float): Float {
         val current = offsetPx.floatValue
-        if (current == 0f || deltaY == 0f) return 0f
-        val returnsFromTop = current > 0f && deltaY < 0f
-        val returnsFromBottom = current < 0f && deltaY > 0f
-        if (!returnsFromTop && !returnsFromBottom) return 0f
-
-        cancelRebound()
-        val proposed = current + deltaY
+        // Consume only the part of a reverse drag needed to return to the edge.
         val consumed = when {
-            current > 0f && proposed < 0f -> -current
-            current < 0f && proposed > 0f -> -current
-            else -> deltaY
+            current > 0f && deltaY < 0f -> deltaY.coerceAtLeast(-current)
+            current < 0f && deltaY > 0f -> deltaY.coerceAtMost(-current)
+            else -> return 0f
         }
+        cancelRebound()
         offsetPx.floatValue = current + consumed
         return consumed
     }

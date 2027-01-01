@@ -144,7 +144,7 @@ internal class ChatConversation(
     private val canPoll get() = ready && !statusFailed && !busy && action == null && failedAt == null && peer.blocked != true
 
     suspend fun load(cursor: Long = 0) {
-        if (busy || (cursor != 0L && cursor != next)) return
+        if (checkingStatus || !pages.canLoad(cursor)) return
         revision++
         if (cursor != 0L) {
             pages.load(cursor)
@@ -166,6 +166,7 @@ internal class ChatConversation(
 
     suspend fun checkStatus() {
         if (checkingStatus || userId == session.profileId) return
+        val previousFailure = statusFailed
         checkingStatus = true
         statusFailed = false
         try {
@@ -174,6 +175,7 @@ internal class ChatConversation(
                 inbox.update(peer, messages.lastOrNull())
             }
         } catch (cancelled: CancellationException) {
+            statusFailed = previousFailure
             throw cancelled
         } catch (_: Exception) {
             statusFailed = true
@@ -186,18 +188,20 @@ internal class ChatConversation(
     suspend fun poll(onNew: () -> Unit = {}, atLatest: () -> Boolean) {
         if (!canPoll || !atLatest()) return
         val before = revision
-        val page = try {
-            pages.fetch(0)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            return
-        }
+        val page = fetchForPoll() ?: return
         if (revision != before || !canPoll || !atLatest()) return
         selectedQuote = reply
         if (pages.mergeLatest(page)) onNew()
         updatePreview()
         markRead()
+    }
+
+    private suspend fun fetchForPoll() = try {
+        pages.fetch(0)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
     }
 
     private fun updatePreview() {
@@ -210,21 +214,9 @@ internal class ChatConversation(
         if (reading || !inbox.isVisible()) return
         val latest = messages.lastOrNull()?.id ?: return
         val previous = inbox.readThrough[userId] ?: 0L
-        val unread = messages.count { !it.outgoing && !it.read && it.id > previous }
-        // A receipt covers the entire dialog, including messages before this page. Ignore stale counts on overlap.
-        val count = if (messages.first().id > previous) maxOf(peer.unreadCount, unread) else unread
+        val count = unreadCount(previous)
         if (latest > previous && count > 0) {
-            reading = true
-            try {
-                session.markPrivateMessagesRead(userId)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                readFailed = true
-                return
-            } finally {
-                reading = false
-            }
+            if (!sendReceipt()) return
             inbox.readThrough[userId] = latest
             inbox.onRead(count)
         }
@@ -233,6 +225,27 @@ internal class ChatConversation(
             peer = peer.copy(unreadCount = 0)
             inbox.update(peer, messages.lastOrNull())
         }
+    }
+
+    private fun unreadCount(previous: Long): Int {
+        val unread = messages.count { !it.outgoing && !it.read && it.id > previous }
+        // A receipt covers the entire dialog, including messages before this page. Ignore stale counts on overlap.
+        return if (messages.first().id > previous) maxOf(peer.unreadCount, unread) else unread
+    }
+
+    private suspend fun sendReceipt(): Boolean {
+        reading = true
+        try {
+            session.markPrivateMessagesRead(userId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            readFailed = true
+            return false
+        } finally {
+            reading = false
+        }
+        return true
     }
 
     suspend fun send(): Boolean {

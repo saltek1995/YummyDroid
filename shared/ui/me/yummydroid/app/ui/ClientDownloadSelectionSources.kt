@@ -48,9 +48,6 @@ internal class DownloadVoiceChoice(group: DownloadTicketGroup, saved: Set<Long>)
         downloadVoiceChoices(group, null, downloaded, queued, onlyMissing, quality).single()
     }.sortedBy { it.episodes.first().providerRank }
 
-    fun sourceTitle(others: List<DownloadVoiceChoice>): String =
-        if (others.count { it.providerLabel == providerLabel } > 1) "$providerLabel · ${provider.playerId}" else providerLabel
-
     // Match displayed episode numbers, never positions in a sparse list.
     // Even a range such as 1–2147483647 stays bounded by the catalog size.
     fun range(input: String): Set<Long>? {
@@ -63,6 +60,10 @@ internal class DownloadVoiceChoice(group: DownloadTicketGroup, saved: Set<Long>)
         }
     }
 }
+
+// Disambiguation belongs to the displayed provider list, independent of episode selection.
+internal fun DownloadVoiceChoice.sourceTitle(others: List<DownloadVoiceChoice>): String =
+    if (others.count { it.providerLabel == providerLabel } > 1) "$providerLabel · ${provider.playerId}" else providerLabel
 
 internal fun downloadVoiceChoices(
     videos: List<VideoVariant>,

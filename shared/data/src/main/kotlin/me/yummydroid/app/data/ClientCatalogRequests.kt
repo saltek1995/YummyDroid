@@ -120,53 +120,80 @@ suspend fun YummyAnimeApi.viewerCatalogPage(
     readCache: (CatalogPageRequest) -> List<Anime>? = { null },
     saveCache: (CatalogPageRequest, List<Anime>) -> Unit = { _, _ -> },
 ): RepositoryContent<List<Anime>> {
-    val allLists = restrictToMarks && owner != null && !token.isNullOrBlank() &&
-        first.filters.userMarks == userMarkFilterOptions.mapTo(mutableSetOf()) { it.value } &&
-        first.filters.excludedUserMarks.isEmpty() && first.includedIds == null
-    val index = if (allLists) accountMarks(checkNotNull(owner), checkNotNull(token)) else null
-    // A single account index covers every list and carries both the list and the heart.
-    val marks = if (index == null) resolveUserMarkAnimeIds(first.filters, token, owner)
-        else UserMarkFilterIds(index.keys, emptySet())
-    val selected = if (restrictToMarks) marks?.includedIds.orEmpty() else marks?.includedIds
-    val included = when {
-        first.includedIds == null -> selected
-        selected == null -> first.includedIds
-        else -> first.includedIds.intersect(selected)
+    val scope = viewerCatalogScope(first, token, owner, restrictToMarks)
+    if (scope.included?.isEmpty() == true) {
+        return RepositoryContent(emptyList(), page = AnimePageCursor(0, false), libraryMarks = scope.index)
     }
-    if (included != null && included.isEmpty()) {
-        return RepositoryContent(emptyList(), page = AnimePageCursor(0, false), libraryMarks = index)
-    }
-    val excluded = marks?.excludedIds.orEmpty()
-    var page = first.copy(includedIds = included)
-    val consumedIds = mutableSetOf<Long>()
+    var page = first.copy(includedIds = scope.included)
     while (true) {
         currentCoroutineContext().ensureActive()
         val cached = readCache(page)
         val raw = page.load(this, token, cached)
         if (cached == null) saveCache(page, raw)
 
+        val cursor = scope.cursor(page, raw)
+        val visible = raw.filterNot { it.id in scope.excluded }
+        if (visible.isNotEmpty() || !cursor.canLoadMore) {
+            return RepositoryContent(visible, page = cursor, libraryMarks = scope.index)
+        }
+        // A wholly excluded page must not leave the UI with no item from which to request the next page.
+        page = page.copy(offset = cursor.nextOffset)
+    }
+}
+
+private class ViewerCatalogScope(
+    val included: Set<Long>?,
+    val excluded: Set<Long>,
+    val index: Map<Long, UserAnimeMark>? = null,
+) {
+    private val consumedIds = mutableSetOf<Long>()
+
+    fun cursor(page: CatalogPageRequest, raw: List<Anime>): AnimePageCursor {
         val nextOffset = (page.offset.toLong() + raw.size).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         val madeProgress = consumedIds.addAll(raw.map { it.id })
         val canLoadMore = raw.size >= page.limit && nextOffset > page.offset && madeProgress &&
             (index == null || nextOffset < index.size)
-        val visible = raw.filterNot { it.id in excluded }
-        if (visible.isNotEmpty() || !canLoadMore) {
-            return RepositoryContent(visible, page = AnimePageCursor(nextOffset, canLoadMore), libraryMarks = index)
-        }
-        // A wholly excluded page must not leave the UI with no item from which to request the next page.
-        page = page.copy(offset = nextOffset)
+        return AnimePageCursor(nextOffset, canLoadMore)
     }
 }
 
+private val CatalogPageRequest.coversAllLists: Boolean
+    get() = filters.userMarks == userMarkFilterOptions.mapTo(mutableSetOf()) { it.value } &&
+        filters.excludedUserMarks.isEmpty() && includedIds == null
+
+private suspend fun YummyAnimeApi.viewerCatalogScope(
+    first: CatalogPageRequest, token: String?, owner: Long?, restrictToMarks: Boolean,
+): ViewerCatalogScope {
+    // A single account index covers every list and carries both the list and the heart.
+    val needsAllMarks = restrictToMarks && first.coversAllLists
+    if (needsAllMarks && owner != null && !token.isNullOrBlank()) {
+        val index = accountMarks(owner, token)
+        return ViewerCatalogScope(index.keys, emptySet(), index)
+    }
+    val marks = resolveUserMarkAnimeIds(first.filters, token, owner)
+    val selected = if (restrictToMarks) marks?.includedIds.orEmpty() else marks?.includedIds
+    val included = when {
+        first.includedIds == null -> selected
+        selected == null -> first.includedIds
+        else -> first.includedIds.intersect(selected)
+    }
+    return ViewerCatalogScope(included, marks?.excludedIds.orEmpty())
+}
+
+data class ViewerHistoryFilter(
+    val ids: Set<Long>,
+    val query: String,
+    val filters: BrowseFilters,
+    val connected: Boolean,
+)
+
 suspend fun YummyAnimeApi.filterViewerHistory(
-    ids: Set<Long>,
-    query: String,
-    filters: BrowseFilters,
+    request: ViewerHistoryFilter,
     token: String?,
     owner: Long?,
-    connected: Boolean,
     saved: suspend () -> List<OfflineAnimeEntry>,
 ): List<Anime> {
+    val (ids, query, filters, connected) = request
     if (ids.isEmpty()) return emptyList()
     if (filters.offlineOnly || !connected) {
         val entries = saved()

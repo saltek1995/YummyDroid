@@ -60,7 +60,8 @@ fun InputStream.directVideoHeader(): ByteArray = try {
 fun hasMp4Header(header: ByteArray, length: Long): Boolean {
     if (header.size < HEADER_BYTES) return false
     val boxSize = ByteBuffer.wrap(header).int
-    if (boxSize < 16 || boxSize % 4 != 0 || (length >= 0 && boxSize >= length)) return false
+    if (boxSize < HEADER_BYTES || boxSize % 4 != 0) return false
+    if (length >= 0 && boxSize >= length) return false
     if (header.decodeToString(4, 8) != "ftyp") return false
     return when (header.decodeToString(8, 12)) {
         "isom", "iso2", "iso3", "iso4", "iso5", "iso6", "mp41", "mp42", "avc1", "M4V ", "MSNV" -> true
@@ -85,17 +86,19 @@ internal fun Response.validateDirectMediaType(extension: String) {
     val declared = types.singleOrNull()?.let { it.toMediaTypeOrNull() ?: throw InvalidDirectTransfer() }
     for (type in listOfNotNull(declared, body.contentType())) {
         val mime = "${type.type}/${type.subtype}"
-        if (mime == "application/octet-stream") continue
-        val valid = when (extension.lowercase()) {
-            "mp4" -> mime.playbackMimeType() == "video/mp4" || mime == "application/mp4"
-            "m4s" -> mime == "video/mp4" || mime == "application/mp4" || mime == "video/iso.segment"
-            "webm" -> mime == "video/webm"
-            "mkv" -> mime.playbackMimeType() == "video/x-matroska" || mime == "video/matroska"
-            "ts" -> mime == "video/mp2t"
-            else -> false
-        }
-        if (!valid) throw InvalidDirectTransfer()
+        if (mime != "application/octet-stream" && !mime.matchesDirectMedia(extension)) throw InvalidDirectTransfer()
     }
+}
+
+private val segmentMimeTypes = setOf("video/mp4", "application/mp4", "video/iso.segment")
+
+private fun String.matchesDirectMedia(extension: String): Boolean = when (extension.lowercase()) {
+    "mp4" -> playbackMimeType() == "video/mp4" || this == "application/mp4"
+    "m4s" -> this in segmentMimeTypes
+    "webm" -> this == "video/webm"
+    "mkv" -> playbackMimeType() == "video/x-matroska" || this == "video/matroska"
+    "ts" -> this == "video/mp2t"
+    else -> false
 }
 
 class ClientDirectTransfer(
@@ -145,28 +148,18 @@ class ClientDirectTransfer(
             return client.withCancellableResponse(request) { response ->
                 val plan = plan(response)
                 if (!plan.alreadyComplete) {
-                    val prefix = response.peekBody(HEADER_BYTES.toLong()).bytes()
+                    validateResponsePrefix(response, plan)
                     if (plan.startingBytes == 0L) {
-                        if (!hasDirectVideoHeader(prefix, plan.totalBytes, extension)) throw InvalidDirectTransfer()
                         // Even a 200 response from a mirror can be an error page. Only replace
                         // the old checkpoint once the new media header has been verified.
                         currentCoroutineContext().ensureActive()
                         discard()
                         preservePrevious = false
-                    } else {
-                        // A range starts inside the file, so it need not repeat the container signature.
-                        val text = prefix.decodeToString().trimStart().lowercase()
-                        if (text.startsWith("<html") || text.startsWith("<!doctype")) throw InvalidDirectTransfer()
                     }
                 }
                 if (partialSize() != plan.startingBytes) throw InvalidDirectTransfer()
                 val size = if (plan.alreadyComplete) plan.startingBytes else writeBody(response, plan)
-                if (!isCompletedVideoSize(size) || partialSize() != size ||
-                    (plan.totalBytes >= 0L && plan.totalBytes != size) ||
-                    !hasDirectVideoHeader(partialHeader(), size, extension)
-                ) {
-                    throw InvalidDirectTransfer()
-                }
+                validateCompletedFile(plan, size, partialSize, partialHeader)
                 DirectTransferResult(size, plan.alreadyComplete)
             }
         } catch (failure: InvalidDirectTransfer) {
@@ -175,11 +168,49 @@ class ClientDirectTransfer(
         }
     }
 
+    private fun validateResponsePrefix(response: Response, plan: DirectTransferPlan) {
+        val prefix = response.peekBody(HEADER_BYTES.toLong()).bytes()
+        if (plan.startingBytes == 0L) {
+            if (!hasDirectVideoHeader(prefix, plan.totalBytes, extension)) throw InvalidDirectTransfer()
+        } else {
+            // A range starts inside the file, so it need not repeat the container signature.
+            val text = prefix.decodeToString().trimStart().lowercase()
+            if (text.startsWith("<html") || text.startsWith("<!doctype")) throw InvalidDirectTransfer()
+        }
+    }
+
+    private fun validateCompletedFile(
+        plan: DirectTransferPlan,
+        size: Long,
+        partialSize: () -> Long,
+        partialHeader: () -> ByteArray,
+    ) {
+        if (!isCompletedVideoSize(size) || partialSize() != size) throw InvalidDirectTransfer()
+        if (plan.totalBytes >= 0L && plan.totalBytes != size) throw InvalidDirectTransfer()
+        if (!hasDirectVideoHeader(partialHeader(), size, extension)) throw InvalidDirectTransfer()
+    }
+
     internal fun plan(response: Response): DirectTransferPlan = with(response) {
         val ranges = headers("Content-Range")
         val etag = headers("ETag").singleOrNull().resumableEtag()
         val resource = response.request.url.toString().sha256Hex()
-        val resume = when (code) {
+        val resume = resumeCheckpoint(ranges, etag, resource)
+        val prefix = resume?.bytes ?: 0L
+        if (resume != null && code == 416) {
+            if (!ranges.singleOrNull().equals("bytes */$prefix", ignoreCase = true) ||
+                (resume.total >= 0L && resume.total != prefix)
+            ) throw InvalidDirectTransfer()
+            return DirectTransferPlan(prefix, prefix, resume, alreadyComplete = true)
+        }
+        validateDirectMediaType(extension)
+        val length = checkedContentLength()
+        val total = resume?.resumedSize(ranges.singleOrNull(), length) ?: length
+        val next = etag?.let { DirectTransferCheckpoint(1, requestId, resource, it, total, prefix) }
+        DirectTransferPlan(prefix, total, next)
+    }
+
+    private fun Response.resumeCheckpoint(ranges: List<String>, etag: String?, resource: String): DirectTransferCheckpoint? =
+        when (code) {
             200 -> {
                 if (ranges.isNotEmpty()) throw InvalidDirectTransfer()
                 null
@@ -190,34 +221,28 @@ class ClientDirectTransfer(
                 throw downloadHttpFailure(code)
             }
         }
-        val prefix = resume?.bytes ?: 0L
-        if (resume != null && code == 416) {
-            if (!ranges.singleOrNull().equals("bytes */$prefix", ignoreCase = true) ||
-                (resume.total >= 0L && resume.total != prefix)
-            ) throw InvalidDirectTransfer()
-            return DirectTransferPlan(prefix, prefix, resume, alreadyComplete = true)
-        }
-        validateDirectMediaType(extension)
+
+    private fun Response.checkedContentLength(): Long {
         val length = body.contentLength()
         val lengths = headers("Content-Length")
-        if (headers("Content-Encoding").any { !it.equals("identity", ignoreCase = true) } ||
-            (lengths.isNotEmpty() && (length < 0L || lengths.singleOrNull()?.toLongOrNull() != length))
-        ) throw InvalidDirectTransfer()
-        val total = if (resume != null) {
-            val range = ranges.singleOrNull() ?: throw InvalidDirectTransfer()
-            val bounds = try {
-                parseDownloadContentRange(range)
-            } catch (_: IOException) {
-                throw InvalidDirectTransfer()
-            }
-            val size = range.substringAfterLast('/').toLongOrNull() ?: throw InvalidDirectTransfer()
-            if (bounds.first != prefix || bounds.last != size - 1 ||
-                (resume.total >= 0L && resume.total != size) || (length >= 0L && length != size - prefix)
-            ) throw InvalidDirectTransfer()
-            size
-        } else length
-        val next = etag?.let { DirectTransferCheckpoint(1, requestId, resource, it, total, prefix) }
-        DirectTransferPlan(prefix, total, next)
+        if (headers("Content-Encoding").any { !it.equals("identity", ignoreCase = true) }) throw InvalidDirectTransfer()
+        if (lengths.isEmpty()) return length
+        if (length < 0L || lengths.singleOrNull()?.toLongOrNull() != length) throw InvalidDirectTransfer()
+        return length
+    }
+
+    private fun DirectTransferCheckpoint.resumedSize(range: String?, length: Long): Long {
+        if (range == null) throw InvalidDirectTransfer()
+        val bounds = try {
+            parseDownloadContentRange(range)
+        } catch (_: IOException) {
+            throw InvalidDirectTransfer()
+        }
+        val size = range.substringAfterLast('/').toLongOrNull() ?: throw InvalidDirectTransfer()
+        if (bounds != (bytes until size)) throw InvalidDirectTransfer()
+        if (total >= 0L && total != size) throw InvalidDirectTransfer()
+        if (length >= 0L && length != size - bytes) throw InvalidDirectTransfer()
+        return size
     }
 }
 

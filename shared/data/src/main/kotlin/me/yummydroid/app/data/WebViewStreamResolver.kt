@@ -87,6 +87,8 @@ private class WebViewCaptureSession(
     private val sourcePath = sourceUrl.toHttpUrlOrNull()?.encodedPath.orEmpty()
     private val isVkIframe = sourcePath.equals("/iframeVK.html", ignoreCase = true)
     private val isCvhIframe = sourcePath.contains("iframeCVH", ignoreCase = true)
+    private val acceptsExtensionlessMedia = isVkIframe || isCvhIframe
+    private val subtitlePreparation = if (isAllohaIframe) continuation.context[SubtitlePreparation] else null
 
     private val termination = WebViewSessionTermination(continuation.context)
     private val subtitleCacheGeneration = capture?.generation ?: 0L
@@ -117,11 +119,22 @@ private class WebViewCaptureSession(
 
     private fun canStart(): Boolean = continuation.isActive && !termination.isTerminated
 
+    private data class DiscoveryBridge(val origin: String, val script: String, val methods: Set<String>)
+
+    private fun discoveryBridge(): DiscoveryBridge? {
+        if (isAllohaIframe) return DiscoveryBridge(
+            runtimeDocumentStartOriginRule(sourceUrl),
+            allohaDocumentScript(),
+            setOf("captureResponse", "handoffSession", "captureSession"),
+        )
+        if (!isVkIframe || !page.supportsDocumentStartScript) return null
+        val script = vkUnavailableScript(sourceUrl, STREAM_WEBVIEW_DISCOVERY_BRIDGE_NAME, captureNonce) ?: return null
+        return DiscoveryBridge(VK_EMBED_ORIGIN, script, setOf("failed"))
+    }
+
     private fun loadPlayerFrame() {
-        val vkScript = if (isVkIframe && page.supportsDocumentStartScript) {
-            vkUnavailableScript(sourceUrl, STREAM_WEBVIEW_DISCOVERY_BRIDGE_NAME, captureNonce)
-        } else null
         handler.postDelayed({ finishWithCapturedPlaybackOrFailure(deadlineReached = true) }, STREAM_WEBVIEW_RESOLVE_TIMEOUT_MS)
+        val bridge = discoveryBridge()
         page.load(
             PageConfig(
                 baseUrl = siteBaseUrl,
@@ -131,18 +144,10 @@ private class WebViewCaptureSession(
                 loadImages = isVkIframe,
                 requireGesture = isVkIframe,
                 allowMixedContent = true,
-                scriptOrigin = when {
-                    isAllohaIframe -> runtimeDocumentStartOriginRule(sourceUrl)
-                    vkScript != null -> VK_EMBED_ORIGIN
-                    else -> null
-                },
-                documentScript = if (isAllohaIframe) allohaDocumentScript() else vkScript,
-                bridgeName = STREAM_WEBVIEW_DISCOVERY_BRIDGE_NAME.takeIf { isAllohaIframe || vkScript != null },
-                bridgeMethods = when {
-                    isAllohaIframe -> setOf("captureResponse", "handoffSession", "captureSession")
-                    vkScript != null -> setOf("failed")
-                    else -> emptySet()
-                },
+                scriptOrigin = bridge?.origin,
+                documentScript = bridge?.script,
+                bridgeName = bridge?.let { STREAM_WEBVIEW_DISCOVERY_BRIDGE_NAME },
+                bridgeMethods = bridge?.methods.orEmpty(),
                 message = ::onBridgeMessage,
                 intercept = ::interceptRequest,
                 httpError = ::onHttpError,
@@ -165,7 +170,10 @@ private class WebViewCaptureSession(
         if (termination.isTerminated) return
         val raw = args.firstOrNull() ?: return
         if (method == "failed") return handleVkFailure(raw)
-        if (!isAllohaIframe) return
+        if (isAllohaIframe) onAllohaMessage(method, raw, args)
+    }
+
+    private fun onAllohaMessage(method: String, raw: String, args: List<String?>) {
         when (method) {
             "captureResponse" -> captureJavascriptResponse(raw, args.getOrNull(1), args.getOrNull(2))
             "handoffSession" -> captureSessionHandoff(raw)
@@ -180,12 +188,14 @@ private class WebViewCaptureSession(
         }
     }
 
+    private fun isCurrentHandoff(raw: String): Boolean {
+        val payload = raw.playerJsonObject() ?: return false
+        return (payload["pageUrl"] as? JsonPrimitive)?.contentOrNull == sourceUrl &&
+            (payload["captureNonce"] as? JsonPrimitive)?.contentOrNull == captureNonce
+    }
+
     private fun captureSessionHandoff(raw: String) {
-        val payload = runCatching { VIDEO_RESOLVER_JSON.parseToJsonElement(raw) as? JsonObject }.getOrNull()
-            ?: return
-        if ((payload["pageUrl"] as? JsonPrimitive)?.contentOrNull != sourceUrl ||
-            (payload["captureNonce"] as? JsonPrimitive)?.contentOrNull != captureNonce
-        ) return
+        if (!isCurrentHandoff(raw)) return
         allohaSessionCapture.record(raw)
         handler.post {
             if (!handoffPending || termination.isTerminated) return@post
@@ -207,13 +217,7 @@ private class WebViewCaptureSession(
             ?: return
         if (isBlockedRequest(url)) return
         val body = rawBody?.takeIf { it.isNotBlank() } ?: return
-        if (
-            !playerMetadataInspector.isInspectableUrl(url) &&
-            !subtitleMetadataParser.isResolvableCandidate(url) &&
-            !body.looksLikePlayerMetadataBody()
-        ) {
-            return
-        }
+        if (!isMetadataCandidate(url, body)) return
 
         val playbackHeaders = forwardedPlaybackHeaders(url, capturedRequestHeaders[url].orEmpty())
         val metadataCapture = runCatching {
@@ -228,23 +232,24 @@ private class WebViewCaptureSession(
             )
         }.getOrNull()
 
-        handler.post {
-            metadataCapture?.playback?.let(::capturePlayback)
-            captureSubtitleTracks(metadataCapture?.subtitles.orEmpty() + listOfNotNull(capturedSubtitle))
-            metadataCapture?.let { capture ->
-                captureEmbeddedSubtitleTracks(
-                    tracks = capture.embeddedSubtitles,
-                    hasEmbeddedSubtitles = capture.hasEmbeddedSubtitles,
-                )
-            }
-        }
+        handler.post { capturePlayerMetadata(metadataCapture ?: PlayerMetadataCapture(), capturedSubtitle) }
     }
+
+    private fun isMetadataCandidate(url: String, body: String): Boolean =
+        playerMetadataInspector.isInspectableUrl(url) ||
+            subtitleMetadataParser.isResolvableCandidate(url) ||
+            body.looksLikePlayerMetadataBody()
 
     private fun onHttpError(url: String, statusCode: Int) {
         if (isBlockedRequest(url)) return
         val policy = continuation.context[HttpRequestPolicy] ?: return
         if (handleOptionalSubtitleError(url, statusCode, policy)) return
-        if (url != sourceUrl && !url.isCapturedPlaybackUrl()) return
+        if (isPlaybackResource(url)) reportPlaybackError(policy, statusCode)
+    }
+
+    private fun isPlaybackResource(url: String): Boolean = url == sourceUrl || url.isCapturedPlaybackUrl()
+
+    private fun reportPlaybackError(policy: HttpRequestPolicy, statusCode: Int) {
         try {
             policy.onResponse(statusCode)
         } catch (failure: DownloadSourceCoolingDown) {
@@ -256,14 +261,18 @@ private class WebViewCaptureSession(
 
     private fun handleOptionalSubtitleError(url: String, statusCode: Int, policy: HttpRequestPolicy): Boolean {
         // Subtitle playlists also end in .m3u8; they are not the video source.
-        if (downloadingAlloha && statusCode == 403 && isOptionalSubtitleRequest(url)) return true
-        if (policy !is PlaybackResolveRequestPolicy || !isOptionalSubtitleRequest(url)) return false
+        if (!isOptionalSubtitleRequest(url)) return false
+        if (policy !is PlaybackResolveRequestPolicy) return downloadingAlloha && statusCode == 403
+        reportSubtitleError(policy, statusCode)
+        return true
+    }
+
+    private fun reportSubtitleError(policy: PlaybackResolveRequestPolicy, statusCode: Int) {
         try {
             policy.subtitlePolicy().onResponse(statusCode)
         } catch (_: SourceHttpRestricted) {
             // Stop optional subtitle work without invalidating the captured video.
         }
-        return true
     }
 
     private fun isBlockedRequest(url: String): Boolean =
@@ -274,6 +283,10 @@ private class WebViewCaptureSession(
         if (isBlockedRequest(request.url)) {
             return PageResponse("text/plain", "UTF-8", 410, "Gone", emptyMap(), ByteArray(0))
         }
+        return interceptAllowedRequest(request)
+    }
+
+    private fun interceptAllowedRequest(request: PageRequest): PageResponse? {
         return try {
             continuation.context[HttpRequestPolicy]?.beforeRequest()
             interceptActiveRequest(request)
@@ -313,15 +326,20 @@ private class WebViewCaptureSession(
         // Sidecar subtitles are not written to the offline video. Do not fetch them or
         // adopt their request headers as media-session credentials.
         if (downloadingAlloha && isOptionalSubtitleRequest(url)) return emptyInterceptedResponse()
+        val playbackHeaders = observePlaybackHeaders(url, requestHeaders)
+        if (isOptionalSubtitleRequest(url)) return interceptSubtitle(url, playbackHeaders)
+        return interceptInspectablePlayerMetadata(url, playbackHeaders)
+            ?: capturePlaybackRequest(url, playbackHeaders)
+    }
+
+    private fun observePlaybackHeaders(url: String, requestHeaders: Map<String, String>): Map<String, String> {
         val sessionChanged = isAllohaIframe && allohaSessionCapture.observeRequest(url, requestHeaders)
         val playbackHeaders = forwardedPlaybackHeaders(url, requestHeaders)
         capturedRequestHeaders[url] = playbackHeaders
         captureAllohaPlaybackHeaders(url, playbackHeaders)
         // Apply the matching media headers before a ready session can complete.
         if (sessionChanged) handler.post(::onSessionReadinessChanged)
-        if (isOptionalSubtitleRequest(url)) return interceptSubtitle(url, playbackHeaders)
-        return interceptInspectablePlayerMetadata(url, playbackHeaders)
-            ?: capturePlaybackRequest(url, playbackHeaders)
+        return playbackHeaders
     }
 
     private fun interceptSubtitle(url: String, playbackHeaders: Map<String, String>): PageResponse? {
@@ -367,31 +385,32 @@ private class WebViewCaptureSession(
         playbackHeaders: Map<String, String>,
     ) {
         val trackWithHeaders = track.copy(headers = playbackHeaders)
-        runCatching {
-            termination.runRequest {
-                capture?.validateTracks(listOf(trackWithHeaders), playbackHeaders, subtitleCacheGeneration)
-            }
-        }
-            .getOrElse { if (it is DownloadSourceCoolingDown || it is SourceHttpRestricted) throw it else null }
-            ?.takeIf { it.isNotEmpty() }
+        readInterceptedRequest {
+            capture?.validateTracks(listOf(trackWithHeaders), playbackHeaders, subtitleCacheGeneration)
+        }?.takeIf { it.isNotEmpty() }
             ?.let { tracks -> handler.post { captureSubtitleTracks(tracks) } }
     }
+
+    private fun <T> readInterceptedRequest(action: suspend () -> T): T? =
+        runCatching { termination.runRequest(action) }.getOrElse { failure ->
+            if (failure is DownloadSourceCoolingDown || failure is SourceHttpRestricted) throw failure
+            null
+        }
+
+    private fun HttpResponseSnapshot.hasReadableBody() = isSuccessful && body.isNotEmpty()
 
     private fun interceptDirectSubtitle(
         url: String,
         playbackHeaders: Map<String, String>,
     ): PageResponse? {
-        val response = runCatching {
-            termination.runRequest {
-                withOptionalPlaybackSubtitles<HttpResponseSnapshot?>(null) {
-                    val preparation = continuation.context[SubtitlePreparation]
-                    if (preparation == null) providerStreamResolver.getResponse(url, playbackHeaders)
-                    else preparation.response(url, playbackHeaders)
-                }
+        val response = readInterceptedRequest {
+            withOptionalPlaybackSubtitles<HttpResponseSnapshot?>(null) {
+                val preparation = continuation.context[SubtitlePreparation]
+                if (preparation == null) providerStreamResolver.getResponse(url, playbackHeaders)
+                else preparation.response(url, playbackHeaders)
             }
-        }.getOrElse { if (it is DownloadSourceCoolingDown || it is SourceHttpRestricted) throw it else null }
-            ?: return emptyInterceptedResponse()
-        if (response.isSuccessful && response.body.isNotEmpty()) {
+        } ?: return emptyInterceptedResponse()
+        if (response.hasReadableBody()) {
             runCatching {
                 capture?.materializeCapturedBody(
                     url = url,
@@ -409,10 +428,8 @@ private class WebViewCaptureSession(
         playbackHeaders: Map<String, String>,
     ): PageResponse? {
         if (!playerMetadataInspector.isInspectableUrl(url)) return null
-        val response = runCatching {
-            termination.runRequest { providerStreamResolver.getResponse(url, playbackHeaders) }
-        }.getOrElse { if (it is DownloadSourceCoolingDown || it is SourceHttpRestricted) throw it else null } ?: return null
-        if (response.isSuccessful && response.body.isNotEmpty()) {
+        val response = readInterceptedRequest { providerStreamResolver.getResponse(url, playbackHeaders) } ?: return null
+        if (response.hasReadableBody()) {
             runCatching {
                 inspectPlayerMetadataResponse(url, playbackHeaders, response.bodyString())
             }.onSuccess { capture -> handler.post { capturePlayerMetadata(capture) } }
@@ -424,11 +441,7 @@ private class WebViewCaptureSession(
         url: String,
         playbackHeaders: Map<String, String>,
     ): PageResponse? {
-        if (isAllohaIframe) return null
-        if (url == sourceUrl || !url.isCapturedPlaybackUrl()) return null
-        // A nested player can itself have a URL like ?preview=clip.mp4.
-        // Preserve the established VK and CVH handling of extensionless CDN requests.
-        if (!isVkIframe && !isCvhIframe && url.mimeTypeFromUrl() == null) return null
+        if (isAllohaIframe || !isPlaybackCandidate(url)) return null
         handler.post {
             capturePlayback(
                 CapturedPlayback(
@@ -442,6 +455,13 @@ private class WebViewCaptureSession(
         return if (url.isProgressivePlaybackUrl()) emptyProgressivePlaybackResponse(url) else null
     }
 
+    private fun isPlaybackCandidate(url: String): Boolean {
+        if (url == sourceUrl || !url.isCapturedPlaybackUrl()) return false
+        // A nested player can itself have a URL like ?preview=clip.mp4.
+        // Only VK and CVH also accept extensionless CDN requests.
+        return acceptsExtensionlessMedia || url.mimeTypeFromUrl() != null
+    }
+
     private fun captureForwardedHeadersIfNeeded(
         url: String,
         requestHeaders: Map<String, String>,
@@ -450,9 +470,9 @@ private class WebViewCaptureSession(
         capturedRequestHeaders[url] = forwardedPlaybackHeaders(url, requestHeaders)
     }
 
-    private fun capturePlayerMetadata(capture: PlayerMetadataCapture) {
+    private fun capturePlayerMetadata(capture: PlayerMetadataCapture, subtitle: ResolvedSubtitleTrack? = null) {
         capture.playback?.let(::capturePlayback)
-        captureSubtitleTracks(capture.subtitles)
+        captureSubtitleTracks(if (subtitle == null) capture.subtitles else capture.subtitles + subtitle)
         captureEmbeddedSubtitleTracks(
             tracks = capture.embeddedSubtitles,
             hasEmbeddedSubtitles = capture.hasEmbeddedSubtitles,
@@ -497,9 +517,7 @@ private class WebViewCaptureSession(
         if (termination.isTerminated || isBlockedRequest(playback.url)) return
         knownPlaybackUrls.add(playback.url)
         playback.alternatives.mapTo(knownPlaybackUrls) { it.url }
-        val enrichedPlayback = if (isAllohaIframe) {
-            capturedRequestHeaders[playback.url]?.let { playback.copy(headers = it) } ?: playback
-        } else playback
+        val enrichedPlayback = playback.withObservedHeaders()
         val mergedPlayback = capturedPlayback?.mergeWith(enrichedPlayback) ?: enrichedPlayback
         if (capturedPlayback == mergedPlayback) return
         capturedPlayback = mergedPlayback
@@ -507,16 +525,20 @@ private class WebViewCaptureSession(
         scheduleFinishAfterDiscoveryIdle()
     }
 
+    private fun CapturedPlayback.withObservedHeaders(): CapturedPlayback {
+        if (!isAllohaIframe) return this
+        val observed = capturedRequestHeaders[url] ?: return this
+        return copy(headers = observed)
+    }
+
     private fun captureSubtitleTracks(tracks: List<ResolvedSubtitleTrack>) {
         if (termination.isTerminated || tracks.isEmpty()) return
-        knownSubtitleUrls.addAll(tracks.map { it.uri })
-        if (isAllohaIframe) continuation.context[SubtitlePreparation]?.prefetch(tracks)
-        val changed = tracks.fold(false) { hasChanged, track ->
-            capturedSubtitleTracks.add(track) || hasChanged
+        tracks.mapTo(knownSubtitleUrls) { it.uri }
+        subtitlePreparation?.prefetch(tracks)
+        if (capturedSubtitleTracks.addAll(tracks)) {
+            markDiscoveryStage("subtitles")
+            scheduleFinishAfterDiscoveryIdle()
         }
-        if (!changed) return
-        markDiscoveryStage("subtitles")
-        scheduleFinishAfterDiscoveryIdle()
     }
 
     private fun isOptionalSubtitleRequest(url: String): Boolean = isKnownOptionalSubtitleRequest(
@@ -528,21 +550,14 @@ private class WebViewCaptureSession(
         hasEmbeddedSubtitles: Boolean,
     ) {
         if (termination.isTerminated) return
-        val hadEmbeddedSubtitles = capturedHasEmbeddedSubtitles
-        if (hasEmbeddedSubtitles) {
-            capturedHasEmbeddedSubtitles = true
-        }
-        var changed = capturedHasEmbeddedSubtitles != hadEmbeddedSubtitles
-        if (tracks.isNotEmpty()) {
-            tracks.forEach { track ->
-                if (capturedEmbeddedSubtitleTracks.add(track)) {
-                    changed = true
-                }
-            }
-        }
-        if (changed) {
-            scheduleFinishAfterDiscoveryIdle()
-        }
+        val added = capturedEmbeddedSubtitleTracks.addAll(tracks)
+        if (recordEmbeddedSubtitleHint(hasEmbeddedSubtitles) || added) scheduleFinishAfterDiscoveryIdle()
+    }
+
+    private fun recordEmbeddedSubtitleHint(hasEmbeddedSubtitles: Boolean): Boolean {
+        if (!hasEmbeddedSubtitles || capturedHasEmbeddedSubtitles) return false
+        capturedHasEmbeddedSubtitles = true
+        return true
     }
 
     private fun scheduleFinishAfterDiscoveryIdle() {
@@ -552,15 +567,13 @@ private class WebViewCaptureSession(
             capturedSubtitleTracks.isNotEmpty(), isAllohaIframe)
         discoveryVersion += 1
         val scheduledVersion = discoveryVersion
-        handler.postDelayed(
-            {
-                if (!termination.isTerminated && scheduledVersion == discoveryVersion) {
-                    markDiscoveryStage("optionalDiscoveryElapsed")
-                    finishWithCapturedPlaybackOrFailure()
-                }
-            },
-            delayMs,
-        )
+        handler.postDelayed({ finishDiscoveryIfCurrent(scheduledVersion) }, delayMs)
+    }
+
+    private fun finishDiscoveryIfCurrent(version: Int) {
+        if (termination.isTerminated || version != discoveryVersion) return
+        markDiscoveryStage("optionalDiscoveryElapsed")
+        finishWithCapturedPlaybackOrFailure()
     }
 
     private fun onSessionReadinessChanged() {
@@ -587,12 +600,31 @@ private class WebViewCaptureSession(
     private fun capturedPlaybackResult(playback: CapturedPlayback, deadlineReached: Boolean): Result<ResolvedVideoStream>? {
         val browserLanguage = browserAcceptLanguage()
         val stream = playbackStream(playback, browserLanguage)
+        if (!isAllohaIframe) return Result.success(stream)
+        val session = initializedSession(stream, browserLanguage, deadlineReached) ?: return null
+        if (!isAllohaHandoffCaptured(deadlineReached)) return null
+        return Result.success(stream.copy(sessionDescriptor = session))
+    }
+
+    private fun initializedSession(
+        stream: ResolvedVideoStream,
+        browserLanguage: String?,
+        deadlineReached: Boolean,
+    ): AllohaSessionDescriptor? {
         val telemetry = telemetryDescriptor(browserLanguage)
         val descriptor = sessionDescriptor(stream, browserLanguage)
-        if (!isAllohaSessionReady(descriptor, telemetry, deadlineReached)) return null
-        if (!isAllohaHandoffCaptured(deadlineReached)) return null
-        return Result.success(stream.copy(sessionDescriptor = descriptor?.copy(telemetry = telemetry)))
+        if (isAllohaSessionReady(descriptor, telemetry)) return descriptor?.copy(telemetry = telemetry)
+        if (deadlineReached) {
+            val summary = allohaSessionCapture.readinessSummary()
+            finish(Result.failure(IOException("Alloha: playback session initialization did not complete ($summary)")))
+        }
+        return null
     }
+
+    private fun isAllohaSessionReady(
+        descriptor: AllohaSessionDescriptor?,
+        telemetry: AllohaHttpTelemetryDescriptor?,
+    ): Boolean = allohaSessionCapture.contentOnlyReady && descriptor != null && telemetry != null
 
     private fun browserAcceptLanguage(): String? = if (isAllohaIframe) allohaSessionCapture.browserAcceptLanguage(
         page.version,
@@ -611,7 +643,7 @@ private class WebViewCaptureSession(
         )
     }
 
-    private fun telemetryDescriptor(browserLanguage: String?) = if (isAllohaIframe) allohaSessionCapture.telemetryDescriptor { endpoint, observed ->
+    private fun telemetryDescriptor(browserLanguage: String?) = allohaSessionCapture.telemetryDescriptor { endpoint, observed ->
         buildMap {
             observed.forEach { (name, value) ->
                 if (name.lowercase() !in setOf("cookie", "user-agent", "referer", "origin",
@@ -623,14 +655,18 @@ private class WebViewCaptureSession(
             put("Referer", sourceUrl)
             put("Origin", sourceUrl.urlOrigin().orEmpty())
             browserLanguage?.let { put("Accept-Language", it) }
-            if (keys.none { it.equals("Sec-Fetch-Site", true) }) put("Sec-Fetch-Site", "same-origin")
-            if (keys.none { it.equals("Sec-Fetch-Mode", true) }) put("Sec-Fetch-Mode", "cors")
-            if (keys.none { it.equals("Sec-Fetch-Dest", true) }) put("Sec-Fetch-Dest", "empty")
+            putDefaultHeader("Sec-Fetch-Site", "same-origin")
+            putDefaultHeader("Sec-Fetch-Mode", "cors")
+            putDefaultHeader("Sec-Fetch-Dest", "empty")
             page.cookie(endpoint)?.takeIf { it.isNotBlank() }?.let { put("Cookie", it) }
         }
-    } else null
+    }
 
-    private fun sessionDescriptor(stream: ResolvedVideoStream, browserLanguage: String?) = if (isAllohaIframe) {
+    private fun MutableMap<String, String>.putDefaultHeader(name: String, value: String) {
+        if (keys.none { it.equals(name, ignoreCase = true) }) put(name, value)
+    }
+
+    private fun sessionDescriptor(stream: ResolvedVideoStream, browserLanguage: String?) =
         allohaSessionCapture.descriptor(stream) { socketUrl ->
             buildMap {
                 put("Origin", sourceUrl.urlOrigin() ?: "https://alloha.yani.tv")
@@ -640,20 +676,9 @@ private class WebViewCaptureSession(
                 page.cookie(cookieUrl)?.takeIf { it.isNotBlank() }?.let { put("Cookie", it) }
             }
         }
-    } else null
-
-    private fun isAllohaSessionReady(
-        descriptor: AllohaSessionDescriptor?,
-        telemetry: AllohaHttpTelemetryDescriptor?,
-        deadlineReached: Boolean,
-    ): Boolean {
-        if (!isAllohaIframe || allohaSessionCapture.contentOnlyReady && descriptor != null && telemetry != null) return true
-        if (deadlineReached) finish(Result.failure(IOException("Alloha: playback session initialization did not complete (${allohaSessionCapture.readinessSummary()})")))
-        return false
-    }
 
     private fun isAllohaHandoffCaptured(deadlineReached: Boolean): Boolean {
-        if (!isAllohaIframe || handoffCaptured) return true
+        if (handoffCaptured) return true
         markDiscoveryStage("sessionReady")
         if (deadlineReached) {
             finish(Result.failure(IOException("Alloha: final session capture did not complete (${allohaSessionCapture.readinessSummary()},handoffPending=$handoffPending)")))
@@ -721,7 +746,7 @@ private class WebViewCaptureSession(
 }
 
 fun CapturedPlayback.mergeWith(newer: CapturedPlayback): CapturedPlayback {
-    if (providerAudioId != null && newer.providerAudioId != null && newer.providerAudioId != providerAudioId) return this
+    if (hasDifferentAudio(newer)) return this
     if (url != newer.url) return preferredPlayback(newer)
     val audio = providerAudioId ?: newer.providerAudioId
     val selectedHeight = selectedVideoHeight ?: newer.selectedVideoHeight
@@ -731,13 +756,19 @@ fun CapturedPlayback.mergeWith(newer: CapturedPlayback): CapturedPlayback {
         maxVideoHeight = maxOfOrNull(maxVideoHeight, newer.maxVideoHeight),
         availableQualities = (availableQualities + newer.availableQualities).normalizedSourceQualities(),
         selectedVideoHeight = selectedHeight,
-        alternatives = (alternatives + newer.alternatives)
-            .filter { it.providerAudioId == audio && it.videoHeight != selectedHeight && it.url != url }
-            .distinctBy { it.videoHeight },
+        alternatives = mergedAlternatives(newer, audio, selectedHeight),
         providerAudioId = audio,
         skipPlaybackProbe = skipPlaybackProbe || newer.skipPlaybackProbe,
     )
 }
+
+private fun CapturedPlayback.hasDifferentAudio(newer: CapturedPlayback): Boolean =
+    providerAudioId != null && newer.providerAudioId != null && newer.providerAudioId != providerAudioId
+
+private fun CapturedPlayback.mergedAlternatives(newer: CapturedPlayback, audio: String?, height: Int?) =
+    (alternatives + newer.alternatives)
+        .filter { it.providerAudioId == audio && it.videoHeight != height && it.url != url }
+        .distinctBy { it.videoHeight }
 
 // Prefer provider metadata over a preload and a manifest over a raw initialization
 // fragment. Requests of equal authority cannot replace the selected stream.
@@ -792,17 +823,13 @@ internal fun webViewDiscoveryIdleMs(
     isAllohaIframe: Boolean,
     elapsedSincePlaybackDiscoveryMs: Long = 0L,
 ): Long {
-    val idleMs = when {
-        !waitForRuntimeSubtitles -> STREAM_WEBVIEW_PLAYBACK_DISCOVERY_IDLE_MS
-        !hasCapturedSubtitles && isAllohaIframe -> STREAM_WEBVIEW_SUBTITLE_DISCOVERY_GRACE_MS
-        else -> STREAM_WEBVIEW_DISCOVERY_IDLE_MS
-    }
+    if (!waitForRuntimeSubtitles) return STREAM_WEBVIEW_PLAYBACK_DISCOVERY_IDLE_MS
+    if (!isAllohaIframe) return STREAM_WEBVIEW_DISCOVERY_IDLE_MS
+    val idleMs = if (hasCapturedSubtitles) STREAM_WEBVIEW_DISCOVERY_IDLE_MS else STREAM_WEBVIEW_SUBTITLE_DISCOVERY_GRACE_MS
     // Session/token/header discoveries must not restart a full subtitle grace period.
     // This only ends optional discovery; finish still waits for required session credentials.
-    return if (isAllohaIframe && waitForRuntimeSubtitles) {
-        minOf(idleMs, STREAM_WEBVIEW_SUBTITLE_DISCOVERY_GRACE_MS -
-            elapsedSincePlaybackDiscoveryMs.coerceIn(0L, STREAM_WEBVIEW_SUBTITLE_DISCOVERY_GRACE_MS))
-    } else idleMs
+    val elapsed = elapsedSincePlaybackDiscoveryMs.coerceIn(0L, STREAM_WEBVIEW_SUBTITLE_DISCOVERY_GRACE_MS)
+    return minOf(idleMs, STREAM_WEBVIEW_SUBTITLE_DISCOVERY_GRACE_MS - elapsed)
 }
 
 internal fun runtimeDocumentStartOriginRule(sourceUrl: String): String {
@@ -1024,23 +1051,19 @@ internal val STREAM_PLAYER_DISCOVERY_BRIDGE_SCRIPT = """
     })();
 """.trimIndent()
 
+private fun String.playerJsonObject(): JsonObject? =
+    runCatching { VIDEO_RESOLVER_JSON.parseToJsonElement(this) as? JsonObject }.getOrNull()
+
 // AllohaRuntimeStreams
 fun String.extractAllohaRuntimeStreams(baseUrl: String): List<AllohaRuntimeStream> {
-    val payload = runCatching { VIDEO_RESOLVER_JSON.parseToJsonElement(this) as? JsonObject }.getOrNull()
-        ?: return emptyList()
+    val payload = playerJsonObject() ?: return emptyList()
     val selectedSource = payload["currentSource"] as? JsonObject ?: payload.defaultAllohaSource()
     val selectedAudio = selectedSource?.allohaAudioId()
     val streams = payload.allohaRuntimeSourceContainers()
         .flatMap { source -> source.collectAllohaRuntimeStreams(baseUrl, inheritedHeight = null, inheritedAudioId = null) }
         .filter { selectedAudio == null || it.providerAudioId == selectedAudio }
         .groupBy { it.url }
-        .values.map { matches ->
-            val first = matches.first()
-            // Some pages omit the track id from currentSource but include it for the same URL in hlsSource.
-            if (first.providerAudioId != null || matches.size == 1) first else {
-                first.copy(providerAudioId = matches.mapNotNull { it.providerAudioId }.distinct().singleOrNull())
-            }
-        }
+        .values.map { matches -> matches.resolveRuntimeAudio() }
     val audio = selectedAudio ?: streams.firstOrNull()?.providerAudioId
     // When the provider omits track IDs, two separate quality maps need not be the same dub.
     val sourceStreams = if (audio == null && selectedSource?.get("quality") is JsonObject) {
@@ -1049,9 +1072,15 @@ fun String.extractAllohaRuntimeStreams(baseUrl: String): List<AllohaRuntimeStrea
     return sourceStreams.filter { it.providerAudioId == audio }.distinctBy { it.url }.distinctBy { it.height }
 }
 
+// Some pages omit the track id from currentSource but include it for the same URL in hlsSource.
+private fun List<AllohaRuntimeStream>.resolveRuntimeAudio(): AllohaRuntimeStream {
+    val first = first()
+    if (first.providerAudioId != null || size == 1) return first
+    return first.copy(providerAudioId = mapNotNull { it.providerAudioId }.distinct().singleOrNull())
+}
+
 internal fun String.isAllohaRuntimeStatePayload(): Boolean {
-    val payload = runCatching { VIDEO_RESOLVER_JSON.parseToJsonElement(this) as? JsonObject }.getOrNull()
-        ?: return false
+    val payload = playerJsonObject() ?: return false
     return payload.keys.any { it in ALLOHA_RUNTIME_STATE_KEYS }
 }
 
@@ -1184,8 +1213,12 @@ internal fun isKnownOptionalSubtitleRequest(
 ): Boolean {
     if (url == sourceUrl || url in knownPlaybackUrls) return false
     if (url in knownSubtitleUrls) return true
-    val mimeType = url.subtitleMimeTypeFromUrl() ?: return false
-    return !url.isHlsPlaylistUrl() && !mimeType.contains("mpegurl", ignoreCase = true)
+    return url.isDirectSubtitleUrl()
+}
+
+private fun String.isDirectSubtitleUrl(): Boolean {
+    val mimeType = subtitleMimeTypeFromUrl() ?: return false
+    return !isHlsPlaylistUrl() && !mimeType.contains("mpegurl", ignoreCase = true)
 }
 
 private val ALLOHA_RUNTIME_QUALITY_KEYS = setOf(

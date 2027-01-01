@@ -2,6 +2,7 @@ package me.yummydroid.app.ui
 
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -71,19 +72,10 @@ internal class HlsFiles(target: Path) {
     }
 
     fun saved(): HlsCheckpoint? {
-        if (!Files.isRegularFile(identity, NOFOLLOW_LINKS) || !Files.isRegularFile(partial, NOFOLLOW_LINKS)) {
-            return null
-        }
-        val raw = Files.newInputStream(identity, NOFOLLOW_LINKS).use { it.readNBytes(4097) }
-        if (raw.size > 4096) return null
-        val saved = try {
-            Json.decodeFromString<HlsCheckpoint>(raw.decodeToString())
-        } catch (_: IllegalArgumentException) {
-            return null
-        }
-        if (saved.version != 1 || !hlsSignature.matches(saved.signature) || saved.completed < 1 ||
-            saved.bytes !in 1L..downloadLimit || (saved.total != -1L && saved.total !in saved.bytes..downloadLimit)
-        ) return null
+        val saved = readDesktopCheckpoint<HlsCheckpoint>(identity, partial) ?: return null
+        if (saved.version != 1 || !hlsSignature.matches(saved.signature)) return null
+        if (saved.completed < 1 || saved.bytes !in 1L..downloadLimit) return null
+        if (saved.total != -1L && saved.total !in saved.bytes..downloadLimit) return null
         val size = Files.readAttributes(partial, BasicFileAttributes::class.java, NOFOLLOW_LINKS).size()
         return saved.takeIf { size >= it.bytes }
     }
@@ -127,6 +119,34 @@ internal class HlsFiles(target: Path) {
         offsets.add(start)
     }
 
+    private suspend fun openPartial(
+        transfer: ClientHlsTransfer,
+        fragmentedMp4: Boolean,
+        stream: ResolvedVideoStream,
+        client: OkHttpClient,
+        limiter: DownloadBandwidthLimiter,
+        renewal: HlsRenewal?,
+    ): FileChannel {
+        val previous = saved()
+        // A crash during remux can leave a staged output beside a checkpoint.
+        // Never take over an unrelated output if there was no such download.
+        if (previous == null && !Files.notExists(mux, NOFOLLOW_LINKS)) throw IOException("Файл загрузки уже занят.")
+        // saved() has checked the actual file length without following links.
+        val resume = transfer.restoreForDownload(previous, previous?.bytes ?: 0L, renewal, client, stream, limiter) {
+            FileChannel.open(partial, READ, NOFOLLOW_LINKS)
+        } && (fragmentedMp4 || restoreOffsets(checkNotNull(previous)))
+        currentCoroutineContext().ensureActive()
+        if (!resume) {
+            offsets.clear()
+            if (!fragmentedMp4) transfer.restore(null, 0L)
+            discard()
+            return FileChannel.open(partial, CREATE_NEW, WRITE, NOFOLLOW_LINKS)
+        }
+        Files.deleteIfExists(staged)
+        Files.deleteIfExists(mux)
+        return FileChannel.open(partial, WRITE, NOFOLLOW_LINKS)
+    }
+
     suspend fun download(
         plan: OfflineHlsPlan,
         stream: ResolvedVideoStream,
@@ -137,25 +157,7 @@ internal class HlsFiles(target: Path) {
     ): Long {
         val transfer = ClientHlsTransfer(plan, partLimit, downloadLimit)
         val total = transfer.total
-        val previous = saved()
-        // A crash during remux can leave a staged output beside a checkpoint.
-        // Never take over an unrelated output if there was no such download.
-        if (previous == null && !Files.notExists(mux, NOFOLLOW_LINKS)) throw IOException("Файл загрузки уже занят.")
-        // saved() has checked the actual file length without following links.
-        val resume = transfer.restoreForDownload(previous, previous?.bytes ?: 0L, renewal, client, stream, limiter) {
-            FileChannel.open(partial, READ, NOFOLLOW_LINKS)
-        } && (plan.fragmentedMp4 || restoreOffsets(checkNotNull(previous)))
-        currentCoroutineContext().ensureActive()
-        if (!resume) {
-            offsets.clear()
-            if (!plan.fragmentedMp4) transfer.restore(null, 0L)
-            discard()
-        } else {
-            Files.deleteIfExists(staged)
-            Files.deleteIfExists(mux)
-        }
-        val channel = if (!resume) FileChannel.open(partial, CREATE_NEW, WRITE, NOFOLLOW_LINKS)
-            else FileChannel.open(partial, WRITE, NOFOLLOW_LINKS)
+        val channel = openPartial(transfer, plan.fragmentedMp4, stream, client, limiter, renewal)
         return try {
             channel.use {
                 val prefix = transfer.committed
@@ -230,12 +232,7 @@ internal suspend fun transferDesktopHlsLocked(
                 remux(input, output, plan.fragmentedMp4, plan.durationMs, files.segmentStarts)
             }
             currentCoroutineContext().ensureActive()
-            val header = ByteBuffer.allocate(16)
-            output.position(0)
-            while (header.hasRemaining() && output.read(header) > 0) { /* read the complete header */ }
-            if (header.hasRemaining() || output.size() > downloadLimit ||
-                !hasDesktopMp4Header(header.array(), output.size())
-            ) throw InvalidHlsMedia(IOException("Некорректный заголовок MP4."))
+            output.validateMuxedMp4()
             output.force(true)
         }
         currentCoroutineContext().ensureActive()
@@ -252,6 +249,15 @@ internal suspend fun transferDesktopHlsLocked(
     return target.toFile()
 }
 
+private fun FileChannel.validateMuxedMp4() {
+    val header = ByteBuffer.allocate(16)
+    position(0)
+    while (header.hasRemaining() && read(header) > 0) { /* read the complete header */ }
+    if (header.hasRemaining() || size() > downloadLimit || !hasDesktopMp4Header(header.array(), size())) {
+        throw InvalidHlsMedia(IOException("Некорректный заголовок MP4."))
+    }
+}
+
 private inline fun <T> parseHls(parse: () -> T): T = try {
     parse()
 } catch (failure: IOException) {
@@ -260,18 +266,29 @@ private inline fun <T> parseHls(parse: () -> T): T = try {
 
 private fun LongRange.lengthBytes(): Long = last - first + 1L
 
-private fun Response.hlsLength(range: LongRange?, limit: Long): Long {
+private fun Response.validateHlsRange(range: LongRange?) {
     if (code != 200 && code != 206) throw downloadHttpFailure(code)
     requireHls(headers("Content-Encoding").all { it.equals("identity", ignoreCase = true) })
     val ranges = headers("Content-Range")
     if (range == null) requireHls(code == 200 && ranges.isEmpty())
     else requireHls(code == 206 && parseDownloadContentRange(ranges.singleOrNull()) == range)
+}
+
+private fun Response.hlsLength(range: LongRange?, limit: Long): Long {
+    validateHlsRange(range)
     val length = body.contentLength()
     val lengths = headers("Content-Length")
     requireHls(lengths.isEmpty() || (length >= 0 && lengths.singleOrNull()?.toLongOrNull() == length))
     val expected = range?.lengthBytes() ?: length
     requireHls((expected == -1L || expected in 1..limit) && (length == -1L || length == expected))
     return expected
+}
+
+private fun Response.hlsMediaStream(): InputStream {
+    // Login pages and error responses can echo a signed URL. Never checkpoint them as media.
+    val type = body.contentType()
+    requireHls(type?.type != "text" && type?.subtype !in listOf("json", "xml", "vnd.apple.mpegurl", "x-mpegurl"))
+    return body.byteStream()
 }
 
 private suspend fun OkHttpClient.copyHlsPart(
@@ -286,10 +303,8 @@ private suspend fun OkHttpClient.copyHlsPart(
 ): Long = withCancellableResponse(stream.downloadRequest(part.url, part.range)) { response ->
     val limit = minOf(partLimit, downloadLimit - prefix)
     val length = response.hlsLength(part.range, limit)
-    // Login pages and error responses can echo a signed URL. Never checkpoint them as media.
-    val type = response.body.contentType()
-    requireHls(type?.type != "text" && type?.subtype !in listOf("json", "xml", "vnd.apple.mpegurl", "x-mpegurl"))
-    val input = response.body.byteStream()
+    val maximum = if (length < 0) limit else length
+    val input = response.hlsMediaStream()
     var copied = 0L
     var nextUpdate = 1024 * 1024L
     while (true) {
@@ -297,7 +312,7 @@ private suspend fun OkHttpClient.copyHlsPart(
         val count = input.read(buffer.array())
         if (count < 0) break
         copied += count
-        requireHls(copied <= limit && (length < 0 || copied <= length))
+        requireHls(copied <= maximum)
         limiter.throttle(count.toLong())
         channel.writeHlsBytes(buffer.clear().limit(count))
         if (copied >= nextUpdate && copied != length) {

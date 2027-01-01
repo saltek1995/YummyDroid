@@ -225,27 +225,32 @@ class DesktopPlaybackRecoveryTest {
         }
     }
 
-    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
-    private fun checkDeferredMetadata(replaceFirst: Boolean) = runBlocking(Dispatchers.Swing) {
+    private inner class DeferredMetadata {
         val calls = java.util.concurrent.CopyOnWriteArrayList<VideoVariant>()
         val release = CompletableDeferred<Unit>()
         val completed = CompletableDeferred<Unit>()
         val selected = video.copy(player = "CVH")
         val next = selected.copy(id = 43, episode = "2", index = 2, url = "https://player.test/2")
+
+        suspend fun resolve(item: VideoVariant): ResolvedVideoStream {
+            calls.add(item)
+            if (item == next) return media.copy(url = "https://a.test/episode2.mp4", subtitles = emptyList())
+            if (calls.size == 1) return media.copy(
+                subtitles = emptyList(), runtimeMetadataResolved = false,
+                alternatives = listOf(second, second.copy(url = "https://third.test/p.mp4")),
+            )
+            release.await()
+            completed.complete(Unit)
+            return media.copy(url = "https://metadata.test/another.mp4", maxVideoHeight = 1080)
+        }
+    }
+
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    private fun checkDeferredMetadata(replaceFirst: Boolean) = runBlocking(Dispatchers.Swing) {
+        val metadata = DeferredMetadata()
         val session = DesktopPlaybackSession(
-            "Title", listOf(selected, next), 0, 7_000L, DesktopPlayerOptions(), { _, _, _ -> },
-            resolve = { item, _ ->
-                calls.add(item)
-                if (item == next) media.copy(url = "https://a.test/episode2.mp4", subtitles = emptyList())
-                else if (calls.size == 1) media.copy(
-                    subtitles = emptyList(), runtimeMetadataResolved = false,
-                    alternatives = listOf(second, second.copy(url = "https://third.test/p.mp4")),
-                ) else {
-                    release.await()
-                    completed.complete(Unit)
-                    media.copy(url = "https://metadata.test/another.mp4", maxVideoHeight = 1080)
-                }
-            },
+            "Title", listOf(metadata.selected, metadata.next), 0, 7_000L, DesktopPlayerOptions(), { _, _, _ -> },
+            resolve = { item, _ -> metadata.resolve(item) },
         )
         val engines = mutableListOf<Engine>()
         val scene = playerScene(session, engines)
@@ -265,14 +270,15 @@ class DesktopPlaybackRecoveryTest {
         }
         try {
             withTimeout(5_000) {
-                while (engines.firstOrNull()?.playing != true || calls.size < 2) frame()
+                while (engines.firstOrNull()?.playing != true || metadata.calls.size < 2) frame()
                 val original = engines.single()
                 assertTrue(original.input.subtitles.isEmpty())
                 val active = if (replaceFirst) changeEpisode() else original
-                release.complete(Unit)
-                if (!replaceFirst) while (!completed.isCompleted) frame()
+                metadata.release.complete(Unit)
+                if (!replaceFirst) while (!metadata.completed.isCompleted) frame()
                 repeat(5) { frame() }
-                assertEquals(if (replaceFirst) listOf(selected, selected, next) else listOf(selected, selected), calls.toList())
+                val expected = listOf(metadata.selected, metadata.selected)
+                assertEquals(if (replaceFirst) expected + metadata.next else expected, metadata.calls.toList())
                 assertSame(active, engines.last())
                 assertEquals(if (replaceFirst) "https://a.test/episode2.mp4" else first.url, active.input.location)
                 assertFalse(active.closed)
@@ -281,7 +287,7 @@ class DesktopPlaybackRecoveryTest {
                 assertEquals(replaceFirst, original.closed)
             }
         } finally {
-            release.complete(Unit)
+            metadata.release.complete(Unit)
             scene.close()
             session.finished.cancel()
         }

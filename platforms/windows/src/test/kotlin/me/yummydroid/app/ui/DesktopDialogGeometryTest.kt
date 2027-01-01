@@ -3,6 +3,7 @@ package me.yummydroid.app.ui
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.runtime.mutableStateOf
@@ -68,12 +69,11 @@ class DesktopDialogGeometryTest {
                 scene.render(time).close()
             }
             repeat(12) { render() }
-            val previousBounds = mutableMapOf<SiteMenuAction, androidx.compose.ui.geometry.Rect>()
+            val previousBounds = mutableMapOf<SiteMenuAction, Rect>()
             suspend fun advance(frames: Int) {
                 val section = destination.value
                 val inCollections = section == SiteMenuAction.Collections
                 val row = if (section == SiteMenuAction.News) "Премьера" else "Прощание с летом"
-                val otherRow = if (section == SiteMenuAction.News) "Прощание с летом" else "Премьера"
                 withTimeout(5_000) {
                     while (scene.visible().none { if (inCollections) it.isCollectionSearch() else it.hasText(row) }) render()
                 }
@@ -82,29 +82,12 @@ class DesktopDialogGeometryTest {
                     val nodes = scene.visible()
                     val context = "${width}x$height at ${time / 1_000_000} ms, $section"
                     assertTrue(nodes.none { SemanticsProperties.PaneTitle in it.config }, context)
-                    if (inCollections) {
-                        val search = nodes.single { it.isCollectionSearch() }.boundsInWindow
-                        assertEquals(previousBounds.getOrPut(section) { search }, search, context)
+                    val bounds = if (inCollections) {
+                        nodes.single { it.isCollectionSearch() }.boundsInWindow
                     } else {
-                        val title = russianText(section.labelResource())
-                        val heading = nodes.single { it.hasText(title) }.boundsInWindow
-                        assertTrue(nodes.none {
-                            SemanticsActions.OnClick in it.config &&
-                                "Назад" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
-                        }, context)
-                        val list = nodes.single { SemanticsActions.ScrollToIndex in it.config }.boundsInWindow
-                        val gutter = shelfHorizontalPadding(width.dp).value
-                        assertEquals(width / 2f, heading.center.x, 1f, "$context $heading")
-                        assertTrue(heading.bottom <= list.top, "$context $heading")
-                        assertEquals(gutter, list.left, 1f, context)
-                        // The list reserves a separate strip for the desktop scrollbar.
-                        assertTrue(list.right in (width - gutter - 12f)..(width - gutter), "$context $list")
-                        assertTrue(list.bottom >= height - gutter, "$context $list")
-                        assertEquals(previousBounds.getOrPut(section) { list }, list, context)
-                        assertTrue(nodes.any { it.hasText(row) }, context)
-                        val otherTitle = if (section == SiteMenuAction.News) "Рецензии" else "Новости"
-                        assertTrue(nodes.none { it.hasText(otherRow) || it.hasText(otherTitle) }, context)
+                        assertReadingLayout(nodes, section, row, width, height, context)
                     }
+                    assertEquals(previousBounds.getOrPut(section) { bounds }, bounds, context)
                     assertTrue(nodes.none { it.config.getOrNull(SemanticsProperties.Role) == Role.Tab }, context)
                 }
             }
@@ -138,10 +121,36 @@ class DesktopDialogGeometryTest {
         }
     }
 
-    private fun SemanticsNode.descendants(): List<SemanticsNode> = listOf(this) + children.flatMap { it.descendants() }
+    private fun assertReadingLayout(
+        nodes: List<SemanticsNode>,
+        section: SiteMenuAction,
+        row: String,
+        width: Int,
+        height: Int,
+        context: String,
+    ): Rect {
+        val title = russianText(section.labelResource())
+        val heading = nodes.single { it.hasText(title) }.boundsInWindow
+        assertTrue(nodes.none {
+            SemanticsActions.OnClick in it.config &&
+                "Назад" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+        }, context)
+        val list = nodes.single { SemanticsActions.ScrollToIndex in it.config }.boundsInWindow
+        val gutter = shelfHorizontalPadding(width.dp).value
+        assertEquals(width / 2f, heading.center.x, 1f, "$context $heading")
+        assertTrue(heading.bottom <= list.top, "$context $heading")
+        assertEquals(gutter, list.left, 1f, context)
+        // The list reserves a separate strip for the desktop scrollbar.
+        assertTrue(list.right in (width - gutter - 12f)..(width - gutter), "$context $list")
+        assertTrue(list.bottom >= height - gutter, "$context $list")
+        assertTrue(nodes.any { it.hasText(row) }, context)
+        val otherRow = if (section == SiteMenuAction.News) "Прощание с летом" else "Премьера"
+        val otherTitle = if (section == SiteMenuAction.News) "Рецензии" else "Новости"
+        assertTrue(nodes.none { it.hasText(otherRow) || it.hasText(otherTitle) }, context)
+        return list
+    }
 
-    private fun ImageComposeScene.visible() =
-        semanticsOwners.flatMap { it.rootSemanticsNode.descendants() }.filterNot { it.boundsInRoot.isEmpty }
+    private fun ImageComposeScene.visible() = testNodes().filterNot { it.boundsInRoot.isEmpty }
 
     private fun SemanticsNode.hasText(label: String) =
         config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label }

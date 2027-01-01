@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.view.View
 import android.widget.RemoteViews
 import androidx.core.content.edit
@@ -24,6 +25,7 @@ import me.yummydroid.app.data.OfflineAnimeStorage
 import me.yummydroid.app.data.PlaybackProgress
 import me.yummydroid.app.data.PlaybackProgressStorage
 import me.yummydroid.app.data.UserAnimeListMark
+import me.yummydroid.app.data.WatchedPolicy
 import me.yummydroid.app.data.hasInternetConnection
 import me.yummydroid.app.data.uiLanguage
 
@@ -89,71 +91,140 @@ class ContinueWidgetProvider : AppWidgetProvider() {
             if (request != null && request.context.profileId != profileId) {
                 // Logout publishes the guest UI before clearing credentials. A request from a
                 // previous authenticated profile, however, must never erase the new profile's state.
-                if (request.context.profileId == null && isCurrent() && request.history == ContinueWidgetHistory.history.value) {
-                    clearNow(context, gateway, channel, request.history)
-                }
+                if (request.isCurrentLogout(isCurrent)) clearNow(context, gateway, channel, request.history)
                 return@withContext
             }
-            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            // A standalone launcher broadcast has no watch marks. Reuse the app's filtered references
-            // instead of reintroducing watched titles from the in-memory playback snapshot.
+            fun stillCurrent() = isCurrent() && auth.readProfile()?.id == profileId
+            val candidates = context.saveReferences(profileId, request, ::stillCurrent) ?: return@withContext
+            val options = context.widgetOptions(request)
+            publishEligible(context, candidates, options, storage, summaries, gateway, channel, ::stillCurrent)
+        }
+
+        private fun publishEligible(
+            context: Context,
+            candidates: WidgetCandidates,
+            options: WidgetOptions,
+            storage: PlaybackProgressStorage,
+            summaries: HistoryAnimeCacheStorage,
+            gateway: WatchNextGateway?,
+            channel: TvChannelGateway?,
+            stillCurrent: () -> Boolean,
+        ) {
+            if (!options.channel) syncTvChannel(context, false, null, emptyList(), channel)
+            if (!options.hasDestination(context)) {
+                publishWatchNext(context, null, options.language, gateway)
+                return
+            }
+            val eligible = options.eligibleEntries(context, candidates, storage, summaries)
+            if (!stillCurrent()) return
+            publish(context, eligible.firstOrNull(), options.language, options.watchNext, gateway)
+            if (options.channel && stillCurrent()) {
+                syncTvChannel(context, true, candidates.profileId, eligible, channel, options.language, stillCurrent)
+            }
+        }
+
+        private fun WidgetRequest.isCurrentLogout(isCurrent: () -> Boolean) =
+            context.profileId == null && isCurrent() && history == ContinueWidgetHistory.history.value
+
+        private data class WidgetCandidates(
+            val profileId: Long?,
+            val request: WidgetRequest?,
+            val known: WidgetHistory?,
+            val refs: Set<String>,
+        )
+
+        private fun Context.saveReferences(
+            profileId: Long?,
+            request: WidgetRequest?,
+            stillCurrent: () -> Boolean,
+        ): WidgetCandidates? {
+            val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val known = request?.history?.takeIf { it.profileId == profileId }
-            val refs = known?.entries?.asSequence()
-                ?.filterNot { request.marks[it.animeId]?.list == UserAnimeListMark.Watched }
-                ?.map { it.widgetReference(profileId) }?.toSet()
-                ?: prefs.getStringSet(REFERENCES, null).orEmpty().filterTo(mutableSetOf()) { reference ->
-                    val id = reference.substringAfter('/').substringBefore('/').toLongOrNull()
-                    reference.startsWith("${profileId ?: 0L}/") && id != null &&
-                        request?.marks?.get(id)?.list != UserAnimeListMark.Watched
-                }
-            if (!isCurrent() || auth.readProfile()?.id != profileId) return@withContext
+            val refs = prefs.widgetReferences(profileId, request, known)
+            if (!stillCurrent()) return null
             if (request?.history != null && request.history.profileId != profileId) {
                 ContinueWidgetHistory.history.compareAndSet(request.history, null)
             }
             // Store only references, so a launcher restart must revalidate them against local history.
             if (refs != prefs.getStringSet(REFERENCES, null)) prefs.edit { putStringSet(REFERENCES, refs) }
-            val settings = if (request == null) AppSettingsStorage(context).read() else null
-            val tvHome = context.supportsTvHomePrograms()
-            val watchNext = tvHome && (request?.watchNextEnabled ?: settings?.watchNextEnabled) == true
-            val channelEnabled = tvHome && (request?.tvChannelEnabled ?: settings?.tvChannelEnabled) == true
-            val language = request?.uiLanguage ?: requireNotNull(settings).uiLanguage
-            val watchedPolicy = request?.watchedPolicy ?: requireNotNull(settings).watchedPolicy
-            if (!channelEnabled) syncTvChannel(context, false, null, emptyList(), channel)
-            if (!watchNext && !channelEnabled && context.continueWidgetIds().isEmpty()) {
-                publishWatchNext(context, null, language, gateway)
-                return@withContext
-            }
-            val eligible = runCatching {
-                val downloads = if (request != null) request.downloads
-                else if (context.hasInternetConnection()) null else OfflineAnimeStorage(context).readAll()
-                val candidates = known?.entries ?: storage.readForProfile(profileId).latestHistoryByAnime()
-                candidates.asSequence()
-                    .filter { it.widgetReference(profileId) in refs }
-                    .filter { known == null || it == storage.read(it.animeId) }
-                    .filter {
-                        listOf(it).latestUnfinishedAnime(request?.marks.orEmpty(), downloads, watchedPolicy, readSummary = summaries::read) != null
-                    }
-                    .distinctBy { it.animeId }
-                    .take(if (channelEnabled) TV_CHANNEL_SIZE else 1)
-                    .map { entry ->
-                        if (entry.animeTitle.isNotBlank() && (!channelEnabled || entry.posterUrl.isNotBlank())) entry
-                        else {
-                            val summary = summaries.read(entry.animeId)
-                            entry.copy(
-                                animeTitle = entry.animeTitle.ifBlank { summary?.title.orEmpty() },
-                                posterUrl = entry.posterUrl.ifBlank { summary?.posterUrl.orEmpty() },
-                            )
-                        }
-                    }
-                    .toList()
-            }.getOrDefault(emptyList())
+            return WidgetCandidates(profileId, request, known, refs)
+        }
 
-            fun stillCurrent() = isCurrent() && auth.readProfile()?.id == profileId
-            if (!stillCurrent()) return@withContext
-            publish(context, eligible.firstOrNull(), language, watchNext, gateway)
-            if (channelEnabled && stillCurrent()) {
-                syncTvChannel(context, true, profileId, eligible, channel, language, ::stillCurrent)
+        private fun SharedPreferences.widgetReferences(
+            profileId: Long?,
+            request: WidgetRequest?,
+            known: WidgetHistory?,
+        ): Set<String> {
+            val marks = request?.marks.orEmpty()
+            if (known != null) {
+                return known.entries.asSequence()
+                    .filterNot { marks[it.animeId]?.list == UserAnimeListMark.Watched }
+                    .map { it.widgetReference(profileId) }.toSet()
             }
+            // A standalone launcher broadcast has no watch marks. Reuse the app's filtered references
+            // instead of reintroducing watched titles from the in-memory playback snapshot.
+            return getStringSet(REFERENCES, null).orEmpty().filterTo(mutableSetOf()) { reference ->
+                val id = reference.substringAfter('/').substringBefore('/').toLongOrNull()
+                reference.startsWith("${profileId ?: 0L}/") && id != null && marks[id]?.list != UserAnimeListMark.Watched
+            }
+        }
+
+        private data class WidgetOptions(
+            val watchNext: Boolean,
+            val channel: Boolean,
+            val language: ContentLanguage,
+            val watchedPolicy: WatchedPolicy,
+        )
+
+        private fun Context.widgetOptions(request: WidgetRequest?): WidgetOptions {
+            if (request != null) {
+                val tvHome = supportsTvHomePrograms()
+                return WidgetOptions(
+                    tvHome && request.watchNextEnabled, tvHome && request.tvChannelEnabled, request.uiLanguage, request.watchedPolicy,
+                )
+            }
+            val settings = AppSettingsStorage(this).read()
+            val tvHome = supportsTvHomePrograms()
+            return WidgetOptions(
+                tvHome && settings.watchNextEnabled, tvHome && settings.tvChannelEnabled, settings.uiLanguage, settings.watchedPolicy,
+            )
+        }
+
+        private fun WidgetOptions.hasDestination(context: Context) =
+            watchNext || channel || context.continueWidgetIds().isNotEmpty()
+
+        private fun WidgetOptions.eligibleEntries(
+            context: Context,
+            candidates: WidgetCandidates,
+            storage: PlaybackProgressStorage,
+            summaries: HistoryAnimeCacheStorage,
+        ) = runCatching {
+            val (profileId, request, known, refs) = candidates
+            val downloads = if (request != null) request.downloads
+            else if (context.hasInternetConnection()) null else OfflineAnimeStorage(context).readAll()
+            val history = known?.entries ?: storage.readForProfile(profileId).latestHistoryByAnime()
+            history.asSequence()
+                .filter { it.widgetReference(profileId) in refs }
+                .filter { known == null || it == storage.read(it.animeId) }
+                .filter {
+                    listOf(it).latestUnfinishedAnime(request?.marks.orEmpty(), downloads, watchedPolicy, readSummary = summaries::read) != null
+                }
+                .distinctBy { it.animeId }
+                .take(if (channel) TV_CHANNEL_SIZE else 1)
+                .map { it.withWidgetMetadata(summaries, channel) }
+                .toList()
+        }.getOrDefault(emptyList())
+
+        private fun PlaybackProgress.withWidgetMetadata(
+            summaries: HistoryAnimeCacheStorage,
+            channel: Boolean,
+        ): PlaybackProgress {
+            if (animeTitle.isNotBlank() && (!channel || posterUrl.isNotBlank())) return this
+            val summary = summaries.read(animeId)
+            return copy(
+                animeTitle = animeTitle.ifBlank { summary?.title.orEmpty() },
+                posterUrl = posterUrl.ifBlank { summary?.posterUrl.orEmpty() },
+            )
         }
 
         private fun Context.continueWidgetIds(): IntArray = try {

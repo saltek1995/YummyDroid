@@ -79,6 +79,157 @@ internal class RecommendationSession(
     }
 }
 
+private class RecommendationRequest(initiallyLoading: Boolean) {
+    var preview by mutableStateOf<List<Anime>?>(null)
+    var failed by mutableStateOf(false)
+    var loading by mutableStateOf(initiallyLoading)
+}
+
+private class RecommendationPage(
+    val session: RecommendationSession,
+    val source: Long?,
+    val pages: MutableMap<Long?, List<Anime>>,
+    val request: RecommendationRequest,
+) {
+    private val results = pages[source] ?: request.preview
+    val loaded = results != null
+    val visible = results.orEmpty()
+    val retry = request.failed && !loaded
+    val showLoading get() = !loaded || (request.loading && visible.isEmpty())
+
+    fun reload() {
+        if (!request.loading) session.refresh = true
+    }
+
+    suspend fun fetch(load: suspend (Long?, (List<Anime>) -> Unit) -> List<Anime>) {
+        if (!request.loading && !session.refresh) return
+        request.failed = false
+        request.loading = true
+        try {
+            pages[source] = load(source) { rows ->
+                if (pages[source] == null) request.preview = rows
+            }
+            request.preview = null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            request.failed = true
+        } finally {
+            request.loading = false
+            if (session.pages === pages) session.refresh = false
+        }
+    }
+}
+
+@Composable
+private fun rememberRecommendationPage(
+    session: RecommendationSession,
+    load: suspend (Long?, (List<Anime>) -> Unit) -> List<Anime>,
+): RecommendationPage {
+    val source = session.source
+    val language = LocalContentLanguage.current
+    val pages = session.pagesFor(language)
+    // Only keep completed pages. A cancelled preview must not suppress the next request.
+    val request = remember(session, source, language) { RecommendationRequest(pages[source] == null) }
+    val page = RecommendationPage(session, source, pages, request)
+    LaunchedEffect(session, source, language, session.refresh) { page.fetch(load) }
+    LaunchedEffect(source, page.loaded, session.target) {
+        if (session.target == RecommendationFocus.Grid && page.loaded) {
+            session.focus = page.visible.getOrNull(session.grid.firstVisibleItemIndex)?.id ?: page.visible.firstOrNull()?.id
+            session.target = RecommendationFocus.Retain
+        }
+    }
+    return page
+}
+
+private class RecommendationNavigation(
+    val page: RecommendationPage,
+    val gridTab: GridTabPage,
+    val refreshFocus: FocusRequester,
+    val siteFocus: FocusRequester,
+    val similarFocus: FocusRequester,
+    private val rtl: Boolean,
+) {
+    val session = page.session
+    val canStep = session.recent != null
+    private val activeTab = if (session.similar) similarFocus else siteFocus
+    private val header = buildList {
+        if (canStep) {
+            add(siteFocus)
+            add(similarFocus)
+        }
+        if (!page.retry) add(refreshFocus)
+    }
+
+    // A row-edge move parks focus on the new tab only while its posters load.
+    // Any subsequent header movement cancels the pending entry into the grid.
+    private val focusHeader = session.target == RecommendationFocus.Header ||
+        (session.target == RecommendationFocus.Grid && !page.loaded) || (gridTab.entry != null && page.visible.isEmpty())
+
+    fun chooseSource(nextSimilar: Boolean) {
+        gridTab.focus.cancel()
+        session.target = RecommendationFocus.Header
+        session.focus = null
+        session.similar = nextSimilar
+    }
+
+    fun stepTab(step: Int): Boolean {
+        val nextSimilar = step > 0
+        if (!canStep || session.similar == nextSimilar) return false
+        session.focus = null
+        session.target = if (gridTab.focus.hasPending) RecommendationFocus.Retain else RecommendationFocus.Grid
+        session.similar = nextSimilar
+        return true
+    }
+
+    fun Modifier.headerControl(control: FocusRequester): Modifier =
+        focusRequester(control)
+            // Keep the grid's return target stable while its cells are acquiring focus.
+            // Entering the header ends that visit, including a direct click on Refresh.
+            .onFocusChanged { if (it.isFocused) session.focus = null }
+            .navigationEntryFocus(
+                control == (if (canStep) activeTab else refreshFocus) && focusHeader && !page.retry,
+                page.source,
+            )
+            .navigationKeyPolicy { event ->
+                if (event.type != KeyEventType.KeyDown) return@navigationKeyPolicy false
+                when (event.key) {
+                    Key.DirectionLeft, Key.DirectionRight -> moveAcross(control, event.key)
+                    Key.DirectionDown -> enterGrid(control)
+                    Key.DirectionUp -> {
+                        session.target = RecommendationFocus.Retain
+                        false
+                    }
+                    else -> false
+                }
+            }
+
+    private fun sourceFor(control: FocusRequester?) = when (control) {
+        siteFocus -> false
+        similarFocus -> true
+        else -> null
+    }
+
+    private fun moveAcross(control: FocusRequester, key: Key): Boolean {
+        val delta = if ((key == Key.DirectionRight) xor rtl) 1 else -1
+        val next = header.getOrNull(header.indexOf(control) + delta)
+        val nextSource = sourceFor(next)
+        if (nextSource != null && sourceFor(control) != null) chooseSource(nextSource)
+        session.target = if (next?.requestFocusSafely() == false) RecommendationFocus.Header else RecommendationFocus.Retain
+        return true
+    }
+
+    private fun enterGrid(control: FocusRequester): Boolean {
+        if (page.retry) return false
+        val source = sourceFor(control)
+        if (source != null && source != session.similar) {
+            session.similar = source
+            session.target = RecommendationFocus.Grid
+        } else if (!page.loaded || page.visible.isNotEmpty()) session.target = RecommendationFocus.Grid
+        return true
+    }
+}
+
 @Composable
 internal fun RecommendationsScreen(
     session: RecommendationSession,
@@ -89,122 +240,16 @@ internal fun RecommendationsScreen(
     val motion = rememberTabMotion(index = if (similar) 1 else 0, count = if (recent != null) 2 else 1)
     val gridTabs = remember(session) { GridTabFocus() }
     val gridTab = remember(session, similar) { GridTabPage(gridTabs, if (similar) 1 else 0) }
-    val canStep = recent != null
-    val source = session.source
-    val language = LocalContentLanguage.current
-    val pages = session.pagesFor(language)
-    // Only keep completed pages. A cancelled preview must not suppress the next request.
-    var preview by remember(session, source, language) { mutableStateOf<List<Anime>?>(null) }
-    val results = pages[source] ?: preview
-    var failed by remember(session, source, language) { mutableStateOf(false) }
-    var loading by remember(session, source, language) { mutableStateOf(results == null) }
-    val loaded = results != null
-    val visible = results.orEmpty()
-    LaunchedEffect(session, source, language, refresh) {
-        if (!loading && !refresh) return@LaunchedEffect
-        failed = false
-        loading = true
-        try {
-            pages[source] = load(source) { rows ->
-                if (pages[source] == null) preview = rows
-            }
-            preview = null
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            failed = true
-        } finally {
-            loading = false
-            if (session.pages === pages) refresh = false
-        }
-    }
-    fun reload() {
-        if (!loading) refresh = true
-    }
-    LaunchedEffect(source, loaded, target) {
-        if (target == RecommendationFocus.Grid && loaded) {
-            focus = visible.getOrNull(grid.firstVisibleItemIndex)?.id ?: visible.firstOrNull()?.id
-            target = RecommendationFocus.Retain
-        }
-    }
-    fun chooseSource(nextSimilar: Boolean) {
-        gridTabs.cancel()
-        target = RecommendationFocus.Header
-        focus = null
-        similar = nextSimilar
-    }
-    fun stepTab(step: Int): Boolean {
-        val nextSimilar = step > 0
-        if (!canStep || similar == nextSimilar) return false
-        focus = null
-        target = if (gridTabs.hasPending) RecommendationFocus.Retain else RecommendationFocus.Grid
-        similar = nextSimilar
-        return true
-    }
+    val page = rememberRecommendationPage(session, load)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val inset = Modifier.fillMaxWidth().padding(horizontal = shelfHorizontalPadding(pageWidth))
         val compact = pageWidth < 620.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
         val gap = if (pageWidth < 380.dp) 4.dp else 8.dp
-        val refreshFocus = remember { FocusRequester() }
-        val siteFocus = remember { FocusRequester() }
-        val similarFocus = remember { FocusRequester() }
-        val retry = failed && results == null
-        val activeTab = if (similar) similarFocus else siteFocus
-        val header = buildList {
-            if (recent != null) {
-                add(siteFocus)
-                add(similarFocus)
-            }
-            if (!retry) add(refreshFocus)
-        }
-        val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-        // A row-edge move parks focus on the new tab only while its posters load.
-        // Any subsequent header movement cancels the pending entry into the grid.
-        val focusHeader = target == RecommendationFocus.Header ||
-            (target == RecommendationFocus.Grid && !loaded) || (gridTab.entry != null && visible.isEmpty())
-        fun Modifier.headerControl(control: FocusRequester): Modifier =
-            focusRequester(control)
-                // Keep the grid's return target stable while its cells are acquiring focus.
-                // Entering the header ends that visit, including a direct click on Refresh.
-                .onFocusChanged { if (it.isFocused) focus = null }
-                .navigationEntryFocus(
-                    control == (if (recent == null) refreshFocus else activeTab) &&
-                        focusHeader && !retry,
-                    source,
-                )
-                .navigationKeyPolicy { event ->
-                    if (event.type != KeyEventType.KeyDown) return@navigationKeyPolicy false
-                    when (event.key) {
-                        Key.DirectionLeft, Key.DirectionRight -> {
-                            val delta = if ((event.key == Key.DirectionRight) xor rtl) 1 else -1
-                            val next = header.getOrNull(header.indexOf(control) + delta)
-                            if ((control == siteFocus && next == similarFocus) ||
-                                (control == similarFocus && next == siteFocus)
-                            ) chooseSource(next == similarFocus)
-                            target = if (next?.requestFocusSafely() == false) RecommendationFocus.Header
-                                else RecommendationFocus.Retain
-                        }
-                        Key.DirectionDown -> {
-                            if (retry) return@navigationKeyPolicy false
-                            if ((control == siteFocus && similar) || (control == similarFocus && !similar)) {
-                                similar = control == similarFocus
-                                target = RecommendationFocus.Grid
-                            } else if (!loaded || visible.isNotEmpty()) target = RecommendationFocus.Grid
-                        }
-                        Key.DirectionUp -> {
-                            target = RecommendationFocus.Retain
-                            return@navigationKeyPolicy false
-                        }
-                        else -> return@navigationKeyPolicy false
-                    }
-                    true
-                }
-        val contextLabel = when {
-            recent == null -> ""
-            similar -> uiText(R.string.home_recommendations_based_on, recent.animeTitle)
-            loaded -> uiText(R.string.collection_size, visible.size)
-            else -> ""
-        }
+        val navigation = RecommendationNavigation(
+            page, gridTab, remember { FocusRequester() }, remember { FocusRequester() }, remember { FocusRequester() },
+            rtl = LocalLayoutDirection.current == LayoutDirection.Rtl,
+        )
+        val contextLabel = page.contextLabel()
         // Wrap the full reference. If it would consume the grid in a short
         // window, let the label scroll within half of the remaining space.
         val reference = if (similar) {
@@ -213,94 +258,150 @@ internal fun RecommendationsScreen(
         } else Modifier
         ShelfOverlay(
             modifier = Modifier.fillMaxSize().cancelGridTabEntryOnInput(gridTabs)
-                .tabSwipe(motion = motion, enabled = canStep, onStep = ::stepTab),
+                .tabSwipe(motion = motion, enabled = navigation.canStep, onStep = navigation::stepTab),
             header = {
-                Row(
-                    inset.heightIn(min = ToolbarTarget),
-                    horizontalArrangement = Arrangement.spacedBy(gap),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val site = uiText(R.string.home_recommendations_site)
-                    if (recent == null) {
-                        ShelfListContext(site, if (loaded) visible.size else null, Modifier.weight(1f))
-                    } else Row(
-                        Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(gap),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        // Cap narrow tabs without stretching their touch targets across a TV.
-                        val siteSlot = if (compact) Modifier.weight(1.25f, fill = false) else Modifier
-                        val similarSlot = if (compact) Modifier.weight(1f, fill = false) else Modifier
-                        CatalogListTab(
-                            site, !similar, { chooseSource(false) },
-                            siteSlot.headerControl(siteFocus),
-                            motion = motion,
-                            index = 0,
-                        )
-                        CatalogListTab(
-                            uiText(R.string.ui_similar), similar, { chooseSource(true) },
-                            similarSlot.headerControl(similarFocus),
-                            motion = motion,
-                            index = 1,
-                        )
-                        if (!compact) RecommendationContext(contextLabel, Modifier.weight(1f).then(reference))
-                    }
-                    if (!retry) CatalogListAction(
-                        Icons.Default.Refresh, uiText(if (failed) R.string.ui_retry else R.string.ui_refresh), ::reload,
-                        Modifier.headerControl(refreshFocus),
-                    )
-                }
+                RecommendationHeader(navigation, motion, inset, gap, compact, contextLabel, reference)
             },
         ) {
             ShelfOverlay(
                 modifier = Modifier.fillMaxSize().tabPage(motion),
                 header = {
-                    Column {
-                        if (compact && recent != null) RecommendationContext(contextLabel, inset.then(reference))
-                        if (loaded && failed) Text(uiText(R.string.home_recommendations_failed), inset, color = MaterialTheme.colorScheme.error)
-                    }
+                    RecommendationStatus(page, compact, contextLabel, inset, reference)
                 },
             ) {
-                val other = if (similar) null else recent?.animeId
-                val previous = (!similar).takeIf { recent != null && pages.containsKey(other) }
-                RetainedShelfPages(similar, previous) { isSimilar, active ->
-                    val cards = if (active) visible else pages[other].orEmpty()
-                    val fill = Modifier.fillMaxSize()
-                    when {
-                        active && retry -> BrowsePlaceholder(
-                            BrowsePlaceholderKind.Failure, uiText(R.string.home_recommendations_failed),
-                            uiText(R.string.ui_retry), ::reload, fill.tabEdge(onStep = ::stepTab),
-                            actionModifier = Modifier.navigationEntryFocus(recent == null || target != RecommendationFocus.Header),
-                        )
-                        active && (!loaded || loading && cards.isEmpty()) ->
-                            Box(fill, contentAlignment = Alignment.Center) { LoadingIndicator() }
-                        cards.isEmpty() -> BrowsePlaceholderContent(
-                            BrowsePlaceholderKind.Catalog,
-                            uiText(R.string.home_recommendations_empty),
-                            fill,
-                        ) {}
-                        else -> Box(fill) {
-                            ShelfAnimeGrid(
-                                animes = cards,
-                                grid = if (isSimilar) similarGrid else siteGrid,
-                                modifier = Modifier.fillMaxSize(),
-                                onOpenAnime = { id ->
-                                    target = RecommendationFocus.Retain
-                                    focus = id
-                                    onOpenAnime(id)
-                                },
-                                focusId = if (active) focus else null,
-                                onFocused = { if (active) target = RecommendationFocus.Retain },
-                                onExitUp = { refreshFocus.requestFocusSafely() },
-                                onStep = if (active) ::stepTab else null,
-                                gridTab = gridTab.takeIf { active },
-                            )
-                            if (active && loading && preview == null) LinearProgressIndicator(inset)
-                        }
-                    }
-                }
+                RecommendationPages(navigation, inset, onOpenAnime)
             }
         }
+    }
+}
+
+@Composable
+private fun RecommendationPage.contextLabel(): String {
+    val recent = session.recent ?: return ""
+    return when {
+        session.similar -> uiText(R.string.home_recommendations_based_on, recent.animeTitle)
+        loaded -> uiText(R.string.collection_size, visible.size)
+        else -> ""
+    }
+}
+
+@Composable
+private fun RecommendationHeader(
+    navigation: RecommendationNavigation, motion: TabMotion, modifier: Modifier,
+    gap: Dp, compact: Boolean, contextLabel: String, reference: Modifier,
+) {
+    val page = navigation.page
+    val similar = navigation.session.similar
+    Row(
+        modifier.heightIn(min = ToolbarTarget),
+        horizontalArrangement = Arrangement.spacedBy(gap),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val site = uiText(R.string.home_recommendations_site)
+        if (!navigation.canStep) {
+            ShelfListContext(site, if (page.loaded) page.visible.size else null, Modifier.weight(1f))
+        } else Row(
+            Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(gap),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // Cap narrow tabs without stretching their touch targets across a TV.
+            val siteSlot = if (compact) Modifier.weight(1.25f, fill = false) else Modifier
+            val similarSlot = if (compact) Modifier.weight(1f, fill = false) else Modifier
+            CatalogListTab(
+                site, !similar, { navigation.chooseSource(false) },
+                with(navigation) { siteSlot.headerControl(siteFocus) },
+                motion = motion,
+                index = 0,
+            )
+            CatalogListTab(
+                uiText(R.string.ui_similar), similar, { navigation.chooseSource(true) },
+                with(navigation) { similarSlot.headerControl(similarFocus) },
+                motion = motion,
+                index = 1,
+            )
+            if (!compact) RecommendationContext(contextLabel, Modifier.weight(1f).then(reference))
+        }
+        if (!page.retry) CatalogListAction(
+            Icons.Default.Refresh, uiText(if (page.request.failed) R.string.ui_retry else R.string.ui_refresh), page::reload,
+            with(navigation) { Modifier.headerControl(refreshFocus) },
+        )
+    }
+}
+
+@Composable
+private fun RecommendationStatus(
+    page: RecommendationPage, compact: Boolean, contextLabel: String, modifier: Modifier, reference: Modifier,
+) {
+    Column {
+        if (compact && page.session.recent != null) RecommendationContext(contextLabel, modifier.then(reference))
+        if (page.loaded && page.request.failed) Text(
+            uiText(R.string.home_recommendations_failed), modifier, color = MaterialTheme.colorScheme.error,
+        )
+    }
+}
+
+@Composable
+private fun RecommendationPages(
+    navigation: RecommendationNavigation, modifier: Modifier, onOpenAnime: (Long) -> Unit,
+) {
+    val session = navigation.session
+    val page = navigation.page
+    val other = if (session.similar) null else session.recent?.animeId
+    val previous = (!session.similar).takeIf { session.recent != null && page.pages.containsKey(other) }
+    RetainedShelfPages(session.similar, previous) { isSimilar, active ->
+        val cards = if (active) page.visible else page.pages[other].orEmpty()
+        RecommendationResults(navigation, modifier, isSimilar, active, cards, onOpenAnime)
+    }
+}
+
+@Composable
+private fun RecommendationResults(
+    navigation: RecommendationNavigation, modifier: Modifier, isSimilar: Boolean, active: Boolean,
+    cards: List<Anime>, onOpenAnime: (Long) -> Unit,
+) {
+    val page = navigation.page
+    val session = navigation.session
+    val fill = Modifier.fillMaxSize()
+    when {
+        active && page.retry -> BrowsePlaceholder(
+            BrowsePlaceholderKind.Failure, uiText(R.string.home_recommendations_failed),
+            uiText(R.string.ui_retry), page::reload, fill.tabEdge(onStep = navigation::stepTab),
+            actionModifier = Modifier.navigationEntryFocus(session.recent == null || session.target != RecommendationFocus.Header),
+        )
+        active && page.showLoading ->
+            Box(fill, contentAlignment = Alignment.Center) { LoadingIndicator() }
+        cards.isEmpty() -> BrowsePlaceholderContent(
+            BrowsePlaceholderKind.Catalog, uiText(R.string.home_recommendations_empty), fill,
+        ) {}
+        else -> RecommendationGrid(navigation, modifier, isSimilar, active, cards, onOpenAnime)
+    }
+}
+
+@Composable
+private fun RecommendationGrid(
+    navigation: RecommendationNavigation, modifier: Modifier, isSimilar: Boolean, active: Boolean,
+    cards: List<Anime>, onOpenAnime: (Long) -> Unit,
+) {
+    val page = navigation.page
+    val session = navigation.session
+    Box(Modifier.fillMaxSize()) {
+        ShelfAnimeGrid(
+            animes = cards,
+            grid = if (isSimilar) session.similarGrid else session.siteGrid,
+            modifier = Modifier.fillMaxSize(),
+            onOpenAnime = { id ->
+                session.target = RecommendationFocus.Retain
+                session.focus = id
+                onOpenAnime(id)
+            },
+            focusId = if (active) session.focus else null,
+            onFocused = { if (active) session.target = RecommendationFocus.Retain },
+            onExitUp = { navigation.refreshFocus.requestFocusSafely() },
+            onStep = if (active) navigation::stepTab else null,
+            gridTab = navigation.gridTab.takeIf { active },
+        )
+        if (active && page.request.loading && page.request.preview == null) LinearProgressIndicator(modifier)
     }
 }
 

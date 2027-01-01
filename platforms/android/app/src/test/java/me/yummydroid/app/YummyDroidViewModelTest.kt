@@ -5,12 +5,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import me.yummydroid.app.data.Anime
-import me.yummydroid.app.data.AnimeDetails
 import me.yummydroid.app.data.AppSettings
 import me.yummydroid.app.data.BrowseFilters
 import me.yummydroid.app.data.PlaybackProgress
-import me.yummydroid.app.data.RatingDetails
 import me.yummydroid.app.data.VideoVariant
 
 class YummyDroidViewModelTest {
@@ -38,7 +35,7 @@ class YummyDroidViewModelTest {
 
     @Test
     fun animePageHelpersKeepResetAndLoadMoreStateConsistent() {
-        val readyItems = LoadState.Ready(listOf(anime(id = 1), anime(id = 2)))
+        val readyItems = LoadState.Ready(listOf(hostAnime(id = 1), hostAnime(id = 2)))
 
         assertTrue(PagingUiState(isLoadingMore = true, canLoadMore = false).canRequestAnimePage(reset = true))
         assertFalse(PagingUiState(isLoadingMore = true, canLoadMore = true).canRequestAnimePage(reset = false))
@@ -68,7 +65,7 @@ class YummyDroidViewModelTest {
             settings = AppSettings(),
             homeFocusResetNonce = 12L,
             searchQuery = "naruto",
-            searchResults = LoadState.Ready(listOf(anime(id = 7))),
+            searchResults = LoadState.Ready(listOf(hostAnime(id = 7))),
             searchPaging = PagingUiState(isLoadingMore = true, canLoadMore = true, error = "stale"),
         )
 
@@ -114,7 +111,7 @@ class YummyDroidViewModelTest {
             selectedVideoGroup = "CVH|AniDUB",
         )
         val cachedCatalog = CatalogRouteCache(
-            animes = listOf(anime(id = 10)),
+            animes = listOf(hostAnime(id = 10)),
             paging = PagingUiState(canLoadMore = false),
         )
         val state = YummyDroidUiState(featured = LoadState.Loading)
@@ -146,7 +143,7 @@ class YummyDroidViewModelTest {
         val state = YummyDroidUiState(
             filters = filters,
             searchQuery = "naruto",
-            searchResults = LoadState.Ready(listOf(anime(id = 20))),
+            searchResults = LoadState.Ready(listOf(hostAnime(id = 20))),
             searchPaging = PagingUiState(canLoadMore = false),
         )
 
@@ -164,9 +161,9 @@ class YummyDroidViewModelTest {
 
     @Test
     fun detailsRouteCacheKeepsSelectedGroupAheadOfOlderProgress() {
-        val cachedRoute = detailsRouteCache(
+        val cachedRoute = cachedTitleRoute(
             selectedVideoGroup = "CVH|AniDUB",
-            playbackProgress = playbackProgress(groupKey = "Alloha|MiraiDUB"),
+            progress = playbackProgress(groupKey = "Alloha|MiraiDUB"),
             videos = listOf(
                 video(player = "CVH", dubbing = "AniDUB"),
                 video(player = "Alloha", dubbing = "MiraiDUB"),
@@ -184,9 +181,9 @@ class YummyDroidViewModelTest {
 
     @Test
     fun detailsRouteCacheFallsBackToCachedGroupWhenProgressGroupIsMissing() {
-        val cachedRoute = detailsRouteCache(
+        val cachedRoute = cachedTitleRoute(
             selectedVideoGroup = "CVH|AniDUB",
-            playbackProgress = playbackProgress(groupKey = "Alloha|MiraiDUB"),
+            progress = playbackProgress(groupKey = "Alloha|MiraiDUB"),
             videos = listOf(video(player = "CVH", dubbing = "AniDUB")),
         )
 
@@ -197,73 +194,6 @@ class YummyDroidViewModelTest {
         )
 
         assertEquals("CVH|AniDUB", restored.selectedVideoGroup)
-    }
-
-    private fun detailsRouteCache(
-        selectedVideoGroup: String?,
-        playbackProgress: PlaybackProgress?,
-        videos: List<VideoVariant>,
-    ): DetailsRouteCache {
-        return DetailsRouteCache(
-            details = LoadState.Ready(animeDetails()),
-            videos = LoadState.Ready(videos),
-            detailsExtras = LoadState.Ready(AnimeDetailsExtras()),
-            animeMark = LoadState.Ready(null),
-            selectedVideoGroup = selectedVideoGroup,
-            playbackProgress = playbackProgress,
-            playbackHistory = playbackProgress?.let(::listOf).orEmpty(),
-        )
-    }
-
-    private fun anime(id: Long): Anime {
-        return Anime(
-            id = id,
-            title = "Anime $id",
-            description = "",
-            posterUrl = "",
-            animeUrl = "",
-            year = 2026,
-            rating = null,
-            views = 0,
-            status = "",
-            type = "",
-            genres = emptyList(),
-            blockedIn = emptyList(),
-        )
-    }
-
-    private fun animeDetails(): AnimeDetails {
-        return AnimeDetails(
-            id = 10,
-            title = "Anime",
-            otherTitles = emptyList(),
-            description = "",
-            posterUrl = "",
-            backdropUrl = null,
-            year = 2026,
-            rating = null,
-            views = 0,
-            status = "",
-            type = "",
-            minAge = "",
-            genreTags = emptyList(),
-            genres = emptyList(),
-            episodeSummary = "",
-            episodeAired = 0,
-            episodeCount = 0,
-            nextEpisodeText = "",
-            durationSeconds = 0,
-            ratingDetails = RatingDetails(),
-            studios = emptyList(),
-            creators = emptyList(),
-            original = "",
-            commentsCount = 0,
-            listsCount = 0,
-            translations = emptyList(),
-            relatedAnime = emptyList(),
-            screenshots = emptyList(),
-            blockedIn = emptyList(),
-        )
     }
 
     private fun video(player: String, dubbing: String): VideoVariant {

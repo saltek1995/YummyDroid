@@ -81,7 +81,17 @@ class SocialDraftStorage(
         val drafts = mutableMapOf<SocialDraftKey, SocialDraft>()
         if (Files.notExists(file.toPath())) return drafts
         if (file.length() !in 1L..MAX_BYTES) throw IOException("Invalid draft file size")
-        val decrypted = decrypt(file.readText())
+        val entries = decodeRecords(decrypt(file.readText()))
+        for ((key, draft) in entries) {
+            if (key.profileId != profileId || !key.valid() || !draft.valid()) {
+                throw IOException("Invalid draft record")
+            }
+            if (drafts.put(key, draft) != null) throw IOException("Invalid draft record")
+        }
+        return drafts
+    }
+
+    private fun decodeRecords(decrypted: String): List<StoredSocialDraft> {
         val entries = try {
             Json.decodeFromString<List<StoredSocialDraft>>(decrypted)
         } catch (_: IllegalArgumentException) {
@@ -89,12 +99,7 @@ class SocialDraftStorage(
             throw IOException("Invalid draft file")
         }
         if (entries.size !in 1..MAX_DRAFTS) throw IOException("Invalid draft count")
-        for ((key, draft) in entries) {
-            if (key.profileId != profileId || !key.valid() || !draft.valid() || drafts.put(key, draft) != null) {
-                throw IOException("Invalid draft record")
-            }
-        }
-        return drafts
+        return entries
     }
 
     private fun SocialDraftKey.valid(): Boolean {

@@ -36,35 +36,47 @@ fun playbackFallbackDelayMs(wait: PlaybackWait, preset: PlayerBufferPreset, remo
 fun playbackNetworkStallTimeoutMs(baseMs: Long, isLoading: Boolean, remote: Boolean = false): Long =
     if (isLoading || remote) maxOf(baseMs, 60_000L) else baseMs
 
-/** Repeated cache reports and a disappearing buffer estimate do not represent progress. */
-class PlaybackStallTracker(
-    private var lastProgressAtMs: Long,
-    private var positionMs: Long,
-    private var bufferedPositionMs: Long,
-    private var receivedBytes: Long = 0L,
-    private var bufferingPercent: Int = 0,
+/** Progress measurements taken together in a single engine poll. */
+data class PlaybackSample(
+    val positionMs: Long,
+    val bufferedPositionMs: Long,
+    val durationMs: Long? = null,
+    val receivedBytes: Long = 0L,
+    val bufferingPercent: Int = 0,
+    val isLoading: Boolean = false,
+    val remote: Boolean = false,
 ) {
+    fun timeoutMs(wait: PlaybackWait, preset: PlayerBufferPreset) =
+        playbackNetworkStallTimeoutMs(playbackFallbackDelayMs(wait, preset, remote), isLoading, remote)
+
+    fun nearEnd(preset: PlayerBufferPreset) = isPlaybackEndCloseOrBuffered(
+        positionMs, bufferedPositionMs, durationMs, preset.switchFallbackThresholdMs,
+    )
+}
+
+/** Repeated cache reports and a disappearing buffer estimate do not represent progress. */
+class PlaybackStallTracker(private var lastProgressAtMs: Long, initial: PlaybackSample) {
+    private var positionMs = initial.positionMs
+    private var bufferedPositionMs = initial.bufferedPositionMs
+    private var receivedBytes = initial.receivedBytes
+    private var bufferingPercent = initial.bufferingPercent
+
     fun inactivityMs(nowMs: Long): Long = (nowMs - lastProgressAtMs).coerceAtLeast(0L)
 
-    fun isStalled(
-        nowMs: Long,
-        positionMs: Long,
-        bufferedPositionMs: Long,
-        enabled: Boolean,
-        timeoutMs: Long,
-        receivedBytes: Long = 0L,
-        bufferingPercent: Int = 0,
-    ): Boolean {
-        val moved = !enabled || positionMs != this.positionMs
-        if (moved || bufferedPositionMs > this.bufferedPositionMs ||
-            receivedBytes > this.receivedBytes || bufferingPercent > this.bufferingPercent
-        ) {
+    fun isStalled(nowMs: Long, sample: PlaybackSample, enabled: Boolean, timeoutMs: Long): Boolean {
+        if (!enabled || sample.positionMs != positionMs) {
             lastProgressAtMs = nowMs
+            positionMs = sample.positionMs
+            bufferedPositionMs = sample.bufferedPositionMs
+            bufferingPercent = sample.bufferingPercent
+        } else {
+            if (sample.bufferedPositionMs > bufferedPositionMs ||
+                sample.receivedBytes > receivedBytes || sample.bufferingPercent > bufferingPercent
+            ) lastProgressAtMs = nowMs
+            bufferedPositionMs = maxOf(bufferedPositionMs, sample.bufferedPositionMs)
+            bufferingPercent = maxOf(bufferingPercent, sample.bufferingPercent)
         }
-        this.positionMs = positionMs
-        this.bufferedPositionMs = if (moved) bufferedPositionMs else maxOf(this.bufferedPositionMs, bufferedPositionMs)
-        this.bufferingPercent = if (moved) bufferingPercent else maxOf(this.bufferingPercent, bufferingPercent)
-        this.receivedBytes = receivedBytes
+        receivedBytes = sample.receivedBytes
         return enabled && inactivityMs(nowMs) >= timeoutMs
     }
 }
@@ -83,27 +95,30 @@ class PlaybackWatchdog {
         wait: PlaybackWait?,
         preset: PlayerBufferPreset,
         enabled: Boolean,
-        positionMs: Long,
-        bufferedPositionMs: Long,
-        durationMs: Long?,
-        receivedBytes: Long = 0L,
-        bufferingPercent: Int = 0,
-        isLoading: Boolean = false,
-        remote: Boolean = false,
+        sample: PlaybackSample,
         suppressedUntilMs: Long? = null,
     ): PlaybackStall? {
         if (reported) return null
-        if (wait == null || !enabled || (suppressedUntilMs != null && nowMs < suppressedUntilMs) ||
-            (wait == PlaybackWait.Rebuffer &&
-                isPlaybackEndCloseOrBuffered(positionMs, bufferedPositionMs, durationMs, preset.switchFallbackThresholdMs))
-        ) {
+        val inSeekGracePeriod = suppressedUntilMs != null && nowMs < suppressedUntilMs
+        val ignoreWait = !enabled || inSeekGracePeriod
+        val bufferingAtEnd = wait == PlaybackWait.Rebuffer && sample.nearEnd(preset)
+        if (wait == null || ignoreWait || bufferingAtEnd) {
             tracker = null
             return null
         }
+        return checkProgress(nowMs, wait, sample, sample.timeoutMs(wait, preset))
+    }
+
+    private fun checkProgress(
+        nowMs: Long,
+        wait: PlaybackWait,
+        sample: PlaybackSample,
+        timeoutMs: Long,
+    ): PlaybackStall? {
         val current = tracker
         if (current == null || previousWait != wait) {
             waitStartedAtMs = nowMs
-            tracker = PlaybackStallTracker(nowMs, positionMs, bufferedPositionMs, receivedBytes, bufferingPercent)
+            tracker = PlaybackStallTracker(nowMs, sample)
             previousWait = wait
             return null
         }
@@ -112,8 +127,7 @@ class PlaybackWatchdog {
             reported = true
             return PlaybackStall(wait, STARTUP_LIMIT_MS, current.inactivityMs(nowMs))
         }
-        val timeoutMs = playbackNetworkStallTimeoutMs(playbackFallbackDelayMs(wait, preset, remote), isLoading, remote)
-        if (!current.isStalled(nowMs, positionMs, bufferedPositionMs, true, timeoutMs, receivedBytes, bufferingPercent)) {
+        if (!current.isStalled(nowMs, sample, true, timeoutMs)) {
             return null
         }
         reported = true

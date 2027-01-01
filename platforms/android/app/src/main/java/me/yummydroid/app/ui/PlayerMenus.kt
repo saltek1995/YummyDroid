@@ -148,7 +148,8 @@ internal class CastSelectionMenu(
             isFocusableInTouchMode = false
             itemsCanFocus = false
             descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-            choiceMode = ListView.CHOICE_MODE_SINGLE
+            // The adapter highlights focus separately from the active Cast option.
+            // ListView's single-choice mode overwrites row activation during layout.
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
             isVerticalScrollBarEnabled = true
             scrollBarSize = context.playerMenuDp(4)

@@ -34,17 +34,18 @@ internal fun Modifier.navigationEntryFocus(
             if (device.mouse && entered) return@restoreFocus
             entered = true
             restoreBrowseFocusAfterLayout(attempts = 8, active = ::allowEntry) {
-                // In short windows, leave the title visible instead of scrolling to Play.
-                val bounds = placed?.takeIf { it.isAttached }
-                val target = if (fallbackIfClipped != null && bounds != null &&
-                    bounds.boundsInWindow().height + 1f < bounds.size.height
-                ) fallbackIfClipped else requester
-                target.requestFocusSafely()
+                requester.entryTarget(placed, fallbackIfClipped).requestFocusSafely()
             }
         }
     }
     val entry = focusRequester(requester)
     if (fallbackIfClipped == null) entry else entry.onGloballyPositioned { placed = it }
+}
+
+// In short windows, leave the title visible instead of scrolling to Play.
+private fun FocusRequester.entryTarget(placed: LayoutCoordinates?, fallbackIfClipped: FocusRequester?): FocusRequester {
+    if (fallbackIfClipped == null || placed == null || !placed.isAttached) return this
+    return if (placed.boundsInWindow().height + 1f < placed.size.height) fallbackIfClipped else this
 }
 
 internal fun Modifier.dialogNavigation(onDismiss: () -> Unit): Modifier {

@@ -7,8 +7,7 @@ import kotlin.test.assertTrue
 import me.yummydroid.app.AppRoute
 import me.yummydroid.app.YummyDroidUiState
 import me.yummydroid.app.data.VideoVariant
-import me.yummydroid.app.data.AnimeDetails
-import me.yummydroid.app.data.RatingDetails
+import me.yummydroid.app.hostAnimeDetails
 
 class AppScreenLayersTest {
     @Test
@@ -42,13 +41,8 @@ class AppScreenLayersTest {
 
     @Test
     fun playerSubscriptionRequiresAccountOnlineModeAndOngoingAnime() {
-        val details = AnimeDetails(
-            id = 100, title = "Fixture", otherTitles = emptyList(), description = "", posterUrl = "",
-            backdropUrl = null, year = null, rating = null, views = 0, status = "ongoing", type = "", minAge = "",
-            genreTags = emptyList(), genres = emptyList(), episodeSummary = "", episodeAired = 1,
-            episodeCount = 12, nextEpisodeText = "", durationSeconds = 0, ratingDetails = RatingDetails(),
-            studios = emptyList(), creators = emptyList(), original = "", commentsCount = 0, listsCount = 0,
-            translations = emptyList(), relatedAnime = emptyList(), screenshots = emptyList(), blockedIn = emptyList(),
+        val details = hostAnimeDetails(100).copy(
+            title = "Fixture", year = null, status = "ongoing", episodeAired = 1, episodeCount = 12,
         )
         assertTrue(shouldShowPlayerSubscription(details, isAuthorized = true, forcedOfflineMode = false))
         assertFalse(shouldShowPlayerSubscription(details, isAuthorized = false, forcedOfflineMode = false))

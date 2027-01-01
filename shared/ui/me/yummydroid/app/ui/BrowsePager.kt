@@ -471,19 +471,10 @@ internal fun BrowsePagerControlledTransitionEffect(
         }
         val retainTabs = sectionChanged && runtime.keepTabsFocusedForSectionChange
         if (sectionChanged) {
-            val requestPageFocus = canRequestPageFocus(usePager, dpadFocusEnabled, runtime)
-            // Back changes the model without going through the tab selector. Claim
-            // its target before focus work can suspend and settlement sees the old page.
-            if (usePager && effectiveSection in pagerSections && !runtime.isSettledAt(pagerPage)) {
-                runtime.programmaticScrollTarget = pagerPage
-            }
-            runtime.pageFocusRequestSection = effectiveSection
-            if (!retainTabs) {
-                runtime.pendingTabsFocusSection = null
-                if (requestPageFocus) {
-                    runtime.pageFocusRequestNonce += 1L
-                }
-            }
+            runtime.beginSectionChange(
+                effectiveSection, pagerSections, pagerPage.takeIf { usePager },
+                BrowseSectionFocusPlan(retainTabs, canRequestPageFocus(usePager, dpadFocusEnabled, runtime)),
+            )
         }
         if (retainTabs) {
             retainSectionTabFocus(
@@ -501,6 +492,26 @@ internal fun BrowsePagerControlledTransitionEffect(
             usePager = usePager,
             runtime = runtime,
         )
+    }
+}
+
+private fun BrowsePagerRuntime.beginSectionChange(
+    effectiveSection: BrowseSection,
+    pagerSections: List<BrowseSection>,
+    pagerPage: Int?,
+    plan: BrowseSectionFocusPlan,
+) {
+    // Back changes the model without going through the tab selector. Claim
+    // its target before focus work can suspend and settlement sees the old page.
+    if (pagerPage != null && effectiveSection in pagerSections && !isSettledAt(pagerPage)) {
+        programmaticScrollTarget = pagerPage
+    }
+    pageFocusRequestSection = effectiveSection
+    if (!plan.keepTabsFocused) {
+        pendingTabsFocusSection = null
+        if (plan.requestContentFocus) {
+            pageFocusRequestNonce += 1L
+        }
     }
 }
 

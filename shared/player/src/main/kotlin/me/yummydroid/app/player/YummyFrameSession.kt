@@ -21,6 +21,7 @@ import me.yummydroid.app.data.VideoSkipKind
 import me.yummydroid.app.data.VideoSkipSegment
 import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.data.normalizedSkipSegments
+import me.yummydroid.app.data.selectForPreferredQuality
 import me.yummydroid.app.data.urlOrigin
 
 data class YummyFrameMetadata(
@@ -78,7 +79,20 @@ class YummyFrameSession(
     private var adStartedAtMs: Long? = null
     private val inAd get() = adStartedAtMs != null
     private var seekPendingUntil: Long? = null
+    private var pendingStudio: String? = null
+    val audioPending get() = pendingStudio != null
+    val canSelectAudio get() = ready && !inAd && !audioPending && seekPendingUntil == null &&
+        (state.value.phase == VideoPhase.Playing || state.value.phase == VideoPhase.Paused)
+    private var seekId = 0
+    private var verifyQualityUntil: Long? = null
+    private var seekQuality: SeekQualityCheck? = null
+    private var decodedHeight: Int? = null
     private val pendingPhase get() = if (playWhenReady) VideoPhase.Buffering else VideoPhase.Paused
+
+    /** The embedded controller can report the requested quality before the picture switches. */
+    fun observeVideoHeight(height: Int) {
+        if (!inAd) decodedHeight = height
+    }
 
     fun frameUrl(url: String) = YummyFrameProtocol.frameUrl(url, siteOrigin, playWhenReady, state.value.positionMs)
 
@@ -87,14 +101,19 @@ class YummyFrameSession(
 
     /** A replacement browser starts from the same episode position and playback intent. */
     fun detachFrame() {
+        pendingStudio = null
+        seekId = 0
+        decodedHeight = null
         ready = false
         adStartedAtMs = null
+        snapshots.value = state.value.copy(embeddedFrameReady = false)
     }
 
     fun fail(kind: PlaybackFailureKind = PlaybackFailureKind.PlayerError) {
         if (state.value.phase == VideoPhase.Failed) return
+        pendingStudio = null
         failure = PlaybackFailure(kind, playWhenReady = playWhenReady)
-        snapshots.value = state.value.copy(phase = VideoPhase.Failed)
+        snapshots.value = state.value.copy(phase = VideoPhase.Failed, embeddedFrameReady = false)
     }
 
     fun requestPlayback(play: Boolean) {
@@ -119,6 +138,7 @@ class YummyFrameSession(
     }
 
     private fun sendSeek() {
+        seekId++
         seekPendingUntil = nowMs() + 3_000L
         send(YummyFrameProtocol.seek(state.value.positionMs))
     }
@@ -136,18 +156,31 @@ class YummyFrameSession(
         if (ready && !inAd) send(YummyFrameProtocol.rate(state.value.speed))
     }
 
+    fun selectAudio(studio: String): Boolean {
+        if (!canSelectAudio || studio.toIntOrNull()?.takeIf { it > 0 }?.toString() != studio) return false
+        pendingStudio = studio
+        send(YummyFrameProtocol.audio(studio))
+        return true
+    }
+
     fun selectQuality(quality: PreferredQuality) {
         if (state.value.phase == VideoPhase.Failed) return
         metadata.value = metadata.value.copy(preferredQuality = quality)
         if (ready && !inAd) sendQuality()
     }
 
-    private fun sendQuality() {
+    private fun sendQuality(recoverFrom: List<SourceQuality>? = null, playing: Boolean = false) {
+        if (recoverFrom == null) seekQuality = null
         val current = metadata.value
-        if (current.qualities.isNotEmpty()) {
-            val heights = current.qualities.mapNotNull { it.height }
-            send(YummyFrameProtocol.quality(current.preferredQuality, heights, screenHeightPx()))
+        val target = current.qualities.selectForPreferredQuality(
+            current.preferredQuality, height = { it.height }, screenHeightPx = screenHeightPx(),
+        )?.height ?: return
+        if (recoverFrom != null) {
+            val check = seekQuality ?: return
+            if (recoverFrom.none { it.height == target }) return
+            if (!check.needsCorrection(target, current.currentHeight, nowMs(), playing)) return
         }
+        send(YummyFrameProtocol.quality(target))
     }
 
     fun receive(message: String) {
@@ -155,23 +188,15 @@ class YummyFrameSession(
         val event = runCatching { Json.parseToJsonElement(message) }.getOrNull() as? JsonObject ?: return
         val type = event.field("type")?.content ?: return
         if (type == "host-error") return fail()
-        if (type == "ad") {
-            when (event.field("phase")?.content) {
-                "started" -> {
-                    if (inAd || state.value.phase == VideoPhase.Ended) return
-                    adStartedAtMs = nowMs()
-                    ready = false
-                    snapshots.value = state.value.copy(phase = pendingPhase)
-                }
-                "ended" -> {
-                    if (!inAd) return
-                    adStartedAtMs = null
-                    // The provider resumes automatically, even if the user paused during the break.
-                    if (!playWhenReady) sendIntent()
-                }
-                else -> return
+        if (type == "ad") return updateAd(event.field("phase")?.content)
+        // Do not publish the previous voice's last state under the newly selected video.
+        if (audioPending) {
+            when {
+                type == "error" -> fail(PlaybackFailureKind.SourceUnavailable)
+                event.field("studio")?.content != pendingStudio -> return
+                type == "audio-timeout" -> fail(PlaybackFailureKind.SourceUnavailable)
+                type == "dub" -> pendingStudio = null
             }
-            onAdChanged(inAd)
             return
         }
         // Never feed ad time, duration, errors, or completion into the episode lifecycle.
@@ -179,63 +204,143 @@ class YummyFrameSession(
         when (type) {
             "error" -> fail(PlaybackFailureKind.SourceUnavailable)
             "ready" -> sendIntent()
-            "ended" -> {
-                if (!ready || seekPendingUntil?.let { nowMs() < it } == true) return
-                val current = state.value
-                snapshots.value = current.copy(
-                    phase = VideoPhase.Ended,
-                    positionMs = current.durationMs.takeIf { it > 0 } ?: current.positionMs,
-                )
-            }
+            "ended" -> endEpisode()
             "state" -> update(event)
         }
+    }
+
+    private fun endEpisode() {
+        if (!ready || seekPendingUntil?.let { nowMs() < it } == true) return
+        val current = state.value
+        snapshots.value = current.copy(
+            phase = VideoPhase.Ended,
+            positionMs = current.durationMs.takeIf { it > 0 } ?: current.positionMs,
+        )
+    }
+
+    private fun updateAd(phase: String?) {
+        when (phase) {
+            "started" -> {
+                if (inAd || state.value.phase == VideoPhase.Ended) return
+                adStartedAtMs = nowMs()
+                decodedHeight = null
+                ready = false
+                snapshots.value = state.value.copy(phase = pendingPhase, embeddedFrameReady = false)
+            }
+            "ended" -> {
+                if (!inAd) return
+                adStartedAtMs = null
+                // The provider resumes automatically, even if the user paused during the break.
+                if (!playWhenReady) sendIntent()
+            }
+            else -> return
+        }
+        onAdChanged(inAd)
     }
 
     private fun update(event: JsonObject) {
         val current = state.value
         if (current.phase == VideoPhase.Ended || event.field("ready")?.booleanOrNull != true) return
-        val previous = metadata.value
+        // The native host can still have a response queued when a nearby second seek is sent.
+        val responseSeek = event.field("seekId")?.intOrNull
+        if (responseSeek != null && responseSeek != seekId) return
+        val position = timelinePosition(event, current) ?: return
         val duration = event.milliseconds("duration")?.takeIf { it > 0 } ?: current.durationMs
-        val qualities = (event["heights"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.intOrNull }
-            ?.filter { it > 0 && PreferredQuality.fromHeight(it) != null }?.distinct()?.sortedDescending()
-            ?.map { SourceQuality(height = it) } ?: previous.qualities
-        metadata.value = previous.copy(
-            audioLabel = event.field("audio")?.contentOrNull?.takeIf { it.isNotBlank() },
-            currentHeight = event.field("height")?.intOrNull ?: 0,
-            qualities = qualities,
-            segments = (event["segments"] as? JsonArray)?.skipSegments(duration) ?: previous.segments,
-        )
-        if (!ready) {
-            ready = true
-            if (seekPendingUntil != null) sendSeek()
-            applyVolume?.invoke(current.volume)
-            send(YummyFrameProtocol.rate(current.speed))
-            if (!playWhenReady) sendIntent()
-            sendQuality()
-        } else if (qualities != previous.qualities) sendQuality()
-        // A snapshot requested before a seek can arrive after the local timeline moved.
-        val time = event.milliseconds("time")
-        val position = if (time != null &&
-            (seekPendingUntil?.let { nowMs() < it } != true || abs(time - current.positionMs) < 2_000)
-        ) {
-            seekPendingUntil = null
-            time
-        } else current.positionMs
+        updateMetadata(event, duration, current)
         val buffered = event.milliseconds("buffered")?.takeIf { seekPendingUntil == null && it > position }
-        val phase = when {
-            !playWhenReady -> VideoPhase.Paused
-            event.field("buffering")?.booleanOrNull == true || event.field("paused")?.booleanOrNull == true ->
-                VideoPhase.Buffering
-            else -> VideoPhase.Playing
-        }
+        val phase = framePhase(event)
         snapshots.value = current.copy(
             phase = phase, positionMs = position, durationMs = duration, seekable = duration > 0,
             bufferedPositionMs = buffered,
+            embeddedFrameReady = current.embeddedFrameReady || event.field("buffering")?.booleanOrNull != true,
         )
     }
 
+    private fun framePhase(event: JsonObject) = when {
+        !playWhenReady -> VideoPhase.Paused
+        event.field("buffering")?.booleanOrNull == true -> VideoPhase.Buffering
+        event.field("paused")?.booleanOrNull == true -> VideoPhase.Buffering
+        else -> VideoPhase.Playing
+    }
+
+    private fun updateMetadata(event: JsonObject, duration: Long, current: VideoSnapshot) {
+        val previous = metadata.value
+        val checking = ready && verifyQualityUntil?.let { nowMs() < it } == true
+        val offered = (event["heights"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.intOrNull }
+            ?.filter { it > 0 && PreferredQuality.fromHeight(it) != null }?.distinct()?.sortedDescending()
+            ?.map { SourceQuality(height = it) } ?: previous.qualities
+        // The first polls at the new position can still describe a preview or the old frame.
+        val provisional = checking && !offered.containsAll(previous.qualities)
+        val qualities = if (provisional) previous.qualities else offered
+        metadata.value = previous.copy(
+            audioLabel = event.field("audio")?.contentOrNull?.takeIf { it.isNotBlank() },
+            currentHeight = decodedHeight?.takeIf { height -> qualities.any { it.height == height } }
+                ?: event.field("height")?.intOrNull ?: 0,
+            qualities = qualities,
+            segments = (event["segments"] as? JsonArray)?.skipSegments(duration) ?: previous.segments,
+        )
+        when {
+            !ready -> restoreFrame(current)
+            qualities != previous.qualities -> sendQuality()
+            checking -> sendQuality(recoverFrom = offered, playing = framePhase(event) == VideoPhase.Playing)
+        }
+    }
+
+    private fun restoreFrame(current: VideoSnapshot) {
+        verifyQualityUntil = null
+        ready = true
+        if (seekPendingUntil != null) sendSeek()
+        applyVolume?.invoke(current.volume)
+        send(YummyFrameProtocol.rate(current.speed))
+        if (!playWhenReady) sendIntent()
+        sendQuality()
+    }
+
+    // A reply from the old timeline must not replace the new position, available tracks or buffer.
+    private fun timelinePosition(event: JsonObject, current: VideoSnapshot): Long? {
+        val time = event.milliseconds("time")
+        val deadline = seekPendingUntil ?: return time ?: current.positionMs
+        if (!ready) return current.positionMs
+        if (event.field("buffering")?.booleanOrNull == true) {
+            snapshots.value = current.copy(phase = pendingPhase)
+            return null
+        }
+        val now = nowMs()
+        if (now < deadline && !nearSeekTarget(time, current.positionMs)) return null
+        seekPendingUntil = null
+        verifyQualityUntil = now + QUALITY_SETTLE_MS
+        seekQuality = SeekQualityCheck()
+        return time ?: current.positionMs
+    }
+
+    private fun nearSeekTarget(time: Long?, target: Long) = time != null && abs(time - target) < 2_000L
+
     companion object {
+        private const val QUALITY_SETTLE_MS = 2_000L
         const val AD_TIMEOUT_MS = 120_000L
+    }
+}
+
+// setQuality has no acknowledgement. A state poll at the requested height confirms
+// the switch. Retry one ignored correction only within the current seek window.
+private class SeekQualityCheck {
+    private var requestedAt: Long? = null
+    private var done = false
+
+    fun needsCorrection(target: Int, actual: Int, now: Long, playing: Boolean): Boolean {
+        if (done || actual <= 0) return false
+        val first = requestedAt
+        if (actual == target) {
+            if (first != null) done = true
+            return false
+        }
+        if (first == null) {
+            requestedAt = now
+            return true
+        }
+        if (!playing || now - first < 1_250L) return false
+        done = true
+        return true
     }
 }
 

@@ -79,14 +79,18 @@ internal class VideoSubscriptionStateCoordinator(
 
     fun synchronize() = inbox.refresh(scope)
 
-    fun toggle(video: VideoVariant, showNotice: Boolean) {
+    private fun activeToggleViewer(): Long? {
         val state = currentState()
-        if (state.forcedOfflineMode) return
+        if (state.forcedOfflineMode) return null
         val profileId = state.auth.profile?.id
         if (profileId == null) {
             updateState { it.copy(auth = it.auth.copy(error = AUTH_REQUIRED_ERROR_KEY)) }
-            return
         }
+        return profileId
+    }
+
+    fun toggle(video: VideoVariant, showNotice: Boolean) {
+        val profileId = activeToggleViewer() ?: return
         val attempt = edits.begin(video) ?: return
         mutations.launch(scope) {
             if (!isActiveProfile(profileId)) return@launch
@@ -96,11 +100,7 @@ internal class VideoSubscriptionStateCoordinator(
                 if (failure is CancellationException) throw failure
                 if (!isActiveProfile(profileId)) return@launch
                 attempt.finish(failed = true)
-                if (failure is CaptchaRequiredException) {
-                    requestCaptchaRetry(failure) { if (isActiveProfile(profileId)) toggle(video, showNotice) }
-                } else {
-                    showErrorNotice(errorMessage(failure))
-                }
+                handleToggleFailure(failure, profileId, video, showNotice)
                 return@launch
             }
             currentCoroutineContext().ensureActive()
@@ -111,6 +111,14 @@ internal class VideoSubscriptionStateCoordinator(
             cacheDetailsRouteState(video.animeId)
             synchronize()
         }.invokeOnCompletion { attempt.finish() }
+    }
+
+    private fun handleToggleFailure(failure: Exception, profileId: Long, video: VideoVariant, showNotice: Boolean) {
+        if (failure is CaptchaRequiredException) {
+            requestCaptchaRetry(failure) { if (isActiveProfile(profileId)) toggle(video, showNotice) }
+        } else {
+            showErrorNotice(errorMessage(failure))
+        }
     }
 
     fun unsubscribe(subscription: VideoSubscription) = inbox.unsubscribe(scope, subscription)

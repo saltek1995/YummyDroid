@@ -1,13 +1,16 @@
 package me.yummydroid.app
 
+import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.database.Cursor
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.tv.TvContract
 import android.media.tv.TvContract.Channels
 import android.media.tv.TvContract.PreviewPrograms
+import android.net.Uri
 import android.os.Build
 import android.provider.BaseColumns
 import androidx.annotation.RequiresApi
@@ -15,6 +18,17 @@ import androidx.core.graphics.scale
 import java.io.IOException
 import me.yummydroid.app.data.ContentLanguage
 import me.yummydroid.app.data.PlaybackProgress
+
+// A null cursor means the provider could not be read. An empty list means no rows matched.
+internal inline fun <T : Any> ContentResolver.queryTvRows(
+    uri: Uri,
+    columns: Array<String>,
+    read: (Cursor) -> T?,
+): List<T>? = query(uri, columns, null, null, null)?.use { cursor ->
+    buildList {
+        while (cursor.moveToNext()) read(cursor)?.let { add(it) }
+    }
+}
 
 @RequiresApi(Build.VERSION_CODES.O)
 internal class AndroidTvChannelGateway(context: Context) : TvChannelGateway {
@@ -27,18 +41,14 @@ internal class AndroidTvChannelGateway(context: Context) : TvChannelGateway {
             BaseColumns._ID, TvContract.BaseTvColumns.COLUMN_PACKAGE_NAME, Channels.COLUMN_INTERNAL_PROVIDER_ID,
             Channels.COLUMN_TYPE, Channels.COLUMN_BROWSABLE, Channels.COLUMN_DISPLAY_NAME,
         )
-        return resolver.query(Channels.CONTENT_URI, projection, null, null, null)?.use { cursor ->
-            buildList {
-                while (cursor.moveToNext()) {
-                    if (cursor.getString(1) != app.packageName || cursor.getString(2) != TV_CHANNEL_ID) continue
-                    add(
-                        TvChannelRow(
-                            cursor.getLong(0), cursor.getString(1), cursor.getString(2),
-                            cursor.getString(3), cursor.getInt(4) == 1, cursor.getString(5),
-                        ),
-                    )
-                }
-            }
+        return resolver.queryTvRows(Channels.CONTENT_URI, projection) { cursor ->
+            val owner = cursor.getString(1)
+            if (owner != app.packageName) return@queryTvRows null
+            val provider = cursor.getString(2)
+            if (provider != TV_CHANNEL_ID) return@queryTvRows null
+            TvChannelRow(
+                cursor.getLong(0), owner, provider, cursor.getString(3), cursor.getInt(4) == 1, cursor.getString(5),
+            )
         }
     }
 
@@ -72,17 +82,11 @@ internal class AndroidTvChannelGateway(context: Context) : TvChannelGateway {
             PreviewPrograms.COLUMN_INTERNAL_PROVIDER_ID, PreviewPrograms.COLUMN_CONTENT_ID, PreviewPrograms.COLUMN_BROWSABLE,
         )
         val uri = TvContract.buildPreviewProgramsUriForChannel(channelId)
-        return resolver.query(uri, projection, null, null, null)?.use { cursor ->
-            buildList {
-                while (cursor.moveToNext()) {
-                    add(
-                        TvPreviewRow(
-                            cursor.getLong(0), cursor.getLong(1), cursor.getString(2), cursor.getString(3),
-                            cursor.getString(4), cursor.isNull(5) || cursor.getInt(5) != 0,
-                        ),
-                    )
-                }
-            }
+        return resolver.queryTvRows(uri, projection) { cursor ->
+            TvPreviewRow(
+                cursor.getLong(0), cursor.getLong(1), cursor.getString(2), cursor.getString(3),
+                cursor.getString(4), cursor.isNull(5) || cursor.getInt(5) != 0,
+            )
         }
     }
 

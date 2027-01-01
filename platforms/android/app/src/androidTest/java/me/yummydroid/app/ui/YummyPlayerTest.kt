@@ -187,70 +187,92 @@ class YummyPlayerTest {
         val url = InstrumentationRegistry.getArguments().getString("yummyFrame").orEmpty()
         assumeTrue(url.isNotBlank())
         val video = VideoVariant(1, 5029, "Плеер Yummy", 12, "Озвучка AniLibria", "1", url, 1, null, 0)
-        val stream = mutableStateOf(runBlocking { VideoStreamResolver().resolve(video) })
-        var failure: String? = null
-        var started = false
-        val navigation = AppNavigationController()
-        var skipLabel = ""
-        compose.setContent {
-            CompositionLocalProvider(LocalAppNavigationController provides navigation) {
-                YummyDroidTheme {
-                    skipLabel = uiText(R.string.ui_skip)
-                    PlayerScreen(
-                        PlayerScreenState(
-                            "Diagnostic", video, true, AppSettings(), 20000, PreferredQuality.P480,
-                            listOf(video), video.groupKey, LoadState.Ready(stream.value), false, null, true,
-                            false, false, false, false,
-                        ),
-                        PlayerScreenActions(
-                            onSelectGroup = {}, onSelection = {}, onChooseResumePosition = {},
-                            onToggleVideoSubscription = {}, onRetry = {},
-                            onPlaybackFailed = { _, _, error -> failure = error.toString() },
-                            onPlaybackStarted = { started = true }, onPlaybackEnded = {},
-                            onPlaybackProgress = { _, _, _ -> }, onEnterPictureInPicture = {},
-                            onSettingsChange = {}, onBack = {}, onRegisterModalInputActionHandler = {},
-                        ),
-                    )
+        val episode = EpisodeDiagnostic(video)
+        episode.show()
+        episode.checkSeekAndPlayback()
+        episode.assertVisibleFrame()
+        if (InstrumentationRegistry.getArguments().getString("yummyCheckSkips") == "true") {
+            episode.checkSkipPrompts()
+        }
+        episode.switchToLocalFile()
+    }
+
+    private inner class EpisodeDiagnostic(private val video: VideoVariant) {
+        private val instrumentation = InstrumentationRegistry.getInstrumentation()
+        private val stream = mutableStateOf(runBlocking { VideoStreamResolver().resolve(video) })
+        private var failure: String? = null
+        private var started = false
+        private val navigation = AppNavigationController()
+        private var skipLabel = ""
+
+        fun show() {
+            compose.setContent {
+                CompositionLocalProvider(LocalAppNavigationController provides navigation) {
+                    YummyDroidTheme {
+                        skipLabel = uiText(R.string.ui_skip)
+                        PlayerScreen(
+                            PlayerScreenState(
+                                "Diagnostic", video, true, AppSettings(), 20000, PreferredQuality.P480,
+                                listOf(video), video.groupKey, LoadState.Ready(stream.value), false, null, true,
+                                false, false, false, false,
+                            ),
+                            PlayerScreenActions(
+                                onSelectGroup = {}, onSelection = {}, onChooseResumePosition = {},
+                                onToggleVideoSubscription = {}, onRetry = {},
+                                onPlaybackFailed = { _, _, error -> failure = error.toString() },
+                                onPlaybackStarted = { started = true }, onPlaybackEnded = {},
+                                onPlaybackProgress = { _, _, _ -> }, onEnterPictureInPicture = {},
+                                onSettingsChange = {}, onBack = {}, onRegisterModalInputActionHandler = {},
+                            ),
+                        )
+                    }
                 }
             }
         }
-        fun view() = (compose.activity.window.decorView as android.view.ViewGroup).descendants
+
+        private fun view() = (compose.activity.window.decorView as android.view.ViewGroup).descendants
             .filterIsInstance<YummyPlayerView>().first()
-        fun player() = view().player as YummyPlayer
-        fun awaitPosition(ms: Long) = compose.waitUntil(45000) {
+        private fun player() = view().player as YummyPlayer
+        private fun awaitPosition(ms: Long) = compose.waitUntil(45000) {
             compose.runOnUiThread {
                 check(failure == null) { failure.orEmpty() }
                 val current = view().player as? YummyPlayer
                 started && current != null && current.isPlaying && current.duration > ms && current.currentPosition > ms
             }
         }
-        awaitPosition(22000)
-        compose.runOnUiThread { player().pause() }
-        // Let the frame process the pause before sending another command.
-        android.os.SystemClock.sleep(750)
-        compose.runOnUiThread {
-            player().seekTo(60000)
-            player().setPlaybackSpeed(1.25f)
-            assertFalse(player().isPlaying)
-            player().play()
-        }
-        awaitPosition(62000)
-        compose.runOnUiThread {
-            assertEquals("AniLibria", player().audioLabel)
-            assertEquals(480, player().currentHeight)
-            navigation.playerInputController?.hideVisibleControls()
-        }
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val bitmap = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
-        try {
-            val samples = (1..15).flatMap { x ->
-                (6..10).map { y -> bitmap.getPixel(bitmap.width * x / 16, bitmap.height * y / 16) }
+
+        fun checkSeekAndPlayback() {
+            awaitPosition(22000)
+            compose.runOnUiThread { player().pause() }
+            // Let the frame process the pause before sending another command.
+            android.os.SystemClock.sleep(750)
+            compose.runOnUiThread {
+                player().seekTo(60000)
+                player().setPlaybackSpeed(1.25f)
+                assertFalse(player().isPlaying)
+                player().play()
             }
-            assertTrue("No video frame visible", samples.distinct().size > 15)
-        } finally {
-            bitmap.recycle()
+            awaitPosition(62000)
+            compose.runOnUiThread {
+                assertEquals("AniLibria", player().audioLabel)
+                assertEquals(480, player().currentHeight)
+                navigation.playerInputController?.hideVisibleControls()
+            }
         }
-        if (InstrumentationRegistry.getArguments().getString("yummyCheckSkips") == "true") {
+
+        fun assertVisibleFrame() {
+            val bitmap = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+            try {
+                val samples = (1..15).flatMap { x ->
+                    (6..10).map { y -> bitmap.getPixel(bitmap.width * x / 16, bitmap.height * y / 16) }
+                }
+                assertTrue("No video frame visible", samples.distinct().size > 15)
+            } finally {
+                bitmap.recycle()
+            }
+        }
+
+        fun checkSkipPrompts() {
             val ranges = compose.runOnUiThread { player().controllerVideo(video).skipSegments }
             assertEquals("Frame timings: $ranges", VideoSkipKind.entries.toSet(), ranges.map { it.kind }.toSet())
             for (range in ranges) {
@@ -262,18 +284,21 @@ class YummyPlayerTest {
                 awaitPosition(range.endMs)
             }
         }
-        val file = java.io.File(instrumentation.targetContext.cacheDir, "yummy-switch.mp4")
-        instrumentation.context.assets.open("media/realtime-buffer/av-180s.mp4").use { input ->
-            file.outputStream().use(input::copyTo)
-        }
-        val web = compose.runOnUiThread { checkNotNull(player().videoView) }
-        compose.runOnUiThread { stream.value = ResolvedVideoStream(file.toURI().toString(), "video/mp4", emptyMap()) }
-        compose.waitUntil(15000) {
-            compose.runOnUiThread {
-                check(failure == null) { failure.orEmpty() }
-                view().player !is YummyPlayer && view().player?.isPlaying == true
+
+        fun switchToLocalFile() {
+            val file = java.io.File(instrumentation.targetContext.cacheDir, "yummy-switch.mp4")
+            instrumentation.context.assets.open("media/realtime-buffer/av-180s.mp4").use { input ->
+                file.outputStream().use(input::copyTo)
             }
+            val web = compose.runOnUiThread { checkNotNull(player().videoView) }
+            compose.runOnUiThread { stream.value = ResolvedVideoStream(file.toURI().toString(), "video/mp4", emptyMap()) }
+            compose.waitUntil(15000) {
+                compose.runOnUiThread {
+                    check(failure == null) { failure.orEmpty() }
+                    view().player !is YummyPlayer && view().player?.isPlaying == true
+                }
+            }
+            compose.runOnUiThread { assertEquals(null, web.parent) }
         }
-        compose.runOnUiThread { assertEquals(null, web.parent) }
     }
 }

@@ -84,6 +84,9 @@ internal class PlayerCastSession private constructor(
     private var episodeIndex: CastEpisodeIndex? = null
     private var localPlaybackRestoredHandler: ((Long) -> Unit)? = null
 
+    fun forCurrentReceiver(action: () -> Unit): (() -> Unit)? =
+        connectionObserver?.forCurrentReceiver(action)
+
     fun episodeIndexFor(binding: PlayerControllerBinding): CastEpisodeIndex =
         episodeIndex?.takeIf { it.matches(binding) } ?: CastEpisodeIndex(binding).also { episodeIndex = it }
 
@@ -103,20 +106,14 @@ internal class PlayerCastSession private constructor(
         connectionObserver?.start()
         playbackPlayer.addListener(playerListener)
         connectionObserver?.setEpisodeCommandHandler { command ->
-            mainHandler.post {
-                controllerBinding?.let { binding -> dispatchCastEpisodeCommand(command, binding) }
-            }
+            controllerBinding?.let { binding -> dispatchCastEpisodeCommand(command, binding) }
         }
         connectionObserver?.setSelectionCommandHandler { command ->
-            mainHandler.post {
-                controllerBinding?.let { binding -> dispatchCastSelectionCommand(command, binding) }
-            }
+            controllerBinding?.let { binding -> dispatchCastSelectionCommand(command, binding) }
         }
         connectionObserver?.setReceiverStoppingHandler {
-            mainHandler.post {
-                captureRemotePlaybackReturn()
-                connectionObserver.endCurrentSession(stopReceiverApplication = false)
-            }
+            captureRemotePlaybackReturn()
+            connectionObserver.endCurrentSession(stopReceiverApplication = false)
         }
         connectionObserver?.setConnectionStateHandler { connected ->
             if (!connected) captureRemotePlaybackReturn()
@@ -311,7 +308,7 @@ internal class CastPlaybackReturnCoordinator {
 }
 
 @OptIn(UnstableApi::class)
-private fun transferCastPlaybackState(
+internal fun transferCastPlaybackState(
     sourcePlayer: Player,
     targetPlayer: Player,
     playbackReturn: CastPlaybackReturnCoordinator,
@@ -492,15 +489,29 @@ private class CastConnectionObserver private constructor(
     private var connected = sessionManager.currentCastSession?.isConnected == true
     private var latestSelectionState: CastSelectionState? = null
     private var latestSelectionStateMessage: String? = null
-    private val messageCallback = Cast.MessageReceivedCallback { _, namespace, message ->
-        if (namespace != CAST_CONTROL_NAMESPACE) return@MessageReceivedCallback
-        val payload = parseCastControlMessage(message) ?: return@MessageReceivedCallback
+    private val commands = Handler(Looper.getMainLooper())
+    private var channel: ControlChannel? = null
+
+    // A resumed receiver can reuse the same CastSession. Scope pending actions to one
+    // registration, while resolving the current player binding when each action runs.
+    private inner class ControlChannel(val session: CastSession) {
+        val callback = Cast.MessageReceivedCallback { _, namespace, message ->
+            if (namespace != CAST_CONTROL_NAMESPACE || channel !== this) return@MessageReceivedCallback
+            val payload = parseCastControlMessage(message) ?: return@MessageReceivedCallback
+            if (payload.type == CAST_SELECTION_STATE_REQUEST_TYPE) {
+                sendSelectionState(session)
+            } else {
+                commands.post {
+                    if (channel === this && connected) dispatch(payload)
+                }
+            }
+        }
+    }
+
+    private fun dispatch(payload: CastControlMessage) {
         when (payload.type) {
-            CAST_EPISODE_COMMAND_TYPE -> payload.episodeCommand()
-                ?.let { command -> episodeCommandHandler?.invoke(command) }
-            CAST_SELECTION_COMMAND_TYPE -> payload.selectionCommand()
-                ?.let { command -> selectionCommandHandler?.invoke(command) }
-            CAST_SELECTION_STATE_REQUEST_TYPE -> sendSelectionState()
+            CAST_EPISODE_COMMAND_TYPE -> payload.episodeCommand()?.let { episodeCommandHandler?.invoke(it) }
+            CAST_SELECTION_COMMAND_TYPE -> payload.selectionCommand()?.let { selectionCommandHandler?.invoke(it) }
             CAST_RECEIVER_STOPPING_TYPE -> receiverStoppingHandler?.invoke()
         }
     }
@@ -523,8 +534,12 @@ private class CastConnectionObserver private constructor(
     fun release() {
         if (observing) {
             observing = false
-            sessionManager.removeSessionManagerListener(this, CastSession::class.java)
-            sessionManager.currentCastSession?.let(::removeMessageCallback)
+            detachChannel()
+            try {
+                sessionManager.removeSessionManagerListener(this, CastSession::class.java)
+            } catch (error: RuntimeException) {
+                AppLog.w(CAST_LOG_TAG, "Cast observer removal failed", error)
+            }
         }
         episodeCommandHandler = null
         selectionCommandHandler = null
@@ -553,6 +568,11 @@ private class CastConnectionObserver private constructor(
 
     fun isConnected(): Boolean = connected
 
+    fun forCurrentReceiver(action: () -> Unit): (() -> Unit)? {
+        val registration = channel?.takeIf { connected } ?: return null
+        return { if (connected && channel === registration) action() }
+    }
+
     fun updateSelectionState(state: CastSelectionState?) {
         if (state == latestSelectionState) return
         latestSelectionState = state
@@ -569,31 +589,32 @@ private class CastConnectionObserver private constructor(
     }
 
     override fun onSessionStarting(session: CastSession) {
+        if (!observing) return
+        detachChannel()
         connectionPending.value = true
         updateConnected(false)
         AppLog.d(CAST_LOG_TAG, "Cast session starting")
     }
 
     override fun onSessionStarted(session: CastSession, sessionId: String) {
-        connectionPending.value = false
-        updateConnected(true)
-        registerMessageCallback(session)
-        sendSelectionState(session)
+        connectedTo(session)
         AppLog.d(CAST_LOG_TAG, "Cast session started")
     }
 
     override fun onSessionStartFailed(session: CastSession, error: Int) {
-        connectionPending.value = false
-        updateConnected(false)
+        if (!disconnect(session)) return
         LocalCastMediaServer.endSession()
         reportFailure("start", error)
     }
 
     override fun onSessionResuming(session: CastSession, sessionId: String) {
-        connectionPending.value = true
+        if (observing) connectionPending.value = true
     }
 
-    override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {
+    override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) = connectedTo(session)
+
+    private fun connectedTo(session: CastSession) {
+        if (!observing) return
         connectionPending.value = false
         updateConnected(true)
         registerMessageCallback(session)
@@ -601,29 +622,29 @@ private class CastConnectionObserver private constructor(
     }
 
     override fun onSessionResumeFailed(session: CastSession, error: Int) {
-        connectionPending.value = false
-        updateConnected(false)
+        if (!disconnect(session)) return
         LocalCastMediaServer.endSession()
         reportFailure("resume", error)
     }
 
     override fun onSessionEnding(session: CastSession) {
-        connectionPending.value = false
-        updateConnected(false)
-        removeMessageCallback(session)
+        disconnect(session)
     }
 
     override fun onSessionEnded(session: CastSession, error: Int) {
-        connectionPending.value = false
-        updateConnected(false)
-        removeMessageCallback(session)
-        LocalCastMediaServer.endSession()
+        if (disconnect(session)) LocalCastMediaServer.endSession()
     }
 
     override fun onSessionSuspended(session: CastSession, reason: Int) {
+        disconnect(session)
+    }
+
+    private fun disconnect(session: CastSession): Boolean {
+        if (!observing || channel?.let { it.session !== session } == true) return false
         connectionPending.value = false
+        detachChannel()
         updateConnected(false)
-        removeMessageCallback(session)
+        return true
     }
 
     private fun updateConnected(value: Boolean) {
@@ -633,8 +654,11 @@ private class CastConnectionObserver private constructor(
     }
 
     private fun registerMessageCallback(session: CastSession) {
+        detachChannel()
+        val registration = ControlChannel(session)
+        channel = registration
         try {
-            session.setMessageReceivedCallbacks(CAST_CONTROL_NAMESPACE, messageCallback)
+            session.setMessageReceivedCallbacks(CAST_CONTROL_NAMESPACE, registration.callback)
         } catch (error: IOException) {
             AppLog.w(CAST_LOG_TAG, "Cast control channel registration failed", error)
         } catch (error: RuntimeException) {
@@ -642,9 +666,12 @@ private class CastConnectionObserver private constructor(
         }
     }
 
-    private fun removeMessageCallback(session: CastSession) {
+    private fun detachChannel() {
+        val previous = channel ?: return
+        channel = null
+        commands.removeCallbacksAndMessages(null)
         try {
-            session.removeMessageReceivedCallbacks(CAST_CONTROL_NAMESPACE)
+            previous.session.removeMessageReceivedCallbacks(CAST_CONTROL_NAMESPACE)
         } catch (error: IOException) {
             AppLog.w(CAST_LOG_TAG, "Cast control channel removal failed", error)
         } catch (error: RuntimeException) {
@@ -806,22 +833,24 @@ internal data class LocalCastByteRange(
 internal fun parseLocalCastByteRange(header: String, contentLength: Long): LocalCastByteRange? {
     if (contentLength <= 0L || !header.startsWith("bytes=", ignoreCase = true)) return null
     val value = header.substringAfter('=').trim()
-    if (value.isBlank() || ',' in value) return null
+    if (',' in value) return null
     val separator = value.indexOf('-')
     if (separator < 0) return null
     val startText = value.substring(0, separator).trim()
     val endText = value.substring(separator + 1).trim()
-    if (startText.isBlank()) {
-        val suffixLength = endText.toLongOrNull()?.takeIf { it > 0L } ?: return null
-        val start = (contentLength - suffixLength).coerceAtLeast(0L)
-        return LocalCastByteRange(start, contentLength - 1L)
-    }
+    if (startText.isBlank()) return localCastSuffixRange(endText, contentLength)
     val start = startText.toLongOrNull()?.takeIf { it in 0 until contentLength } ?: return null
     val end = if (endText.isEmpty()) contentLength - 1L else {
         endText.toLongOrNull()?.coerceAtMost(contentLength - 1L) ?: return null
     }
     if (end < start) return null
     return LocalCastByteRange(start, end)
+}
+
+private fun localCastSuffixRange(endText: String, contentLength: Long): LocalCastByteRange? {
+    val suffixLength = endText.toLongOrNull()?.takeIf { it > 0L } ?: return null
+    val start = (contentLength - suffixLength).coerceAtLeast(0L)
+    return LocalCastByteRange(start, contentLength - 1L)
 }
 
 internal data class LocalCastResource(val url: String, val mimeType: String)
@@ -861,6 +890,10 @@ internal class LocalCastMediaServer private constructor() : NanoHTTPD(0) {
         if (session.method != Method.GET && session.method != Method.HEAD) {
             return newFixedLengthResponse(Response.Status.METHOD_NOT_ALLOWED, MIME_PLAINTEXT, "")
         }
+        return serveMedia(source, session)
+    }
+
+    private fun serveMedia(source: LocalCastMediaSource, session: IHTTPSession): Response {
         val rangeHeader = session.headers["range"]
         val range = if (rangeHeader == null) {
             LocalCastByteRange(0L, source.length - 1L)
@@ -875,6 +908,9 @@ internal class LocalCastMediaServer private constructor() : NanoHTTPD(0) {
                     addHeader("Content-Range", "bytes ${range.start}-${range.endInclusive}/${source.length}")
                 }
             }
+        } catch (_: SecurityException) {
+            // Access to a document can expire between range requests.
+            newFixedLengthResponse(Response.Status.FORBIDDEN, MIME_PLAINTEXT, "")
         } catch (error: IOException) {
             AppLog.w("YummyDroidCast", "Local Cast media read failed", error)
             newFixedLengthResponse(Response.Status.INTERNAL_ERROR, MIME_PLAINTEXT, "")
@@ -907,7 +943,7 @@ internal class LocalCastMediaServer private constructor() : NanoHTTPD(0) {
     }
 }
 
-private class LocalCastMediaSource private constructor(
+internal class LocalCastMediaSource private constructor(
     val length: Long,
     val mimeType: String,
     private val openAt: (Long) -> InputStream,
@@ -1022,21 +1058,24 @@ internal fun selectCastLanAddress(addresses: List<CastLanAddress>, receiver: Ine
 }
 
 @Suppress("DEPRECATION")
-private fun Context.localCastHostAddress(): String? {
-    val receiver = CastContext.getSharedInstance(this).sessionManager.currentCastSession?.castDevice?.inetAddress as? Inet4Address
-    val manager = getSystemService(ConnectivityManager::class.java)
-    val active = manager.activeNetwork
+internal fun ConnectivityManager.localCastHostAddress(receiver: Inet4Address?): String? {
+    val active = activeNetwork
     // The default route can be a VPN or cellular even when Cast discovery succeeded over Wi-Fi.
-    val lan = manager.allNetworks.flatMap { network ->
-        val caps = manager.getNetworkCapabilities(network) ?: return@flatMap emptyList()
+    val lan = allNetworks.flatMap { network ->
+        val caps = getNetworkCapabilities(network) ?: return@flatMap emptyList()
         if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
             !(caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) return@flatMap emptyList()
-        manager.getLinkProperties(network)?.linkAddresses.orEmpty().mapNotNull { link ->
+        getLinkProperties(network)?.linkAddresses.orEmpty().mapNotNull { link ->
             (link.address as? Inet4Address)?.let { CastLanAddress(it, link.prefixLength, network == active) }
         }
     }
-    selectCastLanAddress(lan, receiver)?.let { return it }
+    return selectCastLanAddress(lan, receiver)
+}
+
+private fun Context.localCastHostAddress(): String? {
+    val receiver = CastContext.getSharedInstance(this).sessionManager.currentCastSession?.castDevice?.inetAddress as? Inet4Address
+    getSystemService(ConnectivityManager::class.java)?.localCastHostAddress(receiver)?.let { return it }
     // Tethering interfaces may not appear in ConnectivityManager.
     val fallback = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
         .filter { it.isUp && !it.isLoopback && !it.isPointToPoint }

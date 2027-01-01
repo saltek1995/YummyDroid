@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import me.yummydroid.app.formatPlaybackTime
@@ -57,33 +58,26 @@ internal fun TitlePlaybackRow(
     val style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
     val measurer = rememberTextMeasurer()
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val gap = if (onPlay != null && onEpisodes != null) YummySpacing.sm else 0.dp
-        val room = maxWidth - gap
         val labelWidth = with(LocalDensity.current) { measurer.measure(episodeLabel, style, maxLines = 1).size.width.toDp() }
-        val episodeWidth = when {
-            onEpisodes == null -> 0.dp
-            onPlay == null -> room
-            else -> maxOf(room * 0.36f, labelWidth + 44.dp).coerceAtMost(room * 0.43f)
-        }
-        val primaryWidth = room - episodeWidth
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap),
+        val widths = PlaybackRowWidths(maxWidth, labelWidth, onPlay != null, onEpisodes != null)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(widths.gap),
             verticalAlignment = Alignment.CenterVertically) {
             if (onPlay != null) {
                 DetailsHeroPrimaryAction(
                     onPlay, Modifier.weight(1f).heightIn(min = buttonHeight).then(playModifier),
-                    with(LocalDensity.current) { primaryWidth.roundToPx() }, play,
+                    with(LocalDensity.current) { widths.primary.roundToPx() }, play,
                 )
             }
             if (onEpisodes != null) {
                 ShelfActionSurface(
-                    Modifier.width(episodeWidth).then(episodesModifier).heightIn(min = buttonHeight)
+                    Modifier.width(widths.episodes).then(episodesModifier).heightIn(min = buttonHeight)
                         .semantics { contentDescription = episodeLabel },
                     primary = false, enabled = true, loading = false, onClick = onEpisodes,
                 ) { _, _ ->
                     Row(Modifier.padding(horizontal = 6.dp, vertical = YummySpacing.sm),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
-                        if (episodeWidth >= labelWidth + 42.dp) {
+                        if (widths.showEpisodeIcon) {
                             Icon(Icons.AutoMirrored.Filled.PlaylistPlay, null, Modifier.size(23.dp))
                         }
                         Text(episodeLabel, style = style, textAlign = TextAlign.Center)
@@ -92,6 +86,18 @@ internal fun TitlePlaybackRow(
             }
         }
     }
+}
+
+private class PlaybackRowWidths(width: Dp, labelWidth: Dp, hasPlay: Boolean, hasEpisodes: Boolean) {
+    val gap = if (hasPlay && hasEpisodes) YummySpacing.sm else 0.dp
+    private val room = width - gap
+    val episodes = when {
+        !hasEpisodes -> 0.dp
+        !hasPlay -> room
+        else -> maxOf(room * 0.36f, labelWidth + 44.dp).coerceAtMost(room * 0.43f)
+    }
+    val primary = room - episodes
+    val showEpisodeIcon = episodes >= labelWidth + 42.dp
 }
 
 private data class HeroPlayLabel(

@@ -8,29 +8,12 @@ import me.yummydroid.app.data.matchingVoiceKey
 class DownloadPlanPriorityTest {
     @Test
     fun missingQualityNeverSubstitutesAnotherVoiceOrResolution() {
-        val firstVoice720 = downloadPlanTestVideo(
-            id = 1,
-            player = "CVH",
-            dubbing = "Voice A",
-            episode = "1",
-            quality = 720,
-        )
-        val secondVoice1080 = downloadPlanTestVideo(
-            id = 2,
-            player = "Kodik",
-            dubbing = "Voice B",
-            episode = "1",
-            quality = 1080,
-        )
+        val firstVoice720 = planEpisode(1, quality = 720)
+        val secondVoice1080 = planEpisode(2, player = "Kodik", dubbing = "Voice B", quality = 1080)
 
-        val result = buildDownloadPlan(
-            animeId = 100,
-            animeTitle = "Anime",
+        val result = testDownloadPlan(
             videos = listOf(firstVoice720, secondVoice1080),
-            acceptableQualities = listOf(PreferredQuality.P1080),
-            selectedVoiceKeys = setOf(firstVoice720.matchingVoiceKey, secondVoice1080.matchingVoiceKey),
-            voiceOrder = listOf(firstVoice720.matchingVoiceKey, secondVoice1080.matchingVoiceKey),
-            onlyMissing = false,
+            voices = listOf(firstVoice720, secondVoice1080),
         )
 
         assertEquals(0, result.scheduledCount)
@@ -39,29 +22,13 @@ class DownloadPlanPriorityTest {
 
     @Test
     fun multipleQualitiesRequireAnExplicitChoice() {
-        val low = downloadPlanTestVideo(
-            id = 1,
-            player = "Kodik",
-            dubbing = "Voice A",
-            episode = "1",
-            quality = 720,
-        )
-        val high = downloadPlanTestVideo(
-            id = 2,
-            player = "CVH",
-            dubbing = "Voice A",
-            episode = "1",
-            quality = 1080,
-        )
+        val low = planEpisode(1, player = "Kodik", quality = 720)
+        val high = planEpisode(2, quality = 1080)
 
-        val result = buildDownloadPlan(
-            animeId = 100,
-            animeTitle = "Anime",
+        val result = testDownloadPlan(
             videos = listOf(low, high),
-            acceptableQualities = listOf(PreferredQuality.P720, PreferredQuality.P1080),
-            selectedVoiceKeys = setOf(high.matchingVoiceKey),
-            voiceOrder = listOf(high.matchingVoiceKey),
-            onlyMissing = false,
+            voices = listOf(high),
+            qualities = listOf(PreferredQuality.P720, PreferredQuality.P1080),
         )
 
         assertEquals(0, result.scheduledCount)
@@ -70,29 +37,12 @@ class DownloadPlanPriorityTest {
 
     @Test
     fun sourcePriorityWinsForUnsortedCandidatesWithSameVoiceAndQuality() {
-        val lowerPriority = downloadPlanTestVideo(
-            id = 1,
-            player = "Kodik",
-            dubbing = "Voice A",
-            episode = "1",
-            quality = 1080,
-        )
-        val higherPriority = downloadPlanTestVideo(
-            id = 2,
-            player = "CVH",
-            dubbing = "Voice A",
-            episode = "1",
-            quality = 1080,
-        )
+        val lowerPriority = planEpisode(1, player = "Kodik")
+        val higherPriority = planEpisode(2, player = "CVH")
 
-        val result = buildDownloadPlan(
-            animeId = 100,
-            animeTitle = "Anime",
+        val result = testDownloadPlan(
             videos = listOf(lowerPriority, higherPriority),
-            acceptableQualities = listOf(PreferredQuality.P1080),
-            selectedVoiceKeys = setOf(higherPriority.matchingVoiceKey),
-            voiceOrder = listOf(higherPriority.matchingVoiceKey),
-            onlyMissing = false,
+            voices = listOf(higherPriority),
         )
 
         assertEquals(higherPriority.id, result.plan.items.single().videoId)
@@ -100,38 +50,27 @@ class DownloadPlanPriorityTest {
 
     @Test
     fun episodeRangesRestrictSelectedVoiceWithoutChangingVoicePriority() {
-        val voiceA1 = downloadPlanTestVideo(id = 1, player = "CVH", dubbing = "Voice A", episode = "1", quality = 1080)
-        val voiceA2 = downloadPlanTestVideo(id = 2, player = "CVH", dubbing = "Voice A", episode = "2", quality = 1080)
-        val voiceA3 = downloadPlanTestVideo(id = 3, player = "CVH", dubbing = "Voice A", episode = "3", quality = 1080)
-        val voiceB1 = downloadPlanTestVideo(id = 4, player = "Kodik", dubbing = "Voice B", episode = "1", quality = 1080)
-        val voiceB2 = downloadPlanTestVideo(id = 5, player = "Kodik", dubbing = "Voice B", episode = "2", quality = 1080)
-        val voiceB3 = downloadPlanTestVideo(id = 6, player = "Kodik", dubbing = "Voice B", episode = "3", quality = 1080)
-        val voiceAKey = voiceA1.matchingVoiceKey
-        val voiceBKey = voiceB1.matchingVoiceKey
+        val voiceA = (1L..3L).map { planEpisode(it, episode = it.toString()) }
+        val voiceB = (1L..3L).map { planEpisode(it + 3, episode = it.toString(), player = "Kodik", dubbing = "Voice B") }
 
-        val result = buildDownloadPlan(
-            animeId = 100,
-            animeTitle = "Anime",
-            videos = listOf(voiceA1, voiceA2, voiceA3, voiceB1, voiceB2, voiceB3),
-            acceptableQualities = listOf(PreferredQuality.P1080),
-            selectedVoiceKeys = setOf(voiceAKey, voiceBKey),
-            voiceOrder = listOf(voiceAKey, voiceBKey),
-            onlyMissing = false,
+        val result = testDownloadPlan(
+            videos = voiceA + voiceB,
+            voices = listOf(voiceA.first(), voiceB.first()),
             episodeSelectionsByVoice = mapOf(
-                voiceAKey to parseDownloadEpisodeSelection("1-2").selection,
-                voiceBKey to parseDownloadEpisodeSelection("3").selection,
+                voiceA.first().matchingVoiceKey to parseDownloadEpisodeSelection("1-2").selection,
+                voiceB.first().matchingVoiceKey to parseDownloadEpisodeSelection("3").selection,
             ),
         )
 
-        assertEquals(listOf(voiceA1.id, voiceA2.id, voiceB3.id), result.plan.items.map { it.videoId })
+        assertEquals(listOf(voiceA[0].id, voiceA[1].id, voiceB[2].id), result.plan.items.map { it.videoId })
         assertEquals(0, result.excludedByEpisodeSelection)
     }
 
     @Test
     fun downloadVoiceCoveragesKeepSiteVoiceOrder() {
-        val siteFirstShort = downloadPlanTestVideo(id = 1, player = "Alloha", dubbing = "Voice B", episode = "1", quality = 1080)
-        val siteSecondLong1 = downloadPlanTestVideo(id = 2, player = "CVH", dubbing = "Voice A", episode = "1", quality = 1080)
-        val siteSecondLong2 = downloadPlanTestVideo(id = 3, player = "CVH", dubbing = "Voice A", episode = "2", quality = 1080)
+        val siteFirstShort = planEpisode(1, player = "Alloha", dubbing = "Voice B")
+        val siteSecondLong1 = planEpisode(2)
+        val siteSecondLong2 = planEpisode(3, episode = "2")
 
         val coverages = buildDownloadVoiceCoverages(
             videos = listOf(siteFirstShort, siteSecondLong1, siteSecondLong2),

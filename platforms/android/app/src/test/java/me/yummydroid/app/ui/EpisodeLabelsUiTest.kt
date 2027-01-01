@@ -1,35 +1,27 @@
 package me.yummydroid.app.ui
 
+import me.yummydroid.app.data.EpisodeKind
+import me.yummydroid.app.data.EpisodeMetadata
 import android.os.Looper
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import java.time.Duration
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.awaitCancellation
-import me.yummydroid.app.data.AnimeDetails
 import me.yummydroid.app.data.ContentLanguage
 import me.yummydroid.app.data.EpisodeLabels
-import me.yummydroid.app.data.RatingDetails
 import me.yummydroid.app.data.VideoVariant
+import me.yummydroid.app.hostAnimeDetails
 import me.yummydroid.app.ui.theme.YummyDroidTheme
-import org.junit.Rule
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
-import org.robolectric.annotation.Config
 
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = ComposeTestApplication::class)
-class EpisodeLabelsUiTest {
-    @get:Rule val compose = createComposeRule()
-
+class EpisodeLabelsUiTest : RobolectricComposeFixture() {
     @Test
     fun labelsRequireOptInOnlineModeMatchingTitleAndAnExplicitMalId() {
         val anime = mutableStateOf(details)
@@ -104,13 +96,7 @@ class EpisodeLabelsUiTest {
         }
     }
 
-    private val details = AnimeDetails(
-        id = 1, title = "Title", otherTitles = emptyList(), description = "", posterUrl = "",
-        backdropUrl = null, year = null, rating = null, views = 0, status = "", type = "", minAge = "",
-        genreTags = emptyList(), genres = emptyList(), episodeSummary = "", episodeAired = 4,
-        episodeCount = 4, nextEpisodeText = "", durationSeconds = 0, ratingDetails = RatingDetails(),
-        studios = emptyList(), creators = emptyList(), original = "", commentsCount = 0, listsCount = 0,
-        translations = emptyList(), relatedAnime = emptyList(), screenshots = emptyList(), blockedIn = emptyList(),
-        myAnimeListId = 71,
+    private val details = hostAnimeDetails(1).copy(
+        title = "Title", year = null, episodeAired = 4, episodeCount = 4, myAnimeListId = 71,
     )
 }

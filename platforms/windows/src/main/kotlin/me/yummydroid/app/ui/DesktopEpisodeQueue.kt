@@ -4,6 +4,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 import me.yummydroid.app.data.PreferredQuality
 import me.yummydroid.app.data.VideoVariant
@@ -69,8 +70,9 @@ internal fun DesktopRecordingQueue.isConsistent(): Boolean {
     val paths = hashSetOf<java.io.File>()
     for (recording in catalog) {
         val video = recording.ticket?.video ?: return false
-        if (video.animeId != first.ticket?.video?.animeId || !recording.matchesTicket(video) ||
-            recording.file.absoluteFile.parentFile != directory || !paths.add(recording.file.absoluteFile)) return false
+        if (video.animeId != first.ticket?.video?.animeId || !recording.matchesTicket(video)) return false
+        val path = recording.file.absoluteFile
+        if (path.parentFile != directory || !paths.add(path)) return false
     }
     return recordings.isConsistentFixedQueue(Recording::episode)
 }
@@ -83,19 +85,7 @@ internal fun Recording.checkedRecordingPath(): String? {
     val video = ticket?.video
     if (video != null && !matchesTicket(video)) return null
     return try {
-        val path = file.toPath().toAbsolutePath()
-        if (path.toString().startsWith("\\\\") || path != path.normalize()) return null
-        // NOFOLLOW_LINKS only covers the last component. Check each directory before descending.
-        var directory = path.root ?: return null
-        for (part in path.parent ?: return null) {
-            directory = directory.resolve(part)
-            val folder = Files.readAttributes(directory, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
-            if (!folder.isDirectory || folder.isOther || folder.isSymbolicLink) return null
-        }
-        val attributes = Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
-        if (attributes.isRegularFile && !attributes.isOther && !attributes.isSymbolicLink &&
-            attributes.size() == bytes && attributes.lastModifiedTime().toMillis() == modified
-        ) path.toString() else null
+        verifyRecordingFile(file.toPath().toAbsolutePath())
     } catch (_: IOException) {
         null
     } catch (_: InvalidPathException) {
@@ -103,4 +93,24 @@ internal fun Recording.checkedRecordingPath(): String? {
     } catch (_: SecurityException) {
         null
     }
+}
+
+private fun Path.hasLocalRecordingDirectory(): Boolean {
+    if (toString().startsWith("\\\\") || this != normalize()) return false
+    // NOFOLLOW_LINKS only covers the last component. Check each directory before descending.
+    var directory = root ?: return false
+    for (part in parent ?: return false) {
+        directory = directory.resolve(part)
+        val folder = Files.readAttributes(directory, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+        if (!folder.isDirectory || folder.isOther || folder.isSymbolicLink) return false
+    }
+    return true
+}
+
+private fun Recording.verifyRecordingFile(path: Path): String? {
+    if (!path.hasLocalRecordingDirectory()) return null
+    val attributes = Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+    return if (attributes.isRegularFile && !attributes.isOther && !attributes.isSymbolicLink &&
+        attributes.size() == bytes && attributes.lastModifiedTime().toMillis() == modified
+    ) path.toString() else null
 }

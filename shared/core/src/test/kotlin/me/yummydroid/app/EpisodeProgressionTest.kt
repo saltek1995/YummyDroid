@@ -10,7 +10,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import me.yummydroid.app.data.AnimeDetails
 import me.yummydroid.app.data.AppSettings
-import me.yummydroid.app.data.RatingDetails
+import me.yummydroid.app.data.offlineDetails
 import me.yummydroid.app.data.UserAnimeListMark
 import me.yummydroid.app.data.UserAnimeMark
 import me.yummydroid.app.data.VideoVariant
@@ -193,54 +193,10 @@ class EpisodeProgressionTest {
         assertNull(end(videos = emptyList()))
     }
 
-    private fun details(
-        episodeAired: Int,
-        episodeCount: Int,
-    ): AnimeDetails {
-        return AnimeDetails(
-            id = 1,
-            title = "Anime",
-            otherTitles = emptyList(),
-            description = "",
-            posterUrl = "",
-            backdropUrl = null,
-            year = null,
-            rating = null,
-            views = 0,
-            status = "",
-            type = "",
-            minAge = "",
-            genreTags = emptyList(),
-            genres = emptyList(),
-            episodeSummary = "",
-            episodeAired = episodeAired,
-            episodeCount = episodeCount,
-            nextEpisodeText = "",
-            durationSeconds = 0,
-            ratingDetails = RatingDetails(),
-            studios = emptyList(),
-            creators = emptyList(),
-            original = "",
-            commentsCount = 0,
-            listsCount = 0,
-            translations = emptyList(),
-            relatedAnime = emptyList(),
-            screenshots = emptyList(),
-            blockedIn = emptyList(),
-        )
-    }
+    private fun details(episodeAired: Int, episodeCount: Int) =
+        titleFixture(1, title = "Anime").offlineDetails().copy(episodeAired = episodeAired, episodeCount = episodeCount)
 
-    private fun video(episode: Int): VideoVariant {
-        return VideoVariant(
-            id = episode.toLong(),
-            animeId = 1,
-            player = "CVH",
-            dubbing = "AniLibria",
-            episode = episode.toString(),
-            url = "",
-            index = episode,
-            durationSeconds = 1_440,
-            views = 0,
-        )
-    }
+    private fun video(episode: Int) =
+        episodeFixture(episode.toLong(), animeId = 1, player = "CVH", dubbing = "AniLibria")
+            .copy(durationSeconds = 1_440)
 }

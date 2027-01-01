@@ -22,6 +22,7 @@ import kotlinx.coroutines.withContext
 import me.yummydroid.app.AppRoute
 import me.yummydroid.app.ClientStartup
 import me.yummydroid.app.EXTRA_VIDEO_URL
+import me.yummydroid.app.MainActivityRequest
 import me.yummydroid.app.R
 import me.yummydroid.app.YummyDroidUiState
 import me.yummydroid.app.data.SavedAccounts
@@ -48,14 +49,17 @@ internal fun StartupViewerSetting() {
 }
 
 internal fun Intent?.isViewerLauncherIntent(): Boolean {
-    if (this == null || action != Intent.ACTION_MAIN || data != null || type != null || clipData != null ||
-        selector != null || hasExtra(EXTRA_VIDEO_URL) || flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
-    ) return false
+    if (this == null || action != Intent.ACTION_MAIN || carriesViewerTarget()) return false
+    if (flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return false
     if (!hasCategory(Intent.CATEGORY_LAUNCHER) && !hasCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)) return false
-    val request = toMainActivityRequest()
-    return !request.openProfileNotifications && !request.openSearch && request.searchQuery == null &&
-        request.video == null && request.animeTarget == null && request.linkedContent == null
+    return !toMainActivityRequest().hasDestination()
 }
+
+private fun Intent.carriesViewerTarget() =
+    data != null || type != null || clipData != null || selector != null || hasExtra(EXTRA_VIDEO_URL)
+
+private fun MainActivityRequest.hasDestination() =
+    openProfileNotifications || openSearch || searchQuery != null || video != null || animeTarget != null || linkedContent != null
 
 /** Activity-scoped so recreation or returning home cannot start a second choice. */
 internal class StartupViewerModel(eligible: Boolean) : ViewModel() {
@@ -109,6 +113,29 @@ internal fun StartupViewerChooser(
     }
     if (model.phase == StartupViewerModel.Phase.Finished) return
 
+    val interrupted = observeStartupViewer(activity, model, state, blocked)
+    if (model.phase != StartupViewerModel.Phase.Showing || interrupted || state.auth.loading) return
+    SavedAccountsDialog(
+        repository = repository,
+        profile = state.auth.profile,
+        onSignedIn = actions.onSessionActivated,
+        onAddAccount = {
+            model.finish()
+            modalState.openLogin()
+        },
+        onDismiss = model::finish,
+        choosingViewer = true,
+    )
+}
+
+@Composable
+private fun observeStartupViewer(
+    activity: ComponentActivity,
+    model: StartupViewerModel,
+    state: YummyDroidUiState,
+    blocked: Boolean,
+): Boolean {
+    val context = LocalContext.current
     DisposableEffect(activity, model) {
         val listener = Consumer<Intent> { if (!it.isViewerLauncherIntent()) model.finish() }
         activity.addOnNewIntentListener(listener)
@@ -127,16 +154,5 @@ internal fun StartupViewerChooser(
             saved && navigation.ownsFocus(view)
         }
     }
-    if (model.phase != StartupViewerModel.Phase.Showing || interrupted || state.auth.loading) return
-    SavedAccountsDialog(
-        repository = repository,
-        profile = state.auth.profile,
-        onSignedIn = actions.onSessionActivated,
-        onAddAccount = {
-            model.finish()
-            modalState.openLogin()
-        },
-        onDismiss = model::finish,
-        choosingViewer = true,
-    )
+    return interrupted
 }

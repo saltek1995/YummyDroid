@@ -4,6 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import me.yummydroid.app.PagingUiState
 
 class BrowseGridFocusRestoreTest {
     @Test
@@ -20,25 +21,20 @@ class BrowseGridFocusRestoreTest {
 
     @Test
     fun paginationStartsOnlyWithinLastTwoRows() {
+        val page = VisualGridPage(itemCount = 20, columns = 4)
         assertFalse(
             shouldLoadMoreNearBrowseIndex(
                 index = 3,
-                itemCount = 20,
-                columnsCount = 4,
-                canLoadMore = true,
-                isLoadingMore = false,
-                hasError = false,
+                page = page,
+                paging = PagingUiState(),
                 lastRequestItemCount = -1,
             ),
         )
         assertTrue(
             shouldLoadMoreNearBrowseIndex(
                 index = 12,
-                itemCount = 20,
-                columnsCount = 4,
-                canLoadMore = true,
-                isLoadingMore = false,
-                hasError = false,
+                page = page,
+                paging = PagingUiState(),
                 lastRequestItemCount = -1,
             ),
         )
@@ -46,10 +42,12 @@ class BrowseGridFocusRestoreTest {
 
     @Test
     fun paginationRejectsDuplicateLoadingAndErrorRequests() {
-        assertFalse(shouldLoadMoreNearBrowseIndex(12, 20, 4, false, false, false, -1))
-        assertFalse(shouldLoadMoreNearBrowseIndex(12, 20, 4, true, true, false, -1))
-        assertFalse(shouldLoadMoreNearBrowseIndex(12, 20, 4, true, false, true, -1))
-        assertFalse(shouldLoadMoreNearBrowseIndex(12, 20, 4, true, false, false, 20))
+        val page = VisualGridPage(itemCount = 20, columns = 4)
+        assertFalse(shouldLoadMoreNearBrowseIndex(12, page, PagingUiState(canLoadMore = false), -1))
+        assertFalse(shouldLoadMoreNearBrowseIndex(12, page, PagingUiState(isLoadingMore = true), -1))
+        assertFalse(shouldLoadMoreNearBrowseIndex(12, page, PagingUiState(error = "failure"), -1))
+        assertFalse(shouldLoadMoreNearBrowseIndex(12, page, PagingUiState(retainedRefresh = true), -1))
+        assertFalse(shouldLoadMoreNearBrowseIndex(12, page, PagingUiState(), 20))
     }
 
     @Test

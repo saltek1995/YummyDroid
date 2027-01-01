@@ -145,11 +145,7 @@ internal class DownloadIntentProcessor(
         if (taskId > 0L) {
             val task = queue.task(taskId) ?: return
             if (!task.isActive && task.state != DownloadTaskState.Interrupted) return
-            if (downloadActionForTask(task) != intent.action ||
-                task.animeId != intent.getLongExtra(DOWNLOAD_EXTRA_ANIME_ID, 0L) ||
-                task.planId != intent.getStringExtra(DOWNLOAD_EXTRA_PLAN_ID).orEmpty() ||
-                task.videoId != intent.getLongExtra(DOWNLOAD_EXTRA_VIDEO_ID, 0L).takeIf { it > 0L }
-            ) return
+            if (!intent.matchesTaskTarget(task)) return
         }
         if (intent.action == DOWNLOAD_ACTION_PLAN) {
             planProcessor.process(intent)
@@ -157,6 +153,12 @@ internal class DownloadIntentProcessor(
             requestProcessor.process(intent)
         }
     }
+
+    private fun Intent.matchesTaskTarget(task: DownloadTaskUi): Boolean =
+        downloadActionForTask(task) == action &&
+            task.animeId == getLongExtra(DOWNLOAD_EXTRA_ANIME_ID, 0L) &&
+            task.planId == getStringExtra(DOWNLOAD_EXTRA_PLAN_ID).orEmpty() &&
+            task.videoId == getLongExtra(DOWNLOAD_EXTRA_VIDEO_ID, 0L).takeIf { it > 0L }
 }
 
 // DownloadIntentTaskController
@@ -370,10 +372,12 @@ internal fun downloadNotificationSummaryText(status: String, speed: String?): St
 private fun Context.localizedByteSize(bytes: Long, language: ContentLanguage): String {
     return formatByteSize(
         bytes = bytes,
-        byteUnit = localizedString(R.string.ui_unit_byte, language),
-        kilobyteUnit = localizedString(R.string.ui_unit_kilobyte, language),
-        megabyteUnit = localizedString(R.string.ui_unit_megabyte, language),
-        gigabyteUnit = localizedString(R.string.ui_unit_gigabyte, language),
+        units = ByteSizeUnits(
+            byteUnit = localizedString(R.string.ui_unit_byte, language),
+            kilobyteUnit = localizedString(R.string.ui_unit_kilobyte, language),
+            megabyteUnit = localizedString(R.string.ui_unit_megabyte, language),
+            gigabyteUnit = localizedString(R.string.ui_unit_gigabyte, language),
+        ),
     )
 }
 
@@ -542,24 +546,25 @@ internal class DownloadCommandCoordinator {
         val iterator = commands.iterator()
         while (iterator.hasNext()) {
             val (_, command) = iterator.next()
-            when {
-                target == null || target.matches(command.animeId, command.videoId) -> {
-                    val job = command.job
-                    if (job == null) {
-                        iterator.remove()
-                    } else {
-                        // Keep running jobs visible until their finalizers finish.
-                        // A viewer switch or replacement must drain all old writers.
-                        if (target == null) command.draining = true
-                        interrupted += job
-                    }
-                }
-                target.animeId == command.animeId -> {
+            if (target != null && !target.matches(command.animeId, command.videoId)) {
+                // A batch can outlive a removed episode. Exclude both current writers and later retries.
+                if (target.animeId == command.animeId) {
                     command.excludedVideos += target.videoIds.orEmpty()
                     command.excludedEpisodes += target.episodeKeys
                     interrupted += command.writers.filterValues(command::excludes).keys
                 }
+                continue
             }
+
+            val job = command.job
+            if (job == null) {
+                iterator.remove()
+                continue
+            }
+            // Keep running jobs visible until their finalizers finish.
+            // A viewer switch or replacement must drain all old writers.
+            if (target == null) command.draining = true
+            interrupted += job
         }
         return interrupted
     }
@@ -739,6 +744,16 @@ class DownloadService : Service() {
 internal fun DownloadCenterController.acceptsDownloadSession(storedProfileId: Long?, hasToken: Boolean): Boolean =
     !retired && profileId == storedProfileId && hasToken == (profileId != null)
 
+/** A missing service can return null without throwing. The caller still owns its reserved command. */
+internal fun Context.startTransferService(intent: Intent) {
+    val component = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        startForegroundService(intent)
+    } else {
+        startService(intent)
+    }
+    checkNotNull(component) { "Download service is unavailable" }
+}
+
 // DownloadServiceStarter
 internal object DownloadServiceStarter {
     fun enqueueTask(context: Context, task: DownloadTaskUi, queue: DownloadCenterController) {
@@ -797,12 +812,7 @@ internal object DownloadServiceStarter {
         try {
             if (owner.retired || owner !== DownloadCenter.controller) throw CancellationException("Download account changed")
             intent.putExtra(DOWNLOAD_EXTRA_COMMAND_ID, commandId)
-            val component = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
-            checkNotNull(component) { "Download service is unavailable" }
+            context.startTransferService(intent)
         } catch (failure: Throwable) {
             commands.discard(commandId)
             throw failure

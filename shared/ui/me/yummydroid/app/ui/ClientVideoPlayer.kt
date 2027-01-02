@@ -120,6 +120,7 @@ internal interface PlayerRemote {
     val engine: VideoEngine? get() = null
     val intentPlaying: Boolean
     val promptFocused: Boolean get() = false
+    fun cancelAutoSkip() = Unit
     val visible: Boolean
     fun hide()
     fun show()

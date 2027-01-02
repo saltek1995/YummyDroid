@@ -29,10 +29,11 @@ internal class PlaybackGestures(private val touchGestures: Boolean) {
         if (enabled) coroutineScope {
             awaitPointerEventScope { observeCursor(controls, this@coroutineScope) }
         }
-    }.pointerInput(this@PlaybackGestures) {
+    }.pointerInput(this@PlaybackGestures, controls, enabled) {
         try {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                if (enabled) controls.cancelAutoSkip()
                 mouse = down.type == PointerType.Mouse
                 touching = true
                 try {
@@ -53,18 +54,21 @@ internal class PlaybackGestures(private val touchGestures: Boolean) {
         var lastPosition: Offset? = null
         while (true) {
             val event = awaitPointerEvent(PointerEventPass.Initial)
+            if (event.type == PointerEventType.Scroll) controls.cancelAutoSkip()
             val cursor = event.changes.firstOrNull { it.type == PointerType.Mouse } ?: continue
             val moved = cursor.position != lastPosition
             lastPosition = cursor.position
             if (cursor.pressed) {
                 reveal?.cancel()
-            } else if (moved && (event.type == PointerEventType.Move || event.type == PointerEventType.Enter)) {
+            } else if (moved && event.isCursorMove()) {
                 // Compose can synthesize a move immediately before a press.
                 if (controls.visible) controls.show()
                 else if (reveal?.isActive != true) reveal = scope.launch { withFrameNanos { controls.show() } }
             }
         }
     }
+
+    private fun PointerEvent.isCursorMove() = type == PointerEventType.Move || type == PointerEventType.Enter
 
     private enum class Mode { Tap, Seek, Speed, Transform, Reveal }
 

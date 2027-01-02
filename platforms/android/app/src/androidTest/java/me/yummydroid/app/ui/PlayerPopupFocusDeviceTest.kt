@@ -51,6 +51,23 @@ class PlayerPopupFocusDeviceTest : ClientPlayerDeviceFixture() {
     private val engine = FakeEngine(VideoPhase.Paused)
     private lateinit var opener: String
 
+    @Test fun removingTheFocusedTimelineWhileLoadingRestoresTheTransport() {
+        showPlayer(engine)
+        val timeline = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
+        timeline.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+        compose.runOnIdle {
+            engine.state.value = engine.state.value.copy(phase = VideoPhase.Opening, durationMs = 0, seekable = false)
+        }
+        timeline.assertDoesNotExist()
+        val play = compose.onNodeWithContentDescription(playPause)
+        play.assertIsDisplayed().assertIsFocused()
+        compose.runOnIdle {
+            engine.state.value = engine.state.value.copy(phase = VideoPhase.Paused, durationMs = 120_000L, seekable = true)
+        }
+        play.assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
+        timeline.assertIsFocused()
+    }
+
     @Test fun remoteHintLeavesTheButtonFocusedAndTouchDismissesIt() {
         showPlayer(engine)
         val button = compose.onNodeWithContentDescription(playPause)

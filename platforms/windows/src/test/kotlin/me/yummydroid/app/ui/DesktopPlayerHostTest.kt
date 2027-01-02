@@ -17,6 +17,8 @@ import me.yummydroid.app.R
 import me.yummydroid.app.data.AppSettings
 import me.yummydroid.app.data.ContentLanguage
 import me.yummydroid.app.data.ResolvedVideoStream
+import me.yummydroid.app.data.VideoSkipKind
+import me.yummydroid.app.data.VideoSkipSegment
 import me.yummydroid.app.data.VideoVariant
 import me.yummydroid.app.formatPlaybackTime
 import me.yummydroid.app.player.VideoEngine
@@ -55,6 +57,44 @@ class DesktopPlayerHostTest {
         settle()
         assertTrue(session.finished.isCompleted)
         assertEquals(next.id, session.finished.await())
+    }
+
+    @Test
+    fun keyboardCancelsJustThisSkipEvenAcrossAPauseAndSourceChange() {
+        val opening = VideoSkipSegment(VideoSkipKind.Opening, 0, 60_000)
+        val ending = VideoSkipSegment(VideoSkipKind.Ending, 90_000, 112_000)
+        val primary = first.copy(skipSegments = listOf(opening, ending))
+        val other = primary.copy(id = 53, player = "Other", url = "https://player.test/other")
+        val selected = mutableStateOf(primary)
+        val events = PlayerEvents(back = {}, retry = {}, select = {}, progress = { _, _ -> }, ended = {})
+        withSettingsWindow({
+            val video = selected.value
+            val item = PlayerItem("Title", video, listOf(primary, other, next), VideoInput(video.url, startMs = 10_000),
+                autoSkip = true, playWhenReady = false, skipCountdownSeconds = 8)
+            ClientVideoPlayer(item, events, { HostEngine(it).also(engines::add) }) { _, modifier -> Box(modifier) }
+        }) {
+            val countdown = russianText(R.string.ui_skip) + " 8"
+            assertTrue(shows(countdown))
+            press(Key.Spacebar)
+            assertEquals(VideoPhase.Playing, engines.single().phase)
+            assertTrue(shows(R.string.ui_skip))
+            press(Key.Spacebar)
+            assertEquals(VideoPhase.Paused, engines.single().phase)
+            selected.value = other
+            settle()
+            assertTrue(engines.first().closed)
+            assertTrue(shows(R.string.ui_skip))
+            engines.last().seekTo(95_000)
+            settle()
+            assertTrue(shows(countdown))
+            press(Key.F)
+            assertTrue(shows(R.string.ui_skip))
+            clickLabel(russianText(R.string.ui_skip))
+            assertEquals(ending.endMs, engines.last().currentPositionMs())
+            selected.value = next.copy(skipSegments = primary.skipSegments)
+            settle()
+            assertTrue(shows(countdown))
+        }
     }
 
     @Test

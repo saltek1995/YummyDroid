@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.InputMode
@@ -69,6 +70,16 @@ class PlayerSkipVisibilityTest {
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         compose.onNode(playerMenuPopup).assertDoesNotExist()
         button.assertIsDisplayed().assertIsFocused()
+    }
+
+    @Test fun errorWhileMoreIsOpenReturnsControlToRetry() {
+        show(DpSize(320.dp, 568.dp), withSkip = false, allActions = true)
+        compose.onNodeWithContentDescription(more).performSemanticsAction(SemanticsActions.RequestFocus)
+            .performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNode(playerMenuPopup).assertIsDisplayed()
+        compose.runOnIdle { engine.state.value = engine.state.value.copy(phase = VideoPhase.Failed) }
+        compose.onNode(playerMenuPopup).assertDoesNotExist()
+        compose.onNodeWithTag(PLAYER_SHELL_ERROR_RETRY_TAG).assertIsDisplayed().assertIsFocused()
     }
 
     private fun stableControls(width: Int, height: Int) {
@@ -174,6 +185,58 @@ class PlayerSkipVisibilityTest {
         compose.onNodeWithText(watch).assertIsDisplayed()
     }
 
+    @Test fun arrowStopsOnlyTheOpeningCountdownWithoutTakingFocus() {
+        show(auto = true)
+        compose.runOnIdle { engine.play() }
+        val prompt = compose.onNodeWithText(skip, substring = true)
+        prompt.performSemanticsAction(SemanticsActions.RequestFocus)
+        prompt.assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+        compose.onNodeWithText(watch).assertIsFocused()
+        compose.onNodeWithText(skip).assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(9_000)
+        compose.runOnIdle {
+            assertTrue(engine.seeks.isEmpty())
+            engine.state.value = engine.state.value.copy(positionMs = 100_000)
+        }
+        compose.onNodeWithText(skip, substring = true).assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(9_000)
+        compose.runOnIdle { assertEquals(listOf(119_000L), engine.seeks) }
+    }
+
+    @Test fun openingTheMenuByTouchCancelsTheCountdownAndLeavesManualSkip() {
+        show(auto = true)
+        compose.runOnIdle { engine.play() }
+        compose.onNodeWithContentDescription(speed).performTouchInput { click() }
+        compose.onNode(isPopup()).performKeyInput { pressKey(Key.Back) }
+        compose.mainClock.advanceTimeBy(9_000)
+        compose.runOnIdle { assertTrue(engine.seeks.isEmpty()) }
+        compose.onNodeWithText(skip).performClick()
+        compose.runOnIdle { assertEquals(listOf(segment.endMs), engine.seeks) }
+    }
+
+    @Test fun mouseHoverKeepsCountingButPressingPauseAndResumingCancelsTheEnding() {
+        show(auto = true, countdown = 5)
+        compose.runOnIdle { engine.play() }
+        val pause = compose.onNodeWithContentDescription(labels[2])
+        pause.performMouseInput { moveTo(center) }
+        compose.mainClock.advanceTimeBy(6_000)
+        compose.runOnIdle {
+            assertEquals(listOf(segment.endMs), engine.seeks)
+            engine.state.value = engine.state.value.copy(positionMs = 100_000)
+            checkNotNull(remote).show()
+        }
+        compose.onNodeWithText(skip, substring = true).assertIsDisplayed()
+        pause.performMouseInput { click() }
+        compose.runOnIdle { assertEquals(VideoPhase.Paused, engine.state.value.phase) }
+        compose.onNodeWithText(skip).assertIsDisplayed()
+        pause.performMouseInput { click() }
+        compose.mainClock.advanceTimeBy(6_000)
+        compose.runOnIdle {
+            assertEquals(VideoPhase.Playing, engine.state.value.phase)
+            assertEquals(listOf(segment.endMs), engine.seeks)
+        }
+    }
+
     @Test fun automaticSkipWaitsForPlaybackAndFiresOnce() {
         show(auto = true, countdown = 0)
         compose.runOnIdle {
@@ -182,6 +245,43 @@ class PlayerSkipVisibilityTest {
         }
         compose.waitUntil(5_000) { engine.state.value.positionMs == segment.endMs }
         compose.runOnIdle { assertEquals(listOf(segment.endMs), engine.seeks) }
+    }
+
+    @Test fun replacingTheStreamDuringAnOpeningKeepsFocusAndRestartsOnlyTheActiveCountdown() {
+        val next = TestEngine()
+        val active = mutableStateOf(engine)
+        val video = playbackItem(true, true, false, 4).video
+        val events = PlayerEvents(
+            back = {}, retry = {}, select = {}, progress = { _, _ -> }, ended = {}, bindControls = { remote = it },
+        )
+        engine.play()
+        next.play()
+        compose.setContent {
+            val inputMode = LocalInputModeManager.current
+            androidx.compose.runtime.LaunchedEffect(inputMode) { inputMode.requestInputMode(InputMode.Keyboard) }
+            CompositionLocalProvider(LocalAppNavigationController provides remember { AppNavigationController() }) {
+                YummyDroidTheme {
+                    watch = uiText(R.string.player_watch)
+                    val stream = active.value
+                    val input = VideoInput(if (stream === engine) "video:2" else "video:2-hd")
+                    val item = PlayerItem("Title", video, listOf(video), input, autoSkip = true, skipCountdownSeconds = 4)
+                    ClientVideoPlayer(item, events, create = { stream }, surface = { _, modifier -> Box(modifier) })
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText(watch).performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+        compose.mainClock.advanceTimeBy(2_500)
+        compose.runOnIdle { active.value = next }
+        compose.onNodeWithText(watch).assertIsFocused()
+        compose.runOnIdle { assertTrue(checkNotNull(remote).promptFocused) }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.runOnIdle {
+            assertTrue(engine.seeks.isEmpty())
+            assertTrue(next.seeks.isEmpty())
+        }
+        compose.mainClock.advanceTimeBy(2_500)
+        compose.runOnIdle { assertEquals(listOf(segment.endMs), next.seeks) }
     }
 
     @Test fun promptFollowsSeekabilityAndReentry() {

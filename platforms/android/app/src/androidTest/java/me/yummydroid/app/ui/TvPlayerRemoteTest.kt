@@ -26,6 +26,7 @@ import me.yummydroid.app.YummyDroidUiState
 import me.yummydroid.app.data.AppSettings
 import me.yummydroid.app.data.InterfaceMode
 import me.yummydroid.app.data.ResolvedVideoStream
+import me.yummydroid.app.data.SourceQuality
 import me.yummydroid.app.data.VideoSkipKind
 import me.yummydroid.app.data.VideoSkipSegment
 import me.yummydroid.app.data.VideoVariant
@@ -53,6 +54,9 @@ class TvPlayerRemoteTest {
     private lateinit var playPause: String
     private lateinit var seekForward: String
     private lateinit var nextEpisode: String
+    private lateinit var sources: String
+    private lateinit var quality: String
+    private lateinit var resolveSelection: () -> Unit
     private lateinit var voices: String
     private lateinit var more: String
     private lateinit var clientInput: ClientInput
@@ -81,6 +85,19 @@ class TvPlayerRemoteTest {
             }
             prompt.assertDoesNotExist()
             compose.runOnIdle { assertEquals(0, exits) }
+        }
+    }
+
+    @Test
+    fun mediaButtonCancelsAutomaticSkipAndStillStartsPlayback() {
+        val opening = VideoSkipSegment(VideoSkipKind.Opening, 20_000L, 55_000L)
+        withPlayer(listOf(opening), autoSkip = true) { first, _ ->
+            compose.onNodeWithText(skip, substring = true).assertIsDisplayed()
+            compose.onNodeWithText(skip).assertDoesNotExist()
+            press(KeyEvent.KEYCODE_MEDIA_PLAY)
+            awaitPlaying(first.id, 30_250L)
+            compose.onNodeWithText(skip).assertIsDisplayed()
+            compose.onNodeWithText(watch).assertIsDisplayed()
         }
     }
 
@@ -155,6 +172,86 @@ class TvPlayerRemoteTest {
     }
 
     @Test
+    fun sourceChangeAcceptsTheFirstArrowAndOkWithoutHidingControls() = withSources { first, second ->
+        val opener = selectOtherSource(first, second)
+        compose.runOnIdle { resolveSelection() }
+        awaitPaused(second, 30_000L)
+        compose.onNodeWithContentDescription(opener).assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        if (hasButton(quality)) {
+            compose.onNodeWithContentDescription(quality).assertIsFocused()
+            press(KeyEvent.KEYCODE_DPAD_CENTER)
+            compose.assertPlayerMenuAbove(quality)
+            popupPress(KeyEvent.KEYCODE_DPAD_DOWN)
+            compose.onNode(hasText("360p") and hasAnyAncestor(isPopup())).assertIsFocused()
+            popupPress(KeyEvent.KEYCODE_DPAD_CENTER)
+            compose.runOnIdle { assertEquals(PlaybackChangeKind.Quality, selections.last().kind) }
+            awaitPaused(second, 30_000L)
+            compose.onNodeWithContentDescription(quality).assertIsFocused()
+            press(KeyEvent.KEYCODE_DPAD_LEFT)
+        }
+        compose.onNodeWithContentDescription(seekForward).assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        awaitPaused(second, 45_000L)
+    }
+
+    @Test
+    fun resolvingDuringPlaybackLeavesTheReopenedSourcePickerInControl() = withSources { first, second ->
+        press(KeyEvent.KEYCODE_MEDIA_PLAY)
+        awaitPlaying(first.id, 30_250L)
+        selectOtherSource(first, second)
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        compose.assertPlayerMenuAbove(sources)
+        compose.runOnIdle { resolveSelection() }
+        awaitPlaying(second.id, 30_250L)
+        sourceRow(second).assertIsFocused()
+        moveBetweenSources(second, first)
+        popupPress(KeyEvent.KEYCODE_BACK)
+        compose.onNode(playerMenuPopup).assertDoesNotExist()
+        compose.onNodeWithContentDescription(if (hasButton(sources)) sources else more).assertIsFocused()
+        compose.runOnIdle { assertEquals(1, selections.size) }
+    }
+
+    private fun withSources(test: (VideoVariant, VideoVariant) -> Unit) =
+        withPlayer(alternative = PlaybackChangeKind.Source, test = test)
+
+    private fun hasButton(label: String) = compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isNotEmpty()
+
+    private fun selectOtherSource(first: VideoVariant, second: VideoVariant): String {
+        val opener = if (hasButton(sources)) sources else more
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        compose.onNodeWithContentDescription(seekForward).assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        if (hasButton(quality)) press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        compose.onNodeWithContentDescription(opener).assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        if (opener == more) {
+            if (compose.onAllNodes(hasContentDescription(quality) and isFocused()).fetchSemanticsNodes().isNotEmpty()) {
+                popupPress(KeyEvent.KEYCODE_DPAD_DOWN)
+            }
+            compose.onNodeWithContentDescription(sources).assertIsFocused()
+            popupPress(KeyEvent.KEYCODE_DPAD_CENTER)
+        }
+        compose.assertPlayerMenuAbove(opener)
+        moveBetweenSources(first, second)
+        popupPress(KeyEvent.KEYCODE_DPAD_CENTER)
+        compose.onNode(playerMenuPopup).assertDoesNotExist()
+        compose.onNodeWithContentDescription(sources).assertIsFocused()
+        compose.runOnIdle { assertEquals(PlaybackChangeKind.Source, selections.single().kind) }
+        return opener
+    }
+
+    private fun sourceRow(video: VideoVariant) = compose.onNode(hasText(video.player) and hasAnyAncestor(isPopup()))
+
+    private fun moveBetweenSources(from: VideoVariant, to: VideoVariant) {
+        val current = sourceRow(from).assertIsFocused().fetchSemanticsNode()
+        val target = sourceRow(to)
+        val down = current.boundsInRoot.top < target.fetchSemanticsNode().boundsInRoot.top
+        popupPress(if (down) KeyEvent.KEYCODE_DPAD_DOWN else KeyEvent.KEYCODE_DPAD_UP)
+        target.assertIsFocused()
+    }
+
+    @Test
     fun remoteSeeksAndChangesVoiceWhilePausedThenBackHidesControlsBeforeLeaving() = withPlayer { first, second ->
         val play = compose.onNodeWithContentDescription(playPause)
         play.assertIsFocused()
@@ -184,7 +281,7 @@ class TvPlayerRemoteTest {
         awaitPaused(first, 45_000L)
 
         press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        val opener = if (compose.onAllNodesWithContentDescription(voices).fetchSemanticsNodes().isEmpty()) more else voices
+        val opener = if (hasButton(voices)) voices else more
         openVoices(opener, first)
         popupPress(KeyEvent.KEYCODE_DPAD_DOWN)
         voiceRow(second).assertIsFocused()
@@ -208,6 +305,9 @@ class TvPlayerRemoteTest {
             assertTrue(abs(selection.positionMs - 45_000L) <= 1_000L)
         }
         awaitPaused(second, 45_000L)
+        compose.onNodeWithContentDescription(opener).assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        compose.onNodeWithContentDescription(seekForward).assertIsFocused()
         press(KeyEvent.KEYCODE_BACK)
         play.assertDoesNotExist()
         compose.runOnIdle { assertEquals(0, exits) }
@@ -247,7 +347,7 @@ class TvPlayerRemoteTest {
     }
 
     @Test
-    fun advancingWithTheRemoteSavesTheOutgoingEpisode() = withPlayer(episodes = true) { first, second ->
+    fun advancingWithTheRemoteSavesTheOutgoingEpisode() = withPlayer(alternative = PlaybackChangeKind.Episode) { first, second ->
         press(KeyEvent.KEYCODE_MEDIA_PLAY)
         awaitPlaying(first.id, 30_500L)
         val next = compose.onNodeWithContentDescription(nextEpisode)
@@ -255,6 +355,9 @@ class TvPlayerRemoteTest {
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         awaitPlaying(second.id, 250L)
         compose.runOnIdle { assertTrue("Wrong episode saved: $saved", (saved[first.id] ?: 0L) >= 30_500L) }
+        compose.onNodeWithContentDescription(playPause).assertIsDisplayed().assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        compose.runOnIdle { assertFalse(checkNotNull(player()).playWhenReady) }
     }
 
     private fun awaitPlaying(id: Long, position: Long) {
@@ -268,7 +371,8 @@ class TvPlayerRemoteTest {
 
     private fun withPlayer(
         segments: List<VideoSkipSegment> = emptyList(),
-        episodes: Boolean = false,
+        alternative: PlaybackChangeKind = PlaybackChangeKind.Voice,
+        autoSkip: Boolean = false,
         test: (VideoVariant, VideoVariant) -> Unit,
     ) {
         val media = File.createTempFile("tv-player-", ".mp4", instrumentation.targetContext.cacheDir)
@@ -278,14 +382,22 @@ class TvPlayerRemoteTest {
                 media.outputStream().use(input::copyTo)
             }
             val url = Uri.fromFile(media).toString()
+            // Exercise the online picker and delayed resolver, with both streams backed by local media.
+            val simulateOnline = alternative == PlaybackChangeKind.Source
             val first = VideoVariant(
-                id = 1, animeId = 1, player = "Local", dubbing = "First dub", episode = "1",
-                url = url, index = 1, durationSeconds = 180, views = 0, localPlaybackUrl = url, localMimeType = "video/mp4",
+                id = 1, animeId = 1, player = if (simulateOnline) "CVH" else "Local", dubbing = "First dub", episode = "1",
+                url = url, index = 1, durationSeconds = 180, views = 0,
+                localPlaybackUrl = if (simulateOnline) "" else url, localMimeType = if (simulateOnline) null else "video/mp4",
+                sourceQualities = if (simulateOnline) listOf(SourceQuality(360)) else emptyList(),
                 skipSegments = segments,
             )
-            val second = if (episodes) first.copy(id = 2, episode = "2", index = 2)
-                else first.copy(id = 2, dubbing = "Second dub")
-            showPlayer(first, second) { mounted }
+            val second = when (alternative) {
+                PlaybackChangeKind.Source -> first.copy(id = 2, player = "Alloha")
+                PlaybackChangeKind.Episode -> first.copy(id = 2, episode = "2", index = 2)
+                PlaybackChangeKind.Voice -> first.copy(id = 2, dubbing = "Second dub")
+                else -> error("Unsupported test variant: $alternative")
+            }
+            showPlayer(first, second, autoSkip) { mounted }
             awaitPaused(first, 30_000L)
             test(first, second)
         } finally {
@@ -295,15 +407,15 @@ class TvPlayerRemoteTest {
         }
     }
 
-    private fun showPlayer(first: VideoVariant, second: VideoVariant, mounted: () -> Boolean) {
-        val stream = ResolvedVideoStream(first.localPlaybackUrl, "video/mp4", emptyMap())
+    private fun showPlayer(first: VideoVariant, second: VideoVariant, autoSkip: Boolean, mounted: () -> Boolean) {
+        val stream = ResolvedVideoStream(first.url, "video/mp4", emptyMap())
         val settings = AppSettings(
             interfaceMode = InterfaceMode.Television, seekSeconds = 15, autoplayNextEpisode = false,
-            skipOpeningsAndEndings = false,
+            skipOpeningsAndEndings = autoSkip,
         )
         var state by mutableStateOf(YummyDroidUiState(
             route = AppRoute.Player(first, "Local episode", startPositionMs = 30_000L, playWhenReady = false),
-            settings = settings, forcedOfflineMode = true, selectedVideoGroup = first.groupKey,
+            settings = settings, forcedOfflineMode = first.localPlaybackUrl.isNotEmpty(), selectedVideoGroup = first.groupKey,
             videos = LoadState.Ready(listOf(first, second)), playerStream = LoadState.Ready(stream),
         ))
         val actions = noOpActions(
@@ -318,9 +430,15 @@ class TvPlayerRemoteTest {
                 state = state.copy(
                     route = AppRoute.Player(change.video, "Local episode", change.positionMs, change.quality,
                         playWhenReady = change.playWhenReady),
-                    selectedVideoGroup = change.video.groupKey,
-                    playerStream = LoadState.Ready(stream.copy(playbackGeneration = stream.playbackGeneration + 1)),
+                    playerStream = LoadState.Loading,
                 )
+                resolveSelection = {
+                    state = state.copy(
+                        selectedVideoGroup = change.video.groupKey,
+                        playerStream = LoadState.Ready(stream.copy(playbackGeneration = stream.playbackGeneration + selections.size)),
+                    )
+                }
+                if (change.kind != PlaybackChangeKind.Source) resolveSelection()
             },
         )
         compose.setContent {
@@ -330,6 +448,8 @@ class TvPlayerRemoteTest {
                     playPause = uiText(R.string.player_play_pause)
                     seekForward = uiText(R.string.player_seek_seconds, settings.seekSeconds)
                     nextEpisode = uiText(R.string.player_next)
+                    sources = uiText(R.string.player_source)
+                    quality = uiText(R.string.player_quality)
                     voices = uiText(R.string.player_voice)
                     more = uiText(R.string.player_more)
                     skip = uiText(R.string.ui_skip)

@@ -148,8 +148,9 @@ internal fun BoxScope.PlayerOverlay(
     skip: (@Composable () -> Unit)?,
     showChrome: Boolean,
     chromeInteraction: MutableInteractionSource,
+    modifier: Modifier,
     more: Boolean, showMore: (Boolean) -> Unit,
-    targetMenu: PlaybackMenu?, modifier: Modifier,
+    targetMenu: PlaybackMenu?, openerModifier: Modifier,
 ) {
     val shade = Color.Black.copy(alpha = .86f)
     val episode = uiText(R.string.ui_episode)
@@ -172,10 +173,10 @@ internal fun BoxScope.PlayerOverlay(
             addAll(engineTools(state, events, platformTools, pick))
         }
     }
-    fun targetFor(tool: PlayerTool) = if (tool.menu == targetMenu) modifier else Modifier
+    fun targetFor(tool: PlayerTool) = if (tool.menu == targetMenu) openerModifier else Modifier
     val chromeHover = Modifier.hoverable(chromeInteraction)
     val safe = WindowInsets.safeDrawing
-    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Horizontal))
+    Column(modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Horizontal))
         .layout { child, constraints ->
             // In a short window, transient system bars must not squeeze Skip and Watch to zero height.
             val controls = (60.dp + 48.dp + 4.dp + 40.dp + 48.dp + 4.dp).roundToPx()
@@ -232,7 +233,7 @@ internal fun BoxScope.PlayerOverlay(
                 contentAlignment = Alignment.Center,
             ) {
                 if (state.durationMs <= 0) return@Box
-                var preview by remember { mutableStateOf<Float?>(null) }
+                var preview by remember(controls) { mutableStateOf<Float?>(null) }
                 // On long films the loaded strip can fit entirely under the thumb. Keep the
                 // readout above the clock so the seek target never moves as the buffer changes.
                 val ahead = state.loadedThroughMs?.minus(state.positionMs)
@@ -251,7 +252,7 @@ internal fun BoxScope.PlayerOverlay(
                     var timelineFocused by remember { mutableStateOf(false) }
                     val emphasizeThumb = timelineFocused && showsKeyboardFocus()
                     val position = preview ?: (state.positionMs.toFloat() / state.durationMs).coerceIn(0f, 1f)
-                    val timeline = remember { SliderState(position) }
+                    val timeline = remember(controls) { SliderState(position) }
                     SideEffect { timeline.value = position }
                     Slider(
                         state = timeline,
@@ -308,7 +309,7 @@ internal fun BoxScope.PlayerOverlay(
                     if (bar.overflow) {
                         val overflow = tools.drop(bar.inline)
                         PlayerMore(overflow, bar.slot, more, showMore,
-                            if (overflow.any { it.menu == targetMenu }) modifier else Modifier)
+                            if (overflow.any { it.menu == targetMenu }) openerModifier else Modifier)
                     }
                 }
             }

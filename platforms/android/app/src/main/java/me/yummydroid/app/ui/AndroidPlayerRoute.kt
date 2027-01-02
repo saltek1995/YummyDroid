@@ -195,22 +195,25 @@ private fun PlayerScreenActions.selectVideo(
     presentation: PlayerScreenPresentation,
 ) {
     val frame = session?.player as? YummyPlayer
-    val stream = presentation.playbackStream
-    if (frame != null && stream != null && !change.video.isOfflineAvailable &&
-        !presentation.useRetainedPlayback && !frame.hasEnded
-    ) {
-        if (change.kind == PlaybackChangeKind.Quality) {
-            if (onFrameSelection(change, stream.playbackGeneration)) frame.selectQuality(change.quality)
-            return
-        }
-        val studio = yummyVoiceSwitch(presentation.playbackVideo, stream.url, change)
-        if (studio != null && stream.playbackGeneration > 0 && frame.canSelectAudio) {
-            if (onFrameSelection(change, stream.playbackGeneration)) frame.selectAudio(change.video, studio)
-            return
-        }
-    }
+    if (frame != null && !frame.hasEnded && selectInFrame(frame, change, presentation)) return
     session?.playbackActions?.pauseForSelection()
     onSelection(change)
+}
+
+// A rejected command belongs to an outdated frame and must not reopen that video.
+private fun PlayerScreenActions.selectInFrame(
+    frame: YummyPlayer, change: PlayerSelection, presentation: PlayerScreenPresentation,
+): Boolean {
+    if (presentation.useRetainedPlayback || change.video.isOfflineAvailable) return false
+    val stream = presentation.playbackStream ?: return false
+    if (change.kind == PlaybackChangeKind.Quality) {
+        if (onFrameSelection(change, stream.playbackGeneration)) frame.selectQuality(change.quality)
+        return true
+    }
+    val studio = yummyVoiceSwitch(presentation.playbackVideo, stream.url, change) ?: return false
+    if (stream.playbackGeneration <= 0 || !frame.canSelectAudio) return false
+    if (onFrameSelection(change, stream.playbackGeneration)) frame.selectAudio(change.video, studio)
+    return true
 }
 
 private val promptActions = setOf(InputAction.Left, InputAction.Right, InputAction.Confirm)
@@ -218,6 +221,15 @@ private val promptActions = setOf(InputAction.Left, InputAction.Right, InputActi
 // Ended and error actions stay on screen even after the transport has auto-hidden.
 private val PlayerRemote.controlsPinned get() = engine?.state?.value?.phase?.pinsPlayerControls == true
 private val PlayerRemote.canDismissControls get() = visible && !controlsPinned
+
+private fun PlayerRemote.revealForNavigation(action: InputAction, onNavigation: () -> Unit): Boolean {
+    if (controlsPinned || visible) return false
+    // A focused skip/watch prompt can outlive the transport bar.
+    if (promptFocused && action in promptActions) return false
+    onNavigation()
+    show()
+    return true
+}
 
 internal fun androidPlayerInput(
     remote: () -> PlayerRemote?,
@@ -229,22 +241,20 @@ internal fun androidPlayerInput(
     controlsVisible = { !pip && !failed && remote()?.canDismissControls == true },
     hideControls = {
         val active = remote()?.takeIf { !pip && !failed && it.canDismissControls }
+        active?.cancelAutoSkip()
         active?.hide()
         active != null
     },
     handle = handle@{ event ->
         val active = remote()?.takeUnless { pip } ?: return@handle false
+        // Media keys and the first press with hidden controls may never reach Compose.
+        active.cancelAutoSkip()
         when (event.action) {
             InputAction.Play -> if (failed) retry() else active.setPlaying(true)
             InputAction.Pause -> active.setPlaying(false)
             InputAction.PlayPause -> if (failed) retry() else active.toggle()
-            InputAction.Left, InputAction.Right, InputAction.Up, InputAction.Down, InputAction.Confirm -> {
-                // A focused skip/watch prompt can outlive the transport bar.
-                if (failed || active.controlsPinned || active.visible) return@handle false
-                if (active.promptFocused && event.action in promptActions) return@handle false
-                onNavigation()
-                active.show()
-            }
+            InputAction.Left, InputAction.Right, InputAction.Up, InputAction.Down, InputAction.Confirm ->
+                return@handle !failed && active.revealForNavigation(event.action, onNavigation)
             else -> return@handle false
         }
         true

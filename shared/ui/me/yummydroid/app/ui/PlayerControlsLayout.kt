@@ -68,6 +68,7 @@ internal fun PlaybackIcon(
     icon: ImageVector, label: String, modifier: Modifier = Modifier, enabled: Boolean = true,
     repeatOnHold: Boolean = false,
     glyph: (@Composable (ImageVector) -> Unit)? = null,
+    compactText: String? = null,
     onClick: () -> Unit,
 ) {
     var hasFocus by remember { mutableStateOf(false) }
@@ -87,8 +88,12 @@ internal fun PlaybackIcon(
                 disabledContentColor = Color.White.copy(alpha = .35f),
             ),
         ) {
-            if (glyph == null) Icon(icon, label, Modifier.size(26.dp))
-            else Box(Modifier.clearAndSetSemantics { contentDescription = label }) { glyph(icon) }
+            when {
+                compactText != null -> Text(compactText, Modifier.semantics { contentDescription = label },
+                    fontWeight = FontWeight.Bold, maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                glyph != null -> Box(Modifier.clearAndSetSemantics { contentDescription = label }) { glyph(icon) }
+                else -> Icon(icon, label, Modifier.size(26.dp))
+            }
         }
     }
 }
@@ -141,26 +146,12 @@ internal fun InlineTool(tool: PlayerTool, size: Dp, modifier: Modifier) {
     val button = modifier.size(size).semantics {
         if (tool.value != tool.label) stateDescription = tool.value
     }
-    when {
-        tool.custom != null -> ActionHint(tool.label) { tool.custom.invoke(button) }
-        tool.compactText -> {
-            var hasFocus by remember { mutableStateOf(false) }
-            val focused = hasFocus && showsKeyboardFocus()
-            ActionHint(tool.label) {
-                IconButton(
-                    onClick = tool.invoke,
-                    modifier = button.navigationFocusTarget().onFocusChanged { hasFocus = it.isFocused }
-                        .semantics { contentDescription = tool.label },
-                    colors = IconButtonDefaults.iconButtonColors(
-                        containerColor = if (focused) MaterialTheme.colorScheme.primary else Color.Transparent,
-                        contentColor = if (focused) MaterialTheme.colorScheme.onPrimary else Color.White,
-                    ),
-                ) {
-                    Text(tool.value, fontWeight = FontWeight.Bold, maxLines = 1, style = MaterialTheme.typography.labelMedium)
-                }
-            }
-        }
-        else -> PlaybackIcon(tool.icon, tool.label, modifier = button, onClick = tool.invoke)
+    if (tool.custom != null) {
+        ActionHint(tool.label) { tool.custom.invoke(button) }
+    } else {
+        // The quality label can briefly become an icon while the new decoder reports its height.
+        PlaybackIcon(tool.icon, tool.label, modifier = button,
+            compactText = tool.value.takeIf { tool.compactText }, onClick = tool.invoke)
     }
 }
 
